@@ -501,10 +501,12 @@ const SURFACE_VERT = /* glsl */`
   }`;
 
 // Quality hook (render/quality.js): 0 skips the detail texture on the turf and the pitch (one fetch a pixel fewer).
-export const GROUND_QUALITY = { uDetOn: { value: 1 } };
+// uDetFar: beyond this distance from the eye (m) the turf skips its detail fetch (it fades out over
+// the 6 m before): 1e4 = everywhere (the full picture); ~12 = the grain only near you.
+export const GROUND_QUALITY = { uDetOn: { value: 1 }, uDetFar: { value: 1e4 } };
 
 const SURFACE_FRAG_HEAD = /* glsl */`
-  uniform sampler2D uMap; uniform sampler2D uDetail; uniform vec3 uIrr; uniform float uDetOn;
+  uniform sampler2D uMap; uniform sampler2D uDetail; uniform vec3 uIrr; uniform float uDetOn; uniform float uDetFar;
   varying vec3 vWorld; varying vec2 vUv; varying vec2 vDUv;
   #include <common>
   #include <fog_pars_fragment>
@@ -525,7 +527,7 @@ function surfaceMaterial(map, detail, x0, z0, w, l, extraUniforms, fragBody, fog
       uMap: { value: map }, uDetail: { value: detail },
       uMapXf: { value: new THREE.Vector4(x0, z0, 1 / w, 1 / l) },
       uDetRot: { value: detailRot() },
-      uDetOn: GROUND_QUALITY.uDetOn,
+      uDetOn: GROUND_QUALITY.uDetOn, uDetFar: GROUND_QUALITY.uDetFar,
       uIrr: { value: new THREE.Vector3(irr.r, irr.g, irr.b) },
       ...extraUniforms,
     },
@@ -541,8 +543,10 @@ const TURF_FRAG = /* glsl */`
   uniform float uCZ;
   void main() {
     vec3 m = texture2D(uMap, vUv).rgb;
-    float d = uDetOn > 0.5 ? texture2D(uDetail, vDUv).r - 0.5 : 0.0;
-    vec3 vd = normalize(vWorld - cameraPosition);
+    vec3 ve = vWorld - cameraPosition;
+    float dist = length(ve);
+    float d = uDetOn > 0.5 && dist < uDetFar ? (texture2D(uDetail, vDUv).r - 0.5) * (1.0 - smoothstep(uDetFar - 6.0, uDetFar, dist)) : 0.0;
+    vec3 vd = ve / dist;
     // Mowing stripes along the pitch, soft-edged, filtered against the pixel's
     // footprint (fading out where a pixel spans a stripe: no moire far away),
     // none on the square, fainter past the rope.
