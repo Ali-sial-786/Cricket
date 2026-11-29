@@ -38,12 +38,18 @@ const WARM_FONTS = {
 // (every glyph the panels print, so each size's glyphs are met too, not just the font)
 const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•';
 // Load time (render/warmup.js): returns how many fonts it met. A canvas of its own; nothing is drawn.
+// (and again in every panel's own canvas: a GPU canvas met its first font mid-play otherwise --
+// one first draw of the message strip measured for 200 ms)
 export function prewarmFonts() {
   if (typeof document === 'undefined') return 0;
-  const g = document.createElement('canvas').getContext('2d');
-  if (!g) return 0;
+  const g0 = document.createElement('canvas').getContext('2d');
+  if (!g0) return 0;
   let n = 0;
-  for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText(WARM_TEXT); n++; }
+  for (const g of [g0, ...CanvasPanel.all.map((p) => p.ctx)]) {
+    const f0 = g.font;
+    for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText(WARM_TEXT); n++; }
+    g.font = f0;
+  }
   return n;
 }
 
@@ -119,6 +125,7 @@ function rememberWidths(g) {
 
 export class CanvasPanel {
   static renderer = null;
+  static all = [];
   static pump(hold = false) {
     if (hold || !queue.length) return;
     const t0 = performance.now();
@@ -134,6 +141,7 @@ export class CanvasPanel {
     this.canvas.height = Math.round(height * ppm);
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: !renderer });     // (redrawn in play: on the GPU; else on the CPU)
     rememberWidths(this.ctx);
+    CanvasPanel.all.push(this);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.generateMipmaps = false;
