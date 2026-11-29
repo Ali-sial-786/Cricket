@@ -67,9 +67,8 @@ export function standShade(x, z, centreZ) {
   const px = x, pz = z - centreZ, B = SUN_BLOCKERS, Rf = B.roof;
   const b = px * _hx + pz * _hz, c = px * px + pz * pz;
   let s = 0;
-  const hit = (R) => { const disc = b * b - (c - R * R); return disc > 0 ? -b + Math.sqrt(disc) : -1; };
   // Roof lip: under it, the ray meets the roof or the closed back of the stand.
-  let t = hit(Rf.rF);
+  let t = rayHit(b, c, Rf.rF);
   if (t > 0) {
     const a = Math.atan2(px + _hx * t, pz + _hz * t) * DEG;
     const roofed = (B.roofed(a - 0.6) + B.roofed(a) + B.roofed(a + 0.6)) / 3;
@@ -77,13 +76,16 @@ export function standShade(x, z, centreZ) {
   }
   // The open profile: stands without a roof, the grass bank, the pavilion.
   if (s > 0.999) return 1;
-  for (const R of B.radii) {
-    if ((t = hit(R)) <= 0 || t * TAN_E > Rf.yF + 1) continue;     // (already above anything the bowl has)
+  for (let i = 0, radii = B.radii; i < radii.length; i++) {      // (no closure, no iterator: every figure, every frame)
+    const R = radii[i];
+    if ((t = rayHit(b, c, R)) <= 0 || t * TAN_E > Rf.yF + 1) continue;     // (already above anything the bowl has)
     const top = B.top(Math.atan2(px + _hx * t, pz + _hz * t) * DEG, R);
     if (top > 0) s = Math.max(s, smooth(-1.6, 1.6, top - t * TAN_E));
   }
   return s;
 }
+// Where the ray from the turf toward the sun meets the circle of radius R (b, c: its terms), or -1.
+function rayHit(b, c, R) { const disc = b * b - (c - R * R); return disc > 0 ? -b + Math.sqrt(disc) : -1; }
 function smooth(a, b, v) { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
 
 export function buildLights(parent, scene) {
