@@ -297,14 +297,18 @@ class Builder {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(...center), o.quat ?? new THREE.Quaternion().setFromEuler(new THREE.Euler(...(o.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1));
     this.geom(new THREE.BoxGeometry(...size), m, o);
   }
-  meshes(material) {
+  // lit(nx, ny, nz, shade, out): the light a vertex receives (stadiumLighting), baked into its colour.
+  meshes(material, lit) {
     return this.s.filter((S) => S.idx.length).map((S) => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(S.p, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(S.nr, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(S.c, 3));
-      geo.setAttribute('aShade', new THREE.Float32BufferAttribute(S.sh, 3));
+      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
+        col[i * 3] = S.c[i * 3] * L[0]; col[i * 3 + 1] = S.c[i * 3 + 1] * L[1]; col[i * 3 + 2] = S.c[i * 3 + 2] * L[2];
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setIndex(S.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(S.idx, 1) : new THREE.Uint16BufferAttribute(S.idx, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, material);
@@ -314,18 +318,31 @@ class Builder {
   }
 }
 
-function stadiumMaterial(map) {
-  const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true });
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aShade;\nvarying vec3 vShade;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvShade = aShade;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vShade;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vShade.z;')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= vShade.x;\nreflectedLight.indirectDiffuse *= vShade.y;\nreflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.15, 0.145, 0.135) * vShade.y;');   // bounce off the sunlit field: shade stays rich, never a void
+// The stands' light, per vertex at load instead of per pixel every frame: the same sum the Lambert
+// shader did (three's hemisphere + directional lights over pi, the baked sun and sky visibility, the
+// field's bounce, the lamps' glow), so the picture is the same and the shader is a texture fetch
+// times a colour. (Everything in the bowl is static and the lights never move.)
+function stadiumLighting(lights) {
+  const hemi = lights.hemi, sky = hemi.color.clone().multiplyScalar(hemi.intensity), gnd = hemi.groundColor.clone().multiplyScalar(hemi.intensity);
+  const dirs = lights.dirs;
+  return (nx, ny, nz, sun, skyv, emit, out) => {
+    const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    const w = 0.5 * ny + 0.5;
+    let dr = 0, dg = 0, db = 0;
+    for (let k = 0; k < dirs.length; k++) {
+      const d = dirs[k], c = Math.max(0, nx * d.dir.x + ny * d.dir.y + nz * d.dir.z);
+      dr += d.color.r * c; dg += d.color.g * c; db += d.color.b * c;
+    }
+    const ip = 1 / Math.PI;
+    out[0] = dr * ip * sun + (gnd.r + (sky.r - gnd.r) * w) * ip * skyv + 0.15 * skyv + emit;
+    out[1] = dg * ip * sun + (gnd.g + (sky.g - gnd.g) * w) * ip * skyv + 0.145 * skyv + emit;
+    out[2] = db * ip * sun + (gnd.b + (sky.b - gnd.b) * w) * ip * skyv + 0.135 * skyv + emit;
+    return out;
   };
-  mat.customProgramCacheKey = () => 'stadium-v2';
+}
+function stadiumMaterial(map) {
+  const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true });
+  mat.name = 'stadium';
   return mat;
 }
 
@@ -1054,7 +1071,7 @@ export function buildStadium(root, lights) {
   const mat = stadiumMaterial(stadiumAtlas());
   const group = new THREE.Group();
   group.name = 'bowl';
-  for (const mesh of B.meshes(mat)) group.add(mesh);
+  for (const mesh of B.meshes(mat, stadiumLighting(lights))) group.add(mesh);
 
   // ---------------------------------------------------------- LED boards + ribbons
   const led = buildLed(ledR, ledH, (a) => wedge(a) ? 0 : 1, (a) => typeAt(a) === 'stand' && !wedge(a));
