@@ -616,6 +616,11 @@ export function buildGround(stadium, pitchGroup) {
   const pitchMesh = new THREE.Mesh(pGeo, pitchMat);
   pitchMesh.position.set(0, 0.003, (PM_Z0 + PM_Z1) / 2);
   pitchMesh.name = 'pitchStrip';
+  // Draw order of the big opaque surfaces, nearest and most covering first so the depth test throws
+  // away what they hide before it is shaded: the pitch (over the turf under it), then the turf;
+  // the crowd's cards and the stands after (crowd.js, stadium.js), the sky last (sky.js).
+  pitchMesh.renderOrder = -3;
+  ground.renderOrder = -2;
   pitchGroup.add(pitchMesh);
 
   // Boundary cushion (a padded triangle, crest on the boundary line) + the

@@ -210,7 +210,11 @@ export function buildSky(parent, centreZ) {
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 16), mat);
-  sky.renderOrder = -10;
+  // Drawn LAST of the opaque things (it neither writes depth nor is ever in front of anything): the
+  // depth test then rejects every pixel the stands, turf and figures already cover, so the sky's
+  // shader only runs where the sky shows (a third of the batter's view, not all of it).
+  sky.renderOrder = 100;
+  sky.name = 'sky';
   sky.position.set(0, -40, centreZ);
   sky.frustumCulled = false;
   parent.add(sky);
@@ -219,6 +223,7 @@ export function buildSky(parent, centreZ) {
     new THREE.MeshBasicMaterial({ map: skylineTexture(), transparent: true, side: THREE.BackSide, depthWrite: false, fog: true }));
   skyline.position.set(0, 26, centreZ);
   skyline.renderOrder = -9;
+  skyline.name = 'skyline';
   parent.add(skyline);
 
   return { sky, skyline, update(t) { uniforms.uTime.value = t % 10000; } };
