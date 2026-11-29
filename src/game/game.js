@@ -829,6 +829,7 @@ export class Game {
     const now = timeMs / 1000;
     let dt = this.lastNow == null ? 1 / 72 : now - this.lastNow;
     this.lastNow = now;
+    this.eventFrame = false;                 // (a physics event this frame: the UI does no canvas work in it)
     dt = clamp(dt, 0, CONFIG.physics.maxFrameDt);
     this.stats.fpsAccum += dt; this.stats.frames++;
     if (this.stats.fpsAccum > 1) {
@@ -894,7 +895,7 @@ export class Game {
         if (this.session) this.session.update(sdt, this.simTime);
         this.commentary.update(realDt);
         this.world.advanceTo(this.simTime);
-        for (const e of this.world.drainEvents()) this.onPhysicsEvent(e);
+        for (const e of this.world.drainEvents()) { this.eventFrame = true; this.onPhysicsEvent(e); }
       }
       this.applyView();
       this.updateEye();

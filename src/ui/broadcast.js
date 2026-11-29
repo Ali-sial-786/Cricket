@@ -282,13 +282,13 @@ export function drawPromptCard(g, W, H, text, color, kind) {
 // reads from the middle, or a full-screen sting. Body text stays >= 48 px
 // (~15 px in the headset at that range).
 // The screen's ground (gradient and diagonal weave): the same every time, so painted once and
-// copied in (it was half the raster of every score change). A CPU canvas like the panel's, so
-// the copy is the very pixels the strokes made.
+// copied in (it was half the raster of every score change). On the GPU like the screen's own
+// canvas (panel.js), so the copy stays there.
 let _screenBg = null;
 function screenBackground(W, H) {
   if (_screenBg && _screenBg.width === W && _screenBg.height === H) return _screenBg;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d', { willReadFrequently: true });
+  const g = c.getContext('2d', { willReadFrequently: false });
   g.fillStyle = vgrad(g, 0, H, '#0d1a33', '#050a15'); g.fillRect(0, 0, W, H);
   g.strokeStyle = 'rgba(255,255,255,0.025)'; g.lineWidth = 8;
   for (let x = -H; x < W; x += 28) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke(); }
