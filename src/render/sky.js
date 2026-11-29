@@ -209,7 +209,10 @@ export function buildSky(parent, centreZ) {
         #include <colorspace_fragment>
       }`,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 16), mat);
+  // Only the dome above world y = -12 m: below that, from any camera in the ground, the turf, the
+  // stands or the skyline's opaque foot are always in front (the open bottom is never seen), and
+  // the lower half of a full sphere was rasterised under the whole field in every view.
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 9, 0, Math.PI * 2, 0, Math.acos((40 - 12) / 600)), mat);
   // Drawn LAST of the opaque things (it neither writes depth nor is ever in front of anything): the
   // depth test then rejects every pixel the stands, turf and figures already cover, so the sky's
   // shader only runs where the sky shows (a third of the batter's view, not all of it).

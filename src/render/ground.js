@@ -590,7 +590,14 @@ export function buildGround(stadium, pitchGroup) {
   const detail = detailTexture(), macro = macroTexture(), pitchMap = pitchTexture();     // (~40, ~70, ~90 ms in software GL)
 
   // Outfield: one disc out to under the stands.
-  const turfGeo = new THREE.CircleGeometry(CONFIG.field.groundRadius + 12, 96);
+  // (with a hole under the pitch mesh, 4 cm inside its edges: the turf there was shaded and then
+  // painted over by the pitch in every frame)
+  const turfShape = new THREE.Shape().absarc(0, 0, CONFIG.field.groundRadius + 12, 0, Math.PI * 2, false);
+  {
+    const e = 0.04, x0 = -PM_HALF_W + e, x1 = PM_HALF_W - e, y0 = -(PM_Z1 - e - CZ), y1 = -(PM_Z0 + e - CZ);   // (shape y = -local z)
+    turfShape.holes.push(new THREE.Path().moveTo(x0, y0).lineTo(x0, y1).lineTo(x1, y1).lineTo(x1, y0).lineTo(x0, y0));
+  }
+  const turfGeo = new THREE.ShapeGeometry(turfShape, 96);
   turfGeo.rotateX(-Math.PI / 2);
   turfGeo.deleteAttribute('uv'); turfGeo.deleteAttribute('normal');
   const turfMat = surfaceMaterial(macro, detail, -MACRO_S / 2, CZ - MACRO_S / 2, MACRO_S, MACRO_S,
