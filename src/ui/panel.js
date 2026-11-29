@@ -24,24 +24,26 @@ export function reportOverflow(panel, text, width, box) {
 
 // The canvas fonts the HUD, the prompts, the hints, the cards and the big
 // screen use in a match (weight -> px; taken from a batting chase and a
-// bowling over). The first time the browser meets a font it builds its
+// bowling over, the replay tag and the ceremony cards included). The first time the browser meets a font it builds its
 // metrics: 2-6 ms each on a desktop CPU (several times that on the headset),
 // and a prompt that shrinks to fit meets four or five at once -- a long
 // frame the first time it comes up. prewarmFonts() meets them all at load.
 const WARM_FONTS = {
   500: [18, 19, 20, 21, 22, 23, 25, 27],
-  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34, 36, 38],
-  700: [6, 11, 19, 21, 23, 24, 25, 26, 30, 44, 45, 47, 48, 50, 52],
-  800: [7, 13, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 36, 38, 40, 41, 44, 54, 84],
-  900: [19, 24, 25, 26, 27, 28, 30, 31, 32, 38, 39, 40, 42, 45, 46, 48, 49, 51, 52, 54, 64, 66, 74, 76, 80, 96, 140, 197, 210],
+  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 46],
+  700: [6, 11, 19, 21, 23, 24, 25, 26, 27, 30, 32, 34, 37, 39, 40, 41, 42, 44, 45, 47, 48, 50, 52],
+  800: [7, 13, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 36, 38, 40, 41, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
+  900: [13, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 56, 58, 60, 62, 64, 66, 71, 74, 76, 80, 96, 106, 112, 140, 197, 210],
 };
+// (every glyph the panels print, so each size's glyphs are met too, not just the font)
+const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•';
 // Load time (render/warmup.js): returns how many fonts it met. A canvas of its own; nothing is drawn.
 export function prewarmFonts() {
   if (typeof document === 'undefined') return 0;
   const g = document.createElement('canvas').getContext('2d');
   if (!g) return 0;
   let n = 0;
-  for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText('Ag 0123 OUT — Six!'); n++; }
+  for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText(WARM_TEXT); n++; }
   return n;
 }
 
@@ -102,6 +104,19 @@ export function fillFit(g, text, x, y, maxW, weight, size, min = Math.min(size, 
 // differ only in the antialiasing of edges: within a level or two, a few edge pixels more.)
 const BUDGET = 1.0;                  // ms of panel work a frame
 const queue = [];
+// Text widths, remembered per canvas: every redraw measures the same labels at the same sizes again
+// (and the text fitting tries size after size), and a measure costs a shaping pass. Keyed by the
+// font, the letter spacing and the text: the same widths, so the same layout.
+function rememberWidths(g) {
+  const measure = g.measureText.bind(g), memo = new Map();
+  g.measureText = (text) => {
+    const k = g.font + '|' + g.letterSpacing + '|' + text;
+    let m = memo.get(k);
+    if (m === undefined) { if (memo.size > 4000) memo.clear(); m = { width: measure(text).width }; memo.set(k, m); }
+    return m;
+  };
+}
+
 export class CanvasPanel {
   static renderer = null;
   static pump(hold = false) {
@@ -118,6 +133,7 @@ export class CanvasPanel {
     this.canvas.width = Math.round(width * ppm);
     this.canvas.height = Math.round(height * ppm);
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: !renderer });     // (redrawn in play: on the GPU; else on the CPU)
+    rememberWidths(this.ctx);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.generateMipmaps = false;
