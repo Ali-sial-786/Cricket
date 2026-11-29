@@ -9,22 +9,22 @@
 // Console / harness: __game.perf.force('low') (or 'auto'), __game.perf.report()
 // (texture / geometry memory estimates and the current numbers).
 import { CONFIG } from '../config.js';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, SHARPNESS, nextSharpness, FrameStats, Governor, fixedLevel, deviceKey, startLevel } from './quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, SHARPNESS, nextStart, FrameStats, Governor, fixedLevel, deviceKey, startLevel } from './quality.js';
 import { ShadowPool, Humanoid, ANIM_LOD } from './humanoid.js';
 import { GROUND_QUALITY } from './ground.js';
 import { PerfPanel } from './perfPanel.js';
 import { loadJSON, saveJSON } from '../game/settings.js';
 
-const KEY = 'creasevr.quality.v2';   // (v1 remembered levels of the old single ladder, which cut resolution for a slow CPU)
+const KEY = 'creasevr.quality.v3';   // (v1: the old single ladder, which cut resolution for a slow CPU; v2: a sharpness that tuned
+                                     // itself and ratcheted the load up, then the resolution down: forgotten, with its levels)
 const REMEMBER_S = 20;          // a level held this long in the headset is remembered for it
 // How often far, calm fielders get a new pose at each processor level's `anim` (the root, the
 // ground guard and the shadow still move every frame; nothing inside 12 m is ever thinned).
 const ANIM_LEVELS = [
   { near: 18, far: 40, midDiv: 2, farDiv: 3 },
-  { near: 14, far: 32, midDiv: 2, farDiv: 4 },
-  { near: 12, far: 25, midDiv: 3, farDiv: 4 },
+  { near: 16, far: 36, midDiv: 2, farDiv: 3 },
+  { near: 14, far: 30, midDiv: 2, farDiv: 4 },
 ];
-const SHARP_S = 90;             // s of play before a session's outcome may tune the next one's sharpness
 
 export class PerfControl {
   constructor(game) {
@@ -34,7 +34,7 @@ export class PerfControl {
     this.ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
     this.device = deviceKey(this.ua, gpuName(game.renderer));
     const saved = loadJSON(KEY) || {};
-    this.rec = saved[this.device] || {};            // { level, cpu, fb, fbFail, at }
+    this.rec = saved[this.device] || {};            // { level, cpu, hz90Fail, at }
     this.remembered = this.rec.level ?? null;
     const opt = { dropPct: G.dropPct, badS: G.badS, climbS: G.climbS, holdS: G.holdS };
     this.gov = new Governor({ ...opt, start: startLevel(this.rec.level, this.ua) });                                              // graphics
@@ -45,8 +45,12 @@ export class PerfControl {
     this.panel = null;
     this.panelT = 0;
     this.held = 0;                // s at the current levels (remembering)
-    this.played = 0;              // s of play this session, and how long at each graphics level (the next session's sharpness)
-    this.levelT = new Float64Array(LEVELS.length);
+    this.played = 0;              // s of play this session, and how long at each level (where the next session starts)
+    this.levelT = new Float64Array(LEVELS.length); this.cpuT = new Float64Array(CPU_LEVELS.length);
+    this.startLv = this.gov.level;        // the graphics level this session began at
+    // What the player saw over the session's play (the menu's readout, the next session's rate):
+    this.play = { frames: 0, late: 0, missed: 0, work: 0, cpuS: 0, gpuS: 0, changes: 0, hz: 0 };
+    this.last = null;             // the last session's play, kept for the readout outside VR
     this.cut = 0;                 // s left of the pause after a camera cut
     this.ex = 0; this.ey = 0; this.ez = 0;
     this.heapMB = 0;
@@ -58,7 +62,7 @@ export class PerfControl {
 
   // The settings' choice: 'auto' or a level name.
   readSetting() {
-    const st = this.game.settings, s = st.quality || 'auto', sh = st.sharpness || 'auto';
+    const st = this.game.settings, s = st.quality || 'auto', sh = st.sharpness || 'standard';
     if (sh !== this.sharp) { this.sharp = sh; this.applied = -1; }
     if (s === this.setting) return;
     this.setting = s;
@@ -76,8 +80,8 @@ export class PerfControl {
   get level() { return this.gov.level; }
   get spec() { return LEVELS[Math.max(0, this.applied)]; }
   get cspec() { return CPU_LEVELS[Math.max(0, this.cApplied)]; }
-  // The eye buffers' scale for the next session: the setting's, or (auto) the one tuned for this headset.
-  get sharpness() { return SHARPNESS[this.sharp] || nextSharpness(this.rec).fb; }
+  // The eye buffers' scale for the next session: the player's setting (the headset's own size unless they ask for more).
+  get sharpness() { return SHARPNESS[this.sharp] || 1; }
 
   // Would the game's own work fit the period of `hz` with room to spare?
   fits(hz, share = 0.7) { return this.stats.work < share * 1000 / hz; }
@@ -114,8 +118,10 @@ export class PerfControl {
       const S = this.stats, late = S.latePct, b = S.bound, full = S.spanMs >= 900;
       const rate = Math.min(LEVELS[lv].hz, CPU_LEVELS[cv].hz);
       const gUp = lv > 0 ? LEVELS[lv - 1] : null, cUp = cv > 0 ? CPU_LEVELS[cv - 1] : null;
-      const gOK = !gUp || gUp.hz <= rate || this.fits(gUp.hz);
-      const cOK = !cUp || (cUp.hz > rate ? this.fits(cUp.hz) : this.fits(rate, 0.6));
+      // (never up to a faster display rate inside a session: the switch is a hiccup, and a rate that
+      // then fails is another. 90 Hz is earned between sessions: quality.js nextStart)
+      const gOK = !gUp || gUp.hz <= rate;
+      const cOK = !cUp || (cUp.hz <= rate && this.fits(rate, 0.6));
       const g0 = lv, c0 = cv;
       lv = this.gov.update(dt, late, paused, full, b !== 'cpu', gOK);
       cv = this.cgov.update(dt, late, paused, full, b !== 'gpu', cOK);
@@ -132,11 +138,25 @@ export class PerfControl {
       if (v !== this.vision) { this.vision = v; this.applied = -1; }
     }
     if (xm !== this.xm) { this.xm = xm; this.applied = -1; }
-    if (lv !== this.applied || cv !== this.cApplied) this.applyLevel(lv, cv);
+    // A change of level waits for the gap between balls: nothing in the picture or the display
+    // rate moves while a ball is being bowled or is in play (a re-send to a new session does not wait).
+    const ss = g.session, busy = !!ss && (ss.state === 'live' || ss.state === 'runup' || ss.state === 'cue');
+    if (xm) xm.holdRate = busy;
+    if ((lv !== this.applied || cv !== this.cApplied) && (this.applied < 0 || this.cApplied < 0 || !busy)) {
+      if (this.applied >= 0 && inXR) this.play.changes++;
+      this.applyLevel(lv, cv);
+    }
+    // The play as the player saw it (the menu's readout; where the next session starts).
+    if (inXR && !paused) {
+      const S = this.stats, P = this.play, miss = S.miss[(S.head - 1 + S.cap) % S.cap];
+      P.frames++; P.missed += miss; if (miss > 0) P.late++; P.work += upd + rend; P.hz = xm && xm.frameRate ? xm.frameRate : P.hz;
+      if (S.bound === 'cpu') P.cpuS += dt; else if (S.bound === 'gpu') P.gpuS += dt; else if (S.bound === 'both') { P.cpuS += dt / 2; P.gpuS += dt / 2; }
+      this.played += dt; this.levelT[Math.max(0, this.applied)] += dt; this.cpuT[Math.max(0, this.cApplied)] += dt;
+    }
     // Remember levels that have held in the headset (auto only).
     if (inXR && this.gov.fixed < 0 && !paused) {
-      this.held += dt; this.played += dt; this.levelT[lv] += dt;
-      if (this.held >= REMEMBER_S && (this.rec.level !== lv || this.rec.cpu !== cv)) this.remember(lv, cv);
+      this.held += dt;
+      if (this.held >= REMEMBER_S && (this.rec.level !== lv || this.rec.cpu !== cv) && LEVELS[lv].hz <= (xm && xm.frameRate ? xm.frameRate : 999)) this.remember(lv, cv);
     }
     if (g.settings.debugFrames) this.updatePanel(dt);
     else if (this.panel && this.panel.mesh.visible) this.panel.mesh.visible = false;
@@ -152,8 +172,10 @@ export class PerfControl {
 
   onXRStart() {
     this.stats.reset(); this.lastNow = null;
-    this.held = 0; this.played = 0; this.levelT.fill(0);
+    this.held = 0; this.played = 0; this.levelT.fill(0); this.cpuT.fill(0);
+    const P = this.play; P.frames = P.late = P.missed = P.work = P.cpuS = P.gpuS = P.changes = P.hz = 0;
     this.readSetting();
+    this.startLv = this.gov.level;
     const xm = this.game.xrManager;
     if (xm) xm.autoRate = this.gov.fixed >= 0;
     // First time in this headset: a quick benchmark on the safety screen (the stadium in view).
@@ -163,15 +185,33 @@ export class PerfControl {
   }
 
   onXREnd() {
-    if (this.gov.fixed < 0 && this.held >= 5) this.remember(this.gov.level, this.cgov.level);
-    // The next session's sharpness (auto): from the graphics level this session spent most of its time at.
-    if (this.gov.fixed < 0 && this.sharp === 'auto' && this.played >= SHARP_S) {
-      let acc = 0, typical = 0;
-      for (let i = 0; i < this.levelT.length; i++) { acc += this.levelT[i]; if (acc >= this.played / 2) { typical = i; break; } }
-      this.remember(this.rec.level ?? this.gov.level, this.rec.cpu ?? this.cgov.level, nextSharpness(this.rec, typical));
+    // Where the next session starts (auto): the levels this one spent most of its time at; and 90 Hz
+    // next time only if this one held 72 easily (quality.js nextStart).
+    if (this.gov.fixed < 0 && this.played >= 5) {
+      const typ = (T) => { let acc = 0; for (let i = 0; i < T.length; i++) { acc += T[i]; if (acc >= this.played / 2) return i; } return T.length - 1; };
+      const P = this.play, late = P.frames ? (P.late / P.frames) * 100 : 0, work = P.frames ? P.work / P.frames : 0;
+      const n = nextStart(this.rec, { s: this.played, start: this.startLv, typical: typ(this.levelT), cpu: typ(this.cpuT), latePct: late, fits90: work < 0.55 * 1000 / 90 });
+      this.remember(n.level ?? this.gov.level, n.cpu ?? this.cgov.level, { hz90Fail: n.hz90Fail });
+      this.gov.level = Math.min(LEVELS.length - 1, Math.max(0, n.level ?? this.gov.level)); this.cgov.level = Math.min(CPU_LEVELS.length - 1, Math.max(0, n.cpu ?? this.cgov.level));
       this.applied = -1;
     }
+    if (this.played >= 5) this.last = this.summary();
     this.held = 0; this.played = 0;
+  }
+
+  // The session's play in a line a player can read out: the rate held, how much of it was late and
+  // what ran out. { text, fps, hz, latePct, limit, level } (allocates: for the menu, not per frame).
+  summary() {
+    const P = this.play;
+    if (!P.frames || this.played < 5) return this.last;
+    const hz = P.hz || this.stats.targetHz || 72, shown = P.frames + P.missed;
+    const fps = shown ? hz * P.frames / shown : 0, late = (P.late / P.frames) * 100, work = P.work / P.frames;
+    const lim = late < 2 ? 'nothing' : P.gpuS > P.cpuS * 1.5 ? 'graphics' : P.cpuS > P.gpuS * 1.5 ? 'processor' : 'both';
+    const L = this.spec, fb = this.xm && this.xm.fbActive ? this.xm.fbActive : this.sharpness;
+    return {
+      fps, hz, latePct: late, limit: lim, level: L.name, work,
+      text: `${fps.toFixed(0)} of ${hz} fps · ${late.toFixed(0)}% late · limit: ${lim} · ${L.name}${this.gov.fixed >= 0 ? '' : ' (auto)'} · ${Math.round(fb * 100)}% res · work ${work.toFixed(1)} ms · ${P.changes} changes`,
+    };
   }
 
   // Every lever of a graphics level and a processor level. Hooks default to the top (the game as designed).

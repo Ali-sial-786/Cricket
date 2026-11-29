@@ -37,7 +37,7 @@ export function defaultSettings() {
     ballBoost: true,               // draw the ball at a minimum angular size far away
     debugFrames: false,            // debug: the perf panel below your view, and the HUD footer counts long frames (window.__longFrames has them)
     quality: 'auto',               // graphics: auto (the governors, render/quality.js) | ultra | high | medium | low | minimum
-    sharpness: 'auto',             // the eye buffers' size from the next session on: auto (tuned per headset) | standard | high | max
+    sharpness: 'standard',         // the eye buffers' size from the next session on: standard (the headset's own) | high | max
     sound: true,
     volMaster: 1, volCrowd: 1, volEffects: 1, volCommentary: 1,   // the Audio tab's volumes (0..1, src/audio/mix.js)
     overs: 5,
@@ -82,6 +82,10 @@ export function loadSettings() {
   // v3 of the aiming: the floor marker is the target again (once, for everyone).
   if (!saved || saved.aimV !== 3) { s.aimMarker = true; s.aimV = 3; }
   delete s.aimAssist;                       // (one switch now: the marker on is the assist)
+  // v2 of the graphics settings: back to Auto and the headset's own resolution, once, for everyone (the
+  // sharpness that tuned itself is gone; a level or a supersampling fixed while it misbehaved goes with it).
+  if (!saved || saved.gfxV !== 2) { s.quality = 'auto'; s.sharpness = 'standard'; s.gfxV = 2; }
+  else if (s.sharpness === 'auto') s.sharpness = 'standard';
   // v2 of turning: the stick turns you smoothly, like turning your body (once, for everyone).
   if (!saved || saved.turnV !== 2) { s.turn = 'smooth'; s.turnV = 2; }
   return s;

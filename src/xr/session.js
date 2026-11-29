@@ -159,7 +159,7 @@ export class XRSessionManager {
   // (render/perf.js) owns the rate, with everything else.
   checkPerformance(fps) {
     const s = this.session;
-    if (!s || !this.frameRate || this.rates.length < 2 || !this.autoRate) return;
+    if (!s || !this.frameRate || this.rates.length < 2 || !this.autoRate || this.holdRate) return;   // (holdRate: a ball is in play, render/perf.js)
     if (s.visibilityState && s.visibilityState !== 'visible') { this.slowSeconds = 0; return; }
     if (fps < this.frameRate * 0.88) this.slowSeconds++;
     else this.slowSeconds = 0;

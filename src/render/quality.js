@@ -19,13 +19,15 @@
 // LEVELS (the graphics ladder; index 0 is the best, Ultra is the game as designed): what costs GPU time,
 // cheapest visual loss first. It is only blamed for late frames when the game's own CPU work leaves
 // room in the period (FrameStats.bound), so a slow CPU never costs picture quality it cannot buy back.
-//   hz          highest display rate asked for (capped by CONFIG.xr.maxFrameRate): the first thing to go.
-//               72 Hz that holds beats 90 Hz that judders, and it is a quarter off every other cost
-//   foveation   fixed foveation (XRProjectionLayer.fixedFoveation): the lens edges at lower resolution; free to change
-//   viewport    dynamic viewport scale (XRView.requestViewportScale): the LAST resort, and never far. The
-//               resolution is what makes far things (fielders, the crowd, the ball out of the hand) readable,
-//               and a scaled viewport sits off-centre in the eye buffer, where fixed foveation is not centred
-//               on it: so only the bottom level scales, mildly, with foveation backed off
+//   hz          highest display rate asked for (capped by CONFIG.xr.maxFrameRate). 72 Hz that holds beats
+//               90 Hz that judders, and it is a quarter off every other cost. The rate is never changed
+//               upward in a session, and downward only between balls (render/perf.js): a switch is a hiccup
+//   foveation   fixed foveation (XRProjectionLayer.fixedFoveation): the lens edges at lower resolution. The
+//               graphics ladder's main lever, because it is the only one that leaves the middle of the view
+//               at full resolution. Low at the top: a batter stands side-on and looks at the bowler partly
+//               out of the corner of the eye, which is where foveation takes resolution away
+//   viewport    dynamic viewport scale: 1 at every level. The resolution is what makes far things (the bowler,
+//               the ball out of the hand, fielders) readable; the owner asked for it back twice
 //   crowd       share of spectators drawn (whole quarters, spread through the stands); crowdAnim: their motion
 //   shadows     2 sun shadows of every limb + contact pools · 1 legs and trunk · 0 one soft blob a figure + contact pools
 //   detail      players' procedural cloth folds and bump (the decals, faces and lighting stay)
@@ -33,14 +35,14 @@
 //   turf        the turf's / pitch's blade-and-clay detail texture
 //   particles   share of dust / spark particles spawned
 //   visionSteps / visionRegion  caps on the vision correction's steps per frame and corrected area (when it is on)
-// The eye buffers' own size (the framebuffer scale) is fixed when a session starts, so it is tuned
-// from one session to the next instead (nextSharpness below).
+// The eye buffers' own size (the framebuffer scale) is the headset's recommended size unless the
+// player asks for more in Settings (Sharpness): it is never lowered and never raised by itself.
 export const LEVELS = [
-  { name: 'Ultra',   hz: 90, foveation: 0.5,  viewport: 1.0,  crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 6, visionRegion: 1.0 },
-  { name: 'High',    hz: 72, foveation: 0.5,  viewport: 1.0,  crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 4, visionRegion: 1.0 },
-  { name: 'Medium',  hz: 72, foveation: 0.65, viewport: 1.0,  crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: false, lodNear: 12, turf: true,  particles: 0.75, visionSteps: 2, visionRegion: 0.9 },
-  { name: 'Low',     hz: 72, foveation: 0.8,  viewport: 1.0,  crowd: 0.75, crowdAnim: false, shadows: 1, detail: false, lodNear: 11, turf: true,  particles: 0.5,  visionSteps: 1, visionRegion: 0.8 },
-  { name: 'Minimum', hz: 72, foveation: 0.6,  viewport: 0.85, crowd: 0.5,  crowdAnim: false, shadows: 0, detail: false, lodNear: 9,  turf: false, particles: 0.35, visionSteps: 1, visionRegion: 0.7 },
+  { name: 'Ultra',   hz: 90, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 6, visionRegion: 1.0 },
+  { name: 'High',    hz: 72, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 4, visionRegion: 1.0 },
+  { name: 'Medium',  hz: 72, foveation: 0.5,  viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 0.75, visionSteps: 2, visionRegion: 0.9 },
+  { name: 'Low',     hz: 72, foveation: 0.75, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 1, detail: true,  lodNear: 12, turf: true,  particles: 0.5,  visionSteps: 1, visionRegion: 0.8 },
+  { name: 'Minimum', hz: 72, foveation: 1.0,  viewport: 1.0, crowd: 0.75, crowdAnim: false, shadows: 0, detail: false, lodNear: 10, turf: false, particles: 0.35, visionSteps: 1, visionRegion: 0.7 },
 ];
 export const QUALITY_NAMES = ['auto', ...LEVELS.map((l) => l.name.toLowerCase())];   // the setting's values
 
@@ -59,22 +61,28 @@ export const CPU_LEVELS = [
 export const cpuLevelFor = (i) => [0, 1, 1, 2, 3][i] ?? 1;
 
 // Sharpness: the eye buffers' scale for the NEXT session (most runtimes fix it at session start).
-// 1.0 is the headset's recommended size; more is supersampling: what makes far things crisp.
-// 'auto' tunes it from one session to the next: a session that ended at the top of the graphics
-// ladder (High or Ultra) tries a step more next time; one that ended at Low or below takes a step
-// back and remembers that the higher scale failed (never tried again). rec: { fb, fbFail }.
-export const SHARPNESS = { auto: 0, standard: 1.0, high: 1.15, max: 1.3 };
-export const SHARPNESS_NAMES = Object.keys(SHARPNESS);
-export const FB_MIN = 0.9, FB_MAX = 1.3, FB_STEP = 0.1;
-export function nextSharpness(rec = {}, endLevel = null) {
-  let fb = clampN(rec.fb ?? 1, FB_MIN, FB_MAX), fbFail = rec.fbFail ?? Infinity;
-  if (endLevel == null) return { fb, fbFail };
-  if (endLevel >= 3) { fbFail = Math.min(fbFail, fb); fb = Math.max(FB_MIN, round2(fb - FB_STEP)); }
-  else if (endLevel <= 1 && round2(fb + FB_STEP) < fbFail - 1e-6) fb = Math.min(FB_MAX, round2(fb + FB_STEP));
-  return { fb, fbFail };
+// 1.0 is the headset's recommended size; more is supersampling, which costs the GPU its square.
+// It is the player's choice and nothing else: an earlier version tuned it by itself from one
+// session to the next (a step up after a good session, to 130%; a step down after a bad one, to
+// 90%, never retried), which on the owner's headset ratcheted the load up until the governor had
+// to strip the picture, then left the resolution low. 'auto' (old saves) is the standard size.
+export const SHARPNESS = { auto: 1.0, standard: 1.0, high: 1.15, max: 1.3 };
+export const SHARPNESS_NAMES = ['standard', 'high', 'max'];
+
+// Where the next session starts, from how this one went (the display rate is only ever raised
+// between sessions, on evidence; a switch in play is a hiccup). rec: { level, cpu, hz90Fail };
+// ses: { s: seconds of play, start: graphics level it began at, typical: the level it spent most
+// of its time at, cpu: the processor level likewise, latePct: late frames over the play,
+// fits90: the game's own work would fit a 90 Hz period with room to spare }.
+export const RATE_TRIAL_S = 120;
+export function nextStart(rec = {}, ses = null) {
+  let level = rec.level ?? null, cpu = rec.cpu ?? null, hz90Fail = rec.hz90Fail || 0;
+  if (!ses || !(ses.s >= RATE_TRIAL_S)) return { level, cpu, hz90Fail };
+  if (ses.start === 0 && ses.typical >= 1) { hz90Fail++; level = ses.typical; cpu = Math.max(1, ses.cpu); }       // 90 Hz did not hold
+  else if (ses.typical === 1 && ses.cpu <= 1 && ses.latePct < 1.5 && ses.fits90 && hz90Fail < 2) { level = 0; cpu = 0; }   // try 90 Hz next time
+  else { level = ses.typical; cpu = ses.cpu; }
+  return { level, cpu, hz90Fail };
 }
-const clampN = (v, a, b) => Math.max(a, Math.min(b, Number.isFinite(+v) ? +v : a));
-const round2 = (v) => Math.round(v * 100) / 100;
 
 // Settings value ('auto' | 'ultra' ...) -> fixed level index, or -1 for auto.
 export function fixedLevel(setting) {

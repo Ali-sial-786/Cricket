@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextSharpness, SHARPNESS, FB_MAX, FB_MIN } from '../src/render/quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, SHARPNESS, SHARPNESS_NAMES } from '../src/render/quality.js';
 
 // Drive the governor with frames at `hz`, each with probability `miss` of having missed one refresh.
 function run(gov, stats, { seconds, hz = 90, miss = 0, rng = Math.random, paused = false, t0 = 0, onLevel = null }) {
@@ -18,19 +18,21 @@ function run(gov, stats, { seconds, hz = 90, miss = 0, rng = Math.random, paused
 }
 function seeded(s) { return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
-test('levels: the top level is the game as designed; the rate goes first, the resolution last and never far', () => {
+test('levels: the top level is the game as designed; the rate goes first, then the lens edges; the resolution never', () => {
   const top = LEVELS[0];
-  assert.equal(top.foveation, 0.5); assert.equal(top.viewport, 1); assert.equal(top.crowd, 1);
+  assert.equal(top.foveation, 0.25); assert.equal(top.viewport, 1); assert.equal(top.crowd, 1);
   assert.equal(top.crowdAnim, true); assert.equal(top.shadows, 2); assert.equal(top.detail, true); assert.equal(top.turf, true); assert.equal(top.particles, 1);
   for (let i = 1; i < LEVELS.length; i++) {
     const a = LEVELS[i - 1], b = LEVELS[i];
-    assert.ok(b.viewport <= a.viewport && b.crowd <= a.crowd && b.hz <= a.hz && b.particles <= a.particles && b.lodNear <= a.lodNear && b.shadows <= a.shadows, b.name);
-    assert.ok(b.foveation <= 0.8, 'the lens edges are never crushed');
+    assert.ok(b.crowd <= a.crowd && b.hz <= a.hz && b.particles <= a.particles && b.lodNear <= a.lodNear && b.shadows <= a.shadows, b.name);
+    assert.ok(b.foveation >= a.foveation, 'each step down gives up more of the lens edges, never the middle');
   }
-  // the first step down is the rate alone; full resolution down to the last level, which gives up only a little
+  // the first step down is the rate alone
   assert.deepEqual({ ...LEVELS[1], name: 0, hz: 0, visionSteps: 0 }, { ...LEVELS[0], name: 0, hz: 0, visionSteps: 0 });
-  assert.ok(LEVELS.slice(0, -1).every((l) => l.viewport === 1) && LEVELS.at(-1).viewport >= 0.85);
-  assert.ok(LEVELS.at(-1).foveation <= 0.65, 'a scaled viewport is off-centre in the eye buffer: foveation backs off with it');
+  // the owner: "I can barely see detail when looking at the bowler": every level draws the full viewport,
+  // and the players' cloth and the whole crowd stay until the last one
+  assert.ok(LEVELS.every((l) => l.viewport === 1));
+  assert.ok(LEVELS.slice(0, -1).every((l) => l.detail && l.crowd === 1 && l.turf));
   assert.deepEqual(QUALITY_NAMES, ['auto', 'ultra', 'high', 'medium', 'low', 'minimum']);
   assert.equal(fixedLevel('auto'), -1); assert.equal(fixedLevel('low'), 3);
 });
@@ -67,19 +69,23 @@ test('frame stats: who is late (processor, graphics, or either)', () => {
   assert.equal(s.bound, '');
 });
 
-test('sharpness: tuned from one session to the next, never back to a scale that failed', () => {
-  let r = nextSharpness({});
-  assert.equal(r.fb, 1);
-  r = nextSharpness(r, 1); assert.equal(r.fb, 1.1);       // a session at High: a step sharper next time
-  r = nextSharpness(r, 0); assert.equal(r.fb, 1.2);
-  r = nextSharpness(r, 2); assert.equal(r.fb, 1.2);       // Medium: stay
-  r = nextSharpness(r, 3); assert.equal(r.fb, 1.1); assert.equal(r.fbFail, 1.2);   // Low: back, and 1.2 is remembered as too much
-  r = nextSharpness(r, 0); assert.equal(r.fb, 1.1);       // never tried again
-  r = nextSharpness({ fb: 1.3 }, 0); assert.equal(r.fb, FB_MAX);
-  r = nextSharpness({ fb: 1.0 }, 4); assert.equal(r.fb, FB_MIN);
-  r = nextSharpness(r, 4); assert.equal(r.fb, FB_MIN);
-  assert.equal(nextSharpness({ fb: 'x' }).fb, FB_MIN);
-  assert.ok(SHARPNESS.standard === 1 && SHARPNESS.max <= FB_MAX && SHARPNESS.auto === 0);
+test('sharpness: the choice of the player, never changed by the game; 90 Hz is earned between sessions', () => {
+  assert.ok(SHARPNESS.standard === 1 && SHARPNESS.auto === 1 && SHARPNESS.high > 1 && SHARPNESS.max <= 1.3);
+  assert.ok(Object.values(SHARPNESS).every((v) => v >= 1), 'never under the headset\'s own resolution');
+  assert.deepEqual(SHARPNESS_NAMES, ['standard', 'high', 'max']);
+  // a short session decides nothing
+  assert.deepEqual(nextStart({ level: 1, cpu: 1 }, { s: 60, start: 1, typical: 1, cpu: 1, latePct: 0, fits90: true }), { level: 1, cpu: 1, hz90Fail: 0 });
+  // 72 Hz held easily and the work would fit 90: try 90 next time
+  const good = { s: 300, start: 1, typical: 1, cpu: 1, latePct: 0.4, fits90: true };
+  assert.deepEqual(nextStart({ level: 1, cpu: 1 }, good), { level: 0, cpu: 0, hz90Fail: 0 });
+  assert.equal(nextStart({ level: 1, cpu: 1 }, { ...good, latePct: 3 }).level, 1);
+  assert.equal(nextStart({ level: 1, cpu: 1 }, { ...good, fits90: false }).level, 1);
+  // 90 Hz that did not hold: back to 72, counted; after two failures it is not tried again
+  const failed = nextStart({ level: 0, cpu: 0 }, { s: 300, start: 0, typical: 1, cpu: 1, latePct: 6, fits90: true });
+  assert.deepEqual(failed, { level: 1, cpu: 1, hz90Fail: 1 });
+  assert.equal(nextStart({ level: 1, cpu: 1, hz90Fail: 2 }, good).level, 1);
+  // a session that sat lower starts there
+  assert.equal(nextStart({ level: 1, cpu: 1 }, { s: 300, start: 1, typical: 3, cpu: 2, latePct: 9, fits90: false }).level, 3);
 });
 
 test('frame stats: missed refreshes from the gaps between frames', () => {
