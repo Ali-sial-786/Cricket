@@ -154,7 +154,9 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   }
   // (to a spinner, with men round the bat, there is no soft single to be had: he plays the ball
   // with a straight bat, under his eyes)
+  // (and he plays it down, a dead bat over the ball, so the block drops at his feet, not to the man at bat-pad)
   if (push && sp < 27.5) { push = false; dab = false; }
+  const deadBat = type === 'defend' && sp < 27.5;
   if (type === 'duck') return { type: 'leave', duck: true, ang: 0, loft: 0, pow: 1 };
   if (type === 'leave') return { type: 'leave', ang: 0, loft: 0, pow: 1 };
   const t = SHOTS[push ? 'push' : type];
@@ -163,6 +165,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   else if (dab) ang = 0.5 + 0.15 * r();                            // opened the face: down to third man
   // into the gap in front of square: off the stumps to leg (into the bigger gap), outside off to the off side
   else if (push) ang = (r() < clamp(0.75 - 3 * xb, 0.2, 0.85) ? -1 : 1) * (t.ang[0] + (t.ang[1] - t.ang[0]) * r()) + clamp(xb * 0.3, -0.06, 0.08);
+  else if (deadBat) ang = clamp(xb * 0.5, -0.12, 0.15);
   else if (type === 'defend' || type === 'backdef') ang = clamp(xb * 1.1, -0.3, 0.4);
   else if (type === 'pull') ang = -0.75 + (r() - 0.5) * 0.4;
   else if (type === 'cut') ang = 1.2 + (r() - 0.5) * 0.3;
@@ -172,8 +175,9 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   // (in the air only off a ball he can get under: a half-volley, a full toss, a short one)
   // (over the top only when he goes for it -- and then properly over the top, not a chip to the ring; otherwise kept down)
   if (type === 'pull') loft += aggression * 0.3 * r();
-  else if (type === 'drive' && (L < 0 || full > 0.4)) loft = attack && r() < 0.3 + 0.5 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
+  else if (type === 'drive' && (L < 0 || full > 0.4)) loft = attack && r() < 0.2 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
   else if (type === 'drive') loft = -0.06;
+  else if (deadBat) loft = -0.28;
   return push ? { type, push, ang, loft, pow } : { type, ang, loft, pow };
 }
 
@@ -295,17 +299,17 @@ export class AIBatter {
     const misread = Math.hypot(tr.xb - info.xb, 0.5 * (tr.yb - info.yb));
     const H = AIBatter.hardness(info, speed, misread);
     const attacking = shot.type === 'drive' || shot.type === 'pull' || shot.type === 'cut' || shot.charge;
-    const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.7 + 0.6 * this.aggression), 0, 0.85);
+    const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression), 0, 0.85);
     ex.p = p; ex.H = H;
     if (!(r() < p)) return ex;
     const u = r(), j = (a, b) => a + (b - a) * r(), L = info.length;
     const straight = info.hitsStumps || Math.abs(info.xb) < 0.12;
     let kind;
     if (shot.type === 'pull' || shot.type === 'cut') kind = u < 0.45 ? 'top' : u < 0.6 ? 'under' : u < 0.8 ? 'early' : 'late';
-    else if (straight && L >= 0 && L < 1.6) kind = u < 0.35 ? 'crease' : u < 0.55 ? 'across' : u < 0.8 ? 'under' : 'late';
-    else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.35 ? 'across' : u < 0.7 ? 'late' : u < 0.85 ? 'gate' : 'edge';
+    else if (straight && L >= 0 && L < 1.6) kind = u < 0.35 ? 'crease' : u < 0.6 ? 'across' : u < 0.75 ? 'under' : 'late';
+    else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.3 ? 'across' : u < 0.6 ? 'late' : u < 0.7 ? 'gate' : 'edge';
     else if (shot.type === 'drive') kind = u < 0.4 ? 'edge' : u < 0.75 ? 'early' : u < 0.9 ? 'late' : 'gate';
-    else if (straight) kind = u < 0.3 ? 'gate' : u < 0.65 ? 'edge' : u < 0.85 ? 'late' : 'early';
+    else if (straight) kind = u < 0.12 ? 'gate' : u < 0.7 ? 'edge' : u < 0.85 ? 'late' : 'early';
     else kind = u < 0.65 ? 'edge' : u < 0.85 ? 'early' : 'late';
     ex.kind = kind;
     switch (kind) {
@@ -317,7 +321,7 @@ export class AIBatter {
       case 'late': ex.dt = j(0.05, 0.09); if (straight && L >= 0 && L < 4.2) ex.inside = 0.12; break;
       case 'early': ex.dt = -j(0.03, 0.06); if (shot.type === 'drive') shot.loft += 0.1 + 0.15 * r(); break;
       case 'gate': ex.dx = j(0.12, 0.16); break;       // outside the line: through the gate between bat and pad
-      case 'edge': ex.dx = -j(0.06, 0.1); break;       // inside the line: the outside edge
+      case 'edge': ex.dx = -j(0.065, 0.09); break;     // inside the line: the outside edge
       case 'under': ex.dt = j(0.09, 0.11); break;      // (late coming down on the yorker: under the bat)
       case 'top': ex.dy = -j(0.06, 0.1); break;
     }

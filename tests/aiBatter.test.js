@@ -45,7 +45,8 @@ test('hard AI middles most straight good-length balls (defends or drives)', () =
     n++;
     if (r.bat) contacts++;
     if (r.wicket && !r.bat) bowled++;
-    if (r.bat) assert.ok(r.bat.vel.z < 5, `ball should go forward-ish, vz=${r.bat.vel.z} (${r.shot})`);
+    // (middled, it goes forward; an edge -- a misplay, aiBatter.js misplay -- may go anywhere)
+    if (r.bat && !r.bat.isEdge) assert.ok(r.bat.vel.z < 5, `ball should go forward-ish, vz=${r.bat.vel.z} (${r.shot})`);
   }
   assert.ok(contacts / n > 0.75, `contact rate ${contacts}/${n}`);
   assert.ok(bowled / n < 0.2, `bowled ${bowled}/${n}`);

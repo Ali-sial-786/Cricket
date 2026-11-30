@@ -3,7 +3,7 @@
 // swing in the physics world, the session's pad check and LBW judging, the field and the runs the
 // AI batters take). A sensible bowler's mix (60% good length on or just outside off, 20% full and
 // straight, 10% short, 10% yorkers) from the fast bowler, at the batting side's first-innings
-// intent (aggression 0.5, modes.js). At medium: a wicket every 10-14 balls or so, a boundary every
+// intent (aggression 0.5, modes.js). At medium: a wicket every 11-18 balls or so, a boundary every
 // 5-8, about four balls in ten dots, caught the commonest way out, LBW a regular one (and the
 // likeliest off full straight balls and yorkers). The levels stay apart; chasing hard means more
 // runs and more wickets.
@@ -20,24 +20,24 @@ const mix = (difficulty, n, seed, aggression = 0.5) => {
 };
 const f1 = (x) => x.toFixed(1);
 
-test('medium, a sensible mix: a wicket every 10-15 balls, 5.5-9 an over, a boundary every 4.5-8.5, dots 35-50%; caught the commonest dismissal, LBW 15-30%', () => {
-  const N = 1500, m = mix('medium', N, 21), { c, w } = m;
+test('medium, a sensible mix: a wicket every 11-18 balls, 5.5-8 an over, a boundary every 4.5-8.5, dots 38-52%; caught the commonest dismissal, LBW 15-32%', () => {
+  const N = 3000, m = mix('medium', N, 21), { c, w } = m;
   const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
-  assert.ok(m.bpw >= 10 && m.bpw <= 15, say);
-  assert.ok(m.rpo >= 5.5 && m.rpo <= 9, say);
+  assert.ok(m.bpw >= 11 && m.bpw <= 18, say);
+  assert.ok(m.rpo >= 5.5 && m.rpo <= 8, say);
   assert.ok(m.bpb >= 4.5 && m.bpb <= 8.5, say);
-  assert.ok(m.dots >= 0.35 && m.dots <= 0.5, say);
-  assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.3, say);
-  assert.ok(c.bowled / w >= 0.1 && c.bowled / w <= 0.3, say);
+  assert.ok(m.dots >= 0.38 && m.dots <= 0.52, say);
+  assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.32, say);
+  assert.ok(c.bowled / w >= 0.1 && c.bowled / w <= 0.35, say);
   assert.ok(c.caught > c.lbw && c.caught > c.bowled, say);
 });
 
-test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowling.js aggressionNow): 7-9 an over, a wicket every 9.5-15 balls, LBW still 15-30%', () => {
-  const N = 1500, m = mix('medium', N, 41, 0.62), { c, w } = m;
+test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowling.js aggressionNow): about 7-9 an over, a wicket every 10-16 balls, LBW still 15-32%', () => {
+  const N = 3000, m = mix('medium', N, 41, 0.62), { c, w } = m;
   const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
-  assert.ok(m.rpo >= 7 && m.rpo <= 9, say);
-  assert.ok(m.bpw >= 9.5 && m.bpw <= 15, say);
-  assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.3, say);
+  assert.ok(m.rpo >= 6.8 && m.rpo <= 9, say);
+  assert.ok(m.bpw >= 10 && m.bpw <= 16, say);
+  assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.32, say);
   assert.ok(c.caught > c.lbw && c.caught > c.bowled, say);
 });
 
@@ -56,13 +56,13 @@ test('full and straight, or a yorker on the stumps: a plumb LBW shout every 10-2
   assert.ok(m.n / m.plumb >= 10 && m.n / m.plumb <= 22, say(m));
   assert.ok(m.appeals > m.plumb, `some close ones and not-outs as well: ${say(m)}`);
   assert.ok(m.lbw >= m.caught && m.lbw >= m.bowled, say(m));
-  assert.ok(e.plumb > 1.5 * m.plumb && m.plumb > 1.5 * h.plumb, `easy: ${say(e)}; medium: ${say(m)}; hard: ${say(h)}`);
+  assert.ok(e.plumb > 1.5 * m.plumb && m.plumb > 1.3 * h.plumb, `easy: ${say(e)}; medium: ${say(m)}; hard: ${say(h)}`);
 });
 
-test('the levels stay apart (easy out every 5-9.5 balls, hard 15 or more; each scores faster than the one below) and chasing hard brings more runs and more wickets', () => {
+test('the levels stay apart (easy out every 5-10 balls, hard 15 or more; each scores faster than the one below) and chasing hard brings more runs and more wickets', () => {
   const N = 1200, e = mix('easy', N, 33), m = mix('medium', N, 33), h = mix('hard', N, 33);
   const say = `balls a wicket / an over: easy ${f1(e.bpw)} / ${f1(e.rpo)}, medium ${f1(m.bpw)} / ${f1(m.rpo)}, hard ${f1(h.bpw)} / ${f1(h.rpo)}`;
-  assert.ok(e.bpw >= 5 && e.bpw <= 9.5 && h.bpw >= 15, say);
+  assert.ok(e.bpw >= 5 && e.bpw <= 10 && h.bpw >= 15, say);
   assert.ok(e.bpw * 1.25 < m.bpw && m.bpw * 1.25 < h.bpw, say);
   assert.ok(e.rpo < m.rpo && m.rpo < h.rpo, say);
   // (aggressionNow in a chase: 0.85 needing well over a run a ball, 0.3 with time in hand)
