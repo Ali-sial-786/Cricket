@@ -16,6 +16,7 @@ import { Vec3, msToKmh, clamp, hypot2, hypot3 } from '../physics/math.js';
 import { PITCH, lengthName, lineName, groundDistance, battingPoppingZ } from '../physics/pitch.js';
 import { machineDelivery } from '../physics/bowlingMachine.js';
 import { predict, crossingAtZ } from '../physics/trajectory.js';
+import { BallState } from '../physics/ball.js';
 import { LbwFlow, padHit, deflectOffPad } from './lbwFlow.js';
 import { isWide, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
 import { ThirdUmpireFlow } from './thirdUmpire.js';
@@ -82,6 +83,22 @@ export function runControls(input, off) {
   const L = input.left;
   if (!input.xr) return { back: L.buttons.trigger, dive: L.buttons.b, diveHand: L };
   return { back: L.buttons.b, dive: off.buttons.trigger, diveHand: off };
+}
+
+// The delivery's path from the hand, worked out before it is bowled (while the bowler runs in or
+// the machine counts down) rather than in the frame the ball leaves the hand: the ball exactly as
+// world.launch will set it up (BallState.reset, then the delivery's position, velocity, spin, swing,
+// seam), and predict() is deterministic (no random seam: rng null), so the result is the same.
+// Returns { d, cT, cY, length, crease } (times from the release).
+const _relBall = new BallState();
+export function releasePath(d) {
+  const b = _relBall.reset();
+  b.pos.copy(d.releasePos); b.vel.copy(d.vel);
+  if (d.spin) b.spin.copy(d.spin); else b.spin.set(0, 0, 0);
+  b.swing = d.swing ?? 0; b.seamDeg = d.seamDeg ?? 0; b.seamRandomScale = 1; b.active = true;
+  const pred = predict(b, { maxTime: 3, h: 1 / 240, stop: (bb) => bb.pos.z > 0.5 });
+  const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ);
+  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null };
 }
 
 export class BattingSession {
@@ -310,10 +327,12 @@ export class BattingSession {
       else if (this.timer <= 0 && this.peopleReady()) { this.waitField = 0; this.prepare(t); }
     } else if (this.state === 'cue') {
       const el = t - this.cueStart, cd = CONFIG.machine.countdownSec;
+      if (!this.relPath && el > 0) this.relPath = releasePath(this.delivery);     // (a countdown frame, not the release frame)
       const stage = el < cd / 2 ? 1 : el < cd ? 2 : 3;
       if (stage !== this.cueStage) { this.cueStage = stage; g.machine.setCue(stage); g.sfx.beep(stage); }
       if (el >= cd) this.release(t);
     } else if (this.state === 'runup') {
+      if (!this.relPath && t > this.runupT) this.relPath = releasePath(this.delivery);   // (a run-up frame, not the release frame)
       if (this.bowlerFig.update(dt, t)) this.release(t);
       else if (this.bowlerFig.holdingBall()) { const o = this._inHand || (this._inHand = { pos: null }); o.pos = this.bowlerFig.handPos(_hand); g.ballOverride = o; g.ballView.setVisible(true); }
     } else if (this.state === 'live') {
@@ -444,6 +463,7 @@ export class BattingSession {
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
     this.planned = null;
+    this.relPath = null;
     this.announced = false;
     this.settingsUsed = settings;
     this.hit = null; this.byes = null; this.firstBounce = null; this.wide = false; this.crossedCrease = false; this.padPending = null; this.padDone = false; this.shortChecked = false; this.bouncerNote = '';
@@ -464,6 +484,7 @@ export class BattingSession {
       this.cueStage = 0;
     } else {
       this.state = 'runup';
+      this.runupT = t;
       this.bowlerFig.startRunup(t, this.delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup);
       if (!settings.newBowler) g.say('runup');
     }
@@ -481,11 +502,12 @@ export class BattingSession {
     this.launchT = t;
     this.state = 'live';
     // When and where the ball will reach you (for the figure that plays your shot).
+    // (worked out during the run-up: releasePath; only if that has not happened, here)
     {
-      const pred = predict(g.world.ball, { maxTime: 3, h: 1 / 240, stop: (bb) => bb.pos.z > 0.5 });
-      const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ);
-      this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: c ? t + c.t : null, y: c ? c.y : null, length: b0 ? -b0.pos.z : -1 };
-      this.atCrease = k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null;   // (the height it would have passed you at)
+      const P = this.relPath && this.relPath.d === d ? this.relPath : releasePath(d);
+      this.relPath = null;
+      this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: P.cT != null ? t + P.cT : null, y: P.cY, length: P.length };
+      this.atCrease = P.crease;   // (the height it would have passed you at)
     }
     this.guardX = this.body().x;     // where you took guard: moving across neither makes nor saves a wide
     g.sample('whoosh', { gain: 0.5 }) || g.sfx.whoosh(d.vel.length() * 0.4);
