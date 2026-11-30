@@ -624,6 +624,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     geo.boundingSphere.radius += 6;               // cards rise, flags fly
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'crowd-sector';
+    mesh.renderOrder = -1;          // (before the stands: the seats behind a fan are then never shaded; ground.js)
     mesh.userData.quarters = [qAt[1] * 6, qAt[2] * 6, qAt[3] * 6, n * 6];   // index counts drawing 1..4 quarters
     group.add(mesh);
   }
