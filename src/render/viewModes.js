@@ -226,7 +226,8 @@ export class NearCull {
   // keepExtras: leave the bats drawn (replays through a batter's eyes).
   update(eye, humans, radius = 0.6, keepExtras = false) {
     if (eye) Humanoid.eye = eye;                  // (where your eyes are: the pose LOD's distances)
-    for (const h of humans) {
+    for (let i = 0; i < humans.length; i++) {              // (every frame: no iterator)
+      const h = humans[i];
       let near = false;
       if (h.root.visible && eye && !h.ghost) {
         h.bones.neck.getWorldPosition(_a);

@@ -299,12 +299,12 @@ export class DRSView {
     const ground = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
 
     // Board.
-    this._panel = new Board({ width: 2.2, height: 1.45, ppm: 400, name: 'drs-board', bg: 'rgba(8,13,22,0.94)', interactive: false });
+    this._panel = new Board({ width: 2.2, height: 1.45, ppm: 400, name: 'drs-board', bg: 'rgba(8,13,22,0.94)', interactive: false, renderer: null });
     this._panel.mesh.material.fog = false;
     this._panel.mesh.material.side = THREE.DoubleSide;
     g.add(this._panel.mesh);
     // The screen for Snicko and Hot Spot, hung beside the board (it follows it).
-    this._screen = new Board({ width: SCREEN_W, height: SCREEN_H, ppm: 400, name: 'drs-screen', bg: 'rgba(3,5,9,0.97)', interactive: false });
+    this._screen = new Board({ width: SCREEN_W, height: SCREEN_H, ppm: 400, name: 'drs-screen', bg: 'rgba(3,5,9,0.97)', interactive: false, renderer: null });   // (drawn at once: prewarmScreen and the review draw it on demand)
     this._screen.mesh.material.fog = false;
     this._screen.mesh.material.side = THREE.DoubleSide;
     this._screen.mesh.visible = false;

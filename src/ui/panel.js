@@ -24,24 +24,32 @@ export function reportOverflow(panel, text, width, box) {
 
 // The canvas fonts the HUD, the prompts, the hints, the cards and the big
 // screen use in a match (weight -> px; taken from a batting chase and a
-// bowling over). The first time the browser meets a font it builds its
+// bowling over, the replay tag and the ceremony cards included). The first time the browser meets a font it builds its
 // metrics: 2-6 ms each on a desktop CPU (several times that on the headset),
 // and a prompt that shrinks to fit meets four or five at once -- a long
 // frame the first time it comes up. prewarmFonts() meets them all at load.
 const WARM_FONTS = {
   500: [18, 19, 20, 21, 22, 23, 25, 27],
-  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32, 34, 36, 38],
-  700: [6, 11, 19, 21, 23, 24, 25, 26, 30, 44, 45, 47, 48, 50, 52],
-  800: [7, 13, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 36, 38, 40, 41, 44, 54, 84],
-  900: [19, 24, 25, 26, 27, 28, 30, 31, 32, 38, 39, 40, 42, 45, 46, 48, 49, 51, 52, 54, 64, 66, 74, 76, 80, 96, 140, 197, 210],
+  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 46],
+  700: [6, 11, 19, 21, 23, 24, 25, 26, 27, 30, 32, 34, 37, 39, 40, 41, 42, 44, 45, 47, 48, 50, 52],
+  800: [7, 13, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 36, 38, 40, 41, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
+  900: [13, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 56, 58, 60, 62, 64, 66, 71, 74, 76, 80, 96, 106, 112, 140, 197, 210],
 };
+// (every glyph the panels print, so each size's glyphs are met too, not just the font)
+const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•';
 // Load time (render/warmup.js): returns how many fonts it met. A canvas of its own; nothing is drawn.
+// (and again in every panel's own canvas: a GPU canvas met its first font mid-play otherwise --
+// one first draw of the message strip measured for 200 ms)
 export function prewarmFonts() {
   if (typeof document === 'undefined') return 0;
-  const g = document.createElement('canvas').getContext('2d');
-  if (!g) return 0;
+  const g0 = document.createElement('canvas').getContext('2d');
+  if (!g0) return 0;
   let n = 0;
-  for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText('Ag 0123 OUT — Six!'); n++; }
+  for (const g of [g0, ...CanvasPanel.all.map((p) => p.ctx)]) {
+    const f0 = g.font;
+    for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText(WARM_TEXT); n++; }
+    g.font = f0;
+  }
   return n;
 }
 
@@ -90,23 +98,50 @@ export function fillFit(g, text, x, y, maxW, weight, size, min = Math.min(size, 
   return r.size;
 }
 
-// Big panels that change during play (the stadium screen, the HUD) can take `renderer`: their
-// redraw is then sent to the GPU through a small GPU canvas, a band at a time (three's own upload
-// of the whole CPU canvas cost ~1.5-2 ms of the frame here, several times that on the headset;
-// this costs ~0.05 ms), and only one of them is redrawn in any one frame: the other waits a frame
-// (both used to change on the same ball). CanvasPanel.tick() (ui.update) counts the frames.
-const BAND = 64;
-let _frame = 0, _bigFrame = -1;
-export class CanvasPanel {
-  static tick() { _frame++; }
+// Redrawing a canvas panel costs the frame it happens in: the draw (layout, text fitting), the
+// raster, the upload. Painted on the CPU (as they were), the raster alone was 2-7 ms of the main
+// thread here for the big ones (~4x that on the headset: the hitches at a wicket, a four, a
+// replay, a ceremony card), and the upload of the CPU canvas 1.5-3.5 ms more. A panel with a
+// renderer (CanvasPanel.renderer, set by ui.js: the HUD, the stadium screen, the message strip,
+// the hints, the cards) is painted on the GPU instead (the raster leaves this thread; the copy into
+// the texture stays on the GPU) and redrawn from CanvasPanel.pump(), once a frame (ui.update),
+// panels in the order they changed, within a small budget, never in a frame with a physics
+// event: a picture shows a frame or two after it changed, never half drawn. (GPU and CPU painting
+// differ only in the antialiasing of edges: within a level or two, a few edge pixels more.)
+const BUDGET = 1.0;                  // ms of panel work a frame
+const queue = [];
+// Text widths, remembered per canvas: every redraw measures the same labels at the same sizes again
+// (and the text fitting tries size after size), and a measure costs a shaping pass. Keyed by the
+// font, the letter spacing and the text: the same widths, so the same layout.
+function rememberWidths(g) {
+  const measure = g.measureText.bind(g), memo = new Map();
+  g.measureText = (text) => {
+    const k = g.font + '|' + g.letterSpacing + '|' + text;
+    let m = memo.get(k);
+    if (m === undefined) { if (memo.size > 4000) memo.clear(); m = { width: measure(text).width }; memo.set(k, m); }
+    return m;
+  };
+}
 
-  constructor({ width = 1.0, height = 0.62, ppm = 700, name = 'panel', bg = 'rgba(14,20,30,0.88)', interactive = true, fog = false, renderer = null } = {}) {
+export class CanvasPanel {
+  static renderer = null;
+  static all = [];
+  static pump(hold = false) {
+    if (hold || !queue.length) return;
+    const t0 = performance.now();
+    do { if (queue[0].step()) queue.shift(); } while (queue.length && performance.now() - t0 < BUDGET);
+  }
+  static get pending() { return queue.length; }
+
+  constructor({ width = 1.0, height = 0.62, ppm = 700, name = 'panel', bg = 'rgba(14,20,30,0.88)', interactive = true, fog = false, renderer = CanvasPanel.renderer } = {}) {
     this.w = width; this.h = height;
     this.renderer = renderer;
     this.canvas = document.createElement('canvas');
     this.canvas.width = Math.round(width * ppm);
     this.canvas.height = Math.round(height * ppm);
-    this.ctx = this.canvas.getContext('2d');
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: !renderer });     // (redrawn in play: on the GPU; else on the CPU)
+    rememberWidths(this.ctx);
+    CanvasPanel.all.push(this);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.generateMipmaps = false;
@@ -164,39 +199,22 @@ export class CanvasPanel {
 
   update() {
     if (!this.dirty) return;
-    if (this.renderer) {
-      if (_bigFrame === _frame) return;            // (another big panel changed this frame: next frame)
-      _bigFrame = _frame;
-    }
     this.dirty = false;
-    this.draw();
-    if (!this.renderer || !this.upload()) this.tex.needsUpdate = true;
+    if (!this.renderer) { this.draw(); this.tex.needsUpdate = true; return; }
+    this.stepAt = 0;                                 // (from the draw again, if it was part way)
+    if (!queue.includes(this)) queue.push(this);
   }
 
-  // The canvas into the texture already on the GPU, a band at a time through a GPU canvas
-  // (copied exactly; the texture rows the same as three's upload). false: not on the GPU yet.
-  upload() {
-    const R = this.renderer, t = this.tex, p = R.properties.get(t);
-    if (!p.__webglTexture || p.__version !== t.version) return false;
-    const gl = R.getContext(), W = this.W, H = this.H, B = Math.min(BAND, H);
-    if (!this.stage) {
-      const c = document.createElement('canvas'); c.width = W; c.height = B;
-      this.stage = c.getContext('2d', { willReadFrequently: false });     // (a GPU canvas: the copy to the texture stays on the GPU)
-      this.stage.globalCompositeOperation = 'copy';
-    }
-    R.state.bindTexture(gl.TEXTURE_2D, p.__webglTexture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, t.flipY);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, t.premultiplyAlpha);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, t.unpackAlignment);
-    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    for (let y0 = 0; y0 < H; y0 += B) {
-      const y = Math.min(y0, H - B);
-      this.stage.drawImage(this.canvas, 0, y, W, B, 0, 0, W, B);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, t.flipY ? H - y - B : y, gl.RGBA, gl.UNSIGNED_BYTE, this.stage.canvas);
-    }
-    if (t.generateMipmaps && t.minFilter !== THREE.LinearFilter && t.minFilter !== THREE.NearestFilter) gl.generateMipmap(gl.TEXTURE_2D);
+  // One step of a redraw (pump); true when the texture has the new picture (three copies the
+  // canvas into it at the next draw).
+  step() {
+    if (this.stepAt === 0) { this.draw(); this.stepAt = 1; return false; }
+    this.tex.needsUpdate = true;
     return true;
   }
+
+  // Everything still waiting, now (loading, tests).
+  flush() { if (queue.includes(this)) { while (!this.step()); queue.splice(queue.indexOf(this), 1); } }
 
   draw() {
     const g = this.ctx, W = this.W, H = this.H;

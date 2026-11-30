@@ -13,7 +13,7 @@
 //      skeleton textures) happens now: three only finishes a program on its
 //      first draw, and a driver may not compile for real until then.
 // Game.prewarm() is the same thing in one synchronous go (tests, the harness).
-import { prewarmFonts } from '../ui/panel.js';
+import { prewarmFonts, CanvasPanel } from '../ui/panel.js';
 import * as THREE from 'three';
 import { Humanoid } from './humanoid.js';
 
@@ -173,6 +173,8 @@ export async function warmUp(game, progress = () => {}) {
   T.firstUse = performance.now() - t3;
   await frame();
   const t4 = performance.now();
+  // every canvas panel's waiting redraw done now (they redraw in steps in play: panel.js)
+  for (const p of CanvasPanel.all) { p.update(); p.flush(); }
   warmDraw(game);
   T.draw = performance.now() - t4;
   progress(1);
