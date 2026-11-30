@@ -32,6 +32,15 @@ test('medium, a sensible mix: a wicket every 10-15 balls, 5.5-9 an over, a bound
   assert.ok(c.caught > c.lbw && c.caught > c.bowled, say);
 });
 
+test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowling.js aggressionNow): 7-9 an over, a wicket every 9.5-15 balls, LBW still 15-30%', () => {
+  const N = 1500, m = mix('medium', N, 41, 0.62), { c, w } = m;
+  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
+  assert.ok(m.rpo >= 7 && m.rpo <= 9, say);
+  assert.ok(m.bpw >= 9.5 && m.bpw <= 15, say);
+  assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.3, say);
+  assert.ok(c.caught > c.lbw && c.caught > c.bowled, say);
+});
+
 test('full and straight, or a yorker on the stumps: a plumb LBW shout every 10-22 balls at medium, LBW the likeliest way out, close ones too; more at easy, fewer at hard', () => {
   const N = 400;
   const at = (difficulty) => {

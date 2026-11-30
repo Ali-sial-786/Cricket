@@ -121,9 +121,10 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
     else if (attack || (yb < 1.6 && r() < 0.5)) type = 'pull';
     else type = 'duck';
   } else if (L > 8.0 && yb > 0.75) {                        // short of a length
-    if (xb > 0.3) type = attack || mistake ? 'cut' : 'leave';
-    else if (xb < -0.12) type = attack || r() < 0.5 ? 'pull' : 'backdef';
-    else type = hitsStumps ? ((attack || r() < 0.35) && yb > 0.95 ? 'pull' : 'backdef') : (attack || r() < 0.4 ? 'pull' : 'leave');
+    // (short and wide, or short at the body: the bad ball he is waiting for -- cut or pulled more often than not)
+    if (xb > 0.3) type = attack || mistake || r() < 0.55 ? 'cut' : 'leave';
+    else if (xb < -0.12) type = attack || r() < 0.7 ? 'pull' : 'backdef';
+    else type = hitsStumps ? ((attack || r() < 0.35) && yb > 0.95 ? 'pull' : 'backdef') : (attack || r() < 0.55 ? 'pull' : 'leave');
   } else if (L < 1.5) {                                     // yorker: dig it out
     if (xb < -0.25) type = 'flick';
     else if (xb > 0.55) type = attack ? 'drive' : 'leave';
@@ -132,18 +133,23 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   } else if (full > 0) {                                    // pitched up: the half-volley is there to drive
     const drive = r() < Math.min(0.95, (0.4 + 0.6 * full) * (0.6 + aggression));
     if (xb > 0.55) type = drive || mistake ? 'drive' : 'leave';
-    else if (xb < -0.22) { type = 'flick'; pow = 0.6 + 0.4 * full; }
+    else if (xb < -0.22) { type = 'flick'; pow = 0.8 + 0.2 * full; }      // on the pads and pitched up: clipped away
     else if (drive) type = 'drive';
     else { type = 'defend'; push = r() < 0.45 + 0.3 * aggression; }
-    if (type === 'drive') pow = 0.6 + 0.4 * full;
+    if (type === 'drive') pow = 0.72 + 0.28 * full;
   } else {                                                  // good length
-    if (xb < -0.2) { type = 'flick'; pow = 0.55; glance = true; }   // glanced off the pads, fine
+    // on the pads: worked firmly square when he is looking to score, else glanced fine
+    if (xb < -0.2) { type = 'flick'; if (attack || r() < 0.4) pow = 0.85; else { pow = 0.55; glance = true; } }
     else if (xb > 0.22 && !hitsStumps) {                    // outside off: leave it, or a push / run it down to third man
       // (in the corridor he plays at it more often than not; a wide one he leaves unless he is after it)
-      type = xb > 0.45 && attack && L < 6 + 0.1 * (33 - sp) ? 'drive' : (xb < 0.45 && r() < 0.45 + 0.6 * aggression) || mistake ? 'defend' : 'leave';
+      // (width and a bad length: a wide one back of a length he cuts, a wide one up to him he square
+      // drives; a wide one on a good length he lets go unless he is after it)
+      const gl = goodLength(sp);
+      const width = xb > 0.45 && (L > gl + 0.5 || L < gl - 1.5) && (attack || r() < 0.5);
+      type = width ? (L > gl - 0.3 ? 'cut' : 'drive') : (xb < 0.45 && r() < 0.45 + 0.6 * aggression) || mistake ? 'defend' : 'leave';
       if (type === 'defend') { push = r() < 0.6 + 0.3 * aggression; dab = push && r() < 0.4; }
-      if (type === 'drive') pow = 0.5;
-    } else if (aggression > 0.55 && r() < aggression - 0.45) { type = 'drive'; pow = 0.5; }   // on the up: he has to score
+      if (type === 'drive') pow = 0.7;
+    } else if (!hitsStumps && aggression > 0.7 && r() < aggression - 0.6) { type = 'drive'; pow = 0.5; }   // on the up (not at one on the stumps): he has to score
     else { type = 'defend'; push = r() < 0.85 + 0.2 * aggression; }
   }
   // (to a spinner, with men round the bat, there is no soft single to be had: he plays the ball
