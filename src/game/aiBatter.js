@@ -120,7 +120,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
     if (xb > 0.35 && attack) type = 'cut';
     else if (attack || (yb < 1.6 && r() < 0.5)) type = 'pull';
     else type = 'duck';
-  } else if (L > 8.0 && yb > 0.75) {                        // short of a length
+  } else if ((L > 8.0 && yb > 0.75) || (sp < 27.5 && L > goodLength(sp) + 1.4)) {   // short of a length (from a spinner: the long hop)
     // (short and wide, or short at the body: the bad ball he is waiting for -- cut or pulled more often than not)
     if (xb > 0.3) type = attack || mistake || r() < 0.55 ? 'cut' : 'leave';
     else if (xb < -0.12) type = attack || r() < 0.7 ? 'pull' : 'backdef';
@@ -299,7 +299,8 @@ export class AIBatter {
     const misread = Math.hypot(tr.xb - info.xb, 0.5 * (tr.yb - info.yb));
     const H = AIBatter.hardness(info, speed, misread);
     const attacking = shot.type === 'drive' || shot.type === 'pull' || shot.type === 'cut' || shot.charge;
-    const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression), 0, 0.85);
+    // (to a spinner he has longer to see it: a misplay is rarer -- the men round the bat punish the ones he makes)
+    const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
     ex.p = p; ex.H = H;
     if (!(r() < p)) return ex;
     const u = r(), j = (a, b) => a + (b - a) * r(), L = info.length;
