@@ -11,6 +11,7 @@ import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
 import { CONFIG } from '../src/config.js';
 import { AIBatter } from '../src/game/aiBatter.js';
+import { BatGeometry, aiBatConfig } from '../src/physics/bat.js';
 import { playerDelivery } from '../src/game/bowlingInput.js';
 import { playerBowler } from '../src/game/bowlerTypes.js';
 import { padHit } from '../src/game/lbwFlow.js';
@@ -54,7 +55,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   const rng = makeRng(seed * 9973 + 7);
   const world = new PhysicsWorld(CONFIG, seed);
   const ai = new AIBatter();
-  world.addBat('ai', ai, undefined, 1);
+  world.addBat('ai', ai, new BatGeometry(aiBatConfig()), 1);      // (his bat, as game.js gives him: bat.js aiBatConfig)
   const bowler = playerBowler(kind === 'spin' ? 'offspin' : 'fast');
   const MIX = aim === 'mix';
   let A = MIX ? null : AIMS[aim][kind];
@@ -85,7 +86,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     const plan = ai.planDelivery(world.ball.clone(), t, rng, { charge: (CONFIG.ai.charge[difficulty] ?? 0.4) });
     playBall(world, ai, plan, t, rng, difficulty, ball);
     let res = ball.res;
-    if (res === 'r') res = field(world, rng, aggression, t, difficulty, kind === 'spin');        // he hit it: the field
+    if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin');        // he hit it: the field (from now: the hit)
     if (res === 'padNotOut' || res === 'lbw') { c.appeals++; if (ball.plumb) c.plumb++; }
     if (res === 'r0') c.dot++;
     if (res !== 'padNotOut') c[res]++;
@@ -96,6 +97,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     S.n++;
     const runs = res[0] === 'r' ? +res.slice(1) : 0;
     S.runs += runs;
+    if (process.env.AIBAL_LOG && key === process.env.AIBAL_LOG) console.log('LOG', key, (plan.ex && plan.ex.kind) || '-', plan.info.length.toFixed(1), plan.info.xb.toFixed(2), plan.shot.loft.toFixed(2), (ball.exit || 0).toFixed(1), (+ball.q || 0).toFixed(2), ball.vy.toFixed(1), ball.dir.toFixed(2), ball.edge ? 'E' : '.', res);
     const ck = MIX ? A.cls : aim;
     const K = c.byCls[ck] || (c.byCls[ck] = { n: 0, bowled: 0, lbw: 0, caught: 0, shout: 0, runs: 0, b4: 0, dot: 0 });
     K.n++; K.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught') K[res]++; if (res === 'lbw' || res === 'padNotOut') K.shout++;
@@ -165,7 +167,11 @@ function field(world, rng, aggression, t0, difficulty, spinner) {
   const runs = L.boundaryAhead() || est === 0 ? 0 : est === Infinity ? 3 : planRuns(est, bold, rng);
   for (let t = t0 + DT; t < t0 + 14; t += DT) {
     world.advanceTo(t);
-    for (const e of world.drainEvents()) if (e.type === 'boundary') L.onBoundary(e);
+    for (const e of world.drainEvents()) {
+      if (e.type === 'boundary') L.onBoundary(e);
+      // (played on: into his stumps off the bat, before anyone has fielded it -- bowling.js)
+      if (e.type === 'wicket' && e.end === 'batting' && !e.thrown && !L.fielded && e.t - t0 < 0.6) return 'bowled';
+    }
     L.update(DT, t, b.active ? b : null, world);
     if (L.outcome) {
       if (L.outcome.kind === 'caught') return 'caught';
