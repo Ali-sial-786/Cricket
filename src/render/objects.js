@@ -95,7 +95,12 @@ export class BallView {
     T.face(eye, dt);
     if (T.count === 0) {
       let on = false;
-      if (this.streakEnabled && this.mesh.visible && this._hasPrev) on = T.streak(p, p.x - q.x, p.y - q.y, p.z - q.z, eye, CONFIG.ball.radius * this.mesh.scale.x);
+      if (this.streakEnabled && this.mesh.visible && this._hasPrev && dt > 1e-4) {
+        // how fast it really goes (game time: a quick bowler's ball whatever the difficulty's slow-down,
+        // not a spinner's): none below ~24 m/s (85 km/h), full from ~32 (115 km/h)
+        const dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z, k = (hypot3(dx, dy, dz) / dt - 24) / 8;
+        if (k > 0) on = T.streak(p, dx, dy, dz, eye, CONFIG.ball.radius * this.mesh.scale.x, k > 1 ? 1 : k);
+      }
       if (!on) T.streakOff();
     }
     q.copy(p); this._hasPrev = this.mesh.visible;
@@ -147,12 +152,12 @@ export class BallTrail {
 
   // The delivery's streak (no hit trail up): from the ball back along the way it moved since the
   // last frame (dx, dy, dz) for half of it, as wide as the ball drawn (r) at the ball and a third
-  // of that at the end, its brightness fading to nothing there. Only for a fast ball: none below
-  // ~0.3 m a frame (85 km/h at 72 Hz), full from ~0.52 (140 km/h); none for a jump (a ball put
-  // back in a hand). A dropped frame doubles the move and so the streak: the ball is still
-  // seen to travel. Behind the ball's own (opaque) disc, only the part beyond it shows.
-  streak(p, dx, dy, dz, eye, r) {
-    const d = hypot3(dx, dy, dz), s = (d - 0.3) / 0.22;
+  // of that at the end, its brightness fading to nothing there. s (0..1]: how fast a ball it is
+  // (BallView: a quick bowler's 1, a spinner's none); shorter and fainter below 1. None for a jump
+  // (a ball put back in a hand). A dropped frame doubles the move and so the streak: the ball is
+  // still seen to travel. Behind the ball's own (opaque) disc, only the part beyond it shows.
+  streak(p, dx, dy, dz, eye, r, s = 1) {
+    const d = hypot3(dx, dy, dz);
     if (s <= 0 || d > 1.6) return false;
     const k = 0.5 * Math.min(1, s), ex = p.x - dx * k, ey = p.y - dy * k, ez = p.z - dz * k;
     const V = this.pos.array, C = this.col.array;
