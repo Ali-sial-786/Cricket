@@ -140,6 +140,6 @@ export function steadyKnees(h, K, dt, rate, minY, lowY) {
     }
     // (what it ended as, for the next frame)
     h.worldPos(nm('knee', sd), _d).sub(mid);
-    K[sd] = _d.addScaledVector(ax, -_d.dot(ax)).normalize().toArray();
+    K[sd] = _d.addScaledVector(ax, -_d.dot(ax)).normalize().toArray(K[sd] || []);     // (last frame's array refilled: no garbage)
   }
 }
