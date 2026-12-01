@@ -835,7 +835,7 @@ function kitMaterial(fig = null) {
         #ifdef USE_COLOR
           kc = vColor.rgb;
         #endif
-        vec4 mt = vec4(0.15, 0.035, 10.0, 0.0);      // (cloth: a little wrap, so the folds and the torso keep their form in the sun)
+        vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
         else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = uLook.x * (trunkW + 0.6 * upperW); }
@@ -977,7 +977,7 @@ function kitMaterial(fig = null) {
         uniform vec4 uMakerUV; uniform vec4 uGlyph;
         uniform float uDetail;
         ${KIT_GLSL_COMMON}
-        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0;
+        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0;
         vec3 gBX, gBY;                     // screen derivatives of the bind position
         // a decal: r = centre, half size (bind metres), uvr = its atlas rect; flip: mirrored (read from behind)
         vec4 decalAt(vec2 p, vec4 r, vec4 uvr, float flip) {
@@ -1002,7 +1002,7 @@ function kitMaterial(fig = null) {
         struct LambertMaterial { vec3 diffuseColor; float specularStrength; };
         void RE_Direct_Kit( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
           float nl = dot( geometryNormal, directLight.direction );
-          float w = gWrap;
+          float w = gWrap * ( 1.0 - 0.75 * gFar );     // (far figures: a harder terminator, so an arm in front of the body reads)
           float lit = 1.0 - gShade;
           vec3 irr = directLight.color * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
           // skin: light scattered under the surface reddens the terminator
@@ -1012,10 +1012,12 @@ function kitMaterial(fig = null) {
           vec3 H = normalize( directLight.direction + geometryViewDir );
           float nh = max( dot( geometryNormal, H ), 0.0 );
           float sp = gSpec * pow( nh, gShin ) * ( gShin + 8.0 ) * 0.04 * smoothstep( -0.05, 0.25, nl );
+          // (far figures: the sun catching their edges on its side)
+          if ( gFar > 0.0 ) { float ev = 1.0 - max( dot( geometryNormal, geometryViewDir ), 0.0 ); reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * gFar * 0.9 * ev * ev * ev * smoothstep( -0.1, 0.4, nl ) * lit; }
           reflectedLight.directSpecular += directLight.color * sp * lit * gSpecC;
         }
         void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
-          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor ) * ( 1.0 - 0.18 * gFar );
           // (the face: light bounced up from the turf and the shirt, so its features read under a brim)
           if ( gBounce > 0.0 ) { vec3 nW = inverseTransformDirection( geometryNormal, viewMatrix ); reflectedLight.indirectDiffuse += gBounce * vec3( 0.42, 0.4, 0.33 ) * clamp( 0.35 - 0.65 * nW.y, 0.0, 1.0 ) * BRDF_Lambert( material.diffuseColor ); }
         }
@@ -1446,6 +1448,14 @@ function kitMaterial(fig = null) {
     // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
     // of a solid body, never a hollow with its inner folds)
     if ((!gl_FrontFacing && !((vSlot > 3.5 && vSlot < 4.5 && vBind.y < 0.9) || vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+  #else
+    // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
+    // in its own colour, so the silhouette, the arms across the body and the legs read against the
+    // screen and each other (the form, not detail, is what carries at that size)
+    { float vd = length(vViewPosition); gFar = smoothstep(12.0, 26.0, vd);
+      if (gFar > 0.0) { float nv = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+        totalEmissiveRadiance += diffuseColor.rgb * (0.25 * gFar * nv * nv * nv);          // (a soft lift in its own colour toward the edge...)
+        diffuseColor.rgb *= 1.0 - 0.35 * gFar * smoothstep(0.82, 0.97, nv); } }            // (...and the very outline darkened, against bright boards)
   #endif`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   #ifdef FP_BODY

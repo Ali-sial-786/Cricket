@@ -249,7 +249,7 @@ const LOOKS = [[0.5, 1.5, -26], [-22, 1.2, -1], [20, 1.2, -6], [-0.2, 0, -2.2]];
 export class BowlerView {
   constructor(scene) {
     this.actor = new BowlerActor(scene, { team: 'away', seed: 5, headgear: 'bare' });
-    this.actor.h.lodNear = 21;         // (the man you face: full detail through his bound and delivery)
+    this.actor.h.lodNear = 45;         // (the man you face: full detail from the top of his mark (up to ~35 m) through his delivery: no LOD pop in his run-up)
     this.fig = this.actor.h.root;      // for visibility toggling elsewhere
     this.show(false);
   }
