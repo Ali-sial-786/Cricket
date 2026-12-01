@@ -1114,6 +1114,7 @@ export class Game {
       _render.copy(b.pos).addScaled(b.vel, b.stopped ? 0 : lag);
       if (_render.y < CONFIG.ball.radius) _render.y = CONFIG.ball.radius;
       this.ballView.trailGrowing = !!(this.settings.trail && b.batted);
+      this.ballView.streakEnabled = !!this.settings.trail;     // (Settings -> Ball trail: the delivery's streak too)
       this.ballView.update(_render, paused ? 0 : dt, b.spin, this.ballView.trailGrowing);
     }
     // Visibility assist: keep the ball at a minimum angular size (render only).
