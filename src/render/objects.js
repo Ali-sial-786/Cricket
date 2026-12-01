@@ -34,6 +34,9 @@ export class BallView {
     // Trail for hit balls: a thin line along the flight from the bat (BallTrail).
     this.trail = new BallTrail(scene);
     this.trailEnabled = true;
+    // The fast ball's streak in flight (BallTrail.streak): a lever (false: none).
+    this.streakEnabled = true;
+    this._prev = new THREE.Vector3(); this._hasPrev = false;
     this.spinAngle = 0;
     this.visible = true;
     this.fade = 1;
@@ -41,6 +44,7 @@ export class BallView {
 
   setVisible(v) {
     this.visible = v;
+    if (!v) this._hasPrev = false;
     this.mesh.visible = v && this.fade > 0.02;
     this.shadow.visible = v;
     if (!v) this.trail.clear();
@@ -84,7 +88,18 @@ export class BallView {
   setWear(k) { this.mesh.material.userData.wear.value = Math.max(0, Math.min(1, k)); }
   get trailOn() { return this.trail.count > 0; }
   // Each frame, after the ball has moved: the line turned to face your eyes (dt: game time, 0 paused).
-  faceTrail(eye, dt) { this.trail.face(eye, dt); }
+  // The fast ball also gets a short streak while no hit trail is up: half the way it moved since
+  // the last frame, so the eye following it sees a ball, not a row of dots (BallTrail.streak).
+  faceTrail(eye, dt) {
+    const T = this.trail, p = this.mesh.position, q = this._prev;
+    T.face(eye, dt);
+    if (T.count === 0) {
+      let on = false;
+      if (this.streakEnabled && this.mesh.visible && this._hasPrev) on = T.streak(p, p.x - q.x, p.y - q.y, p.z - q.z, eye, CONFIG.ball.radius * this.mesh.scale.x);
+      if (!on) T.streakOff();
+    }
+    q.copy(p); this._hasPrev = this.mesh.visible;
+  }
 }
 
 // The hit ball's path, drawn as a thin line you can follow, never a ribbon in your face: a few
@@ -128,7 +143,38 @@ export class BallTrail {
   get visible() { return this.mesh.visible; }
   set visible(v) { this.mesh.visible = v; }
 
-  clear() { this.count = 0; this.step = this.baseStep; this.still = 0; this.fade = 1; this.mesh.visible = false; this.geo.setDrawRange(0, 0); }
+  clear() { this.count = 0; this.step = this.baseStep; this.still = 0; this.fade = 1; this.mesh.visible = false; this.geo.setDrawRange(0, 0); this.streaking = false; }
+
+  // The delivery's streak (no hit trail up): from the ball back along the way it moved since the
+  // last frame (dx, dy, dz) for half of it, as wide as the ball drawn (r) at the ball and a third
+  // of that at the end, its brightness fading to nothing there. Only for a fast ball: none below
+  // ~0.3 m a frame (85 km/h at 72 Hz), full from ~0.52 (140 km/h); none for a jump (a ball put
+  // back in a hand). A dropped frame doubles the move and so the streak: the ball is still
+  // seen to travel. Behind the ball's own (opaque) disc, only the part beyond it shows.
+  streak(p, dx, dy, dz, eye, r) {
+    const d = hypot3(dx, dy, dz), s = (d - 0.3) / 0.22;
+    if (s <= 0 || d > 1.6) return false;
+    const k = 0.5 * Math.min(1, s), ex = p.x - dx * k, ey = p.y - dy * k, ez = p.z - dz * k;
+    const V = this.pos.array, C = this.col.array;
+    // across the streak as you see it (the ball's way x the line to your eye)
+    const vx = eye.x - p.x, vy = eye.y - p.y, vz = eye.z - p.z;
+    let sx = dy * vz - dz * vy, sy = dz * vx - dx * vz, sz = dx * vy - dy * vx;
+    const sl = hypot3(sx, sy, sz);
+    if (sl < 1e-9) return false;                         // (coming straight at the eye: nothing to see beside it)
+    sx /= sl; sy /= sl; sz /= sl;
+    const w0 = r * 0.95, w1 = r * 0.33;
+    V[0] = p.x - sx * w0; V[1] = p.y - sy * w0; V[2] = p.z - sz * w0; V[3] = p.x + sx * w0; V[4] = p.y + sy * w0; V[5] = p.z + sz * w0;
+    V[6] = ex - sx * w1; V[7] = ey - sy * w1; V[8] = ez - sz * w1; V[9] = ex + sx * w1; V[10] = ey + sy * w1; V[11] = ez + sz * w1;
+    const a = 0.85 * Math.min(1, s);
+    for (let i = 0; i < 2; i++) { const o = i * 8, al = i === 0 ? a : 0; C[o] = C[o + 4] = 1; C[o + 1] = C[o + 5] = 0.99; C[o + 2] = C[o + 6] = 0.96; C[o + 3] = C[o + 7] = al; }
+    // (only the 4 vertices written go up: preallocated ranges, no garbage)
+    this.pos.needsUpdate = true; this.col.needsUpdate = true;
+    if (this.pos.updateRanges) { this.pos.updateRanges.push(this._rp || (this._rp = { start: 0, count: 12 })); this.col.updateRanges.push(this._rc || (this._rc = { start: 0, count: 16 })); }
+    this.geo.setDrawRange(0, 6);
+    this.mesh.visible = true; this.streaking = true;
+    return true;
+  }
+  streakOff() { if (this.streaking) { this.streaking = false; this.mesh.visible = false; this.geo.setDrawRange(0, 0); } }
 
   // The ball is at p: a new point every `step` m (the newest always follows the ball).
   add(p) {
