@@ -38,11 +38,11 @@
 // The eye buffers' own size (the framebuffer scale) is the headset's recommended size unless the
 // player asks for more in Settings (Sharpness): it is never lowered and never raised by itself.
 export const LEVELS = [
-  { name: 'Ultra',   hz: 90, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 6, visionRegion: 1.0 },
-  { name: 'High',    hz: 72, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 1.0,  visionSteps: 4, visionRegion: 1.0 },
-  { name: 'Medium',  hz: 72, foveation: 0.5,  viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  particles: 0.75, visionSteps: 2, visionRegion: 0.9 },
-  { name: 'Low',     hz: 72, foveation: 0.75, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 1, detail: true,  lodNear: 12, turf: true,  particles: 0.5,  visionSteps: 1, visionRegion: 0.8 },
-  { name: 'Minimum', hz: 72, foveation: 1.0,  viewport: 1.0, crowd: 0.75, crowdAnim: false, shadows: 0, detail: false, lodNear: 10, turf: false, particles: 0.35, visionSteps: 1, visionRegion: 0.7 },
+  { name: 'Ultra',   hz: 90, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  turfFar: 1e4, sky: 1, particles: 1.0,  visionSteps: 6, visionRegion: 1.0 },
+  { name: 'High',    hz: 72, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  turfFar: 1e4, sky: 1, particles: 1.0,  visionSteps: 4, visionRegion: 1.0 },
+  { name: 'Medium',  hz: 72, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  turfFar: 12,  sky: 0, particles: 0.75, visionSteps: 2, visionRegion: 0.9 },
+  { name: 'Low',     hz: 72, foveation: 0.5,  viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 1, detail: true,  lodNear: 12, turf: true,  turfFar: 12,  sky: 0, particles: 0.5,  visionSteps: 1, visionRegion: 0.8 },
+  { name: 'Minimum', hz: 72, foveation: 0.75, viewport: 1.0, crowd: 0.75, crowdAnim: false, shadows: 0, detail: false, lodNear: 10, turf: false, turfFar: 12,  sky: 0, particles: 0.35, visionSteps: 1, visionRegion: 0.7 },
 ];
 export const QUALITY_NAMES = ['auto', ...LEVELS.map((l) => l.name.toLowerCase())];   // the setting's values
 
@@ -66,8 +66,16 @@ export const cpuLevelFor = (i) => [0, 1, 1, 2, 3][i] ?? 1;
 // session to the next (a step up after a good session, to 130%; a step down after a bad one, to
 // 90%, never retried), which on the owner's headset ratcheted the load up until the governor had
 // to strip the picture, then left the resolution low. 'auto' (old saves) is the standard size.
-export const SHARPNESS = { auto: 1.0, standard: 1.0, high: 1.15, max: 1.3 };
-export const SHARPNESS_NAMES = ['standard', 'high', 'max'];
+// The eye buffers' size (the Sharpness setting), as a multiple of the size the headset's browser
+// recommends (1.0). On the Quest that recommended size is under the panel's own pixel count:
+// XRWebGLLayer.getNativeFramebufferScaleFactor(session) (`native`, about 1.2) reaches it. Standard
+// (the default) is the panel's own pixels; Lighter is the browser's size; High supersamples.
+export const SHARPNESS_NAMES = ['lighter', 'standard', 'high'];
+export const NATIVE_SCALE = 1.2;          // (until a session has told us the headset's)
+export function sharpnessScale(name, native) {
+  const n = Math.min(1.5, Math.max(1, native > 0 ? native : NATIVE_SCALE));
+  return name === 'lighter' ? 1 : name === 'high' ? Math.min(1.6, n * 1.15) : n;
+}
 
 // Where the next session starts, from how this one went (the display rate is only ever raised
 // between sessions, on evidence; a switch in play is a hiccup). rec: { level, cpu, hz90Fail };
