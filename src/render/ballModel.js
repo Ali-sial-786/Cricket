@@ -148,8 +148,12 @@ export function ballMaterial(kind = 'white') {
         ballRough = texture2D( bumpMap, vBumpMapUv ).g * uWear;
         diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * uScuff, ballRough );`)
       .replace('#include <specularmap_fragment>', `#include <specularmap_fragment>
-        specularStrength *= 1.0 - 0.85 * clamp( ballRough * 1.6, 0.0, 1.0 );`);
+        specularStrength *= 1.0 - 0.85 * clamp( ballRough * 1.6, 0.0, 1.0 );`)
+      // A dark rim where the surface turns away from you: the ball keeps an outline on the pale
+      // pitch (white on beige) and against bright stands, a pixel at most at its distance in play.
+      .replace('#include <opaque_fragment>', `outgoingLight *= 1.0 - 0.55 * smoothstep( 0.3, 0.9, 1.0 - abs( dot( normalize( vNormal ), normalize( vViewPosition ) ) ) );
+        #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'ball-wear';
+  m.customProgramCacheKey = () => 'ball-wear-rim';
   return m;
 }
