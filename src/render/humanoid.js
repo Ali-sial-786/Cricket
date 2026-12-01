@@ -1446,6 +1446,12 @@ function kitMaterial(fig = null) {
     // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
     // of a solid body, never a hollow with its inner folds)
     if ((!gl_FrontFacing && !((vSlot > 3.5 && vSlot < 4.5 && vBind.y < 0.9) || vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+  #else
+    // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
+    // in its own colour, so the silhouette, the arms across the body and the legs read against the
+    // screen and each other (the form, not detail, is what carries at that size)
+    { float vd = length(vViewPosition), rk = smoothstep(12.0, 26.0, vd);
+      if (rk > 0.0) { float nv = 1.0 - abs(dot(normal, normalize(vViewPosition))); totalEmissiveRadiance += diffuseColor.rgb * (0.45 * rk * nv * nv * nv); } }
   #endif`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   #ifdef FP_BODY
