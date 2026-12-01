@@ -835,7 +835,7 @@ function kitMaterial(fig = null) {
         #ifdef USE_COLOR
           kc = vColor.rgb;
         #endif
-        vec4 mt = vec4(0.15, 0.035, 10.0, 0.0);      // (cloth: a little wrap, so the folds and the torso keep their form in the sun)
+        vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
         else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = uLook.x * (trunkW + 0.6 * upperW); }
