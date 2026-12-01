@@ -343,29 +343,9 @@ function stadiumLighting(lights) {
     return out;
   };
 }
-// Far detail that crawls: at 60-110 m a seat row's nosing, a step's paint line, a fan's face or an ad's
-// letters are a fraction of a pixel, and the slightest head movement makes them flicker on and off
-// (REVIEW11: the stands behind the bowler changed twice as much as the image moved). Past FAR_MIP's
-// start the stands, the boards and the crowd sample a blurrier mip (x = bias in mip levels at full
-// distance, y / z = from / to, metres from the eye): the same one fetch, prefiltered rows and letters.
-// A uniform, so a quality level can change it without a recompile (x = 0: as before).
-export const FAR_MIP = { uFarMip: { value: new THREE.Vector3(1.0, 35, 75) } };
-const FAR_MIP_VERT = `
-  vFarBias = uFarMip.x * smoothstep(uFarMip.y, uFarMip.z, distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition));`;
 function stadiumMaterial(map) {
   const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true });
   mat.name = 'stadium';
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uFarMip = FAR_MIP.uFarMip;
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uFarMip; varying float vFarBias;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>' + FAR_MIP_VERT);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vFarBias;')
-      .replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, vFarBias);');
-  };
-  mat.customProgramCacheKey = () => 'stadium-farmip';
-  mat.userData.uniforms = FAR_MIP;                    // (warmup.js reads a material's uniforms)
   return mat;
 }
 
@@ -1122,13 +1102,13 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
   // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
   // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
   const dark = new THREE.Color(BEHIND_ARM);
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uFarMip: FAR_MIP.uFarMip };
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) } };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; uniform vec3 uFarMip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vFarBias;
-      void main() {${FAR_MIP_VERT}
+      uniform vec2 uFlip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr;
+      void main() {
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
         vB = aLed.y; vScr = aScr;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -1137,10 +1117,10 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
       }`,
     fragmentShader: `#include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; varying vec2 vUv; varying float vB; varying float vScr; varying float vFarBias;
+      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; varying vec2 vUv; varying float vB; varying float vScr;
       void main() {
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
-        gl_FragColor = vec4(vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv, vFarBias).rgb * vB, 1.0);
+        gl_FragColor = vec4(vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * vB, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
