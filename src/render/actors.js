@@ -688,8 +688,11 @@ const BOWL = {
     elR: [[-0.62, -1.4], [-0.5, -1.8], [-0.38, -0.9], [-0.3, -0.15], [0.3, -0.15], [0.9, -0.4]],
     // Straight-arm circle round the shoulder (psi from vertical, + toward the batter).
     arm: { u0: -0.34, u1: 0.16, psi0: -2.75, pw: 1.5, w: 13, wd: 25, psiR: 0.22 },
-    feet: [['R', -0.38, -0.13, -0.04, 0.02, -1.4], ['L', -0.14, 0.33, -0.1, 0.42, -0.15], ['R', 0.37, 0.72, 0.0, 0.32, 0.15]],
-    ft: 0.9, post: 0.45, gaitAt: 0.55, decel: 1.1,
+    // (the step after release lands under where the hips will be half-way through it, so his weight
+    // goes over it and on, not past a foot left behind; he runs on through the follow-through,
+    // carrying his speed off the pitch, and eases up over the run-off)
+    feet: [['R', -0.38, -0.13, -0.04, 0.02, -1.4], ['L', -0.14, 0.33, -0.1, 0.42, -0.15], ['R', 0.37, 0.64, 0.0, 0.52, 0.15, 0.24]],
+    ft: 0.9, post: 0.32, gaitAt: 0.55, decel: 0.85,
   },
   spin: {
     hipsY: [[-0.62, -0.03], [-0.48, 0.07], [-0.36, -0.03], [-0.16, -0.06], [0, 0.0], [0.18, -0.05], [0.4, -0.08], [0.75, -0.03]],
@@ -791,9 +794,12 @@ export class BowlerActor extends Actor {
     const rootZ = releasePos.z - (S.z * scale + reach * Math.sin(psiR));
     // Speed profile → position table.
     const N = 240, prof = [];
+    // (the approach: still gathering speed all the way to the crease -- quick at first, easing as he nears
+    // his top speed, which he reaches as he leaps into the bound -- not a jog held from half-way: the
+    // power p keeps the distance covered, so the mark and the release are where they were)
+    const T = dur - 0.62, pAcc = 2 * T / Math.min(1.3, dur * 0.5) - 1;
     const vAt = (u) => {                       // u = time relative to release
-      const tt = u + dur;
-      if (u < -0.62) return vTop * sstep(0, Math.min(1.3, dur * 0.5), tt) + 0.6;
+      if (u < -0.62) { const x = clamp((u + dur) / T, 0, 1); return vTop * (1 - (1 - x) ** pAcc) + 0.6; }
       if (u < 0) return mix(vTop, vTop * 0.53, sstep(-0.62, 0, u));
       return vTop * 0.53 * (1 - st.post * sstep(0, st.ft, u));
     };
@@ -803,7 +809,9 @@ export class BowlerActor extends Actor {
       prof.push({ u, z });
       z += vAt(u) * ((dur + 1.2) / N);
     }
-    const run = this.run = { t0: 0, tr: dur, dur, prof, rootX, reach, lift: lift / (h.baseScale * scale), released: false, vAt, gait: false, style: st, scale: h.baseScale * scale,
+    // dv/dt of the approach (m/s^2), for the lean that goes with it
+    const aAt = (u) => (u < -0.62 ? vTop * pAcc * (1 - clamp((u + dur) / T, 0, 1)) ** (pAcc - 1) / T : 0);
+    const run = this.run = { t0: 0, tr: dur, dur, prof, rootX, reach, lift: lift / (h.baseScale * scale), released: false, vAt, aAt, gait: false, style: st, scale: h.baseScale * scale,
       kind, rel: { x: releasePos.x, y: releasePos.y, z: releasePos.z } };
     const z0 = this.zAt(0);
     for (const p of prof) p.z += rootZ - z0;
@@ -922,7 +930,7 @@ export class BowlerActor extends Actor {
   // How firmly some foot is planted at u (0 = none: between steps).
   plantWeight(u) {
     let m = 0;
-    for (const [, land, lift] of this.style.feet) m = Math.max(m, sstep(land - 0.06, land, u) * (1 - sstep(lift, lift + 0.08, u)));
+    for (const [, land, lift, , , , bin] of this.style.feet) m = Math.max(m, sstep(land - (bin || 0.06), land, u) * (1 - sstep(lift, lift + 0.08, u)));
     return m;
   }
 
@@ -932,9 +940,9 @@ export class BowlerActor extends Actor {
   // the knee jump to the IK's plane the moment the plant starts or ends.)
   plantSteps(u) {
     const h = this.h, r = this.run;
-    for (const [side, land, lift, fx, fz, yaw] of this.style.feet) {
+    for (const [side, land, lift, fx, fz, yaw, bin] of this.style.feet) {
       const off = 1 - sstep(lift, lift + 0.08, u);
-      const w = sstep(land - 0.06, land, u) * off;
+      const w = sstep(land - (bin || 0.06), land, u) * off;      // (bin: how long the swinging foot is taken to its spot)
       // (the foot turns to its planted angle in the air, before it lands -- a
       // back foot landing side-on is turned through the bound, not on the
       // turf -- and back again after it lifts, over a stride, not a frame)
@@ -1035,7 +1043,8 @@ export class BowlerActor extends Actor {
           this.gait(dt);
           h.reset();
           // (Taller through the trunk than a sprinter: a bowler's approach is upright.)
-          this.locomote(t, 0.08 * (1 - sstep(-1.2, -0.7, u)) - (clipsReady() ? 0.16 : 0));
+          // (and leaning into his acceleration: well forward driving off his mark, coming up as he nears top speed)
+          this.locomote(t, 0.08 * (1 - sstep(-1.2, -0.7, u)) - (clipsReady() ? 0.16 : 0) - ACC_LEAN * Math.min(8, r.aAt ? r.aAt(u) : 0));
           // each kind sets off his own way: the quick rocks back before he goes, the seamer a smaller rock, the spinners lean in and walk into it
           const s0 = t - r.t0;
           if (s0 < START_T) { const k = Math.sin(Math.PI * s0 / START_T); h.addRot('spine', (START_LEAN[r.kind] ?? 0) * k, 0, 0); h.addRot('neck', -0.6 * (START_LEAN[r.kind] ?? 0) * k, 0, 0); }
@@ -1203,6 +1212,7 @@ export class BowlerActor extends Actor {
 const LIFT = [[-0.3, 0], [0, 1], [0.2, 0]];
 // The first steps of the run-up (s, and the lean of the trunk at their middle: back = negative).
 const START_T = 0.6, START_LEAN = { long: -0.16, medium: -0.08, short: 0.08, leg: 0.12 };
+const ACC_LEAN = 0.022;      // rad of forward lean per m/s^2 the run-up is gaining speed
 const _fl = new THREE.Vector3();
 const LEG_J = { L: ['hipL', 'kneeL', 'ankleL'], R: ['hipR', 'kneeR', 'ankleR'] };
 const ARM_J = ['shoulderR', 'elbowR', 'handR'];
