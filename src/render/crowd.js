@@ -19,7 +19,7 @@
 //
 // No per-frame buffer writes: per frame only a handful of uniforms change.
 import * as THREE from 'three';
-import { SUN_BLOCKERS } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
+import { SUN_BLOCKERS, FAR_MIP } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
 
 const CW = 64, CH = 128, COLS = 16, ROWS = 8;
 const PPM = CH / 1.7;                         // cell = 0.85 m x 1.7 m (75 px/m)
@@ -306,7 +306,8 @@ const VERT = /* glsl */`
   attribute vec4 aInfo;   // body type, team, kind, rnd           (bytes)
   attribute vec4 aLight;  // baked light (rgb / 1.6), rnd2        (bytes)
   attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + idle data in alpha
-  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy;
+  uniform vec3 uFarMip;
+  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying float vFarBias;
   float h1(float n) { return fract(sin(n) * 43758.5453); }
   void main() {
     int corner = gl_VertexID & 3;
@@ -404,6 +405,7 @@ const VERT = /* glsl */`
     vUv = vec2((col + 0.5 + cx * 0.492) / 16.0, (row + 1.0 - cy * 0.996 - 0.002) / 8.0);
     vC0 = pow(aC0.rgb, vec3(2.2)); vC1 = pow(aC1.rgb, vec3(2.2)); vC2 = pow(aC2.rgb, vec3(2.2)); vC3 = pow(aC3.rgb, vec3(2.2));
     vLight = aLight.rgb * 1.6;
+    vFarBias = uFarMip.x * smoothstep(uFarMip.y, uFarMip.z, length(cameraPosition - p));       // (stadium.js FAR_MIP)
     vec4 mvPosition = viewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -412,15 +414,15 @@ const FRAG = /* glsl */`
   #include <common>
   #include <fog_pars_fragment>
   uniform sampler2D map;
-  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy;
+  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying float vFarBias;
   void main() {
-    vec4 tx = texture2D(map, vUv);
+    vec4 tx = texture2D(map, vUv, vFarBias);
     vec3 m = tx.rgb / max(tx.a, 0.004);
     vec3 c = mix(mix(vC0, vC2, m.b), mix(vC1, vC3, m.b), m.g) * (m.r * vLight);
     // Rows: each fan's lap and legs sit in the shade of the row in front, so every row ends in a
     // darker band under the next row's heads; far off that is what reads as tiers of people.
     c *= 0.55 + 0.45 * smoothstep(0.12, 0.5, vCy);
-    float texels = max(fwidth(vUv.x) * 1024.0, fwidth(vUv.y) * 1024.0);
+    float texels = max(fwidth(vUv.x) * 1024.0, fwidth(vUv.y) * 1024.0) * exp2(vFarBias);   // (the mip actually read)
     float th = mix(0.32, 0.2, smoothstep(1.5, 6.0, texels));    // far: mips average a figure with its holes
     float a = smoothstep(th, th + max(fwidth(tx.a), 0.02), tx.a);
     if (a < 0.01) discard;
@@ -479,7 +481,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
     map: { value: crowdAtlasData() },
-    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 },
+    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarMip: FAR_MIP.uFarMip,
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
   };

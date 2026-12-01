@@ -46,6 +46,9 @@ const ROOFED = new Uint8Array(720).map((_, i) => (ROOFS.some(([a0, a1]) => inArc
 const roofed = (a) => ROOFED[Math.floor(a * 2) % 720] === 1;
 const BANK = [20, 50], PAV = [80, 100];
 const WEDGES = [[350, 10], [170, 190]];                // behind the sightscreens: dark covers, nobody sits
+// The tone behind the bowler's arm (sRGB 0x111822: the sightscreens' face in their shade, as measured
+// in the batter's view): the boards in the wedges are this, plain.
+export const BEHIND_ARM = 0x111822;
 const MEDIA = [170, 190], MEDIA_TOP = 21.6;            // the far wedge's upper tier: the media centre's glass
 const TOWERS = [45, 135, 225, 315];
 const TV = [160, 200, 340, 270];                       // camera platforms on the upper tier front
@@ -340,9 +343,29 @@ function stadiumLighting(lights) {
     return out;
   };
 }
+// Far detail that crawls: at 60-110 m a seat row's nosing, a step's paint line, a fan's face or an ad's
+// letters are a fraction of a pixel, and the slightest head movement makes them flicker on and off
+// (REVIEW11: the stands behind the bowler changed twice as much as the image moved). Past FAR_MIP's
+// start the stands, the boards and the crowd sample a blurrier mip (x = bias in mip levels at full
+// distance, y / z = from / to, metres from the eye): the same one fetch, prefiltered rows and letters.
+// A uniform, so a quality level can change it without a recompile (x = 0: as before).
+export const FAR_MIP = { uFarMip: { value: new THREE.Vector3(1.0, 35, 75) } };
+const FAR_MIP_VERT = `
+  vFarBias = uFarMip.x * smoothstep(uFarMip.y, uFarMip.z, distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition));`;
 function stadiumMaterial(map) {
   const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true });
   mat.name = 'stadium';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFarMip = FAR_MIP.uFarMip;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uFarMip; varying float vFarBias;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + FAR_MIP_VERT);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFarBias;')
+      .replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, vFarBias);');
+  };
+  mat.customProgramCacheKey = () => 'stadium-farmip';
+  mat.userData.uniforms = FAR_MIP;                    // (warmup.js reads a material's uniforms)
   return mat;
 }
 
@@ -1074,7 +1097,10 @@ export function buildStadium(root, lights) {
   for (const mesh of B.meshes(mat, stadiumLighting(lights))) group.add(mesh);
 
   // ---------------------------------------------------------- LED boards + ribbons
-  const led = buildLed(ledR, ledH, (a) => wedge(a) ? 0 : 1, (a) => typeAt(a) === 'stand' && !wedge(a));
+  // (dark across the whole sightscreen's width and a little more, both ends: from the crease the
+  // bowler's legs and hips are seen against them; ground.js SIGHTSCREEN: 26 m wide)
+  const behindArm = (a) => Math.abs(Math.cos(a * D)) > 0.9 && Math.abs(Math.sin(a * D)) * ledR < 13 + 1.5;
+  const led = buildLed(ledR, ledH, (a) => wedge(a) || behindArm(a) ? 0 : 1, (a) => typeAt(a) === 'stand' && !wedge(a));
   group.add(led.mesh);
   group.add(buildGlow(glowAt));
   if (treeSpecs.length) group.add(buildFoliage(treeSpecs, sunDir));
@@ -1093,13 +1119,16 @@ export function buildStadium(root, lights) {
 // slide (one uniform), while the panels in front of the sightscreens stay dark.
 function buildLed(ledR, ledH, liveAt, ribbonAt) {
   const tex = ledAtlas();
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null } };
+  // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
+  // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
+  const dark = new THREE.Color(BEHIND_ARM);
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uFarMip: FAR_MIP.uFarMip };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr;
-      void main() {
+      uniform vec2 uFlip; uniform vec3 uFarMip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vFarBias;
+      void main() {${FAR_MIP_VERT}
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
         vB = aLed.y; vScr = aScr;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -1108,10 +1137,10 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
       }`,
     fragmentShader: `#include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map; uniform sampler2D uScreen; varying vec2 vUv; varying float vB; varying float vScr;
+      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; varying vec2 vUv; varying float vB; varying float vScr; varying float vFarBias;
       void main() {
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
-        gl_FragColor = vec4(vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * vB, 1.0);
+        gl_FragColor = vec4(vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv, vFarBias).rgb * vB, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
@@ -1135,7 +1164,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
     for (let k = 0; k < n; k++) {
       const a0 = k * w, a1 = a0 + w, st = keep(a0 + w / 2, a0 + 0.1, a1 - 0.1);
       if (st === null) continue;
-      panel(r, y0, y1, a0, a1, rowBase + Math.floor((k % 8) / 4), k % 4, st ? which : 0, st ? bright : 0.05);
+      panel(r, y0, y1, a0, a1, rowBase + Math.floor((k % 8) / 4), k % 4, st ? which : 0, st ? bright : -1);
     }
   };
   ring(ledR, 5, 0.03, ledH - 0.02, 0, (a) => !!liveAt(a), 1, 1);
