@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, SHARPNESS, SHARPNESS_NAMES } from '../src/render/quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, sharpnessScale, SHARPNESS_NAMES } from '../src/render/quality.js';
 
 // Drive the governor with frames at `hz`, each with probability `miss` of having missed one refresh.
 function run(gov, stats, { seconds, hz = 90, miss = 0, rng = Math.random, paused = false, t0 = 0, onLevel = null }) {
@@ -32,6 +32,9 @@ test('levels: the top level is the game as designed; the rate goes first, then t
   // the owner: "I can barely see detail when looking at the bowler": every level draws the full viewport,
   // and the players' cloth and the whole crowd stay until the last one
   assert.ok(LEVELS.every((l) => l.viewport === 1));
+  // (REVIEW11: a side-on batter sees the bowler off the middle of the eye buffer: the lens edges go late and never fully)
+  assert.ok(LEVELS.slice(0, 3).every((l) => l.foveation === 0.25) && LEVELS.every((l) => l.foveation <= 0.75));
+  assert.ok(LEVELS[2].sky === 0 && LEVELS[2].turfFar < 100 && LEVELS[1].sky === 1 && LEVELS[1].turfFar >= 1e4, 'the cheap shader detail goes before the lens edges');
   assert.ok(LEVELS.slice(0, -1).every((l) => l.detail && l.crowd === 1 && l.turf));
   assert.deepEqual(QUALITY_NAMES, ['auto', 'ultra', 'high', 'medium', 'low', 'minimum']);
   assert.equal(fixedLevel('auto'), -1); assert.equal(fixedLevel('low'), 3);
@@ -70,9 +73,15 @@ test('frame stats: who is late (processor, graphics, or either)', () => {
 });
 
 test('sharpness: the choice of the player, never changed by the game; 90 Hz is earned between sessions', () => {
-  assert.ok(SHARPNESS.standard === 1 && SHARPNESS.auto === 1 && SHARPNESS.high > 1 && SHARPNESS.max <= 1.3);
-  assert.ok(Object.values(SHARPNESS).every((v) => v >= 1), 'never under the headset\'s own resolution');
-  assert.deepEqual(SHARPNESS_NAMES, ['standard', 'high', 'max']);
+  // Standard is the panel's own pixels (the browser's recommended size is smaller on the Quest)
+  assert.deepEqual(SHARPNESS_NAMES, ['lighter', 'standard', 'high']);
+  assert.equal(sharpnessScale('lighter', 1.2), 1);
+  assert.equal(sharpnessScale('standard', 1.2), 1.2);
+  assert.equal(sharpnessScale('standard', null), 1.2, 'a guess until a session has said');
+  assert.equal(sharpnessScale('standard', 1), 1);
+  assert.equal(sharpnessScale('standard', 3), 1.5, 'never a silly size');
+  assert.ok(sharpnessScale('high', 1.2) > 1.2 && sharpnessScale('high', 1.5) <= 1.6);
+  assert.ok(SHARPNESS_NAMES.every((n) => sharpnessScale(n, 1.2) >= 1), 'never under the browser\'s own size');
   // a short session decides nothing
   assert.deepEqual(nextStart({ level: 1, cpu: 1 }, { s: 60, start: 1, typical: 1, cpu: 1, latePct: 0, fits90: true }), { level: 1, cpu: 1, hz90Fail: 0 });
   // 72 Hz held easily and the work would fit 90: try 90 next time

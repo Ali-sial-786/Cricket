@@ -125,6 +125,11 @@ function cloudTexture() {
 
 const lin = (hex) => { const c = new THREE.Color(hex); return new THREE.Vector3(c.r, c.g, c.b); };
 
+// Quality hooks (uniforms: switching them recompiles nothing). uSkyDetail 1: the full sky; 0: one
+// cloud layer and no screen-space shading of the cloud edges (the cirrus fetch and the
+// derivatives skipped; flatter, softer-edged clouds).
+export const SKY_QUALITY = { uSkyDetail: { value: 1 } };
+
 export function buildSky(parent, centreZ) {
   const uniforms = {
     uClouds: { value: cloudTexture() },        // (~80 ms in software GL)
@@ -137,6 +142,7 @@ export function buildSky(parent, centreZ) {
     uSun: { value: lin(0xfff6e2) },
     uCloudLit: { value: lin(0xffffff) },
     uCloudShade: { value: lin(0xa6b2c4) },
+    uSkyDetail: SKY_QUALITY.uSkyDetail,
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -151,7 +157,7 @@ export function buildSky(parent, centreZ) {
     fragmentShader: /* glsl */`
       uniform sampler2D uClouds; uniform float uTime; uniform vec3 uSunDir;
       uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunHaze; uniform vec3 uSun;
-      uniform vec3 uCloudLit; uniform vec3 uCloudShade;
+      uniform vec3 uCloudLit; uniform vec3 uCloudShade; uniform float uSkyDetail;
       varying vec3 vWorld;
       #include <common>
       void main() {
@@ -171,7 +177,7 @@ export function buildSky(parent, centreZ) {
         vec2 cp = d.xz / (h + 0.09) * (1.0 + 0.9 * h);
         float up = smoothstep(0.35, 0.85, h);
         vec4 c1 = texture2D(uClouds, cp * 0.15 + vec2(0.31, 0.17));
-        vec4 c2 = texture2D(uClouds, cp * 0.07 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
+        vec4 c2 = uSkyDetail > 0.5 ? texture2D(uClouds, cp * 0.07 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime) : vec4(0.0);
         float fade = smoothstep(0.015, 0.16, h);
         // Fair-weather cumulus bank toward the horizon; a clearer, deeper sky overhead, with crisper,
         // broken (not blurrier) edges where the texture is magnified most.
@@ -182,7 +188,7 @@ export function buildSky(parent, centreZ) {
         // derivatives): where it thickens upward we are at its base - flatter, firmer and greyer, seen
         // from below; where it thins upward, the billowed top catching the light.
         float gx = dFdx(c1.r), gy = dFdy(c1.r);
-        float gdir = gy / (abs(gx) + abs(gy) + 0.004);
+        float gdir = uSkyDetail > 0.5 ? gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
         float base = smoothstep(0.15, 0.8, gdir) * (1.0 - up), top = smoothstep(0.15, 0.8, -gdir);
         cr = mix(cr, smoothstep(0.28, 0.55, c1.r), base * 0.55);
         float dens = cr * fade * (1.0 - 0.86 * up);
@@ -209,8 +215,15 @@ export function buildSky(parent, centreZ) {
         #include <colorspace_fragment>
       }`,
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 16), mat);
-  sky.renderOrder = -10;
+  // Only the dome above world y = -12 m: below that, from any camera in the ground, the turf, the
+  // stands or the skyline's opaque foot are always in front (the open bottom is never seen), and
+  // the lower half of a full sphere was rasterised under the whole field in every view.
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 9, 0, Math.PI * 2, 0, Math.acos((40 - 12) / 600)), mat);
+  // Drawn LAST of the opaque things (it neither writes depth nor is ever in front of anything): the
+  // depth test then rejects every pixel the stands, turf and figures already cover, so the sky's
+  // shader only runs where the sky shows (a third of the batter's view, not all of it).
+  sky.renderOrder = 100;
+  sky.name = 'sky';
   sky.position.set(0, -40, centreZ);
   sky.frustumCulled = false;
   parent.add(sky);
@@ -219,6 +232,7 @@ export function buildSky(parent, centreZ) {
     new THREE.MeshBasicMaterial({ map: skylineTexture(), transparent: true, side: THREE.BackSide, depthWrite: false, fog: true }));
   skyline.position.set(0, 26, centreZ);
   skyline.renderOrder = -9;
+  skyline.name = 'skyline';
   parent.add(skyline);
 
   return { sky, skyline, update(t) { uniforms.uTime.value = t % 10000; } };

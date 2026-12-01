@@ -29,6 +29,7 @@ export class XRSessionManager {
     this.slowSeconds = 0;
     this.maxRate = CONFIG.xr.maxFrameRate;     // the quality level's cap (setMaxRate)
     this.fbScale = CONFIG.xr.framebufferScale; // for the next session (setFramebufferScale)
+    this.nativeScale = null; this.pickScale = null; this.fbSize = null;
     this.foveation = CONFIG.xr.foveation;
     this.vpScale = 1;                          // requested viewport scale (setViewportScale)
     this.vpSupported = typeof XRView !== 'undefined' && 'requestViewportScale' in XRView.prototype;
@@ -61,11 +62,18 @@ export class XRSessionManager {
       const r = this.renderer;
       r.xr.setReferenceSpaceType('local-floor');
       r.xr.setFoveation(this.foveation);
+      // The panel's own size as a multiple of the browser's recommended one (the sharpness setting is in those terms).
+      let nat = 0;
+      try { if (typeof XRWebGLLayer !== 'undefined' && XRWebGLLayer.getNativeFramebufferScaleFactor) nat = XRWebGLLayer.getNativeFramebufferScaleFactor(session); } catch { /* no */ }
+      this.nativeScale = nat > 0 && isFinite(nat) ? nat : null;
+      if (this.pickScale) this.fbScale = this.pickScale(this.nativeScale);
       r.xr.setFramebufferScaleFactor(this.fbScale);
       this.fbActive = this.fbScale;                 // (this session's: fixed from here)
       if (kind === 'ar') r.setClearAlpha(0); else r.setClearAlpha(1);
       await r.xr.setSession(session);
       r.xr.setFoveation(this.foveation);
+      // (what we got: one eye's pixels, for the menu's readout)
+      try { const bl = r.xr.getBaseLayer && r.xr.getBaseLayer(); const w = bl && (bl.textureWidth || bl.framebufferWidth), h = bl && (bl.textureHeight || bl.framebufferHeight); this.fbSize = w && h ? (bl.textureWidth ? `${w}×${h}` : `${Math.round(w / 2)}×${h}`) : null; } catch { this.fbSize = null; }
       this.wireViewportScale();
       // System recenter (long-press Meta button) resets the reference space.
       const ref = r.xr.getReferenceSpace();

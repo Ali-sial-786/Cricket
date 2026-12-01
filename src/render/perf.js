@@ -9,9 +9,10 @@
 // Console / harness: __game.perf.force('low') (or 'auto'), __game.perf.report()
 // (texture / geometry memory estimates and the current numbers).
 import { CONFIG } from '../config.js';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, SHARPNESS, nextStart, FrameStats, Governor, fixedLevel, deviceKey, startLevel } from './quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, sharpnessScale, nextStart, FrameStats, Governor, fixedLevel, deviceKey, startLevel } from './quality.js';
 import { ShadowPool, Humanoid, ANIM_LOD } from './humanoid.js';
 import { GROUND_QUALITY } from './ground.js';
+import { SKY_QUALITY } from './sky.js';
 import { PerfPanel } from './perfPanel.js';
 import { loadJSON, saveJSON } from '../game/settings.js';
 
@@ -81,7 +82,7 @@ export class PerfControl {
   get spec() { return LEVELS[Math.max(0, this.applied)]; }
   get cspec() { return CPU_LEVELS[Math.max(0, this.cApplied)]; }
   // The eye buffers' scale for the next session: the player's setting (the headset's own size unless they ask for more).
-  get sharpness() { return SHARPNESS[this.sharp] || 1; }
+  get sharpness() { const xm = this.game.xrManager; return sharpnessScale(this.sharp, xm && xm.nativeScale); }
 
   // Would the game's own work fit the period of `hz` with room to spare?
   fits(hz, share = 0.7) { return this.stats.work < share * 1000 / hz; }
@@ -209,7 +210,7 @@ export class PerfControl {
     const lim = late < 2 ? 'nothing' : P.gpuS > P.cpuS * 1.5 ? 'graphics' : P.cpuS > P.gpuS * 1.5 ? 'processor' : 'both';
     const L = this.spec, fb = this.xm && this.xm.fbActive ? this.xm.fbActive : this.sharpness;
     return {
-      fps, hz, latePct: late, limit: lim, level: L.name, work,
+      fps, hz, latePct: late, limit: lim, level: L.name, work, size: this.xm && this.xm.fbSize ? this.xm.fbSize : null,
       text: `${fps.toFixed(0)} of ${hz} fps · ${late.toFixed(0)}% late · limit: ${lim} · ${L.name}${this.gov.fixed >= 0 ? '' : ' (auto)'} · ${Math.round(fb * 100)}% res · work ${work.toFixed(1)} ms · ${P.changes} changes`,
     };
   }
@@ -225,6 +226,7 @@ export class PerfControl {
       xm.setViewportScale(vision ? 1 : L.viewport);            // (the vision pass reads the full eye viewports)
       xm.setMaxRate(Math.min(L.hz, C.hz));
       xm.setFramebufferScale(this.sharpness);                  // (the next session's)
+      xm.pickScale = (native) => sharpnessScale(this.sharp, native);     // (once the session can say what the panel's own size is)
     }
     const crowd = g.env && g.env.crowd;
     if (crowd && crowd.userData.setQuality) crowd.userData.setQuality(L.crowd, L.crowdAnim);
@@ -233,6 +235,8 @@ export class PerfControl {
     const h = Humanoid.all[0];
     if (h && h.material.userData.uniforms.uDetail) h.material.userData.uniforms.uDetail.value = L.detail ? 1 : 0;   // (shared by every figure)
     GROUND_QUALITY.uDetOn.value = L.turf ? 1 : 0;
+    GROUND_QUALITY.uDetFar.value = L.turfFar;
+    SKY_QUALITY.uSkyDetail.value = L.sky;
     if (g.particles) g.particles.keep = Math.min(L.particles, C.particles);
     if (g.vision && g.vision.setCap) g.vision.setCap(L.visionSteps, L.visionRegion);
     Object.assign(ANIM_LOD, ANIM_LEVELS[C.anim] || ANIM_LEVELS[0]);   // (far, calm fielders posed less often: render/humanoid.js)

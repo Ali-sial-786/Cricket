@@ -501,10 +501,12 @@ const SURFACE_VERT = /* glsl */`
   }`;
 
 // Quality hook (render/quality.js): 0 skips the detail texture on the turf and the pitch (one fetch a pixel fewer).
-export const GROUND_QUALITY = { uDetOn: { value: 1 } };
+// uDetFar: beyond this distance from the eye (m) the turf skips its detail fetch (it fades out over
+// the 6 m before): 1e4 = everywhere (the full picture); ~12 = the grain only near you.
+export const GROUND_QUALITY = { uDetOn: { value: 1 }, uDetFar: { value: 1e4 } };
 
 const SURFACE_FRAG_HEAD = /* glsl */`
-  uniform sampler2D uMap; uniform sampler2D uDetail; uniform vec3 uIrr; uniform float uDetOn;
+  uniform sampler2D uMap; uniform sampler2D uDetail; uniform vec3 uIrr; uniform float uDetOn; uniform float uDetFar;
   varying vec3 vWorld; varying vec2 vUv; varying vec2 vDUv;
   #include <common>
   #include <fog_pars_fragment>
@@ -525,7 +527,7 @@ function surfaceMaterial(map, detail, x0, z0, w, l, extraUniforms, fragBody, fog
       uMap: { value: map }, uDetail: { value: detail },
       uMapXf: { value: new THREE.Vector4(x0, z0, 1 / w, 1 / l) },
       uDetRot: { value: detailRot() },
-      uDetOn: GROUND_QUALITY.uDetOn,
+      uDetOn: GROUND_QUALITY.uDetOn, uDetFar: GROUND_QUALITY.uDetFar,
       uIrr: { value: new THREE.Vector3(irr.r, irr.g, irr.b) },
       ...extraUniforms,
     },
@@ -541,8 +543,10 @@ const TURF_FRAG = /* glsl */`
   uniform float uCZ;
   void main() {
     vec3 m = texture2D(uMap, vUv).rgb;
-    float d = uDetOn > 0.5 ? texture2D(uDetail, vDUv).r - 0.5 : 0.0;
-    vec3 vd = normalize(vWorld - cameraPosition);
+    vec3 ve = vWorld - cameraPosition;
+    float dist = length(ve);
+    float d = uDetOn > 0.5 && dist < uDetFar ? (texture2D(uDetail, vDUv).r - 0.5) * (1.0 - smoothstep(uDetFar - 6.0, uDetFar, dist)) : 0.0;
+    vec3 vd = ve / dist;
     // Mowing stripes along the pitch, soft-edged, filtered against the pixel's
     // footprint (fading out where a pixel spans a stripe: no moire far away),
     // none on the square, fainter past the rope.
@@ -590,7 +594,14 @@ export function buildGround(stadium, pitchGroup) {
   const detail = detailTexture(), macro = macroTexture(), pitchMap = pitchTexture();     // (~40, ~70, ~90 ms in software GL)
 
   // Outfield: one disc out to under the stands.
-  const turfGeo = new THREE.CircleGeometry(CONFIG.field.groundRadius + 12, 96);
+  // (with a hole under the pitch mesh, 4 cm inside its edges: the turf there was shaded and then
+  // painted over by the pitch in every frame)
+  const turfShape = new THREE.Shape().absarc(0, 0, CONFIG.field.groundRadius + 12, 0, Math.PI * 2, false);
+  {
+    const e = 0.04, x0 = -PM_HALF_W + e, x1 = PM_HALF_W - e, y0 = -(PM_Z1 - e - CZ), y1 = -(PM_Z0 + e - CZ);   // (shape y = -local z)
+    turfShape.holes.push(new THREE.Path().moveTo(x0, y0).lineTo(x0, y1).lineTo(x1, y1).lineTo(x1, y0).lineTo(x0, y0));
+  }
+  const turfGeo = new THREE.ShapeGeometry(turfShape, 96);
   turfGeo.rotateX(-Math.PI / 2);
   turfGeo.deleteAttribute('uv'); turfGeo.deleteAttribute('normal');
   const turfMat = surfaceMaterial(macro, detail, -MACRO_S / 2, CZ - MACRO_S / 2, MACRO_S, MACRO_S,
@@ -616,6 +627,11 @@ export function buildGround(stadium, pitchGroup) {
   const pitchMesh = new THREE.Mesh(pGeo, pitchMat);
   pitchMesh.position.set(0, 0.003, (PM_Z0 + PM_Z1) / 2);
   pitchMesh.name = 'pitchStrip';
+  // Draw order of the big opaque surfaces, nearest and most covering first so the depth test throws
+  // away what they hide before it is shaded: the pitch (over the turf under it), then the turf;
+  // the crowd's cards and the stands after (crowd.js, stadium.js), the sky last (sky.js).
+  pitchMesh.renderOrder = -3;
+  ground.renderOrder = -2;
   pitchGroup.add(pitchMesh);
 
   // Boundary cushion (a padded triangle, crest on the boundary line) + the
