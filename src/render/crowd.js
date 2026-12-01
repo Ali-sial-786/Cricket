@@ -376,7 +376,12 @@ const VERT = /* glsl */`
     float sway = uAnim * (sin(t * 0.8 + ph) * 0.018 + sin(t * 2.3 + ph * 3.0) * 0.006);
     float far = smoothstep(45.0, 100.0, length(cameraPosition - seat.xyz));
     if (kind < 0.5) {
-      p += right * (cx * 0.425 * (1.0 + 0.12 * far) + sway) * scale;
+      // Each fan leans a little their own way (a few degrees off upright), and a seated one leans back
+      // into the seat: the card's top sits ~20 cm behind its foot, so a stand seen close up has depth
+      // within each figure in stereo, not only between the rows. (Standing: nearly upright.)
+      float lean = (rnd2 - 0.5) * 0.14, back = mix(0.2, 0.06, standing);
+      p += right * (cx * 0.425 * (1.0 + 0.12 * far) + sway + cy * lean) * scale;
+      p.xz -= n2 * (cy * back * scale);
       p.y += (cy * 1.7 + standing * 0.4) * scale + lift + 0.006 * sin(t * 1.3 + ph);
     } else if (kind < 1.5) {
       // A flag held up beside its owner: swings about the hands, the free corner flaps.
