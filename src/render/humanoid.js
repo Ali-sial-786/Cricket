@@ -73,6 +73,7 @@ function prepareRig(meta, bin) {
   sculptHead(lods, meta);
   const headL = replaceHead(lods, J, meta);
   fitClothes(lods, J, meta);
+  clothFolds(lods, J);
   slimBoots(lods, J, meta);
   const down = new THREE.Vector3(0, -1, 0), d = new THREE.Vector3();
   const bindQ = {}, canon = {};
@@ -276,6 +277,49 @@ function fitClothes(lods, J, meta) {
       P.setX(v, P.getX(v) * f); P.setZ(v, 0.052 + (P.getZ(v) - 0.052) * f);
     }
   }));
+}
+
+// Folds that keep their shape at every distance and detail level (the kit shader's procedural folds are
+// fine ones and go with uDetail): broad hollows baked into the cloth's occlusion (kit.y) at load. Behind
+// the shoulders the shirt pulls into folds from the armpits (lighter in front), it blouses in two or
+// three rolls over the waistband, the collar shades the yoke under its edge and its own rolled edge, and
+// the skin creases inside the elbow (a long sleeve painted over it gets its fold there). The trousers'
+// knees and break are with their own occlusion (trousers.js).
+function clothFolds(lods, J) {
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const g = (t) => Math.exp(-t * t), NB = 32, ang = (x, z) => Math.atan2(x, z - 0.02);
+  for (const L of lods) {
+    // the collar's lower edge round the neck: its lowest point in each of NB directions
+    const edge = new Float32Array(NB).fill(Infinity), ds = L.find((p) => p.name === 'Details_Shirt');
+    const bin = (x, z) => Math.min(NB - 1, Math.floor((ang(x, z) / (2 * Math.PI) + 0.5) * NB));
+    if (ds) { const P = ds.geo.attributes.position, K = ds.geo.attributes.kit;
+      for (let v = 0; v < P.count; v++) if (K.getX(v) === 2 && P.getY(v) > 1.4) { const b = bin(P.getX(v), P.getZ(v)); edge[b] = Math.min(edge[b], P.getY(v)); } }
+    const edgeY = (x, z) => { const b = bin(x, z); return Number.isFinite(edge[b]) ? edge[b] : 1.447; };
+    for (const p of L) {
+      const P = p.geo.attributes.position, K = p.geo.attributes.kit, N = p.geo.attributes.normal;
+      for (let v = 0; v < P.count; v++) {
+        const x = P.getX(v), y = P.getY(v), z = P.getZ(v), ax = Math.abs(x);
+        let f = 0;
+        if (p.name === 'Performance_Polo') {
+          // from the armpits, radiating (behind the shoulder most)
+          const px = ax - 0.17, py = y - 1.3, r2 = px * px + py * py, a = Math.atan2(py, px);
+          f += (0.1 + 0.14 * ss(0.02, -0.05, z)) * Math.max(0, Math.sin(a * 3 + 1)) ** 2 * Math.exp(-r2 / 0.005) * ss(0.012, 0.035, Math.sqrt(r2));
+          // the rolls over the waistband, deeper at the sides and back
+          f += 0.2 * Math.max(0, Math.sin(y * 90 + 1.5 * Math.sin(x * 18 + z * 10))) ** 2 * g((y - 1.12) / 0.04) * (0.55 + 0.45 * Math.max(ss(0.05, 0.16, ax), ss(0.02, -0.05, z)));
+          // the collar's shadow on the yoke, under its edge
+          if (y > 1.38) { const d = edgeY(x, z) - y; if (d > -0.004) f += 0.32 * g(Math.max(0, d) / 0.012); }
+        } else if (p.name === 'Details_Shirt' && K.getX(v) === 2 && y > 1.4) {
+          f += 0.15 * ss(0.008, 0.0, y - edgeY(x, z));            // (the collar's rolled lower edge)
+        } else if (p.name === 'Athlete_Body' && K.getX(v) === 5 && y < 1.3 && ax > 0.25) {
+          const e = x > 0 ? J.elbowL : J.elbowR, s0 = x > 0 ? J.shoulderL : J.shoulderR;
+          const ux = e.x - s0.x, uy = e.y - s0.y, uz = e.z - s0.z, ul = Math.hypot(ux, uy, uz);
+          const ta = ((x - e.x) * ux + (y - e.y) * uy + (z - e.z) * uz) / ul;
+          f += 0.16 * g(ta / 0.025) * ss(0.1, 0.6, N.getZ(v));     // (inside the elbow: forward in the bind pose)
+        }
+        if (f > 0) K.setY(v, K.getY(v) * (1 - Math.min(0.4, f)));
+      }
+    }
+  }
 }
 
 // The source face is a friendly cartoon's: round cheeks, a short chin, huge
@@ -1213,6 +1257,10 @@ function kitMaterial(fig = null) {
             // placket buttons
             float bt = length(vec2(vBind.x, mod(vBind.y - 1.405, 0.025) - 0.0125));
             c *= 1.0 - 0.25 * smoothstep(0.0032, 0.0022, bt) * step(1.40, vBind.y) * step(vBind.y, 1.452) * step(side, 0.006);
+            // the placket's edges either side of the buttons and across its foot: a seam's shadow
+            // (gone before it is under a pixel or two)
+            float pe = min(abs(side - 0.013) + step(vBind.y, 1.372), abs(vBind.y - 1.372) + step(0.013, side));
+            c *= 1.0 - 0.28 * smoothstep(max(0.0012, fw), 0.0, pe) * step(vBind.y, 1.456) * (1.0 - smoothstep(0.002, 0.004, fw));
           } else if (vBind.z < -0.03 && FIG(2).w < 1.5) {
             vec2 uNum = vec2(FIG(12).w, FIG(16).x); float uNameLen = FIG(7).w; vec3 uKit3 = FIG(2).rgb;
             // back: name over the number, printed in trim with a dark outline
