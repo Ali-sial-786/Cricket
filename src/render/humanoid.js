@@ -1584,7 +1584,10 @@ function kitMaterial(fig = null) {
     { float vd = length(vViewPosition); gFar = smoothstep(12.0, 26.0, vd);
       if (gFar > 0.0) { float nv = 1.0 - abs(dot(normal, normalize(vViewPosition)));
         totalEmissiveRadiance += diffuseColor.rgb * (0.25 * gFar * nv * nv * nv);          // (a soft lift in its own colour toward the edge...)
-        diffuseColor.rgb *= 1.0 - 0.35 * gFar * smoothstep(0.82, 0.97, nv); } }            // (...and the very outline darkened, against bright boards)
+        diffuseColor.rgb *= 1.0 - 0.35 * gFar * smoothstep(0.82, 0.97, nv); }            // (...and the very outline darkened, against bright boards)
+      // a face from under 1.2 m (a man beside you, a replay's close-up): a softer terminator, so the light
+      // turns round the cheeks and jaw instead of cutting the head mesh's planes into them
+      if (gKind > 0.5 && gKind < 1.5 && vHeadW > 0.5) gWrap += 0.12 * (1.0 - smoothstep(0.8, 1.2, vd)); }
   #endif`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   #ifdef FP_BODY
