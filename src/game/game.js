@@ -1124,6 +1124,8 @@ export class Game {
     if (this.ballOverride) {
       this.ballView.trailGrowing = false;
       this.ballView.update(this.ballOverride.pos, 0, null, false);
+      const bw = this.figures.bowler;     // (in the bowler's fingers: its seam along them -- BowlerView.handPos drew it there)
+      if (bw._ballOut === this.ballOverride.pos && bw.holdingBall()) bw.seam(this.ballView.mesh.quaternion);
     } else if (b.active && this.ballView.visible) {
       // Extrapolate the sub-step remainder so the ball is drawn at frame time.
       const lag = paused ? 0 : clamp(this.simTime - this.world.time, 0, 0.01);

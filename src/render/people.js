@@ -252,6 +252,7 @@ export class BowlerView {
     this.actor.h.lodNear = 45;         // (the man you face: full detail from the top of his mark (up to ~35 m) through his delivery: no LOD pop in his run-up)
     this.fig = this.actor.h.root;      // for visibility toggling elsewhere
     this.grip = 0;                     // his hand round the ball (Humanoid.setGrip)
+    this._ballOut = null;              // (the point handPos last drew the ball at: game.js turns its seam)
     this.show(false);
   }
   show(v) { this.actor.visible = v; }
@@ -271,7 +272,10 @@ export class BowlerView {
     return r;
   }
   holdingBall() { return this.actor.visible && this.actor.holdingBall(); }
-  handPos(out) { return this.actor.handPos(out, 'R'); }
+  // (where the ball is drawn while he holds it: in his fingers -- Actor.handPos is the release solver's point)
+  handPos(out) { this._ballOut = out; return this.actor.h.gripBall(out); }
+  // (and its seam along his fingers: Humanoid.gripSeam)
+  seam(q) { return this.actor.h.gripSeam(q); }
 }
 
 // Fielders (+ keeper + bowler-fielder).

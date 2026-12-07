@@ -191,6 +191,13 @@ function athleteBuild(lods, J, meta) {
 // palm, short of the knuckles) and the wrist are as they were. No joint moves.
 export const KNUCKLE = 0.104;          // (m along the hand from the wrist joint: where the fingers start; catchHands.js curls from it too)
 const FINGER_K = 0.85;
+// The hands' pose in the kit shader (the right hand's frame RIG.grip: t along the hand, n out of the palm,
+// z = t x n to the thumb): the fingers bend from the knuckle line round an arc of radius r / curl for L
+// (centre-line y out of the palm), straight beyond; rest: every hand's curl at rest; gripping (1): index
+// and middle round radius r (the ball at its centre, ballZ across), ring and little round `tight`, the
+// thumb turned in (rad), the wrist cocked back (rad).
+export const HAND = { rest: 0.3, r: 0.05, tight: 0.028, L: 0.065, y: 0.028, ballZ: 0.037, thumb: 1.1, cock: 0.55 };
+const f4 = (x) => x.toFixed(4);
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -925,21 +932,31 @@ function kitMaterial(fig = null) {
           }
         #endif
         vArmW = upperW + foreW;
-        // The bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip): the wrist cocked
-        // back, so the ball (Actor.handPos: 6 cm out along the hand) is in front of the palm, and the fingers
-        // curled over it from the knuckles, the tips most. In bind space, the normals turned with them.
-        vec3 gripP = position; float gripA = 0.0;
-        if (k > 4.5 && k < 5.5 && vHandW > 0.5 && position.x < 0.0) {
-          float gg = FIG(16).y;
-          if (gg > 0.0) {
-            vec3 d = position - uGripO; float t = dot(d, uGripA), n = dot(d, uGripN), s = t - ${KNUCKLE.toFixed(3)};
-            float phi = gg * 2.2 * clamp(s / 0.06, 0.0, 1.0), m = n - 0.01;
-            float t2 = s > 0.0 ? ${KNUCKLE.toFixed(3)} + s * cos(phi) - m * sin(phi) : t, n2 = s > 0.0 ? 0.01 + s * sin(phi) + m * cos(phi) : n;
-            float th = -gg * 1.0 * clamp((t2 + 0.01) / 0.04, 0.0, 1.0);
-            float t3 = t2 * cos(th) - n2 * sin(th), n3 = t2 * sin(th) + n2 * cos(th);
-            gripP = position + uGripA * (t3 - t) + uGripN * (n3 - n);
-            gripA = (s > 0.0 ? phi : 0.0) + th;
+        // The hands (bind space, the normals turned with them): at rest the fingers a little curled from the
+        // knuckles (HAND.rest); the bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip)
+        // a seam grip -- index and middle bent round it from the knuckles, the ring and little fingers curled
+        // tighter at its side, the thumb in across the palm under it, the wrist cocked back (the ball drawn
+        // there: Humanoid.gripBall). The left hand is the right mirrored (uGrip*: the right's frame).
+        vec3 gripP = position, gZ = cross(uGripA, uGripN); float gripA = 0.0, gripT = 0.0, gripS = 0.0;
+        if (k > 4.5 && k < 5.5 && vHandW > 0.5) {
+          gripS = position.x < 0.0 ? 1.0 : -1.0;
+          float gg = gripS > 0.0 ? FIG(16).y : 0.0, cu = max(gg, ${f4(HAND.rest)});
+          vec3 pm = vec3(position.x * gripS, position.yz), d = pm - uGripO;
+          float t = dot(d, uGripA), n = dot(d, uGripN), z = dot(d, gZ), s = t - ${f4(KNUCKLE)}, t2 = t, n2 = n, z2 = z;
+          if (s > 0.0) {
+            float kk = cu / mix(${f4(HAND.r)}, ${f4(HAND.tight)}, gg * smoothstep(0.0, -0.03, z)) + 1e-4;
+            float th = kk * min(s, ${f4(HAND.L)}), e = max(0.0, s - ${f4(HAND.L)}), c = cos(th), sn = sin(th), m = n - ${f4(HAND.y)};
+            t2 = ${f4(KNUCKLE)} + sn / kk + e * c - m * sn; n2 = ${f4(HAND.y)} + (1.0 - c) / kk + e * sn + m * c; gripA = th;
+          } else if (gg > 0.0) {
+            gripT = gg * ${f4(HAND.thumb)} * smoothstep(0.035, 0.055, z) * smoothstep(0.0, 0.05, t);
+            float c = cos(gripT), sn = sin(gripT), dy = n - 0.01, dz = z - 0.04;
+            n2 = 0.01 + dy * c + dz * sn; z2 = 0.04 - dy * sn + dz * c;
           }
+          float cw = -gg * ${f4(HAND.cock)} * clamp((t2 + 0.01) / 0.04, 0.0, 1.0), cc = cos(cw), cs = sin(cw);
+          float t3 = t2 * cc - n2 * cs, n3 = t2 * cs + n2 * cc;
+          gripA += cw;
+          vec3 q = pm + uGripA * (t3 - t) + uGripN * (n3 - n) + gZ * (z2 - z);
+          gripP = vec3(q.x * gripS, q.yz);
         }
         vBind = position;
         vHairE = color.r; vTro = color.gb;
@@ -1010,9 +1027,13 @@ function kitMaterial(fig = null) {
         #endif
         vSlot = k; vMat = mt;`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-        if (gripA != 0.0) {
-          float na = dot(objectNormal, uGripA), nn = dot(objectNormal, uGripN), c = cos(gripA), sn = sin(gripA);
-          objectNormal += uGripA * (na * c - nn * sn - na) + uGripN * (na * sn + nn * c - nn);
+        if (gripS != 0.0) {
+          vec3 nm = vec3(objectNormal.x * gripS, objectNormal.yz);
+          float nn = dot(nm, uGripN), nz = dot(nm, gZ), c = cos(gripT), sn = sin(gripT);
+          nm += uGripN * (nn * c + nz * sn - nn) + gZ * (-nn * sn + nz * c - nz);
+          float na = dot(nm, uGripA); nn = dot(nm, uGripN); c = cos(gripA); sn = sin(gripA);
+          nm += uGripA * (na * c - nn * sn - na) + uGripN * (na * sn + nn * c - nn);
+          objectNormal = vec3(nm.x * gripS, nm.yz);
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         transformed = gripP;
@@ -2202,6 +2223,28 @@ export class Humanoid {
   }
 
   worldPos(name, out) { return this.bones[name].getWorldPosition(out); }
+  // Where the ball is drawn in the right hand (world, into out): out along the hand where Actor.handPos has
+  // it (the release solver's point) while the hand is open, in the seam grip's fingers as it closes
+  // (uGrip; the kit shader's HAND pose, the same numbers).
+  gripBall(out) {
+    this.update();
+    const G = RIG.grip, g = this.u.uGrip.value;
+    if (!RIG.gripBall) {
+      const c = Math.cos(-HAND.cock), sn = Math.sin(-HAND.cock), t = KNUCKLE, n = HAND.y + HAND.r;
+      RIG.gripBall = G.o.clone().addScaledVector(G.a, t * c - n * sn).addScaledVector(G.n, t * sn + n * c)
+        .addScaledVector(new THREE.Vector3().crossVectors(G.a, G.n), HAND.ballZ);
+    }
+    out.copy(G.o).addScaledVector(G.a, 0.06).lerp(RIG.gripBall, g);
+    return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+  }
+  // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
+  // index and middle (its axis across the hand), into q.
+  gripSeam(q) {
+    this.update();
+    const G = RIG.grip;
+    _v.crossVectors(G.a, G.n).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    return q.setFromUnitVectors(_v2.set(0, 1, 0), _v);
+  }
 
   // Two-bone IK: limb = 'L' | 'R' arm, or 'legL' | 'legR'.
   ikArm(side, target, pole) {
