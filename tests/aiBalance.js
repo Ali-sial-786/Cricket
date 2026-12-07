@@ -13,7 +13,7 @@ import { CONFIG } from '../src/config.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 import { BatGeometry, aiBatConfig } from '../src/physics/bat.js';
 import { playerDelivery } from '../src/game/bowlingInput.js';
-import { playerBowler } from '../src/game/bowlerTypes.js';
+import { playerBowler, autoPaceKmh } from '../src/game/bowlerTypes.js';
 import { padHit } from '../src/game/lbwFlow.js';
 import { trackLbw, umpireDecision, lawOut } from '../src/game/lbw.js';
 import { aiWillReview } from '../src/game/edgeTrack.js';
@@ -49,7 +49,8 @@ const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter
 // byShot: { shot: { n, out, pad, edge, miss, runs } }, byEx: { misplay kind: {...} },
 // byCls: { length band (the mix's good / full / short / yorker, or the aim): {...} }.
 // auto: bowled as the game's auto run-up bowls them (bowling.js autoBowl): the stock ball at the
-// machine's pace (130 km/h, within the bowler's range), released exactly at the aim; otherwise a
+// machine's pace (130 km/h) or, outside the bowler's range, his stock pace (bowlerTypes.js autoPaceKmh),
+// released exactly at the aim; otherwise a
 // pace across his range, a few degrees off the aim, and one of his deliveries at random.
 export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false } = {}) {
   const rng = makeRng(seed * 9973 + 7);
@@ -69,7 +70,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     const rel = new Vec3(0.5, 2.05, -18.95);
     if (MIX) A = mixAim(kind, rng);
     const aimPt = { x: A.x, z: -A.len };
-    const effort = auto ? Math.pow((Math.min(Math.max(130, bowler.pace[0]), bowler.pace[1]) - bowler.pace[0]) / Math.max(1, bowler.pace[1] - bowler.pace[0]), 1 / 0.85)
+    const effort = auto ? Math.pow((autoPaceKmh(bowler, 130) - bowler.pace[0]) / Math.max(1, bowler.pace[1] - bowler.pace[0]), 1 / 0.85)
       : kind === 'spin' ? 0.35 + 0.4 * rng() : 0.55 + 0.4 * rng();
     const speed = (B.effortHandSpeed[0] + (B.effortHandSpeed[1] - B.effortHandSpeed[0]) * effort) * 2.6 / B.paceMultiplier;
     const el = (B.neutralElevationDeg + (auto ? 0 : rng.gauss() * 4)) * Math.PI / 180;
@@ -154,14 +155,57 @@ function playOut(world, ai, plan, t0, rng, difficulty, out) {
   return plan.shot.type === 'leave' ? 'left' : 'beaten';
 }
 
+// Where you would take a catch (fieldController.js planCatch): the point of its flight nearest chest
+// height in the moments the fielder could be there, not one reached almost at once (C.minTime) or right
+// behind the striker (C.minGap: an edge to the keeper is taken further back along its flight); null: none.
+const STRIKER_AT = { x: -0.4, z: -1.1 };
+function yourChance(pred, p) {
+  const C = CONFIG.catching;
+  const fit = (s) => {
+    if (s.t < C.minTime) return false;
+    const hv = Math.hypot(s.vx, s.vz) || 1;
+    return Math.hypot(s.x + s.vx / hv * C.standOff - STRIKER_AT.x, s.z + s.vz / hv * C.standOff - STRIKER_AT.z) >= C.minGap;
+  };
+  let best = null, first = null;
+  for (const s of pred.samples) {
+    if (s.bouncesSinceBat > 0) break;
+    if (s.t < p.t - 0.1 || s.t > p.t + 0.5) continue;
+    const score = Math.abs(s.y - 1.25);
+    if (!best || score < best.score) best = { s, score };
+    if (first == null && fit(s)) first = s.t;
+  }
+  if (best && !fit(best.s)) {
+    best = null;
+    for (const s of pred.samples) {
+      if (s.bouncesSinceBat > 0 || first == null || s.t > p.t + 0.5) break;
+      if (s.t < first || !fit(s)) continue;
+      const score = Math.abs(s.y - 1.25) + 2 * (s.t - first);
+      if (!best || score < best.score) best = { s, score };
+    }
+    if (!best) return null;
+  }
+  const s = best ? best.s : { x: p.x, y: p.y, z: p.z, vx: 0, vz: 1, t: p.t };
+  return fit(s) ? s : null;
+}
+
 // A ball he hit, to the field: 'caught' | 'r0'..'r6'.
 function field(world, rng, aggression, t0, difficulty, spinner) {
   const b = world.ball;
   const skill = CONFIG.ai[difficulty] || CONFIG.ai.medium;    // (the field's hands and arms by the difficulty, as fieldController.js)
-  const L = new Fielding({ rng, catchSkill: skill.catchSkill, throwSkill: 0.85 + (skill.catchSkill - 0.55) / (0.88 - 0.55) * 0.3, spinner });
+  // (you bowl: the field is the ten others -- modes.js fieldForBowling, bowlerFields false)
+  const L = new Fielding({ rng, catchSkill: skill.catchSkill, throwSkill: 0.85 + (skill.catchSkill - 0.55) / (0.88 - 0.55) * 0.3, spinner, bowlerFields: false });
   L.autoRuns = false;
   const pred = predict(b, { maxTime: 8, h: 1 / 240 });
   L.onHit(b, t0, pred);
+  // (a catch is yours when you bowl: fieldController.js planCatch puts you where it can be taken and you
+  // take it or drop it -- here at the level's catchSkill, as the in-game harness takes them; a chance
+  // with no point to take it from, the fielder there takes himself)
+  const ch = L.plan && L.plan.airborne ? yourChance(pred, L.plan) : null;
+  let dropAt = Infinity, mine = null;
+  if (ch) {
+    if (rng() < skill.catchSkill) return 'caught';
+    mine = L.fielders[L.plan.fi]; mine.playerControlled = true; dropAt = t0 + ch.t + 0.3;
+  }
   const est = L.estimateReturn();
   const bold = 0.25 + 0.5 * aggression;
   const runs = L.boundaryAhead() || est === 0 ? 0 : est === Infinity ? 3 : planRuns(est, bold, rng);
@@ -172,6 +216,7 @@ function field(world, rng, aggression, t0, difficulty, spinner) {
       // (played on: into his stumps off the bat, before anyone has fielded it -- bowling.js)
       if (e.type === 'wicket' && e.end === 'batting' && !e.thrown && !L.fielded && e.t - t0 < 0.6) return 'bowled';
     }
+    if (mine && (t >= dropAt || b.bouncesSinceBat > 0 || !b.active)) { if (b.active) L.playerDropped(mine, b); else mine.playerControlled = false; mine = null; }
     L.update(DT, t, b.active ? b : null, world);
     if (L.outcome) {
       if (L.outcome.kind === 'caught') return 'caught';
