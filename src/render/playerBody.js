@@ -76,12 +76,21 @@ const own = Object.prototype.hasOwnProperty;
 function copyInto(dst, src) {
   if (src === null || typeof src !== 'object') return src;
   if (Array.isArray(src)) {
-    const a = Array.isArray(dst) ? dst : [];
-    if (a.length !== src.length) a.length = src.length;
-    for (let i = 0; i < src.length; i++) a[i] = copyInto(a[i], src[i]);
-    return a;
+    // (a new one is src.slice(), so that its numbers are held unboxed as src's are; its own objects and arrays made anew)
+    if (!Array.isArray(dst)) { const n = src.slice(); for (let i = 0; i < n.length; i++) if (n[i] !== null && typeof n[i] === 'object') n[i] = copyInto(null, n[i]); return n; }
+    if (dst.length !== src.length) dst.length = src.length;
+    for (let i = 0; i < src.length; i++) dst[i] = copyInto(dst[i], src[i]);
+    return dst;
   }
-  const o = dst !== null && typeof dst === 'object' && !Array.isArray(dst) ? dst : {};
+  const o = dst !== null && typeof dst === 'object' && !Array.isArray(dst) ? dst : null;
+  if (!o) {
+    // (a new one is a copy of src's own shape, {...src}, so its numbers are held as src's are: a {} filled
+    // key by key goes over to a dictionary past a dozen keys, and every number put in it later is a new
+    // object kept as long as the copy is; its own objects and arrays made anew)
+    const n = { ...src };
+    for (const k in n) { const v = n[k]; if (v !== null && typeof v === 'object') n[k] = copyInto(null, v); }
+    return n;
+  }
   for (const k in o) if (!own.call(src, k)) delete o[k];
   for (const k in src) if (own.call(src, k)) o[k] = copyInto(o[k], src[k]);
   return o;
