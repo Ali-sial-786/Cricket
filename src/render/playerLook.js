@@ -92,7 +92,7 @@ export function lookFor(seed, team, role = 'player', kind = '') {
     const cl = (x) => Math.max(-1, Math.min(1, x)), j = () => (r() * 2 - 1) * 0.001;
     const f = cl(r() * 2 - 1 + B[0] + L.build * 60), m = cl(r() * 1.6 - (role === 'umpire' ? 0.6 : 1) + B[1]);
     const mp = Math.max(0, m), mn = Math.max(0, -m), lo = (x) => Math.max(-0.0035, x);
-    L.body = [lo(0.0045 * f + 1.5 * j()), lo(0.004 * f + 0.005 * mp - 0.0015 * mn + j()), lo(0.017 * Math.pow(mp, 1.5) - 0.003 * mn + j()), lo(0.0025 * f + 0.002 * m + j())];
+    L.body = [lo(0.009 * f + 1.5 * j()), lo(0.008 * f + 0.01 * mp - 0.0015 * mn + j()), lo(0.032 * Math.pow(mp, 1.5) - 0.003 * mn + j()), lo(0.005 * f + 0.004 * m + j())];
   }
   if (role === 'self') { L.sweatband = 0; L.sleeves = 0; L.build = 0; L.body = [0, 0, 0, 0]; }
   return L;

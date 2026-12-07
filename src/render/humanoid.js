@@ -303,20 +303,20 @@ function clothFolds(lods, J) {
         if (p.name === 'Performance_Polo') {
           // from the armpits, radiating (behind the shoulder most)
           const px = ax - 0.17, py = y - 1.3, r2 = px * px + py * py, a = Math.atan2(py, px);
-          f += (0.1 + 0.14 * ss(0.02, -0.05, z)) * Math.max(0, Math.sin(a * 3 + 1)) ** 2 * Math.exp(-r2 / 0.005) * ss(0.012, 0.035, Math.sqrt(r2));
+          f += (0.2 + 0.2 * ss(0.02, -0.05, z)) * Math.max(0, Math.sin(a * 3 + 1)) ** 2 * Math.exp(-r2 / 0.005) * ss(0.012, 0.035, Math.sqrt(r2));
           // the rolls over the waistband, deeper at the sides and back
-          f += 0.2 * Math.max(0, Math.sin(y * 90 + 1.5 * Math.sin(x * 18 + z * 10))) ** 2 * g((y - 1.12) / 0.04) * (0.55 + 0.45 * Math.max(ss(0.05, 0.16, ax), ss(0.02, -0.05, z)));
+          f += 0.35 * Math.max(0, Math.sin(y * 90 + 1.5 * Math.sin(x * 18 + z * 10))) ** 2 * g((y - 1.12) / 0.04) * (0.55 + 0.45 * Math.max(ss(0.05, 0.16, ax), ss(0.02, -0.05, z)));
           // the collar's shadow on the yoke, under its edge
-          if (y > 1.38) { const d = edgeY(x, z) - y; if (d > -0.004) f += 0.32 * g(Math.max(0, d) / 0.012); }
+          if (y > 1.38) { const d = edgeY(x, z) - y; if (d > -0.004) f += 0.42 * g(Math.max(0, d) / 0.012); }
         } else if (p.name === 'Details_Shirt' && K.getX(v) === 2 && y > 1.4) {
-          f += 0.15 * ss(0.008, 0.0, y - edgeY(x, z));            // (the collar's rolled lower edge)
+          f += 0.25 * ss(0.008, 0.0, y - edgeY(x, z));            // (the collar's rolled lower edge)
         } else if (p.name === 'Athlete_Body' && K.getX(v) === 5 && y < 1.3 && ax > 0.25) {
           const e = x > 0 ? J.elbowL : J.elbowR, s0 = x > 0 ? J.shoulderL : J.shoulderR;
           const ux = e.x - s0.x, uy = e.y - s0.y, uz = e.z - s0.z, ul = Math.hypot(ux, uy, uz);
           const ta = ((x - e.x) * ux + (y - e.y) * uy + (z - e.z) * uz) / ul;
-          f += 0.16 * g(ta / 0.025) * ss(0.1, 0.6, N.getZ(v));     // (inside the elbow: forward in the bind pose)
+          f += 0.25 * g(ta / 0.025) * ss(0.1, 0.6, N.getZ(v));     // (inside the elbow: forward in the bind pose)
         }
-        if (f > 0) K.setY(v, K.getY(v) * (1 - Math.min(0.4, f)));
+        if (f > 0) K.setY(v, K.getY(v) * (1 - Math.min(0.55, f)));
       }
     }
   }
@@ -952,7 +952,7 @@ function kitMaterial(fig = null) {
         float py = position.y, torso = 1.0 - clamp(upperW + foreW + vHandW, 0.0, 1.0);
         float chestZ = smoothstep(1.1, 1.22, py) * smoothstep(1.46, 1.37, py);
         float waistZ = smoothstep(0.84, 0.97, py) * smoothstep(1.3, 1.12, py) * (0.45 + 0.55 * smoothstep(-0.04, 0.1, position.z));
-        float shZ = smoothstep(1.27, 1.4, py) * smoothstep(0.07, 0.15, abs(position.x));
+        float shZ = smoothstep(1.27, 1.4, py) * smoothstep(0.09, 0.17, abs(position.x));
         float clothP = max(-0.0035, torso * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ + bd.w * 0.8 * upperW);
         vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
