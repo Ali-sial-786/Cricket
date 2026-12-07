@@ -29,6 +29,7 @@ const _q = new THREE.Quaternion();
 const _reach = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _left = new THREE.Vector3();
 const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.Vector3(), _lkT = new THREE.Vector3(), _lkQ = new THREE.Quaternion();
+const LOCK_RUN = 1.6;               // the feet held at a walk / setting off / pulling up, below this speed (m/s)
 const LOCK_MAX = 0.35;               // a held foot no further than this from where the pose has it (m)
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const TRUNK_SHARE = [['spine', 0.45], ['chest', 0.55]], TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
@@ -462,6 +463,9 @@ export class FielderActor extends Actor {
       }
       this.apply();
       gest = !act && !s.ceremony;
+      // (setting off, pulling up, walking: the planted foot stays planted while the body goes over it; at a run
+      // the stride already matches the ground covered)
+      locked = this.speed < LOCK_RUN && !this.far;
     } else if (clips && !this.keeper) {
       // Standing at his mark; as the bowler runs in, down into a low, wide set.
       this.poseKey = 'stand';
