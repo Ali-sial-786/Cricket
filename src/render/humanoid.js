@@ -954,14 +954,14 @@ function kitMaterial(fig = null) {
         float waistZ = smoothstep(0.84, 0.97, py) * smoothstep(1.3, 1.12, py) * (0.45 + 0.55 * smoothstep(-0.04, 0.1, position.z));
         float shZ = smoothstep(1.27, 1.4, py) * smoothstep(0.09, 0.17, abs(position.x));
         // (round the collar the arm's weight is no guide: the collar and the yoke under it get the same
-        // push from their places alone, and the collar a millimetre more, so neither cuts the other)
+        // push from their places alone, and the collar 3 mm more: its points lie close on the yoke, and the shoulder must never cut them)
         float nearCollar = smoothstep(1.38, 1.43, py) * smoothstep(0.19, 0.13, abs(position.x));
         float clothP = max(-0.0035, mix(torso, 1.0, nearCollar) * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ + bd.w * 0.8 * upperW * (1.0 - nearCollar));
         vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
         else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = clothP; }
-        else if (k < 2.5) { kc = vK2; push = clothP + 0.001 * nearCollar; }
+        else if (k < 2.5) { kc = vK2; push = clothP + 0.003 * nearCollar; }
         else if (k < 3.5) kc = FIG(2).rgb;
         else if (k < 4.5) { kc = FIG(3).rgb; push = max(-0.0035, torso * 0.85 * bd.z * waistZ + bd.w * 0.6 * vSeg.x * smoothstep(0.6, 0.75, py)); }
         else if (k < 5.5) {
