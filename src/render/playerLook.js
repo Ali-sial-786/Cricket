@@ -41,7 +41,8 @@ const NAMES = ['ALDERTON', 'BRANDT', 'CASWELL', 'DESAI', 'ELLERY', 'FARROW', 'GU
 // ------------------------------------------------------------------ per-player look
 // Deterministic from the seed: the same man looks the same every session.
 // role: 'player' | 'umpire' | 'self' (your own body: no extras on the arms you look at).
-export function lookFor(seed, team, role = 'player') {
+// kind: what he does, for his build ('pace' a fast bowler, 'keeper', 'bat'; else a fielder).
+export function lookFor(seed, team, role = 'player', kind = '') {
   let s = (seed * 2654435761) >>> 0;
   const r = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
   for (let i = 0; i < 3; i++) r();
@@ -81,7 +82,19 @@ export function lookFor(seed, team, role = 'player') {
   if (L.faceLen > 0.3) L.cheek = Math.max(L.cheek, -0.3);
   L.cheek = Math.max(L.cheek, -0.6);
   if (L.faceWid > 0.3 || L.age > 0.55) L.cheek = Math.min(L.cheek, 0.45);
-  if (role === 'self') { L.sweatband = 0; L.sleeves = 0; L.build = 0; }
+  // the build (drawn after the rest): his frame (narrow .. broad: shoulders, chest, limbs) and what he
+  // carries (lean .. heavy: the waist most, the chest and limbs a little), then a little of each apart.
+  // Fast bowlers lean, keepers and batters stockier, umpires heavier; players mostly athletes.
+  // In metres pushed out along the surface (Humanoid: FIG(20); never in by more than 3.5 mm, the shirt's
+  // room over the skin). The old overall 'build' is folded in.
+  {
+    const B = { pace: [-0.15, -0.6], keeper: [0.2, 0.45], bat: [0.35, 0.3] }[kind] || (role === 'umpire' ? [0, 0.45] : [0, 0]);
+    const cl = (x) => Math.max(-1, Math.min(1, x)), j = () => (r() * 2 - 1) * 0.001;
+    const f = cl(r() * 2 - 1 + B[0] + L.build * 60), m = cl(r() * 1.6 - (role === 'umpire' ? 0.6 : 1) + B[1]);
+    const mp = Math.max(0, m), mn = Math.max(0, -m), lo = (x) => Math.max(-0.0035, x);
+    L.body = [lo(0.009 * f + 1.5 * j()), lo(0.008 * f + 0.01 * mp - 0.0015 * mn + j()), lo(0.032 * Math.pow(mp, 1.5) - 0.003 * mn + j()), lo(0.005 * f + 0.004 * m + j())];
+  }
+  if (role === 'self') { L.sweatband = 0; L.sleeves = 0; L.build = 0; L.body = [0, 0, 0, 0]; }
   return L;
 }
 

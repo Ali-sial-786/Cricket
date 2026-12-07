@@ -68,10 +68,12 @@ function prepareRig(meta, bin) {
   }));
   // Proportions (bind space, joints and skin together, before the skeleton is set up from them).
   athleteBuild(lods, J, meta);
+  longerFingers(lods, J, meta);
   adultFace(lods, meta);
   sculptHead(lods, meta);
   const headL = replaceHead(lods, J, meta);
   fitClothes(lods, J, meta);
+  clothFolds(lods, J);
   slimBoots(lods, J, meta);
   const down = new THREE.Vector3(0, -1, 0), d = new THREE.Vector3();
   const bindQ = {}, canon = {};
@@ -122,7 +124,7 @@ function prepareRig(meta, bin) {
   // (the new head's own landmarks: headMesh.js)
   Object.assign(face, { brow: headL.brow - 0.001, nose: headL.nose, chin: headL.C, mouth: [0.0195, headL.mouth], front: headL.zF });
   lods.forEach((L, i) => L.forEach((p) => refinePart(p, i)));
-  return { sole, toe, floor, bones: meta.bones, index: Object.fromEntries(meta.bones.map((b, i) => [b, i])), J, canon, bindQ, inverses, lods, headCentre: new THREE.Vector3(...meta.headCentre), headSize: new THREE.Vector3(...(meta.headSize || [0.1, 0.14, 0.125])), skull: meta.skull, face, geoCache: new Map() };
+  return { sole, toe, floor, bones: meta.bones, index: Object.fromEntries(meta.bones.map((b, i) => [b, i])), J, canon, bindQ, inverses, lods, headCentre: new THREE.Vector3(...meta.headCentre), headSize: new THREE.Vector3(...(meta.headSize || [0.1, 0.14, 0.125])), skull: meta.skull, face, grip: meta.grip, geoCache: new Map() };
 }
 
 // An athlete's proportions from the source's cartoon ones (bind space, before
@@ -180,6 +182,52 @@ function athleteBuild(lods, J, meta) {
   for (const k of ['eyeY', 'chinY', 'headTop']) if (meta[k]) meta[k] = Jh.y + (meta[k] - Jh.y) * HEAD_K;
 }
 
+// Hands: the source's fingers are cartoon stubs (3-3.5 cm past the knuckles on a 15 cm hand), so even
+// separated they read as a mitt. Everything past the knuckle line is lengthened along the hand (1.85x:
+// a 17.5 cm hand, the clefts between the fingers twice as deep); the palm, the thumb (it lies beside the
+// palm, short of the knuckles) and the wrist are as they were. No joint moves.
+const KNUCKLE = 0.104, FINGER_K = 0.85;
+function longerFingers(lods, J, meta) {
+  const B = meta.bones, R = 0.012;
+  const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
+  for (const L of lods) for (const p of L) {
+    if (p.name !== 'Athlete_Body') continue;
+    const P = p.geo.attributes.position, SI = p.geo.attributes.skinIndex, SW = p.geo.attributes.skinWeight;
+    for (let v = 0; v < P.count; v++) {
+      for (const s of sides) {
+        let w = 0;
+        for (let k = 0; k < 4; k++) if (SI.getComponent(v, k) === s.b) w += SW.getComponent(v, k);
+        if (w <= 0) continue;
+        const t = (P.getX(v) - s.o.x) * s.a.x + (P.getY(v) - s.o.y) * s.a.y + (P.getZ(v) - s.o.z) * s.a.z - KNUCKLE;
+        if (t <= 0) continue;
+        const e = FINGER_K * w * (t < R ? t * t / (2 * R) : t - R / 2);     // (eased in over the first 12 mm)
+        P.setXYZ(v, P.getX(v) + s.a.x * e, P.getY(v) + s.a.y * e, P.getZ(v) + s.a.z * e);
+      }
+    }
+  }
+  // The right hand's frame for the grip round the ball (the kit shader, FIG(16).y): its axis, and the
+  // palm's normal (across the hand's width, to the side the fingers' tips lean to).
+  const s = sides[1], P = lods[0].find((p) => p.name === 'Athlete_Body').geo, Q = P.attributes.position;
+  const SI = P.attributes.skinIndex, SW = P.attributes.skinWeight, pts = [];
+  for (let v = 0; v < Q.count; v++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (SI.getComponent(v, k) === s.b) w += SW.getComponent(v, k);
+    if (w < 0.5) continue;
+    const d = new THREE.Vector3(Q.getX(v), Q.getY(v), Q.getZ(v)).sub(s.o), t = d.dot(s.a);
+    pts.push({ t, r: d.addScaledVector(s.a, -t) });
+  }
+  const m = new THREE.Vector3(); for (const p of pts) m.add(p.r); m.divideScalar(pts.length);
+  const C = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of pts) { const r = p.r.clone().sub(m).toArray(); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i * 3 + j] += r[i] * r[j]; }
+  const wd = new THREE.Vector3(1, 0.3, 0.2);
+  for (let it = 0; it < 40; it++) wd.set(C[0] * wd.x + C[1] * wd.y + C[2] * wd.z, C[3] * wd.x + C[4] * wd.y + C[5] * wd.z, C[6] * wd.x + C[7] * wd.y + C[8] * wd.z).normalize();
+  const n = new THREE.Vector3().crossVectors(s.a, wd).normalize();
+  let tip = 0, nt = 0, palm = 0, np = 0;
+  for (const p of pts) { const x = p.r.dot(n); if (p.t > KNUCKLE + 0.03) { tip += x; nt++; } else if (p.t > 0.03 && p.t < 0.09) { palm += x; np++; } }
+  if (tip / Math.max(1, nt) < palm / Math.max(1, np)) n.negate();
+  meta.grip = { o: s.o.clone(), a: s.a.clone(), n };
+}
+
 // Boots: a smaller toe box (REVIEW7: oversized slippers at 3 m): narrower and lower toward the toe,
 // a touch shorter; the heel and the ankle (and the trousers' hem over them) as they were.
 function slimBoots(lods, J, meta) {
@@ -229,6 +277,49 @@ function fitClothes(lods, J, meta) {
       P.setX(v, P.getX(v) * f); P.setZ(v, 0.052 + (P.getZ(v) - 0.052) * f);
     }
   }));
+}
+
+// Folds that keep their shape at every distance and detail level (the kit shader's procedural folds are
+// fine ones and go with uDetail): broad hollows baked into the cloth's occlusion (kit.y) at load. Behind
+// the shoulders the shirt pulls into folds from the armpits (lighter in front), it blouses in two or
+// three rolls over the waistband, the collar shades the yoke under its edge and its own rolled edge, and
+// the skin creases inside the elbow (a long sleeve painted over it gets its fold there). The trousers'
+// knees and break are with their own occlusion (trousers.js).
+function clothFolds(lods, J) {
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const g = (t) => Math.exp(-t * t), NB = 32, ang = (x, z) => Math.atan2(x, z - 0.02);
+  for (const L of lods) {
+    // the collar's lower edge round the neck: its lowest point in each of NB directions
+    const edge = new Float32Array(NB).fill(Infinity), ds = L.find((p) => p.name === 'Details_Shirt');
+    const bin = (x, z) => Math.min(NB - 1, Math.floor((ang(x, z) / (2 * Math.PI) + 0.5) * NB));
+    if (ds) { const P = ds.geo.attributes.position, K = ds.geo.attributes.kit;
+      for (let v = 0; v < P.count; v++) if (K.getX(v) === 2 && P.getY(v) > 1.4) { const b = bin(P.getX(v), P.getZ(v)); edge[b] = Math.min(edge[b], P.getY(v)); } }
+    const edgeY = (x, z) => { const b = bin(x, z); return Number.isFinite(edge[b]) ? edge[b] : 1.447; };
+    for (const p of L) {
+      const P = p.geo.attributes.position, K = p.geo.attributes.kit, N = p.geo.attributes.normal;
+      for (let v = 0; v < P.count; v++) {
+        const x = P.getX(v), y = P.getY(v), z = P.getZ(v), ax = Math.abs(x);
+        let f = 0;
+        if (p.name === 'Performance_Polo') {
+          // from the armpits, radiating (behind the shoulder most)
+          const px = ax - 0.17, py = y - 1.3, r2 = px * px + py * py, a = Math.atan2(py, px);
+          f += (0.2 + 0.2 * ss(0.02, -0.05, z)) * Math.max(0, Math.sin(a * 3 + 1)) ** 2 * Math.exp(-r2 / 0.005) * ss(0.012, 0.035, Math.sqrt(r2));
+          // the rolls over the waistband, deeper at the sides and back
+          f += 0.35 * Math.max(0, Math.sin(y * 90 + 1.5 * Math.sin(x * 18 + z * 10))) ** 2 * g((y - 1.12) / 0.04) * (0.55 + 0.45 * Math.max(ss(0.05, 0.16, ax), ss(0.02, -0.05, z)));
+          // the collar's shadow on the yoke, under its edge
+          if (y > 1.38) { const d = edgeY(x, z) - y; if (d > -0.004) f += 0.42 * g(Math.max(0, d) / 0.012); }
+        } else if (p.name === 'Details_Shirt' && K.getX(v) === 2 && y > 1.4) {
+          f += 0.25 * ss(0.008, 0.0, y - edgeY(x, z));            // (the collar's rolled lower edge)
+        } else if (p.name === 'Athlete_Body' && K.getX(v) === 5 && y < 1.3 && ax > 0.25) {
+          const e = x > 0 ? J.elbowL : J.elbowR, s0 = x > 0 ? J.shoulderL : J.shoulderR;
+          const ux = e.x - s0.x, uy = e.y - s0.y, uz = e.z - s0.z, ul = Math.hypot(ux, uy, uz);
+          const ta = ((x - e.x) * ux + (y - e.y) * uy + (z - e.z) * uz) / ul;
+          f += 0.25 * g(ta / 0.025) * ss(0.1, 0.6, N.getZ(v));     // (inside the elbow: forward in the bind pose)
+        }
+        if (f > 0) K.setY(v, K.getY(v) * (1 - Math.min(0.55, f)));
+      }
+    }
+  }
 }
 
 // The source face is a friendly cartoon's: round cheeks, a short chin, huge
@@ -606,7 +697,7 @@ function hullFor(geo) {
 //    maker's mark on the chest, name and number lettered on the back, the
 //    crest on caps and helmets, long sleeves / sweatbands painted on the arms,
 //    a soft hairline. At most one texture fetch per fragment.
-//  * Shape variation in the vertex shader: build (girth of cloth and arms),
+//  * Shape variation in the vertex shader: build (shoulders, chest, waist, limbs: cloth and arms),
 //    hair standing off the scalp below the headgear.
 // depth: the see-through body's depth pre-pass (setGhost), sharing `shared` (the figure's uniforms).
 let SHARED = null;      // uniforms that are the same for every figure (textures, landmarks)
@@ -623,6 +714,7 @@ function sharedUniforms() {
     uKneeL: { value: J.kneeL.clone() }, uAnkleL: { value: J.ankleL.clone() }, uLegAxis: V4(0, 0, 0, J.kneeL.y),
     uShoulderL: { value: J.shoulderL.clone() }, uShoulderR: { value: J.shoulderR.clone() },
     uArmL: arm('L'), uArmR: arm('R'),
+    uGripO: { value: RIG.grip.o.clone() }, uGripA: { value: RIG.grip.a.clone() }, uGripN: { value: RIG.grip.n.clone() },
     uSkull: V4(sk.c[0], sk.c[1], sk.c[2], sk.r[1]),
     uTime: { value: 0 },           // s (Humanoid.updateLods): breathing, blinks
     // decals: centre x, y and half sizes (bind metres)
@@ -638,7 +730,7 @@ const KIT_GLSL_COMMON = /* glsl */`
   // kit1 + seed, kit2 + lod, kit3 + team, kit4 + no head, skin + gloved, hair + hidden hand,
   // panel + shades, iris + name length, look (build, hair volume, sleeves, sweatband),
   // look2 (beard, stubble, hair cut, zinc), crest rect, sponsor rect, brim + tens, the name's
-  // 12 glyphs, units, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
+  // 12 glyphs, units + grip, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
   // fragments as flat varyings (cloth and skin use them); the rest is fetched where it is used.
   #define FIG(i) texelFetch(boneTexture, ivec2((i) & 15, 14 + ((i) >> 4)), 0)
   flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec2 vLookZW;
@@ -693,7 +785,7 @@ const KIT_GLSL_COMMON = /* glsl */`
 // landmarks and bone indices, the decals' places, the lettering atlas): written into the
 // shader as constants, not uniforms, so nothing of them is uploaded per figure per draw.
 // (float32 values printed so they come back as the same float32)
-const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull',
+const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull', 'uGripO', 'uGripA', 'uGripN',
   'uCrestAt', 'uSponsorAt', 'uMakerAt', 'uNumberAt', 'uCapAt', 'uGlyph', 'uMakerUV',
   'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck'];
 let CONST_GLSL = null;
@@ -719,7 +811,8 @@ function figureValues() {
     uLook: { value: new THREE.Vector4(0, 0, 0, 0) }, uLook2: { value: new THREE.Vector4(0, 0, 1, 0) },
     uLook3: { value: new THREE.Vector4(0, 0, 0, 0) },    // age, nose, brow, jaw (FIG(17))
     uLook4: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uLook5: { value: new THREE.Vector4(0, 0, 0, 0) },    // face length, face width, cheek fullness, lips (FIG(19))    // expression: 1 focused, 2 smile (FIG(18).x); haircut 0..5 (.y)
+    uLook5: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uBody: { value: new THREE.Vector4(0, 0, 0, 0) },     // the build: shoulders, chest, waist, limbs (m out along the surface; FIG(20))    // face length, face width, cheek fullness, lips (FIG(19))    // expression: 1 focused, 2 smile (FIG(18).x); haircut 0..5 (.y)
     uCrestUV: { value: new THREE.Vector4() }, uSponsorUV: { value: new THREE.Vector4() },
     uTeamIx: { value: 0 },         // 0/1 the teams (sponsor, name, number), 2 officials (crest only)
     uNum: { value: new THREE.Vector2(-1, -1) },        // back number: glyphs of the tens and units (-1 none)
@@ -730,7 +823,8 @@ function figureValues() {
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
     uNoHead: { value: 0 },         // 1: the head and neck are not drawn (your own see-through body)
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uHideHand: { value: -1 },      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
+    uHideHand: { value: -1 },
+    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -827,6 +921,22 @@ function kitMaterial(fig = null) {
           }
         #endif
         vArmW = upperW + foreW;
+        // The bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip): the wrist cocked
+        // back, so the ball (Actor.handPos: 6 cm out along the hand) is in front of the palm, and the fingers
+        // curled over it from the knuckles, the tips most. In bind space, the normals turned with them.
+        vec3 gripP = position; float gripA = 0.0;
+        if (k > 4.5 && k < 5.5 && vHandW > 0.5 && position.x < 0.0) {
+          float gg = FIG(16).y;
+          if (gg > 0.0) {
+            vec3 d = position - uGripO; float t = dot(d, uGripA), n = dot(d, uGripN), s = t - ${KNUCKLE.toFixed(3)};
+            float phi = gg * 2.2 * clamp(s / 0.06, 0.0, 1.0), m = n - 0.01;
+            float t2 = s > 0.0 ? ${KNUCKLE.toFixed(3)} + s * cos(phi) - m * sin(phi) : t, n2 = s > 0.0 ? 0.01 + s * sin(phi) + m * cos(phi) : n;
+            float th = -gg * 1.0 * clamp((t2 + 0.01) / 0.04, 0.0, 1.0);
+            float t3 = t2 * cos(th) - n2 * sin(th), n3 = t2 * sin(th) + n2 * cos(th);
+            gripP = position + uGripA * (t3 - t) + uGripN * (n3 - n);
+            gripA = (s > 0.0 ? phi : 0.0) + th;
+          }
+        }
         vBind = position;
         vHairE = color.r; vTro = color.gb;
         // colour and material per slot. vMat: wrap, specular, shininess, kind
@@ -835,18 +945,30 @@ function kitMaterial(fig = null) {
         #ifdef USE_COLOR
           kc = vColor.rgb;
         #endif
+        // the build (FIG(20): shoulders, chest, waist, limbs; playerLook.js): the cloth over the trunk pushed out
+        // by zone (the chest fading out below the collar, the waist most in front), the sleeves and arms, the
+        // thighs; never in by more than the shirt's room over the skin
+        vec4 bd = FIG(20);
+        float py = position.y, torso = 1.0 - clamp(upperW + foreW + vHandW, 0.0, 1.0);
+        float chestZ = smoothstep(1.1, 1.22, py) * smoothstep(1.46, 1.37, py);
+        float waistZ = smoothstep(0.84, 0.97, py) * smoothstep(1.3, 1.12, py) * (0.45 + 0.55 * smoothstep(-0.04, 0.1, position.z));
+        float shZ = smoothstep(1.27, 1.4, py) * smoothstep(0.09, 0.17, abs(position.x));
+        // (round the collar the arm's weight is no guide: the collar and the yoke under it get the same
+        // push from their places alone, and the collar 3 mm more: its points lie close on the yoke, and the shoulder must never cut them)
+        float nearCollar = smoothstep(1.38, 1.43, py) * smoothstep(0.19, 0.13, abs(position.x));
+        float clothP = max(-0.0035, mix(torso, 1.0, nearCollar) * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ + bd.w * 0.8 * upperW * (1.0 - nearCollar));
         vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
-        else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = uLook.x * (trunkW + 0.6 * upperW); }
-        else if (k < 2.5) { kc = vK2; push = uLook.x * trunkW; }
+        else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = clothP; }
+        else if (k < 2.5) { kc = vK2; push = clothP + 0.003 * nearCollar; }
         else if (k < 3.5) kc = FIG(2).rgb;
-        else if (k < 4.5) { kc = FIG(3).rgb; push = uLook.x * 0.45 * vSeg.x; }
+        else if (k < 4.5) { kc = FIG(3).rgb; push = max(-0.0035, torso * 0.85 * bd.z * waistZ + bd.w * 0.6 * vSeg.x * smoothstep(0.6, 0.75, py)); }
         else if (k < 5.5) {
           kc = FIG(4).rgb; mt = vec4(vHeadW > 0.5 ? 0.2 : 0.45, 0.05, 6.0, 1.0);   // (the face: little wrap, so its planes show and the far cheek falls into shade)
           vec2 at = armAt(position);
           float arm = step(0.5, vArmW) * step(at.x, 0.97);
-          push = uLook.x * 0.5 * upperW + arm * (uLook.z * 0.0035 * step(0.1, at.x) + uLook.w * 0.003 * step(0.82, at.x) * step(at.x, 0.95));
+          push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + uLook.w * 0.003 * step(0.82, at.x) * step(at.x, 0.95));
           // the hair stands off the scalp (headMesh.js: colour.g marks the ears, which have none)
           // (5..13 mm, more on a longer top; under a cap, hat or helmet only below its rim)
           if (vHeadW > 0.5 && color.g < 0.5) {
@@ -863,7 +985,7 @@ function kitMaterial(fig = null) {
           float rimY = uSkull.y + 0.012 - 0.09 * (1.0 - normalize(q.xz + vec2(0.0, 1e-4)).y) * 0.5;
           push = uLook.y * smoothstep(0.0, 0.6, color.r) * smoothstep(rimY, rimY - 0.025, position.y);
         }
-        else if (k < 7.5) { kc = FIG(6).rgb; push = uLook.x * (trunkW + 0.6 * upperW); }
+        else if (k < 7.5) { kc = FIG(6).rgb; push = clothP; }
         else if (k < 8.5) { kc = FIG(4).rgb * vec3(0.82, 0.66, 0.64); mt = vec4(0.45, 0.12, 16.0, 1.0); }
         else if (k > 23.5 && k < 24.5) mt = vec4(0.3, 1.0, 220.0, 4.0);       // (a small, sharp highlight of the sun: the catch-light)
         else if (k < 25.5) { kc = FIG(7).rgb; mt = vec4(0.3, 1.0, 220.0, 4.0); }
@@ -883,7 +1005,13 @@ function kitMaterial(fig = null) {
           vColor.rgb = kc;
         #endif
         vSlot = k; vMat = mt;`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        if (gripA != 0.0) {
+          float na = dot(objectNormal, uGripA), nn = dot(objectNormal, uGripN), c = cos(gripA), sn = sin(gripA);
+          objectNormal += uGripA * (na * c - nn * sn - na) + uGripN * (na * sn + nn * c - nn);
+        }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed = gripP;
         // breathing: the chest and upper back rise and fall a few millimetres
         float uSeed = FIG(0).w;
         float br = sin(uTime * (1.45 + 0.4 * uSeed) + uSeed * 40.0);
@@ -1132,6 +1260,10 @@ function kitMaterial(fig = null) {
             // placket buttons
             float bt = length(vec2(vBind.x, mod(vBind.y - 1.405, 0.025) - 0.0125));
             c *= 1.0 - 0.25 * smoothstep(0.0032, 0.0022, bt) * step(1.40, vBind.y) * step(vBind.y, 1.452) * step(side, 0.006);
+            // the placket's edges either side of the buttons and across its foot: a seam's shadow
+            // (gone before it is under a pixel or two)
+            float pe = min(abs(side - 0.013) + step(vBind.y, 1.372), abs(vBind.y - 1.372) + step(0.013, side));
+            c *= 1.0 - 0.28 * smoothstep(max(0.0012, fw), 0.0, pe) * step(vBind.y, 1.456) * (1.0 - smoothstep(0.002, 0.004, fw));
           } else if (vBind.z < -0.03 && FIG(2).w < 1.5) {
             vec2 uNum = vec2(FIG(12).w, FIG(16).x); float uNameLen = FIG(7).w; vec3 uKit3 = FIG(2).rgb;
             // back: name over the number, printed in trim with a dark outline
@@ -1455,7 +1587,10 @@ function kitMaterial(fig = null) {
     { float vd = length(vViewPosition); gFar = smoothstep(12.0, 26.0, vd);
       if (gFar > 0.0) { float nv = 1.0 - abs(dot(normal, normalize(vViewPosition)));
         totalEmissiveRadiance += diffuseColor.rgb * (0.25 * gFar * nv * nv * nv);          // (a soft lift in its own colour toward the edge...)
-        diffuseColor.rgb *= 1.0 - 0.35 * gFar * smoothstep(0.82, 0.97, nv); } }            // (...and the very outline darkened, against bright boards)
+        diffuseColor.rgb *= 1.0 - 0.35 * gFar * smoothstep(0.82, 0.97, nv); }            // (...and the very outline darkened, against bright boards)
+      // a face from under 1.2 m (a man beside you, a replay's close-up): a softer terminator, so the light
+      // turns round the cheeks and jaw instead of cutting the head mesh's planes into them
+      if (gKind > 0.5 && gKind < 1.5 && vHeadW > 0.5) gWrap += 0.12 * (1.0 - smoothstep(0.8, 1.2, vd)); }
   #endif`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   #ifdef FP_BODY
@@ -1521,10 +1656,11 @@ function same3(c, o, v) {
 export class Humanoid {
   // vary: let this figure's height differ from the standard (fielders, umpires: not
   // the figures whose bodies the game measures, e.g. your own).
-  constructor({ team = 'home', skin = null, hair = null, headgear = 'cap', pads = false, gloves = false, keeper = false, playerGrip = false, scale = 1, seed = 0, vary = false } = {}) {
+  // kind: what he does, for his build ('pace', 'keeper', 'bat'; by default from keeper / pads and gloves).
+  constructor({ team = 'home', skin = null, hair = null, headgear = 'cap', pads = false, gloves = false, keeper = false, playerGrip = false, scale = 1, seed = 0, vary = false, kind = keeper ? 'keeper' : pads && gloves ? 'bat' : '' } = {}) {
     if (!RIG) throw new Error('loadAthlete() must finish before creating players');
     const rnd = (n) => ((Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
-    const look = this.look = lookFor(seed, team, team === 'umpire' ? 'umpire' : playerGrip ? 'self' : 'player');
+    const look = this.look = lookFor(seed, team, team === 'umpire' ? 'umpire' : playerGrip ? 'self' : 'player', kind);
     this.opts = { headgear, pads, gloves, keeper, playerGrip, shades: look.shades && (headgear === 'cap' || headgear === 'bare' || headgear === 'hat') };
     const u = this.u = figureValues();
     this.own = null;                              // (a material of its own, made when first needed: setGhost / setFade)
@@ -1537,6 +1673,7 @@ export class Humanoid {
     u.uLook3.value.set(look.age, look.nose, look.brow, look.jaw);
     u.uLook4.value.set(look.expr || 0, look.hairStyle || 0, headgear === 'cap' || headgear === 'hat' || headgear === 'helmet' ? 1 : 0, 0);
     u.uLook5.value.set(look.faceLen || 0, look.faceWid || 0, look.cheek || 0, look.lips || 0);
+    u.uBody.value.fromArray(look.body);
     if (vary) scale *= look.scale;
     u.uSeed.value = rnd(9);
     u.uShades.value = this.opts.shades ? 1 : 0;
@@ -1684,7 +1821,7 @@ export class Humanoid {
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
   copyLook(o) {
     const u = this.u, v = o.u;
-    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5']) u[k].value.copy(v[k].value);
+    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uBody']) u[k].value.copy(v[k].value);
     this.lookChanged();
     this.setNumber(o.number);
     this.setName(o.name);
@@ -1703,6 +1840,14 @@ export class Humanoid {
   setHideHand(i) {
     if (this.u.uHideHand.value === i) return;
     this.u.uHideHand.value = i;
+    this.lookChanged();
+  }
+  // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
+  // steps of 1/16, so the look block is written again only while it opens or closes).
+  setGrip(g) {
+    g = Math.round(Math.max(0, Math.min(1, g)) * 16) / 16;
+    if (this.u.uGrip.value === g) return;
+    this.u.uGrip.value = g;
     this.lookChanged();
   }
   // A value of the figure's look changed: its block in the bone texture is written again (Humanoid.writeLook).
@@ -1955,10 +2100,10 @@ export class Humanoid {
     const v4 = (i, v) => { const k = o + i * 4; M[k] = v.x; M[k + 1] = v.y; M[k + 2] = v.z; M[k + 3] = v.w; };
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, u.uNoHead.value);
     c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, u.uHideHand.value); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
-    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value);
+    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
-    M[o + 64] = u.uNum.value.y;
+    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
   }
 
   // Route every matrix refresh of this figure through update() (see there), and skin from
