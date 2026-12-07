@@ -96,7 +96,7 @@ function closeCatch(samples, land, planT, bat, chest, R, C) {
   return {
     kind: 'close', x: s.x, y: clamp(s.y, 0.35, 2.0), z: s.z, tArrive: s.t, dir,
     stand: { x: s.x + dir.x * C.standOff, z: s.z + dir.z * C.standOff }, face: { x: -dir.x, z: -dir.z },
-    tStart: Math.max(0, s.t - C.leadTime), rope: false, peak: 0, hang: s.t,
+    tStart: cutTime('close', s.t, 0, C), rope: false, peak: 0, hang: s.t,
   };
 }
 
@@ -110,10 +110,7 @@ function skyCatch(samples, down, peak, { bat, chest, eyeY, R, C }) {
     const st = standFor(s, bat, C);
     if (!st) continue;
     if (groundDistance(st.x, st.z) > R - C.ropeIn) continue;
-    const tA = s.t, tPk = samples[peak].t;
-    // The cut: at its peak, or C.skyWatch before the take if that is sooner -- never before you have
-    // seen it leave the bat, never later than a close chance would start.
-    const tStart = Math.max(C.skyAfterHit, Math.min(tA - C.leadTime, Math.min(tPk, tA - C.skyWatch)));
+    const tA = s.t, tStart = cutTime('sky', tA, samples[peak].t, C);
     const rope = groundDistance(st.x, st.z) > R - C.ropeNear;
     // Facing: toward where the ball is as the view cuts to you (it is in front of you, up in the sky).
     const b = sampleAt(samples, tStart);
@@ -150,6 +147,14 @@ function standFor(s, bat, C) {
   }
   if (!gap(x, z)) return null;
   return { x, z, dir: { x: dx, z: dz } };
+}
+
+// When the chance starts (s from the hit). A close one: C.leadTime before it gets to you. A skier: at its
+// peak, or C.skyWatch before the take if that is sooner -- never before you have seen it leave the bat,
+// never later than a close chance would start.
+export function cutTime(kind, tArrive, tPeak, C = CONFIG.catching) {
+  if (kind !== 'sky') return Math.max(0, tArrive - C.leadTime);
+  return Math.max(C.skyAfterHit, Math.min(tArrive - C.leadTime, Math.min(tPeak, tArrive - C.skyWatch)));
 }
 
 export function sampleAt(samples, t) {
@@ -243,7 +248,8 @@ export class CatchRun {
     if (together && d0 < r2 && d1 < r2) { this.take(H[best].side, true, ball, t); return this.result; }
     if (bd < r1) { this.take(H[best].side, false, ball, t); return this.result; }
     // Off the wrist or the forearm (just outside the hand) as it goes past: popped up -- once.
-    if (this.fumbleT == null && bd < (together ? r2 : r1) + C.fumbleZone && this.closing != null && bd > this.closing) {
+    // (judged as it starts to go away again: its nearest pass, last frame, was in that zone)
+    if (this.fumbleT == null && this.closing != null && this.closing < (together ? r2 : r1) + C.fumbleZone && bd > this.closing) {
       this.fumble(ball, t, H[best].side, H[best].p);
     }
     this.closing = bd;

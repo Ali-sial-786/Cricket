@@ -353,6 +353,12 @@ export function drawIcon(g, name, cx, cy, s, color = C.text, { weight = 2.2 } = 
     case 'glove':                 // a fielder's hand
       P(() => { g.moveTo(7, 20); g.lineTo(7, 9); g.bezierCurveTo(7, 7, 10, 7, 10, 9); g.lineTo(10, 5.5); g.bezierCurveTo(10, 3.5, 13, 3.5, 13, 5.5); g.lineTo(13, 9); g.lineTo(13, 6.5); g.bezierCurveTo(13, 4.5, 16, 4.5, 16, 6.5); g.lineTo(16, 12); g.bezierCurveTo(17, 9.5, 20.5, 10.5, 19, 13); g.lineTo(15.5, 20); g.closePath(); });
       break;
+    case 'catch':                 // a high ball dropping into cupped hands
+      P(() => { g.moveTo(2.5, 13); g.bezierCurveTo(5, 2.5, 11, 1.5, 13.5, 6.5); });
+      F(() => circ(14.5, 9.6, 2.4));
+      P(() => { g.moveTo(5, 14.5); g.bezierCurveTo(6, 21.5, 18, 21.5, 19, 14.5); });
+      P(() => { g.moveTo(12, 19.8); g.lineTo(12, 22); });
+      break;
     case 'lock':
       P(() => { rrPath(g, 5, 10.5, 14, 10, 2); });
       P(() => { g.moveTo(8, 10.5); g.lineTo(8, 7.5); g.bezierCurveTo(8, 2.5, 16, 2.5, 16, 7.5); g.lineTo(16, 10.5); });

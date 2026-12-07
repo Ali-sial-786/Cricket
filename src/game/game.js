@@ -914,7 +914,7 @@ export class Game {
     try { this.audio.update(realDt); } catch (err) { console.warn('audio', err); }   // the listener in your head, the crowd, what has no event of its own
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
-    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets'));
+    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
     cu.uTime.value = now;
     cu.uCheer.value = Math.max(0, cu.uCheer.value - dt * 0.35);
@@ -1440,6 +1440,8 @@ function makeActions(game) {
     visionCopyEye: () => { const v = g.settings.vision; v.L = { ...v.R }; g.applyVision(); persist(); },
     setting: (key, d, lo, hi) => { g.settings[key] = clamp(Math.round((g.settings[key] + d) * 100) / 100, lo, hi); persist(); },
     difficulty: (dir) => { const i = clamp(DIFFS.indexOf(g.settings.difficulty) + dir, 0, 2); g.settings.difficulty = DIFFS[i]; g.applyDifficulty(); persist(); },
+    // Catching practice: a drill (catchPractice.js DRILLS), started from its menu page.
+    catching: (drill = 'mixed') => { g.sfx.init(); g.catchDrill = drill; g.startSession('catching'); },
     bowlCalib: () => { g.bowlCalibPending = 3; g.sfx.init(); g.startSession('bowlnets'); },
     // Bowler page: pick (closes the menu: you are at your mark).
     pickBowler: (key) => {
