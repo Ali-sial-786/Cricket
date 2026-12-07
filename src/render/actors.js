@@ -1292,7 +1292,8 @@ export class BatterActor extends Actor {
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
     this._mUse = undefined; this._shotRef = undefined; this._tk = undefined; this._mw = undefined; this._elbowUp = undefined;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
-    this._roll = undefined; this._tw = undefined; this.gripErr = undefined; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
+    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
+    // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
     // (and what your figure's body (playerBody.js) gives it)
     this.leanMax = undefined; this.reachLimit = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
