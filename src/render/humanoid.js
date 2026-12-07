@@ -1378,9 +1378,10 @@ function kitMaterial(fig = null) {
         c *= mix(vec3(1.0), vec3(0.95, 0.95, 0.97), jaw * (0.3 + 0.7 * uLook2.y));
         c *= 1.0 + 0.06 * smoothstep(uEye.y + 0.02, uEye.y + 0.05, yy);
         float pf = 1.0 - smoothstep(0.0004, 0.0009, fw);
-        float pore = sin(vBind.x * 3100.0 + sin(vBind.y * 2300.0)) * sin(vBind.y * 2900.0 + sin(vBind.x * 2700.0));
+        float pore = sin(vBind.x * 2600.0 + 2.2 * sin(vBind.y * 1700.0)) * sin(vBind.y * 2400.0 + 2.0 * sin(vBind.x * 1900.0));   // (warped harder: no rows)
         kitH += pf * 0.000015 * pore;
-        c *= 1.0 + 0.04 * sin(vBind.x * 430.0 + vBind.y * 260.0) * sin(vBind.y * 510.0 - vBind.x * 170.0);
+        // (a broad mottling, warped: the product of two straight waves at 1.3 cm read as a grid at 3x, REVIEW12 #12)
+        c *= 1.0 + 0.035 * sin(vBind.x * 190.0 + vBind.y * 70.0 + 1.6 * sin(vBind.y * 130.0)) * sin(vBind.y * 230.0 - vBind.x * 60.0 + 1.4 * sin(vBind.x * 150.0 + 1.0));
         // the eye sockets and under the cheekbones in shadow, the cheekbones and jaw edge lit; and age
         // (FIG(17).x): creases deeper, lines on the forehead and at the eyes' corners, bags under
         // them, a greyer stubble, a little less colour in the skin

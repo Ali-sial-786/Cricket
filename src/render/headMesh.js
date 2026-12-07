@@ -58,8 +58,9 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0, C + 0.014, zE - 0.048], [0.042, 0.012, 0.044]), 0.016);
     // the mandible: chin to angle, angle up the ramus
     const go = [0.048, C + 0.034, zE - 0.088];
-    d = smin(d, cone(ax, y, z, [0.015, C + 0.012, zF - 0.021], go, 0.012, 0.013), 0.024);
-    d = smin(d, cone(ax, y, z, go, [0.05, E - 0.028, zE - 0.098], 0.013, 0.011), 0.012);
+    // (blended in softly: a tighter join read as a step in the jaw's outline inside 1 m, REVIEW12 #12)
+    d = smin(d, cone(ax, y, z, [0.015, C + 0.012, zF - 0.021], go, 0.012, 0.013), 0.03);
+    d = smin(d, cone(ax, y, z, go, [0.05, E - 0.028, zE - 0.098], 0.013, 0.011), 0.022);
     d = smin(d, ell(ax, y, z, [0, C + 0.014, zF - 0.02], [0.027, 0.017, 0.013]), 0.026);   // the chin
     // neck (to below the collar), the sternomastoids
     // (about 15% narrower than the head at mid-neck, sloping out into the shoulders under the collar)
