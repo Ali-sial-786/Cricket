@@ -79,7 +79,7 @@ test('full and straight, or a yorker on the stumps: a plumb LBW shout every 10-2
 });
 
 test('the levels stay apart (easy out every 5-10 balls, hard 15 or more; each scores faster than the one below) and chasing hard brings more runs and more wickets', () => {
-  const N = 1200, e = mix('easy', N, 33), m = mix('medium', N, 33), h = mix('hard', N, 33);
+  const N = 3000, e = mix('easy', N, 33), m = mix('medium', N, 33), h = mix('hard', N, 33);
   const say = `balls a wicket / an over: easy ${f1(e.bpw)} / ${f1(e.rpo)}, medium ${f1(m.bpw)} / ${f1(m.rpo)}, hard ${f1(h.bpw)} / ${f1(h.rpo)}`;
   assert.ok(e.bpw >= 5 && e.bpw <= 10 && h.bpw >= 15, say);
   assert.ok(e.bpw * 1.25 < m.bpw && m.bpw * 1.25 < h.bpw, say);

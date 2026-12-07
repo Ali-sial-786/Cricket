@@ -19,6 +19,7 @@ import { trackLbw, umpireDecision, lawOut } from '../src/game/lbw.js';
 import { aiWillReview } from '../src/game/edgeTrack.js';
 import { Fielding } from '../src/game/fielding.js';
 import { planRuns } from '../src/game/running.js';
+import { FIELD_CLEAR, FAST_CLEAR } from '../src/game/playerSpace.js';
 
 const DT = 1 / 72;
 const UMPIRE = { easy: 0.8, medium: 0.86, hard: 0.92 };      // (lbwFlow.js ACC)
@@ -201,16 +202,22 @@ function field(world, rng, aggression, t0, difficulty, spinner) {
   // take it or drop it -- here at the level's catchSkill, as the in-game harness takes them; a chance
   // with no point to take it from, the fielder there takes himself)
   const ch = L.plan && L.plan.airborne ? yourChance(pred, L.plan) : null;
-  let dropAt = Infinity, mine = null;
+  let dropAt = Infinity, mine = null, liveAt = Infinity, you = null;
   if (ch) {
     if (rng() < skill.catchSkill) return 'caught';
     mine = L.fielders[L.plan.fi]; mine.playerControlled = true; dropAt = t0 + ch.t + 0.3;
+    // (from when the chance is on you stand at it, and nobody stands in your space -- fieldController.js
+    // keepClear: the slip beside the keeper you have become is pushed off, and has no second go at your drop)
+    const hv = Math.hypot(ch.vx, ch.vz) || 1, C = CONFIG.catching;
+    you = { x: ch.x + ch.vx / hv * C.standOff, z: ch.z + ch.vz / hv * C.standOff, r: FIELD_CLEAR, path: FAST_CLEAR };
+    liveAt = t0 + ch.t - C.leadTime;
   }
   const est = L.estimateReturn();
   const bold = 0.25 + 0.5 * aggression;
   const runs = L.boundaryAhead() || est === 0 ? 0 : est === Infinity ? 3 : planRuns(est, bold, rng);
   for (let t = t0 + DT; t < t0 + 14; t += DT) {
     world.advanceTo(t);
+    if (you && t >= liveAt) L.keepOut = you;
     for (const e of world.drainEvents()) {
       if (e.type === 'boundary') L.onBoundary(e);
       // (played on: into his stumps off the bat, before anyone has fielded it -- bowling.js)
