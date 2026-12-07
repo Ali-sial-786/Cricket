@@ -311,7 +311,8 @@ export const CONFIG = {
     twoHand: 1.18,
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m
-    juggle: 0.75,            // s (game) to grab it again after a fumble
+    juggle: 0.75,            // s (game) to grab it again after a fumble...
+    juggleNear: 0.45,        // m: ...while a hand is this near it once it starts to drop (else it is down at once)
     bodyR: 0.16,             // m: a ball this near the line down from your head, chest to knees, without a hand to it,
     bodyTop: 0.22,           // m below your eyes (the top of your chest) ... comes off you: grab it again, or it is down
     jugglePop: 2.2,          // m/s up off your arm

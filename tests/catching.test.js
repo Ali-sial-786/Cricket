@@ -174,13 +174,16 @@ test('into your body with your hands down: off your chest, then down (not a catc
   g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
   g.input.right.gripPose.p.set(0.3, 0.85, 0.42); g.input.left.gripPose.p.set(-0.3, 0.85, 0.42);
   b.pos.set(0, 1.25, -15); b.vel.set(0, 0, 20);
-  let r = null, z = null;
+  let r = null, z = null, lastT = 0;
   for (let t = 0.25; t < 2.4 && !r; t += 1 / 72) {
     b.pos.addScaledVector(b.vel, 1 / 72);
     if (run.fumbleT != null) { if (z == null) z = b.pos.z; b.vel.y -= 9.81 / 72; }
-    r = run.update(t, b);
+    r = run.update(t, b); lastT = t;
   }
   assert.ok(run.fumbleT != null && run.offBody, 'off the chest');
+  // (and over as soon as it falls below your hands, not after the whole juggle window)
+  assert.ok(lastT - run.fumbleT < C.juggle - 0.1, `down after ${(lastT - run.fumbleT).toFixed(2)} s`);
+  assert.equal(g.timeScaleTarget, 1, 'out of slow motion');
   assert.ok(z < 0.42 && z > 0.42 - C.bodyR - 0.3, `at z ${z}`);
   assert.equal(r, 'dropped');
   assert.ok(b.vel.z < 0, 'it comes back off you');

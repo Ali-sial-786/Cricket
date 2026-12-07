@@ -270,7 +270,15 @@ export class CatchRun {
     }
     this.closing = bd;
     P.x = b.x; P.y = b.y; P.z = b.z;
-    const late = this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3;
+    // (after a fumble, down as soon as that is clear -- no hanging about in slow motion: past the top of
+    // its pop with no hand near it, or falling below your lowest hand)
+    let gone = false;
+    if (this.fumbleT != null && ball.vel.y < 0) {
+      let low = 0.5;                                // (no hand tracked: half a metre)
+      if (H.n) { low = Infinity; for (let i = 0; i < H.n; i++) low = Math.min(low, H[i].p.y); }
+      gone = bd > C.juggleNear || b.y < Math.min(low - 0.2, 0.9) || b.y < 0.3;
+    }
+    const late = gone || (this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3);
     if (ball.bouncesSinceBat > 0 || late) this.finish('dropped');
     return this.result;
   }
