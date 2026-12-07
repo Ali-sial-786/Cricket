@@ -12,7 +12,8 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS, aimBall } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice } from '../src/game/catchPractice.js';
+import { AIBatter } from '../src/game/aiBatter.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
 const BAT = { x: -0.4, z: -1.0 };
@@ -220,5 +221,15 @@ test('practice: every ball reaches the player on the full, in reach, inside the 
         }
       }
     }
+  }
+});
+
+test('practice: the batter\'s swing for each ball is built (the figure you watch hit it)', () => {
+  const ai = new AIBatter(), cp = new CatchPractice({ aiBatter: ai, rng: () => 0.5 }, { drill: 'mixed', seed: 7 });
+  for (const p of practiceSet(7, 'mixed', 'medium')) {
+    cp.ball = p;
+    cp.planSwing(2.0);
+    assert.ok(ai.plan && ai.plan.shot, p.kind);
+    assert.ok(Number.isFinite(ai.plan.omega) && ai.plan.omega > 0 && Math.abs(ai.plan.Tc - 2.0) < 1e-9, `${p.kind}: a swing through contact`);
   }
 });

@@ -4,12 +4,11 @@
 // (catching.js CatchRun): flat catches at the ring, high skiers to the deep, steeplers straight up, catches
 // on the rope, or a mix. The streak and the best streak count; the level sets the hang time and how far
 // from your hand a catch still sticks. A short card at the end.
-import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { BallState } from '../physics/ball.js';
 import { predict } from '../physics/trajectory.js';
 import { groundDistance, PITCH } from '../physics/pitch.js';
-import { clamp, hypot2 } from '../physics/math.js';
+import { Vec3, clamp, hypot2 } from '../physics/math.js';
 import { CatchRun, cutTime } from './catching.js';
 import { SHOTS } from './aiBatter.js';
 
@@ -161,7 +160,7 @@ const KIND_NAME = { ring: 'RING CATCH', deep: 'HIGH SKIER', steepler: 'STEEPLER'
 const BEST_KEY = 'crease.catchBest';
 function loadBest() { try { return JSON.parse(globalThis.localStorage?.getItem(BEST_KEY) || '{}') || {}; } catch { return {}; } }
 function saveBest(b) { try { globalThis.localStorage?.setItem(BEST_KEY, JSON.stringify(b)); } catch { /* private mode: this session only */ } }
-const _c = new THREE.Vector3();
+const _c = new Vec3();
 
 export class CatchPractice {
   constructor(game, { drill = 'mixed', seed = null } = {}) {
