@@ -174,7 +174,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   // (in the air only off a ball he can get under: a half-volley, a full toss, a short one)
   // (over the top only when he goes for it -- and then properly over the top, not a chip to the ring; otherwise kept down)
   if (type === 'pull') loft += aggression * 0.3 * r();
-  else if (type === 'drive' && (L < 0 || full > 0.4)) loft = attack && r() < 0.2 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
+  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < 0.2 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
   else if (type === 'drive') loft = -0.06;
   else if (deadBat) loft = -0.28;
   return push ? { type, push, ang, loft, pow } : { type, ang, loft, pow };
@@ -209,7 +209,7 @@ export class AIBatter {
   setProfile(d, profile = null) {
     const base = this.cfg.ai[d] || this.cfg.ai.medium;
     const k = profile ? profile.sigma : 1;
-    this.skill = { ...base, timingSigma: base.timingSigma * k, posSigma: base.posSigma * k, mistakeRate: Math.min(0.5, base.mistakeRate * k) };
+    this.skill = { ...base, timingSigma: base.timingSigma * k, posSigma: base.posSigma * k, mistakeRate: Math.min(0.5, base.mistakeRate * k), miscue: (base.miscue ?? 0) * k };
   }
 
   reset() { this.plan = null; this.tReady = null; }
@@ -288,8 +288,9 @@ export class AIBatter {
   //   full and straight / a yorker: playing across the line (a flick, the pad in line), late on it,
   //     stuck on the crease to a yorker (back pad), under it (bowled) or outside the line (the gate);
   //   a good length on the stumps: through the gate, down the wrong line (the pad in line), the outside edge,
-  //     late, early (the leading edge);
-  //   outside off: the outside edge (behind), early or late;  a drive: the edge, early (in the air), late;
+  //     late, the leading edge (it balloons);
+  //   outside off: the outside edge (behind), beaten outside it, the leading edge or late;
+  //   a drive: the edge, early (in the air), late; a lofted one skied (its own chance: skill.miscue);
   //   the pull and cut: the top edge, under it, early, late.
   // The shot may change ('across' plays the flick; 'crease' the back-foot block).
   misplay(info, shot, speed, r, plan) {
@@ -302,17 +303,26 @@ export class AIBatter {
     // (to a spinner he has longer to see it: a misplay is rarer -- the men round the bat punish the ones he makes)
     const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
     ex.p = p; ex.H = H;
+    // The slog skied: going over the top (a lofted drive) he gets under it, off the bottom of the bat --
+    // up, and not far: a skier for the man in the deep or the one running back from the ring. More when
+    // he has to go for it (the asking rate, the pressure of the dots: his aggression), more from the tail;
+    // less off the spinner (down the pitch to him he is more often to the pitch of it), and less hit
+    // straight back over the bowler's head at one on the stumps than slashed at one with width.
+    if (shot.type === 'drive' && shot.loft > 0.2 && r() < clamp((this.skill.miscue ?? 0) * (0.4 + this.aggression) * (speed < 27.5 ? 0.35 : 1) * (info.hitsStumps ? 0.3 : 1), 0, 0.6)) {
+      ex.kind = 'skied'; shot.loft += 0.15 + 0.15 * r(); shot.pow = (shot.pow ?? 1) * 0.6;
+      return ex;
+    }
     if (!(r() < p)) return ex;
     const u = r(), j = (a, b) => a + (b - a) * r(), L = info.length;
     const straight = info.hitsStumps || Math.abs(info.xb) < 0.12;
     let kind;
     if (shot.type === 'pull' || shot.type === 'cut') kind = u < 0.45 ? 'top' : u < 0.6 ? 'under' : u < 0.8 ? 'early' : 'late';
     else if (straight && L >= 0 && L < 1.6) kind = u < 0.35 ? 'crease' : u < 0.6 ? 'across' : u < 0.75 ? 'under' : 'late';
-    else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.3 ? 'across' : u < 0.6 ? 'late' : u < 0.7 ? 'gate' : 'edge';
+    else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.45 ? 'across' : u < 0.75 ? 'late' : u < 0.85 ? 'gate' : 'edge';
     else if (shot.type === 'drive') kind = u < 0.4 ? 'edge' : u < 0.75 ? 'early' : u < 0.9 ? 'late' : 'gate';
     // (to the spinner's turning ball more often down the wrong line: the off-break into the pad)
-    else if (straight) { const ln = (this.skill.line ?? 0.14) * (speed < 27.5 ? 1.5 : 1); kind = u < 0.1 ? 'gate' : u < 0.1 + ln ? 'line' : u < 0.7 ? 'edge' : u < 0.85 ? 'late' : 'early'; }
-    else kind = u < 0.65 ? 'edge' : u < 0.85 ? 'early' : 'late';
+    else if (straight) { const ln = (this.skill.line ?? 0.14) * (speed < 27.5 ? 1.5 : 1); kind = u < 0.1 ? 'gate' : u < 0.1 + ln ? 'line' : u < 0.55 ? 'edge' : u < 0.7 ? 'late' : 'lead'; }
+    else kind = u < 0.2 ? 'edge' : u < 0.6 ? 'miss' : u < 0.85 ? 'lead' : 'late';
     ex.kind = kind;
     switch (kind) {
       // across the line: the flick at a straight ball, front pad planted in line with it
@@ -322,10 +332,14 @@ export class AIBatter {
       // late on it: the front pad gets there before the bat (more in line with a full straight one)
       case 'late': ex.dt = j(0.05, 0.09); if (straight && L >= 0 && L < 4.2) ex.inside = 0.12; break;
       case 'early': ex.dt = -j(0.03, 0.06); if (shot.type === 'drive') shot.loft += 0.1 + 0.15 * r(); break;
+      // the leading edge: early on it, the face closing, the ball off the front of the bat -- it balloons
+      // up into the ring (a dolly for cover or midwicket, coming down out of the sky)
+      case 'lead': ex.dx = -j(0.03, 0.06); ex.dt = -j(0.03, 0.06); shot.loft += 0.4 + 0.2 * r(); break;
       case 'gate': ex.dx = j(0.12, 0.16); break;       // outside the line: through the gate between bat and pad
       // down the wrong line: the bat outside it, the front pad across in line with the ball (beaten on the inside, hit on the pad)
       case 'line': ex.dx = j(0.1, 0.14); ex.inside = 0.04; break;
       case 'edge': ex.dx = -j(0.065, 0.09); break;     // inside the line: the outside edge
+      case 'miss': ex.dx = -j(0.2, 0.26); break;       // well inside it: beaten, past the outside edge
       case 'under': ex.dt = j(0.09, 0.11); break;      // (late coming down on the yorker: under the bat)
       case 'top': ex.dy = -j(0.06, 0.1); break;
     }
