@@ -68,6 +68,7 @@ function prepareRig(meta, bin) {
   }));
   // Proportions (bind space, joints and skin together, before the skeleton is set up from them).
   athleteBuild(lods, J, meta);
+  longerFingers(lods, J, meta);
   adultFace(lods, meta);
   sculptHead(lods, meta);
   const headL = replaceHead(lods, J, meta);
@@ -122,7 +123,7 @@ function prepareRig(meta, bin) {
   // (the new head's own landmarks: headMesh.js)
   Object.assign(face, { brow: headL.brow - 0.001, nose: headL.nose, chin: headL.C, mouth: [0.0195, headL.mouth], front: headL.zF });
   lods.forEach((L, i) => L.forEach((p) => refinePart(p, i)));
-  return { sole, toe, floor, bones: meta.bones, index: Object.fromEntries(meta.bones.map((b, i) => [b, i])), J, canon, bindQ, inverses, lods, headCentre: new THREE.Vector3(...meta.headCentre), headSize: new THREE.Vector3(...(meta.headSize || [0.1, 0.14, 0.125])), skull: meta.skull, face, geoCache: new Map() };
+  return { sole, toe, floor, bones: meta.bones, index: Object.fromEntries(meta.bones.map((b, i) => [b, i])), J, canon, bindQ, inverses, lods, headCentre: new THREE.Vector3(...meta.headCentre), headSize: new THREE.Vector3(...(meta.headSize || [0.1, 0.14, 0.125])), skull: meta.skull, face, grip: meta.grip, geoCache: new Map() };
 }
 
 // An athlete's proportions from the source's cartoon ones (bind space, before
@@ -178,6 +179,52 @@ function athleteBuild(lods, J, meta) {
   if (meta.headCentre) meta.headCentre = hs(meta.headCentre);
   if (meta.headSize) meta.headSize = meta.headSize.map((r) => r * HEAD_K);
   for (const k of ['eyeY', 'chinY', 'headTop']) if (meta[k]) meta[k] = Jh.y + (meta[k] - Jh.y) * HEAD_K;
+}
+
+// Hands: the source's fingers are cartoon stubs (3-3.5 cm past the knuckles on a 15 cm hand), so even
+// separated they read as a mitt. Everything past the knuckle line is lengthened along the hand (1.85x:
+// a 17.5 cm hand, the clefts between the fingers twice as deep); the palm, the thumb (it lies beside the
+// palm, short of the knuckles) and the wrist are as they were. No joint moves.
+const KNUCKLE = 0.104, FINGER_K = 0.85;
+function longerFingers(lods, J, meta) {
+  const B = meta.bones, R = 0.012;
+  const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
+  for (const L of lods) for (const p of L) {
+    if (p.name !== 'Athlete_Body') continue;
+    const P = p.geo.attributes.position, SI = p.geo.attributes.skinIndex, SW = p.geo.attributes.skinWeight;
+    for (let v = 0; v < P.count; v++) {
+      for (const s of sides) {
+        let w = 0;
+        for (let k = 0; k < 4; k++) if (SI.getComponent(v, k) === s.b) w += SW.getComponent(v, k);
+        if (w <= 0) continue;
+        const t = (P.getX(v) - s.o.x) * s.a.x + (P.getY(v) - s.o.y) * s.a.y + (P.getZ(v) - s.o.z) * s.a.z - KNUCKLE;
+        if (t <= 0) continue;
+        const e = FINGER_K * w * (t < R ? t * t / (2 * R) : t - R / 2);     // (eased in over the first 12 mm)
+        P.setXYZ(v, P.getX(v) + s.a.x * e, P.getY(v) + s.a.y * e, P.getZ(v) + s.a.z * e);
+      }
+    }
+  }
+  // The right hand's frame for the grip round the ball (the kit shader, FIG(16).y): its axis, and the
+  // palm's normal (across the hand's width, to the side the fingers' tips lean to).
+  const s = sides[1], P = lods[0].find((p) => p.name === 'Athlete_Body').geo, Q = P.attributes.position;
+  const SI = P.attributes.skinIndex, SW = P.attributes.skinWeight, pts = [];
+  for (let v = 0; v < Q.count; v++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (SI.getComponent(v, k) === s.b) w += SW.getComponent(v, k);
+    if (w < 0.5) continue;
+    const d = new THREE.Vector3(Q.getX(v), Q.getY(v), Q.getZ(v)).sub(s.o), t = d.dot(s.a);
+    pts.push({ t, r: d.addScaledVector(s.a, -t) });
+  }
+  const m = new THREE.Vector3(); for (const p of pts) m.add(p.r); m.divideScalar(pts.length);
+  const C = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of pts) { const r = p.r.clone().sub(m).toArray(); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i * 3 + j] += r[i] * r[j]; }
+  const wd = new THREE.Vector3(1, 0.3, 0.2);
+  for (let it = 0; it < 40; it++) wd.set(C[0] * wd.x + C[1] * wd.y + C[2] * wd.z, C[3] * wd.x + C[4] * wd.y + C[5] * wd.z, C[6] * wd.x + C[7] * wd.y + C[8] * wd.z).normalize();
+  const n = new THREE.Vector3().crossVectors(s.a, wd).normalize();
+  let tip = 0, nt = 0, palm = 0, np = 0;
+  for (const p of pts) { const x = p.r.dot(n); if (p.t > KNUCKLE + 0.03) { tip += x; nt++; } else if (p.t > 0.03 && p.t < 0.09) { palm += x; np++; } }
+  if (tip / Math.max(1, nt) < palm / Math.max(1, np)) n.negate();
+  meta.grip = { o: s.o.clone(), a: s.a.clone(), n };
 }
 
 // Boots: a smaller toe box (REVIEW7: oversized slippers at 3 m): narrower and lower toward the toe,
@@ -623,6 +670,7 @@ function sharedUniforms() {
     uKneeL: { value: J.kneeL.clone() }, uAnkleL: { value: J.ankleL.clone() }, uLegAxis: V4(0, 0, 0, J.kneeL.y),
     uShoulderL: { value: J.shoulderL.clone() }, uShoulderR: { value: J.shoulderR.clone() },
     uArmL: arm('L'), uArmR: arm('R'),
+    uGripO: { value: RIG.grip.o.clone() }, uGripA: { value: RIG.grip.a.clone() }, uGripN: { value: RIG.grip.n.clone() },
     uSkull: V4(sk.c[0], sk.c[1], sk.c[2], sk.r[1]),
     uTime: { value: 0 },           // s (Humanoid.updateLods): breathing, blinks
     // decals: centre x, y and half sizes (bind metres)
@@ -638,7 +686,7 @@ const KIT_GLSL_COMMON = /* glsl */`
   // kit1 + seed, kit2 + lod, kit3 + team, kit4 + no head, skin + gloved, hair + hidden hand,
   // panel + shades, iris + name length, look (build, hair volume, sleeves, sweatband),
   // look2 (beard, stubble, hair cut, zinc), crest rect, sponsor rect, brim + tens, the name's
-  // 12 glyphs, units, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
+  // 12 glyphs, units + grip, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
   // fragments as flat varyings (cloth and skin use them); the rest is fetched where it is used.
   #define FIG(i) texelFetch(boneTexture, ivec2((i) & 15, 14 + ((i) >> 4)), 0)
   flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec2 vLookZW;
@@ -693,7 +741,7 @@ const KIT_GLSL_COMMON = /* glsl */`
 // landmarks and bone indices, the decals' places, the lettering atlas): written into the
 // shader as constants, not uniforms, so nothing of them is uploaded per figure per draw.
 // (float32 values printed so they come back as the same float32)
-const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull',
+const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull', 'uGripO', 'uGripA', 'uGripN',
   'uCrestAt', 'uSponsorAt', 'uMakerAt', 'uNumberAt', 'uCapAt', 'uGlyph', 'uMakerUV',
   'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck'];
 let CONST_GLSL = null;
@@ -730,7 +778,8 @@ function figureValues() {
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
     uNoHead: { value: 0 },         // 1: the head and neck are not drawn (your own see-through body)
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uHideHand: { value: -1 },      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
+    uHideHand: { value: -1 },
+    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -827,6 +876,22 @@ function kitMaterial(fig = null) {
           }
         #endif
         vArmW = upperW + foreW;
+        // The bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip): the wrist cocked
+        // back, so the ball (Actor.handPos: 6 cm out along the hand) is in front of the palm, and the fingers
+        // curled over it from the knuckles, the tips most. In bind space, the normals turned with them.
+        vec3 gripP = position; float gripA = 0.0;
+        if (k > 4.5 && k < 5.5 && vHandW > 0.5 && position.x < 0.0) {
+          float gg = FIG(16).y;
+          if (gg > 0.0) {
+            vec3 d = position - uGripO; float t = dot(d, uGripA), n = dot(d, uGripN), s = t - ${KNUCKLE.toFixed(3)};
+            float phi = gg * 2.2 * clamp(s / 0.06, 0.0, 1.0), m = n - 0.01;
+            float t2 = s > 0.0 ? ${KNUCKLE.toFixed(3)} + s * cos(phi) - m * sin(phi) : t, n2 = s > 0.0 ? 0.01 + s * sin(phi) + m * cos(phi) : n;
+            float th = -gg * 1.0 * clamp((t2 + 0.01) / 0.04, 0.0, 1.0);
+            float t3 = t2 * cos(th) - n2 * sin(th), n3 = t2 * sin(th) + n2 * cos(th);
+            gripP = position + uGripA * (t3 - t) + uGripN * (n3 - n);
+            gripA = (s > 0.0 ? phi : 0.0) + th;
+          }
+        }
         vBind = position;
         vHairE = color.r; vTro = color.gb;
         // colour and material per slot. vMat: wrap, specular, shininess, kind
@@ -883,7 +948,13 @@ function kitMaterial(fig = null) {
           vColor.rgb = kc;
         #endif
         vSlot = k; vMat = mt;`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        if (gripA != 0.0) {
+          float na = dot(objectNormal, uGripA), nn = dot(objectNormal, uGripN), c = cos(gripA), sn = sin(gripA);
+          objectNormal += uGripA * (na * c - nn * sn - na) + uGripN * (na * sn + nn * c - nn);
+        }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed = gripP;
         // breathing: the chest and upper back rise and fall a few millimetres
         float uSeed = FIG(0).w;
         float br = sin(uTime * (1.45 + 0.4 * uSeed) + uSeed * 40.0);
@@ -1705,6 +1776,14 @@ export class Humanoid {
     this.u.uHideHand.value = i;
     this.lookChanged();
   }
+  // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
+  // steps of 1/16, so the look block is written again only while it opens or closes).
+  setGrip(g) {
+    g = Math.round(Math.max(0, Math.min(1, g)) * 16) / 16;
+    if (this.u.uGrip.value === g) return;
+    this.u.uGrip.value = g;
+    this.lookChanged();
+  }
   // A value of the figure's look changed: its block in the bone texture is written again (Humanoid.writeLook).
   lookChanged() { this._lookV++; }
   // The material it is drawn with: the shared one, or its own while it is your body through your
@@ -1958,7 +2037,7 @@ export class Humanoid {
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
-    M[o + 64] = u.uNum.value.y;
+    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
   }
 
   // Route every matrix refresh of this figure through update() (see there), and skin from

@@ -251,6 +251,7 @@ export class BowlerView {
     this.actor = new BowlerActor(scene, { team: 'away', seed: 5, headgear: 'bare' });
     this.actor.h.lodNear = 45;         // (the man you face: full detail from the top of his mark (up to ~35 m) through his delivery: no LOD pop in his run-up)
     this.fig = this.actor.h.root;      // for visibility toggling elsewhere
+    this.grip = 0;                     // his hand round the ball (Humanoid.setGrip)
     this.show(false);
   }
   show(v) { this.actor.visible = v; }
@@ -261,7 +262,14 @@ export class BowlerView {
   atMark() { return !this.actor.visible || this.actor.atMark(); }
   hurry() { this.actor.hurry = true; }
   placeAtMark() { this.actor.placeAtMark(); }
-  update(dt, t) { return this.actor.visible ? this.actor.update(dt, t) : false; }
+  update(dt, t) {
+    if (!this.actor.visible) return false;
+    const r = this.actor.update(dt, t);
+    // his fingers round the ball from the top of his run-up; at the release they open and the wrist comes through (0.1 s)
+    const g = this.grip = this.actor.holdingBall() ? Math.min(1, this.grip + dt / 0.3) : Math.max(0, this.grip - dt / 0.1);
+    this.actor.h.setGrip(g);
+    return r;
+  }
   holdingBall() { return this.actor.visible && this.actor.holdingBall(); }
   handPos(out) { return this.actor.handPos(out, 'R'); }
 }
