@@ -332,7 +332,7 @@ export class CatchRun {
     if (ball.spin) ball.spin.set(0, 0, 0);
     this.pulse(side, 0.55, 28);
     g.sample('gloves', { gain: 0.45, rate: 1.25 }) || (g.sfx && g.sfx.catchThud && g.sfx.catchThud());
-    g.timeScaleTarget = CONFIG.catching.deepScale;
+    g.timeScaleTarget = C.juggleScale;
     g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d', { gaze: true });
   }
 

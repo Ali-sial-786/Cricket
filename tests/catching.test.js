@@ -158,6 +158,12 @@ test('off the wrist: a fumble pops it up; grab it again, or it is down', () => {
   const miss = play([d]);
   assert.ok(miss.run.fumbleT != null, 'fumbled');
   assert.equal(miss.r, 'dropped');
+  // (while you go for it again: most of the way back to real time, not the deep slow motion)
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false });
+  run.update(0.3, Object.assign(g.ball, { pos: new THREE.Vector3(0, 1.25, 0), vel: new THREE.Vector3(0, 0, 20) }));
+  run.fumble(g.ball, 0.9, 'right', new THREE.Vector3(d, 1.25, 0.05));
+  assert.equal(g.timeScaleTarget, C.juggleScale);
+  assert.ok(C.juggleScale >= 0.5 && C.juggleScale > C.deepScale);
   const juggled = play([d], { regrab: new THREE.Vector3(0.05, 0, 0) });
   assert.ok(juggled.run.fumbleT != null);
   assert.equal(juggled.r, 'caught');
