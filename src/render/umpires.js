@@ -17,6 +17,9 @@ class UmpireActor extends Actor {
   constructor(scene, seed) {
     super(scene, { team: 'umpire', headgear: 'hat', seed, vary: true });
     this.sig = null;
+    // (what the frame code and the ceremonies set later, declared now as it was -- unset -- so both umpires have one shape)
+    this.nodAt = undefined; this.still = undefined; this.goal = undefined; this.mark = undefined; this.rest = undefined;
+    this.placed = undefined; this._dodge = undefined; this._arm = undefined;
   }
   signal(type, now, dur = 2.6) { this.sig = { type, t0: now, dur }; }
   // (ceremonies: still = standing square, hands behind his back, eyes on what he is shown -- no idling, no dodging; nod(now): a nod)

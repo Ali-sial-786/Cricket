@@ -277,6 +277,7 @@ export class FielderActor extends Actor {
     this.keeper = !!opts.keeper;
     this.ready = 0;
     this.foldArms = this.keeper ? 0 : 0.25;
+    this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -757,6 +758,9 @@ export class BowlerActor extends Actor {
     this.style = BOWL.pace;
     this.side = 1;
     this.state = 'idle';
+    // (what the frame code sets later, declared now as it was -- unset -- so every bowler has one shape)
+    this.next = undefined; this.hurry = undefined; this._fkLeg = undefined; this._fkA = undefined; this._ikA = undefined;
+    this._footIdx = undefined; this._fkArm = undefined; this._wb = undefined; this.obstacles = undefined;
   }
 
   // Plan the run-up so the ball in the bowling hand passes through `releasePos`
@@ -1282,6 +1286,15 @@ export class BatterActor extends Actor {
     this.spineRest = hd0.clone().sub(hp0).normalize();
     this.kneelHipY = (this.h.worldPos('hipR', new THREE.Vector3()).distanceTo(this.h.worldPos('kneeR', new THREE.Vector3())) * 0.93 + KNEEL_PAD) / this.armScale0;
     this.carryBat = false;
+    // (what the frame code sets later, declared now as it was -- unset -- so that every batter figure, yours
+    // and the others, has one shape and the code they share sees few)
+    this._pSnap = undefined; this._legN = undefined; this._legM = undefined; this._legP = undefined; this._lk = undefined;
+    this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
+    this._mUse = undefined; this._shotRef = undefined; this._tk = undefined; this._mw = undefined; this._elbowUp = undefined;
+    this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
+    this._roll = undefined; this._tw = undefined; this.gripErr = undefined; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
+    // (and what your figure's body (playerBody.js) gives it)
+    this.leanMax = undefined; this.reachLimit = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
   set visible(v) { if (v && !this._vis) this.cut(); this._vis = v; if (this.h) this.h.visible = v; if (this.bat) this.bat.visible = v; }
   cut() { super.cut(); this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
