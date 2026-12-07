@@ -353,6 +353,8 @@ export class UI {
     const el = Math.max(-75, Math.min(70, pitch / DEG - GAZE_BELOW)) * DEG, c = Math.cos(el), dist = GAZE_DIST;
     this._pt.set(eye.x + Math.sin(yaw) * c * dist, eye.y + Math.sin(el) * dist, eye.z - Math.cos(yaw) * c * dist);
     if (!wasShown) { m.position.copy(this._pt); panel.shownAt = this.clock; }
+    // (a jump no head makes in a frame -- a cut, a recentre: straight there, not sliding in from the edge)
+    else if (m.position.distanceToSquared(this._pt) > (GAZE_DIST * 0.35) ** 2) m.position.copy(this._pt);
     else m.position.lerp(this._pt, Math.min(1, (this._fdt || 0) * 8));
     m.lookAt(eye.x, eye.y, eye.z);
     panel.update();
