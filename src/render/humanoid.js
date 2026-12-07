@@ -653,7 +653,7 @@ function hullFor(geo) {
 //    maker's mark on the chest, name and number lettered on the back, the
 //    crest on caps and helmets, long sleeves / sweatbands painted on the arms,
 //    a soft hairline. At most one texture fetch per fragment.
-//  * Shape variation in the vertex shader: build (girth of cloth and arms),
+//  * Shape variation in the vertex shader: build (shoulders, chest, waist, limbs: cloth and arms),
 //    hair standing off the scalp below the headgear.
 // depth: the see-through body's depth pre-pass (setGhost), sharing `shared` (the figure's uniforms).
 let SHARED = null;      // uniforms that are the same for every figure (textures, landmarks)
@@ -767,7 +767,8 @@ function figureValues() {
     uLook: { value: new THREE.Vector4(0, 0, 0, 0) }, uLook2: { value: new THREE.Vector4(0, 0, 1, 0) },
     uLook3: { value: new THREE.Vector4(0, 0, 0, 0) },    // age, nose, brow, jaw (FIG(17))
     uLook4: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uLook5: { value: new THREE.Vector4(0, 0, 0, 0) },    // face length, face width, cheek fullness, lips (FIG(19))    // expression: 1 focused, 2 smile (FIG(18).x); haircut 0..5 (.y)
+    uLook5: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uBody: { value: new THREE.Vector4(0, 0, 0, 0) },     // the build: shoulders, chest, waist, limbs (m out along the surface; FIG(20))    // face length, face width, cheek fullness, lips (FIG(19))    // expression: 1 focused, 2 smile (FIG(18).x); haircut 0..5 (.y)
     uCrestUV: { value: new THREE.Vector4() }, uSponsorUV: { value: new THREE.Vector4() },
     uTeamIx: { value: 0 },         // 0/1 the teams (sponsor, name, number), 2 officials (crest only)
     uNum: { value: new THREE.Vector2(-1, -1) },        // back number: glyphs of the tens and units (-1 none)
@@ -900,18 +901,27 @@ function kitMaterial(fig = null) {
         #ifdef USE_COLOR
           kc = vColor.rgb;
         #endif
+        // the build (FIG(20): shoulders, chest, waist, limbs; playerLook.js): the cloth over the trunk pushed out
+        // by zone (the chest fading out below the collar, the waist most in front), the sleeves and arms, the
+        // thighs; never in by more than the shirt's room over the skin
+        vec4 bd = FIG(20);
+        float py = position.y, torso = 1.0 - clamp(upperW + foreW + vHandW, 0.0, 1.0);
+        float chestZ = smoothstep(1.1, 1.22, py) * smoothstep(1.46, 1.37, py);
+        float waistZ = smoothstep(0.84, 0.97, py) * smoothstep(1.3, 1.12, py) * (0.45 + 0.55 * smoothstep(-0.04, 0.1, position.z));
+        float shZ = smoothstep(1.27, 1.4, py) * smoothstep(0.07, 0.15, abs(position.x));
+        float clothP = max(-0.0035, torso * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ + bd.w * 0.8 * upperW);
         vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
-        else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = uLook.x * (trunkW + 0.6 * upperW); }
-        else if (k < 2.5) { kc = vK2; push = uLook.x * trunkW; }
+        else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = clothP; }
+        else if (k < 2.5) { kc = vK2; push = clothP; }
         else if (k < 3.5) kc = FIG(2).rgb;
-        else if (k < 4.5) { kc = FIG(3).rgb; push = uLook.x * 0.45 * vSeg.x; }
+        else if (k < 4.5) { kc = FIG(3).rgb; push = max(-0.0035, torso * 0.85 * bd.z * waistZ + bd.w * 0.6 * vSeg.x * smoothstep(0.6, 0.75, py)); }
         else if (k < 5.5) {
           kc = FIG(4).rgb; mt = vec4(vHeadW > 0.5 ? 0.2 : 0.45, 0.05, 6.0, 1.0);   // (the face: little wrap, so its planes show and the far cheek falls into shade)
           vec2 at = armAt(position);
           float arm = step(0.5, vArmW) * step(at.x, 0.97);
-          push = uLook.x * 0.5 * upperW + arm * (uLook.z * 0.0035 * step(0.1, at.x) + uLook.w * 0.003 * step(0.82, at.x) * step(at.x, 0.95));
+          push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + uLook.w * 0.003 * step(0.82, at.x) * step(at.x, 0.95));
           // the hair stands off the scalp (headMesh.js: colour.g marks the ears, which have none)
           // (5..13 mm, more on a longer top; under a cap, hat or helmet only below its rim)
           if (vHeadW > 0.5 && color.g < 0.5) {
@@ -928,7 +938,7 @@ function kitMaterial(fig = null) {
           float rimY = uSkull.y + 0.012 - 0.09 * (1.0 - normalize(q.xz + vec2(0.0, 1e-4)).y) * 0.5;
           push = uLook.y * smoothstep(0.0, 0.6, color.r) * smoothstep(rimY, rimY - 0.025, position.y);
         }
-        else if (k < 7.5) { kc = FIG(6).rgb; push = uLook.x * (trunkW + 0.6 * upperW); }
+        else if (k < 7.5) { kc = FIG(6).rgb; push = clothP; }
         else if (k < 8.5) { kc = FIG(4).rgb * vec3(0.82, 0.66, 0.64); mt = vec4(0.45, 0.12, 16.0, 1.0); }
         else if (k > 23.5 && k < 24.5) mt = vec4(0.3, 1.0, 220.0, 4.0);       // (a small, sharp highlight of the sun: the catch-light)
         else if (k < 25.5) { kc = FIG(7).rgb; mt = vec4(0.3, 1.0, 220.0, 4.0); }
@@ -1592,10 +1602,11 @@ function same3(c, o, v) {
 export class Humanoid {
   // vary: let this figure's height differ from the standard (fielders, umpires: not
   // the figures whose bodies the game measures, e.g. your own).
-  constructor({ team = 'home', skin = null, hair = null, headgear = 'cap', pads = false, gloves = false, keeper = false, playerGrip = false, scale = 1, seed = 0, vary = false } = {}) {
+  // kind: what he does, for his build ('pace', 'keeper', 'bat'; by default from keeper / pads and gloves).
+  constructor({ team = 'home', skin = null, hair = null, headgear = 'cap', pads = false, gloves = false, keeper = false, playerGrip = false, scale = 1, seed = 0, vary = false, kind = keeper ? 'keeper' : pads && gloves ? 'bat' : '' } = {}) {
     if (!RIG) throw new Error('loadAthlete() must finish before creating players');
     const rnd = (n) => ((Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
-    const look = this.look = lookFor(seed, team, team === 'umpire' ? 'umpire' : playerGrip ? 'self' : 'player');
+    const look = this.look = lookFor(seed, team, team === 'umpire' ? 'umpire' : playerGrip ? 'self' : 'player', kind);
     this.opts = { headgear, pads, gloves, keeper, playerGrip, shades: look.shades && (headgear === 'cap' || headgear === 'bare' || headgear === 'hat') };
     const u = this.u = figureValues();
     this.own = null;                              // (a material of its own, made when first needed: setGhost / setFade)
@@ -1608,6 +1619,7 @@ export class Humanoid {
     u.uLook3.value.set(look.age, look.nose, look.brow, look.jaw);
     u.uLook4.value.set(look.expr || 0, look.hairStyle || 0, headgear === 'cap' || headgear === 'hat' || headgear === 'helmet' ? 1 : 0, 0);
     u.uLook5.value.set(look.faceLen || 0, look.faceWid || 0, look.cheek || 0, look.lips || 0);
+    u.uBody.value.fromArray(look.body);
     if (vary) scale *= look.scale;
     u.uSeed.value = rnd(9);
     u.uShades.value = this.opts.shades ? 1 : 0;
@@ -1755,7 +1767,7 @@ export class Humanoid {
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
   copyLook(o) {
     const u = this.u, v = o.u;
-    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5']) u[k].value.copy(v[k].value);
+    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uBody']) u[k].value.copy(v[k].value);
     this.lookChanged();
     this.setNumber(o.number);
     this.setName(o.name);
@@ -2034,7 +2046,7 @@ export class Humanoid {
     const v4 = (i, v) => { const k = o + i * 4; M[k] = v.x; M[k + 1] = v.y; M[k + 2] = v.z; M[k + 3] = v.w; };
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, u.uNoHead.value);
     c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, u.uHideHand.value); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
-    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value);
+    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
     M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
