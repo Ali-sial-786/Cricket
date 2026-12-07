@@ -24,37 +24,39 @@ function cloudTexture() {
       fn(px, py);
     }
   };
-  // Cumulus: each cloud a broad, flattened body of large soft puffs, billows on it with firmer
-  // (cauliflower) edges in a range of sizes, small turrets, and a fringe of faint wisps; clouds of
-  // very different sizes (a few big, many small) and loose fragments between them.
+  // Cumulus as a heightfield of domes (the union of many spheres, the brighter the higher): each
+  // cloud a few big domes along its base, each dome budding smaller domes round its rim, and those
+  // smaller ones again (cauliflower: lobes on lobes, every edge a run of firm, round scallops). The
+  // density is a threshold of the height, so outlines are crisp, lobed curves, not soft blobs, and
+  // the height's slope toward the sun (below) shades every billow on its own.
   const cu = mk();
-  cu.globalCompositeOperation = 'lighter';
-  const puff = (x, y, rad, a, firm = 0.5) => wrapDraw(cu, x, y, rad, (px, py) => {
+  cu.globalCompositeOperation = 'lighten';            // (max: the union of the domes)
+  const DOME = [[0, 1], [0.35, 0.94], [0.55, 0.84], [0.7, 0.71], [0.8, 0.6], [0.88, 0.47], [0.94, 0.34], [0.98, 0.2], [1, 0]];   // sqrt(1 - d^2)
+  const dome = (x, y, rad, a) => wrapDraw(cu, x, y, rad, (px, py) => {
     const gr = cu.createRadialGradient(px, py, 0, px, py, rad);
-    gr.addColorStop(0, `rgba(255,0,0,${a})`); gr.addColorStop(firm, `rgba(255,0,0,${a * 0.75})`); gr.addColorStop(Math.min(0.97, firm + 0.3), `rgba(255,0,0,${a * 0.3})`); gr.addColorStop(1, 'rgba(255,0,0,0)');
+    for (const [s, v] of DOME) gr.addColorStop(s, `rgb(${Math.round(255 * a * (0.42 + 0.58 * v))},0,0)`);
     cu.fillStyle = gr; cu.beginPath(); cu.arc(px, py, rad, 0, Math.PI * 2); cu.fill();
   });
-  const wisp = (x, y, len, wid, rot, a) => wrapDraw(cu, x, y, len, (px, py) => {
-    cu.save(); cu.translate(px, py); cu.rotate(rot); cu.scale(1, wid / len);
-    const gr = cu.createRadialGradient(0, 0, 0, 0, 0, len);
-    gr.addColorStop(0, `rgba(255,0,0,${a})`); gr.addColorStop(1, 'rgba(255,0,0,0)');
-    cu.fillStyle = gr; cu.beginPath(); cu.arc(0, 0, len, 0, Math.PI * 2); cu.fill(); cu.restore();
-  });
-  for (let c = 0; c < 17; c++) {
-    const big = r(), size = 26 + big * big * 110, cx = r() * N, cy = r() * N, stretch = 1.2 + r() * 1.0, rot = r() * Math.PI;
-    const at = (d, a) => { const lx = Math.cos(a) * d * stretch, ly = Math.sin(a) * d; return [cx + lx * Math.cos(rot) - ly * Math.sin(rot), cy + lx * Math.sin(rot) + ly * Math.cos(rot)]; };
-    // the body
-    for (let i = 0; i < 6; i++) { const [x, y] = at(Math.sqrt(r()) * size * 0.7, r() * Math.PI * 2); puff(x, y, size * (0.6 + r() * 0.35), 0.2 + r() * 0.08, 0.35); }
-    // billows of mixed sizes, firmer edged
-    const n = 10 + Math.floor(size / 5);
+  const bud = (x, y, rad, a, depth) => {
+    dome(x, y, rad, a);
+    if (depth === 0 || rad < 3) return;
+    const n = 4 + Math.floor(r() * 4), a0 = r() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
-      const d = Math.sqrt(r()) * size * 1.15, [x, y] = at(d, r() * Math.PI * 2);
-      puff(x, y, size * (0.22 + r() * r() * 0.5) * (1 - d / (size * 2.4)), 0.16 + r() * 0.14, 0.4);
+      const ang = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 0.9, d = rad * (0.55 + r() * 0.4), k = 0.32 + r() * 0.26;
+      bud(x + Math.cos(ang) * d, y + Math.sin(ang) * d, rad * k, a * (0.8 + r() * 0.2), depth - 1);
     }
-    // the wispy fringe (the billows' own edges come from the noise below)
-    for (let i = 0; i < 14; i++) { const a = r() * Math.PI * 2, [x, y] = at(size * (1.0 + r() * 0.5), a); wisp(x, y, size * (0.2 + r() * 0.35), 2 + r() * 4, rot + a + (r() - 0.5) * 0.8, 0.06 + r() * 0.08); }
+  };
+  for (let c = 0; c < 17; c++) {
+    const big = r(), size = 26 + big * big * 110, cx = r() * N, cy = r() * N, stretch = 1.3 + r() * 0.9, rot = r() * Math.PI;
+    const n = 3 + Math.floor(size / 25);
+    for (let i = 0; i < n; i++) {
+      const t = n > 1 ? i / (n - 1) - 0.5 : 0, lx = t * size * stretch * 1.1, ly = (r() - 0.5) * size * 0.35;
+      const rad = size * (0.28 + r() * 0.16) * (1 - Math.abs(t) * 0.5);      // tallest in the middle
+      bud(cx + lx * Math.cos(rot) - ly * Math.sin(rot), cy + lx * Math.sin(rot) + ly * Math.cos(rot), rad, 0.75 + r() * 0.25 - Math.abs(t) * 0.25, size > 60 ? 3 : 2);
+    }
   }
-  for (let i = 0; i < 50; i++) puff(r() * N, r() * N, 8 + r() * r() * 26, 0.18 + r() * 0.16, 0.4);
+  for (let i = 0; i < 40; i++) bud(r() * N, r() * N, 6 + r() * r() * 18, 0.45 + r() * 0.3, 1);   // fragments
+  cu.globalCompositeOperation = 'lighter';
   // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), in blue on the same
   // canvas ('lighter' adds per channel).
   cu.lineCap = 'round';
@@ -80,8 +82,8 @@ function cloudTexture() {
   const ox = Math.round(sx * off), oy = Math.round(sz * off);
   const M = N - 1;
   // thickness: the raw density box-blurred (radius 14, both ways, wrapping)
-  // The puffs only say where the clouds are; their billows and ragged, cauliflower edges are a
-  // tileable value-noise fBm (four octaves, 128..16 px) eating into that mask. (Built at half size
+  // A tileable value-noise fBm (four octaves, 128..16 px) varies the domes' heights a little, so no
+  // scallop is a perfect circle and the cores are uneven. (Built at half size
   // and read back bilinearly: ~40 ms instead of ~150.)
   const H = N / 2, fbm = new Float32Array(H * H);
   for (let o = 0, amp = 0.5; o < 4; o++, amp *= 0.55) {
@@ -102,7 +104,7 @@ function cloudTexture() {
     return t + (b - t) * ty;
   };
   const R = 14, raw = new Float32Array(N * N), tmp = new Float32Array(N * N), thick = new Float32Array(N * N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, m = a[k * 4] / 255; raw[k] = Math.max(0, m * (0.6 + 1.8 * (noiseAt(i, j) - 0.45))); }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, m = a[k * 4] / 255; raw[k] = Math.max(0, m * (0.85 + 0.7 * (noiseAt(i, j) - 0.45))); }
   for (let j = 0; j < N; j++) { let sum = 0; for (let k = -R; k <= R; k++) sum += raw[j * N + (k & M)]; for (let i = 0; i < N; i++) { tmp[j * N + i] = sum / (2 * R + 1); sum += raw[j * N + ((i + R + 1) & M)] - raw[j * N + ((i - R) & M)]; } }
   for (let i = 0; i < N; i++) { let sum = 0; for (let k = -R; k <= R; k++) sum += tmp[(k & M) * N + i]; for (let j = 0; j < N; j++) { thick[j * N + i] = sum / (2 * R + 1); sum += tmp[((j + R + 1) & M) * N + i] - tmp[((j - R) & M) * N + i]; } }
   const out = new Uint8Array(N * N * 4);
@@ -182,7 +184,7 @@ export function buildSky(parent, centreZ) {
         // Fair-weather cumulus bank toward the horizon; a clearer, deeper sky overhead, with crisper,
         // broken (not blurrier) edges where the texture is magnified most.
         // (the cirrus streaks in the same texel fray the cumulus edges a little overhead: wisps, not a blur)
-        float e = c1.r - c1.b * 0.5 * up;
+        float e = c1.r - c1.b * 0.5 * up * (1.0 - c1.r);     // (only the thin edges: no streaks across a billow)
         float cr = mix(c1.r, smoothstep(0.1, 0.75, e), 0.15 + 0.3 * up);
         // Which way the cloud's edge faces on screen (the density's screen gradient, free from the
         // derivatives): where it thickens upward we are at its base - flatter, firmer and greyer, seen
@@ -204,7 +206,7 @@ export function buildSky(parent, centreZ) {
         lk = clamp(lk - 0.16 * base + 0.1 * top * (1.0 - c1.r), 0.0, 1.0);
         vec3 cc = mix(uCloudShade, uCloudLit, lk) + uSunHaze * rim * (1.0 - c1.r) * 0.9;
         cc = mix(cc, uHorizon, (1.0 - fade) * 0.5);
-        sky = mix(sky, mix(uHorizon, uCloudLit, 0.6) * (0.92 + 0.12 * rim), c2.b * fade * 0.4 * (1.0 - 0.6 * up));
+        sky = mix(sky, mix(uHorizon, uCloudLit, 0.6) * (0.92 + 0.12 * rim), c2.b * fade * 0.4 * (1.0 - 0.85 * up));
         sky = mix(sky, cc, dens);
         // The sun: a hot disc, a tight glow and a wide one, dimmed through cloud.
         float disc = smoothstep(0.99990, 0.99994, sd);
