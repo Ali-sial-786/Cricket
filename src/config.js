@@ -249,7 +249,7 @@ export const CONFIG = {
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
     easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5 },
     medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.34, miscue: 0.45 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.09, intent: 0.15, catchSkill: 0.88, line: 0.32, miscue: 0.2 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.08, intent: 0.15, catchSkill: 0.88, line: 0.26, miscue: 0.14 },
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
