@@ -129,6 +129,26 @@ function haloTexture() {
   return t;
 }
 
+// A close catch's mark on the turf under the catch point (game.catchMarker, sized 0.9 m): a thin dashed
+// amber ring, 48 dashes with a soft glow, a faint dark line under it to read on bright grass, a dot.
+export function catchRingTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d'), m = S / 2, r = 0.36 * S / 0.9, n = 48, gap = 0.38;
+  const dashes = (w, style, blur) => {
+    x.lineWidth = w; x.strokeStyle = style; x.lineCap = 'round'; x.shadowColor = style; x.shadowBlur = blur;
+    for (let i = 0; i < n; i++) { const a0 = i * 2 * Math.PI / n; x.beginPath(); x.arc(m, m, r, a0, a0 + (1 - gap) * 2 * Math.PI / n); x.stroke(); }
+  };
+  dashes(6, 'rgba(10,16,30,0.35)', 0);
+  dashes(3.5, AMBER, 7);
+  x.shadowBlur = 0;
+  x.fillStyle = 'rgba(255,197,49,0.08)'; x.beginPath(); x.arc(m, m, r - 4, 0, Math.PI * 2); x.fill();
+  x.fillStyle = AMBER; x.beginPath(); x.arc(m, m, 4, 0, Math.PI * 2); x.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 // The landing ring: amber band with a dark outline, a faint fill, a centre dot
 // and four ticks pointing in (inner radius ~0.55 m, outer ~0.75 m at scale 1).
 function landingTexture() {

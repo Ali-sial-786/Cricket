@@ -196,8 +196,8 @@ export class CatchRun {
     if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
     g.timeScaleTarget = this.sky ? C.skyScale : C.slowMo;
     if (!this.sky) {
-      g.catchMarker.position.set(s.x, s.y, s.z);
-      g.catchMarker.material.opacity = 0.85;
+      g.catchMarker.position.set(s.x, 0.012, s.z);       // (on the turf, under where you take it)
+      g.catchMarker.material.opacity = 0.55;
       g.catchMarker.visible = true;
     }
     g.catchSky = this.sky ? this : null;          // (the ball finder follows it down: game.updateBallFinder)
@@ -241,6 +241,11 @@ export class CatchRun {
     if (this.state !== 'live') return null;
     // The slow motion deepens only in the last moments of a skier.
     if (this.sky && this.fumbleT == null) g.timeScaleTarget = t > this.tArrive - C.deepAt ? C.deepScale : C.skyScale;
+    // (the close catch's mark on the turf: brighter, pulsing faster, as the ball gets to you)
+    if (!this.sky && g.catchMarker.visible) {
+      const u = clamp((t - this.tStart) / Math.max(0.05, this.tArrive - this.tStart), 0, 1);
+      g.catchMarker.material.opacity = clamp(0.5 + 0.3 * u + 0.18 * Math.sin((g.clock || 0) * (10 + 24 * u)), 0.3, 1);
+    }
     if (!ball.active) { this.finish('dropped'); return this.result; }
     const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
     const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius, r2 = C.handRadius * C.twoHand * this.radius;
