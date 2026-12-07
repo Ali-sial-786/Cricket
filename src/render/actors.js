@@ -278,6 +278,7 @@ export class FielderActor extends Actor {
     this.ready = 0;
     this.foldArms = this.keeper ? 0 : 0.25;
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
+    this._rdv = 0;                     // (set by move())
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -466,6 +467,9 @@ export class FielderActor extends Actor {
         const k = sstep(0, 1, this.ready) * (0.8 + 0.25 * hash01(this.seed, 7.7));
         applyClip(h, 'set', t + this.idleOff, k, MASK_LEGS);
         for (let i = 0; i < READY_TOP.length; i++) { const r = READY_TOP[i]; _e2.set(r[1], 0, r[2]); _q.setFromEuler(_e2); h.bones[r[0]].quaternion.slerp(_q, k); }
+        // (the split step: the feet go out into the set -- and back in after it -- in a little hop off the
+        // turf, as fast as the legs blend, not slid across it)
+        if (this.ready < 0.999 && this._rdv) h.bones.hips.position.y += Math.min(0.06, 0.012 * 6 * this.ready * (1 - this.ready) * Math.abs(this._rdv)) / h.root.scale.y;
       }
       this.apply();
       gest = !act && !s.ceremony; idleOK = !act && !s.await && !s.ceremony;
@@ -505,7 +509,9 @@ export class FielderActor extends Actor {
     this._dlv = ctx.delivering ? (this._dlv || 0) + dt : 0;
     const lag = this.keeper ? 0 : 0.35 * hash01(this.seed, 3.3);
     const wantReady = (s.state === 'set' || s.state === 'walkin' || s.state === 'ready') && ctx.delivering && this._dlv >= lag ? 1 : s.await && this.speed < 1.2 ? (this.keeper ? 0.32 : 0.45) : 0;
+    const r0 = this.ready;
     this.ready += clamp(wantReady - this.ready, -dt * 3, dt * 4);
+    this._rdv = dt > 0 ? (this.ready - r0) / dt : 0;        // (how fast he is going down into it / coming up: the split step's hop)
   }
   // The pose LOD's frame (FieldView): moved every frame; a keypose made for time tk (null:
   // none this frame, the one between shown), its stride as it will be then.
