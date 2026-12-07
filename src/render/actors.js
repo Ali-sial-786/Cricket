@@ -28,6 +28,8 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const _q = new THREE.Quaternion();
 const _reach = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _left = new THREE.Vector3();
+const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.Vector3(), _lkT = new THREE.Vector3(), _lkQ = new THREE.Quaternion();
+const LOCK_MAX = 0.35;               // a held foot no further than this from where the pose has it (m)
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const TRUNK_SHARE = [['spine', 0.45], ['chest', 0.55]], TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
 // The fielders' states in which a far man may be posed less often (FielderActor.calm).
@@ -279,6 +281,7 @@ export class FielderActor extends Actor {
     this.foldArms = this.keeper ? 0 : 0.25;
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
     this._rdv = 0;                     // (set by move())
+    this._lk = { L: { on: false, x: 0, z: 0, ox: 0, oz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0 }, any: false };     // (lockFeet)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -292,7 +295,7 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, locked = false;
     h.reset();
     const act = s.action;
     const ta = act ? t - act.t0 : 0;
@@ -358,6 +361,7 @@ export class FielderActor extends Actor {
         poseThrow(h, ta / 0.75);
       }
       this.apply();
+      locked = true;
     } else if (s.state === 'celebrate' || (act && act.type === 'catch' && act.success && ta > 0.45)) {
       const k = sstep(0.3, 0.7, act ? ta : 1);
       if (clips) {
@@ -495,8 +499,41 @@ export class FielderActor extends Actor {
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
     this.watch(ctx.ball, dt, mood);
     this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
+    // (on the pose shown: a cross-fade into or out of the throw slides the feet as much as the throw does)
+    if (locked || this._lk.any) this.lockFeet(dt, locked || !!this._from);
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);
+  }
+  // Planted feet held where they came down: the authored throw keeps its root still while the weight goes
+  // through, so its planted feet slide (about 2 cm a frame), and the man may still be moving as he lets go.
+  // A foot on the turf stays on the spot it landed on, the leg solved to it; lifted, it is handed back to
+  // the clip in the air over a few frames. hold = false: no new plants, and the held feet go back to the
+  // pose's over a few frames (then nothing more is done).
+  lockFeet(dt, hold) {
+    const h = this.h, K = this._lk;
+    K.any = hold;
+    h.update();
+    const floor = h.ankleHeight * h.root.scale.y, fall = Math.exp(-dt / 0.06);
+    for (const sd of SIDES) {
+      const k = K[sd], an = nm('ankle', sd), a = h.worldPos(an, _lkA);
+      if (k.on && (a.y > floor + 0.045 || !hold)) k.on = false;                       // lifted: let go
+      else if (!k.on && hold && a.y < floor + 0.03) { k.on = true; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // down where it is shown
+      if (k.on) {
+        k.ox = k.x - a.x; k.oz = k.z - a.z;
+        const d = hyp(k.ox, k.oz);
+        if (d > LOCK_MAX) { k.ox *= LOCK_MAX / d; k.oz *= LOCK_MAX / d; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // (no further than a leg will go: beyond that it drags)
+      } else { k.ox *= fall; k.oz *= fall; }
+      if (Math.abs(k.ox) + Math.abs(k.oz) < 0.002) continue;
+      K.any = true;
+      h.bones[an].getWorldQuaternion(_lkQ);
+      // (the knee kept in the plane it bends in)
+      h.worldPos(nm('hip', sd), _lkB);
+      const knee = h.worldPos(nm('knee', sd), _lkP);
+      _lkB.lerp(a, 0.5); _lkB.subVectors(knee, _lkB);
+      if (_lkB.lengthSq() > 1e-4) knee.addScaledVector(_lkB.normalize(), 0.5); else knee.addScaledVector(this.forward(_lkB), 0.5);
+      h.ikLeg(sd, _lkT.set(a.x + k.ox, a.y, a.z + k.oz), knee);
+      h.setWorldQuat(an, _lkQ);
+    }
   }
   // Every frame, posed or not: where he is, his turn and stride, how far down into his set he is.
   move(dt, s, ctx) {
