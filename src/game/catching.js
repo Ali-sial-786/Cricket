@@ -222,11 +222,12 @@ export class CatchRun {
     const g = this.g, I = g.input;
     if (!this.held) return this.holdPos;
     if (this.held === 'mouse' || !I.xr) { const h = g.playerHands()[0]; this.holdPos.set(h.x, h.y, h.z); return this.holdPos; }
-    const c = I[this.held];
-    if (this.two) {
-      const o = I[this.held === 'left' ? 'right' : 'left'];
+    const c = I[this.held], o = I[this.held === 'left' ? 'right' : 'left'];
+    // (two-handed: between them while they are together round it; once they part, in the hand that had it)
+    if (this.two && this.cupped !== false && c.gripPose.p.distanceTo(o.gripPose.p) < CONFIG.catching.twoHandSpan * 1.4) {
       this.holdPos.copy(c.gripPose.p).lerp(o.gripPose.p, 0.5);
     } else {
+      this.cupped = false;
       _q.set(c.gripPose.q.x, c.gripPose.q.y, c.gripPose.q.z, c.gripPose.q.w);
       this.holdPos.copy(c.gripPose.p).add(_f.set(0, 0.02, -0.06).applyQuaternion(_q));
     }

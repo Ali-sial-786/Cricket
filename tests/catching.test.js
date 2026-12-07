@@ -140,6 +140,11 @@ test('the take: one hand within its radius, two hands a little further', () => {
   assert.equal(play([r1 - 0.02]).r, 'caught');
   const two = play([r2 - 0.02, -(r2 - 0.02) * 0.2]);           // (both hands near it, together)
   assert.equal(two.r, 'caught'); assert.ok(two.run.two, 'two-handed');
+  // the ball between them while they are together; in the hand that had it once they part (never in mid-air)
+  const L = two.g.input.left.gripPose.p, Rg = two.g.input.right.gripPose.p, held = two.run.held === 'left' ? L : Rg;
+  assert.ok(two.run.hold().distanceTo(L.clone().lerp(Rg, 0.5)) < 1e-9);
+  (two.run.held === 'left' ? Rg : L).x += 0.6;
+  assert.ok(two.run.hold().distanceTo(held) < 0.08, 'in the hand');
   // the buzz on the take, scaled by the ball's pace (20 m/s here)
   const one = play([0.1]);
   assert.equal(one.run.held, 'right');
