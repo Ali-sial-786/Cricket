@@ -149,6 +149,24 @@ test('off the wrist: a fumble pops it up; grab it again, or it is down', () => {
   assert.equal(clear.r, 'dropped');
 });
 
+test('into your body with your hands down: off your chest, then down (not a catch)', () => {
+  // you stand at the stand point (0.42 m behind the catch point), hands hanging at your sides
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false }), b = g.ball;
+  g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
+  g.input.right.gripPose.p.set(0.3, 0.85, 0.42); g.input.left.gripPose.p.set(-0.3, 0.85, 0.42);
+  b.pos.set(0, 1.25, -15); b.vel.set(0, 0, 20);
+  let r = null, z = null;
+  for (let t = 0.25; t < 2.4 && !r; t += 1 / 72) {
+    b.pos.addScaledVector(b.vel, 1 / 72);
+    if (run.fumbleT != null) { if (z == null) z = b.pos.z; b.vel.y -= 9.81 / 72; }
+    r = run.update(t, b);
+  }
+  assert.ok(run.fumbleT != null && run.offBody, 'off the chest');
+  assert.ok(z < 0.42 && z > 0.42 - C.bodyR - 0.3, `at z ${z}`);
+  assert.equal(r, 'dropped');
+  assert.ok(b.vel.z < 0, 'it comes back off you');
+});
+
 test('segDist: the ball\'s path this frame, not only where it ended up', () => {
   assert.ok(Math.abs(segDist(0, 0, -1, 0, 0, 1, 0.1, 0, 0) - 0.1) < 1e-9);
   assert.ok(Math.abs(segDist(0, 0, -1, 0, 0, -0.5, 0, 0, 0) - 0.5) < 1e-9);

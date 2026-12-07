@@ -247,9 +247,14 @@ export class CatchRun {
     const together = H.n === 2 && H[0].p.distanceTo(H[1].p) < C.twoHandSpan;
     if (together && d0 < r2 && d1 < r2) { this.take(H[best].side, true, ball, t); return this.result; }
     if (bd < r1) { this.take(H[best].side, false, ball, t); return this.result; }
+    // Into you with no hand to it (your hands down, or nowhere near): off your chest -- once.
+    if (this.fumbleT == null && this.body(P, b)) {
+      const hv = hypot2(ball.vel.x, ball.vel.z) || 1;
+      this.fumble(ball, t, null, null, { x: -ball.vel.x / hv, z: -ball.vel.z / hv });
+    }
     // Off the wrist or the forearm (just outside the hand) as it goes past: popped up -- once.
     // (judged as it starts to go away again: its nearest pass, last frame, was in that zone)
-    if (this.fumbleT == null && this.closing != null && this.closing < (together ? r2 : r1) + C.fumbleZone && bd > this.closing) {
+    else if (this.fumbleT == null && this.closing != null && this.closing < (together ? r2 : r1) + C.fumbleZone && bd > this.closing) {
       this.fumble(ball, t, H[best].side, H[best].p);
     }
     this.closing = bd;
@@ -259,17 +264,35 @@ export class CatchRun {
     return this.result;
   }
 
-  fumble(ball, t, side, hand) {
+  // Your body this frame (the ball's path P -> b): through the line down from your head, between your
+  // knees and the top of your chest, within C.bodyR.
+  body(P, b) {
+    const I = this.g.input, hp = I && I.xr && I.headPose ? I.headPose.p : null;
+    if (!hp) return false;
+    const C = CONFIG.catching, top = hp.y - C.bodyTop;
+    for (let k = 1; k <= 4; k++) {
+      const u = k / 4, y = P.y + (b.y - P.y) * u;
+      if (y > top || y < 0.35) continue;
+      if (hypot2(P.x + (b.x - P.x) * u - hp.x, P.z + (b.z - P.z) * u - hp.z) < C.bodyR) return true;
+    }
+    return false;
+  }
+
+  // off: the way it comes off (horizontal unit); otherwise away from the hand it came off.
+  fumble(ball, t, side, hand, off = null) {
     const g = this.g, C = CONFIG.catching, v = ball.vel, sp = v.length(), b = ball.pos;
     this.fumbleT = t;
+    this.offBody = !!off;
     // (most of its pace gone into your arm: up, and off the arm away from the hand -- a moment to grab it again)
-    const ox = b.x - hand.x, oz = b.z - hand.z, ol = hypot2(ox, oz) || 1;
-    v.set(v.x * 0.12 + ox / ol * 0.9, C.jugglePop + Math.min(1.5, sp * 0.03), v.z * 0.12 + oz / ol * 0.9);
+    // (off your chest: its pace back the way it came, a little)
+    const keep = off ? 0 : 0.12, push = off ? 0.6 + 0.06 * hypot2(v.x, v.z) : 0.9;
+    if (!off) { const ox = b.x - hand.x, oz = b.z - hand.z, ol = hypot2(ox, oz) || 1; off = { x: ox / ol, z: oz / ol }; }
+    v.set(v.x * keep + off.x * push, C.jugglePop + Math.min(1.5, sp * 0.03), v.z * keep + off.z * push);
     if (ball.spin) ball.spin.set(0, 0, 0);
     this.pulse(side, 0.55, 28);
     g.sample('gloves', { gain: 0.45, rate: 1.25 }) || (g.sfx && g.sfx.catchThud && g.sfx.catchThud());
     g.timeScaleTarget = CONFIG.catching.deepScale;
-    g.ui.prompt('Juggled… grab it!', 1.2, '#ffd34d');
+    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d');
   }
 
   take(side, two, ball, t) {

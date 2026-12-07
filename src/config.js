@@ -299,7 +299,7 @@ export const CONFIG = {
     skyGap: 2.2,             // m from the striker at least for a skier's take (you are looking up)
     reachUp: 0.55,           // m above your eyes: the highest take (overhead)
     ropeIn: 1.0,             // m inside the rope you stand at least
-    ropeNear: 8,             // m: a take within this of the rope is a catch on the rope
+    ropeNear: 4,             // m: a take within this of the rope is a catch on the rope
     ropeTurn: 0.6,           // rad you stand turned side-on there (the rope in the corner of your view)
     // Your hands: one hand catches within handRadius x oneHand, two together (within twoHandSpan of each
     // other) within handRadius x twoHand; just outside (fumbleZone more: the wrist, the forearm) it pops up.
@@ -308,6 +308,8 @@ export const CONFIG = {
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m
     juggle: 0.75,            // s (game) to grab it again after a fumble
+    bodyR: 0.16,             // m: a ball this near the line down from your head, chest to knees, without a hand to it,
+    bodyTop: 0.22,           // m below your eyes (the top of your chest) ... comes off you: grab it again, or it is down
     jugglePop: 2.2,          // m/s up off your arm
     returnReach: 0.9,        // m from your head: a ball coming back at you in the air off your own bowling is your catch
   },
