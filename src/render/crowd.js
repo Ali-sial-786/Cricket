@@ -283,7 +283,22 @@ function crowdAtlasData() {
   }
   // Uploaded premultiplied (as the canvas holds it: no read-back, and the
   // mips average only what is there); the shader divides it out.
+  // Each body type's mean (seated, the usual pose far off): per colour slot, its share of the figure
+  // times its mean form shading, so a far fan's flat colour is the average of what he is made of.
+  const mean = new Float32Array(64), px = g.getImageData(0, 0, CW * COLS, CH).data;
+  for (let b = 0; b < COLS; b++) {
+    const w = [0, 0, 0, 0];
+    let tot = 0;
+    for (let y = 0; y < CH; y++) for (let x = b * CW; x < (b + 1) * CW; x++) {
+      const i = (y * CW * COLS + x) * 4, a = px[i + 3] / 255;
+      if (a < 0.02) continue;
+      w[(px[i + 1] > 127 ? 1 : 0) + (px[i + 2] > 127 ? 2 : 0)] += a * (px[i] / 255);
+      tot += a;
+    }
+    for (let k = 0; k < 4; k++) mean[b * 4 + k] = tot ? w[k] / tot : 0.25;
+  }
   const t = new THREE.CanvasTexture(c);
+  t.userData.mean = mean;
   t.premultiplyAlpha = true;
   t.flipY = false;                                 // cell rows counted from the top, as drawn
   t.colorSpace = THREE.NoColorSpace;               // a data mask, not colours
@@ -302,11 +317,12 @@ const VERT = /* glsl */`
   uniform vec4 uEvt;      // start time, origin angle, spread (rad/s), duration
   uniform vec4 uMode;     // home, away, neutral: mode + share joining in (fraction); w: unused
   uniform vec2 uWind;     // flag direction (xz, unit)
+  uniform vec4 uMeanW[16];   // per atlas column: the mean share x shading of each colour slot
   attribute vec4 aFace;   // facing (xz, toward the pitch), card scale, angle round the ground
   attribute vec4 aInfo;   // body type, team, kind, rnd           (bytes)
   attribute vec4 aLight;  // baked light (rgb / 1.6), rnd2        (bytes)
   attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + idle data in alpha
-  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy;
+  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying vec3 vMean;
   float h1(float n) { return fract(sin(n) * 43758.5453); }
   void main() {
     int corner = gl_VertexID & 3;
@@ -318,7 +334,7 @@ const VERT = /* glsl */`
     float t = uTime;
     // Not in today: a fan (and his flag, which shares his rnd) is dropped; stewards, photographers and
     // pole flags stay. (On top of the governor's density, which draws whole quarters.)
-    if (kind < 1.5 && rnd >= uOcc) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vUv = vec2(0.0); vC0 = vec3(0.0); vC1 = vC0; vC2 = vC0; vC3 = vC0; vLight = vC0; vCy = 1.0; return; }
+    if (kind < 1.5 && rnd >= uOcc) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vUv = vec2(0.0); vC0 = vec3(0.0); vC1 = vC0; vC2 = vC0; vC3 = vC0; vLight = vC0; vMean = vC0; vCy = 1.0; return; }
     float quiet = step(0.5, uOcc);    // a sparse crowd neither rises with the ball nor does the wave
 
     // ---- what this fan is doing
@@ -409,6 +425,10 @@ const VERT = /* glsl */`
     vUv = vec2((col + 0.5 + cx * 0.492) / 16.0, (row + 1.0 - cy * 0.996 - 0.002) / 8.0);
     vC0 = pow(aC0.rgb, vec3(2.2)); vC1 = pow(aC1.rgb, vec3(2.2)); vC2 = pow(aC2.rgb, vec3(2.2)); vC3 = pow(aC3.rgb, vec3(2.2));
     vLight = aLight.rgb * 1.6;
+    // The figure's mean colour (each slot's usual share of a figure, the form shading's mean): far off
+    // the texels fade toward it (uFarContrast), the fan's own colour kept, the strokes inside him gone.
+    vec4 mw = uMeanW[int(col)];     // (dark, shirt, skin, accent) shares x shading, the cell's column
+    vMean = (vC0 * mw.x + vC1 * mw.y + vC2 * mw.z + vC3 * mw.w) * vLight;
     vec4 mvPosition = viewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -417,15 +437,19 @@ const FRAG = /* glsl */`
   #include <common>
   #include <fog_pars_fragment>
   uniform sampler2D map;
-  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy;
+  uniform float uFarContrast;   // the contrast left inside a far figure (1: all of it)
+  varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying vec3 vMean;
   void main() {
     vec4 tx = texture2D(map, vUv);
     vec3 m = tx.rgb / max(tx.a, 0.004);
     vec3 c = mix(mix(vC0, vC2, m.b), mix(vC1, vC3, m.b), m.g) * (m.r * vLight);
+    float texels = max(fwidth(vUv.x) * 1024.0, fwidth(vUv.y) * 1024.0);
+    // Far off (a figure a few pixels wide) the detail inside it is below what the eye buffer can hold
+    // steady: it fades toward the figure's mean, which keeps the silhouette and the fan's colours.
+    c = mix(vMean, c, mix(1.0, uFarContrast, smoothstep(2.0, 5.0, texels)));
     // Rows: each fan's lap and legs sit in the shade of the row in front, so every row ends in a
     // darker band under the next row's heads; far off that is what reads as tiers of people.
     c *= 0.55 + 0.45 * smoothstep(0.12, 0.5, vCy);
-    float texels = max(fwidth(vUv.x) * 1024.0, fwidth(vUv.y) * 1024.0);
     float th = mix(0.32, 0.2, smoothstep(1.5, 6.0, texels));    // far: mips average a figure with its holes
     float a = smoothstep(th, th + max(fwidth(tx.a), 0.02), tx.a);
     if (a < 0.01) discard;
@@ -481,10 +505,11 @@ function makeLighting(dirs, hemi) {
 // blocks: Map block id -> { home, away, occ, ultras }  (shares of each team, occupancy)
 export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 8, seed = 11, wind = [0.8, -0.6] } = {}) {
   const rand = mulberry(seed);
+  const atlas = crowdAtlasData();
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-    map: { value: crowdAtlasData() },
-    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 },
+    map: { value: atlas }, uMeanW: { value: Array.from({ length: 16 }, (_, b) => new THREE.Vector4().fromArray(atlas.userData.mean, b * 4)) },
+    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 },
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
   };
