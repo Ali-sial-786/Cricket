@@ -643,7 +643,13 @@ export function buildGround(stadium, pitchGroup) {
     const uv = cushion.attributes.uv, laps = 30;
     // u: mirrored so the marks read from the field; v: front face + crest printed, back plain.
     const vOf = [0.02, 0.2, 0.42, 0.56, 0.78, 0.98];
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (1 - uv.getX(i)) * laps, vOf[i % prof.length]);
+    // In front of each sightscreen the cushion shows its plain dark back all over: no bright panels at
+    // the bowler's feet, seen from the crease against the screen (the boards behind are dark too).
+    const P = cushion.attributes.position;
+    for (let i = 0; i < uv.count; i++) {
+      const behindArm = Math.abs(P.getX(i)) < SIGHTSCREEN.w / 2 && Math.abs(P.getZ(i)) > R * 0.9;
+      uv.setXY(i, (1 - uv.getX(i)) * laps, behindArm ? 0.75 : vOf[i % prof.length]);
+    }
   }
   const parts = [cushion];
   const discGeo = new THREE.CylinderGeometry(0.2, 0.21, 0.022, 18, 1);

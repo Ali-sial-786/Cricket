@@ -202,6 +202,7 @@ function ledAtlas() {
       ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'shield'], ['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble'], ['WICKET WATER', '#18a0d8', '#0f74a0', '#ffffff', 'bolt'],
       ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps'], ['BOUNDARY BUILDERS', '#f2c12e', '#d9a514', '#111111', 'moon']],
   ];
+  const words = [];
   sets.forEach((set, si) => set.forEach(([txt, bg0, bg1, fg, icon], i) => {
     const x = (i % 4) * 512, y = (si * 2 + Math.floor(i / 4)) * 128, h = 128;
     const gr = g.createLinearGradient(x, y, x + 512, y + h); gr.addColorStop(0, bg0); gr.addColorStop(1, bg1);
@@ -221,18 +222,55 @@ function ledAtlas() {
     g.fillStyle = fg; g.font = '800 58px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillText(txt, x + 120, y + h / 2 + 3, 372);
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 510, y, 2, h);
+    words.push({ txt, x: x + 120, y: y + h / 2 + 3, fg });
   }));
+  // Far off the lettering is plain blocks: from the third mip down (an ad under ~1 px a texel, past
+  // ~30 m from a 2064-wide eye) each word is a bar of its own mean colour, so the far boards carry
+  // the ads' colours and layout but no letter strokes a pixel wide to crawl under head motion.
+  // Hand-made mips: free per pixel (the same one fetch), the switch where trilinear blends anyway.
+  const b = document.createElement('canvas');
+  b.width = W; b.height = H;
+  const gb = b.getContext('2d');
+  gb.drawImage(c, 0, 0);
+  for (const wd of words) {
+    g.font = '800 58px system-ui, sans-serif';
+    const k = Math.min(1, 372 / g.measureText(wd.txt).width), sp = g.measureText(' ').width;
+    let x0 = wd.x;
+    for (const part of wd.txt.split(' ')) {
+      const w = Math.max(4, Math.round(g.measureText(part).width * k)), y0 = Math.round(wd.y - 23), bh = 44;
+      const px = g.getImageData(Math.round(x0), y0, w, bh).data;
+      const lin = (v) => Math.pow(v / 255, 2.2), enc = (v) => Math.round(255 * Math.pow(v / (px.length / 4), 1 / 2.2));
+      let r = 0, gg = 0, bb = 0;                    // (the mean light, as the eye and the GPU's filter average)
+      for (let i = 0; i < px.length; i += 4) { r += lin(px[i]); gg += lin(px[i + 1]); bb += lin(px[i + 2]); }
+      gb.fillStyle = `rgb(${enc(r)},${enc(gg)},${enc(bb)})`;
+      gb.fillRect(Math.round(x0), y0, w, bh);
+      x0 += (g.measureText(part).width + sp) * k;
+    }
+  }
+  const mips = [c, halve(c)];
+  mips.push(halve(halve(b)));
+  while (mips[mips.length - 1].width > 1) mips.push(halve(mips[mips.length - 1]));
   const t = new THREE.CanvasTexture(c);
+  t.mipmaps = mips;
+  t.generateMipmaps = false;
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
   t.anisotropy = 4;
   return t;
 }
+const halve = (src) => {
+  const m = document.createElement('canvas');
+  m.width = Math.max(1, src.width >> 1); m.height = Math.max(1, src.height >> 1);
+  const g = m.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, 0, 0, m.width, m.height);
+  return m;
+};
 
 // ------------------------------------------------------------------ builder
 // Quads into per-sector arrays: position, normal, uv, tint, shade (sun, sky, emit).
 class Builder {
-  constructor(sectors, shadeAt) { this.n = sectors; this.shadeAt = shadeAt; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sh: [], idx: [] })); this.col = new THREE.Color(); }
+  constructor(sectors, shadeAt) { this.n = sectors; this.shadeAt = shadeAt; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sh: [], th: [], idx: [] })); this.col = new THREE.Color(); }
   sector(x, z) { return Math.floor((angOf(x, z) / 360) * this.n) % this.n; }
   tint(hex) { this.col.set(hex); return [this.col.r, this.col.g, this.col.b]; }
   // pts: 4 corners [x,y,z]; nrm: one [x,y,z] or 4; uvs: 4 [u,v]; o: { tint, tints (one a corner), emit, sky, sun, sector }
@@ -252,6 +290,7 @@ class Builder {
       S.p.push(p[0], p[1], p[2]); S.nr.push(n[0], n[1], n[2]); S.uv.push(uvs[i][0], uvs[i][1]); S.c.push(tc[0], tc[1], tc[2]);
       const sh = o.fixed ? o.fixed : this.shadeAt(p[0], p[1], p[2], n[0], n[1], n[2]);
       S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.skyv ? o.skyv[i] : o.sky ?? 1), o.emit ?? 0);
+      S.th.push(o.thin ?? 0);
     }
     if (flip) S.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     else S.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -275,6 +314,7 @@ class Builder {
         if (o.tintFn) { const tc = o.tintFn(x, y, z, nx, ny, nz); S.c.push(tc[0], tc[1], tc[2]); } else S.c.push(tint[0], tint[1], tint[2]);
         const sh = o.fixed ? o.fixed : this.shadeAt(x, y, z, nx, ny, nz);
         S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.sky ?? 1), o.emit ?? 0);
+        S.th.push(0);
       }
       S.idx.push(base, base + 1, base + 2);
     }
@@ -286,6 +326,7 @@ class Builder {
     const side = Math.abs(d.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize();
     const up = new THREE.Vector3().crossVectors(side, d).normalize();
     const h = (o.h ?? w) / 2, s = w / 2;
+    if (Math.min(w, o.h ?? w) <= 0.2) o = { ...o, thin: Math.min(w, o.h ?? w) };     // (fades with distance: stadiumMaterial)
     const corners = [[-s, -h], [s, -h], [s, h], [-s, h]];
     for (let k = 0; k < 4; k++) {
       const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % 4];
@@ -306,12 +347,18 @@ class Builder {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(S.p, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
-      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0];
+      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0], far = new Float32Array(n * 4), FT = this.tint(THIN_FADE);
       for (let i = 0; i < n; i++) {
         lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
         col[i * 3] = S.c[i * 3] * L[0]; col[i * 3 + 1] = S.c[i * 3 + 1] * L[1]; col[i * 3 + 2] = S.c[i * 3 + 2] * L[2];
       }
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      for (let i = 0; i < n; i++) {
+        if (!S.th[i]) continue;
+        lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
+        far[i * 4] = FT[0] * L[0]; far[i * 4 + 1] = FT[1] * L[1]; far[i * 4 + 2] = FT[2] * L[2]; far[i * 4 + 3] = S.th[i];
+      }
+      geo.setAttribute('aFar', new THREE.BufferAttribute(far, 4));
       geo.setIndex(S.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(S.idx, 1) : new THREE.Uint16BufferAttribute(S.idx, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, material);
@@ -343,9 +390,23 @@ function stadiumLighting(lights) {
     return out;
   };
 }
+// Thin steel (rails, handrails, posts, truss members: beams 20 cm or less) is a line under a pixel
+// wide past a few tens of metres, and a sub-pixel line of high contrast against seats or sky is what
+// crawls under the smallest head motion. So such a beam's colour fades toward a mid stand tone (its
+// own light) as it narrows below ~1.5 px: the same draw, a few vertex instructions, nothing per pixel.
+// uThinPx: pixels a radian over the 1.5 px kept (the eye buffer's, 2064 wide: 804 / 1.5).
+const THIN_FADE = 0x555b64;
+export const STAND_QUALITY = { uThinPx: { value: 536 } };
 function stadiumMaterial(map) {
   const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true });
   mat.name = 'stadium';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uThinPx = STAND_QUALITY.uThinPx;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aFar;\nuniform float uThinPx;')
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        if (aFar.w > 0.0) vColor.rgb = mix(aFar.rgb, vColor.rgb, clamp(aFar.w * uThinPx / distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition), 0.3, 1.0));`);
+  };
+  mat.customProgramCacheKey = () => 'stadium-thin';
   return mat;
 }
 
