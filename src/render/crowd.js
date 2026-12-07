@@ -316,6 +316,7 @@ const VERT = /* glsl */`
   uniform float uOcc;     // share of the fans in today (setOccupancy: 1 a match, ~0.1 a training day in the nets)
   uniform vec4 uEvt;      // start time, origin angle, spread (rad/s), duration
   uniform vec4 uMode;     // home, away, neutral: mode + share joining in (fraction); w: unused
+  uniform vec2 uHeat;     // how worked up the ground is: level at a time (react() raises it), decaying
   uniform vec2 uWind;     // flag direction (xz, unit)
   uniform vec4 uMeanW[16];   // per atlas column: the mean share x shading of each colour slot
   attribute vec4 aFace;   // facing (xz, toward the pitch), card scale, angle round the ground
@@ -338,8 +339,15 @@ const VERT = /* glsl */`
     float quiet = step(0.5, uOcc);    // a sparse crowd neither rises with the ball nor does the wave
 
     // ---- what this fan is doing
-    float pose = stander > 0.5 ? 5.0 : idlePose, lift = 0.0, flagUp = 0.0;
-    float clap = step(0.5, fract(t * 3.3 + ph));
+    float pose = stander > 0.5 ? 5.0 : idlePose, lift = 0.0, flagUp = 0.0, fwd = 0.0;
+    float h3 = h1(rnd * 51.3 + rnd2 * 7.7);         // (a third per-fan number: rhythm, keenness)
+    float clap = step(0.5, fract(t * (2.9 + 0.8 * h3) + ph));
+    // How worked up the ground is (a big hit, a wicket, a run of near things; it settles over a couple
+    // of minutes): the more, the more fans stay on their feet between balls, each getting up and later
+    // sitting down at their own point, and the keen ones sit forward.
+    float heat = uHeat.x * exp((uHeat.y - t) / 120.0) * quiet;
+    if (pose < 4.5 && h3 < heat * 0.3) pose = 5.0;
+    if (h3 > 1.0 - heat * 0.4) fwd = 1.0;
     if (uAnim > 0.5) {
     // Idle life: now and then (own period) stand up, clap, change position, wave.
     float per = 15.0 + rnd * 28.0, cyc = t / per + rnd2 * 9.0, ci = floor(cyc);
@@ -357,19 +365,28 @@ const VERT = /* glsl */`
     float m = team < 0.5 ? uMode.z : (team < 1.5 ? uMode.x : uMode.y);
     float mode = floor(m), share = fract(m) * 1.02;
     float da = abs(mod(ang - uEvt.y + PI, PI2) - PI);
-    float te = t - uEvt.x - da / max(uEvt.z, 0.05) - rnd2 * 0.45;
+    // Each in their own time: a group of friends (the seat's bearing) together, each a little apart,
+    // the keen ones first; up to ~1.5 s behind the front as it travels round the ground.
+    float grp = h1(floor(ang * 38.2) * 3.17 + team * 1.9);
+    float te = t - uEvt.x - da / max(uEvt.z, 0.05) - mix(grp, rnd2, 0.5) * (0.25 + 1.25 * h3);
     float on = step(0.0, te) * step(te, uEvt.w * (0.55 + 0.45 * rnd)) * step(rnd, share);
     if (on > 0.5) {
-      float jf = fract(t * 1.7 + ph);
+      float jf = fract(te * (1.35 + 0.8 * h3) + ph);     // his own jumping rhythm, from when he got up
       if (mode == 1.0) pose = pose > 4.5 ? 7.0 - 2.0 * clap : 2.0 + clap;
-      else if (mode == 2.0) { pose = jf < 0.75 ? 6.0 : 7.0; lift = 0.14 * max(0.0, sin(jf * PI2)) * (0.5 + rnd); flagUp = 1.0; if (rnd2 < 0.09) { pose = 8.0; lift = 0.0; } }
+      else if (mode == 2.0) {
+        // A few jumps (more for some), then on their feet: arms up, or clapping.
+        float jumps = 1.0 - smoothstep(1.0 + 2.2 * rnd, 1.6 + 3.0 * rnd, te);
+        pose = jumps > 0.5 ? (jf < 0.75 ? 6.0 : 7.0) : (h3 < 0.55 ? 7.0 - 2.0 * clap : 6.0);
+        lift = 0.14 * max(0.0, sin(jf * PI2)) * (0.5 + rnd) * jumps; flagUp = 1.0;
+        if (rnd2 < 0.09) { pose = 8.0; lift = 0.0; }
+      }
       else if (mode == 3.0) pose = te < uEvt.w * 0.45 ? 4.0 : 0.0;
-      else if (mode == 4.0) pose = te < 1.6 ? 4.0 : pose;
+      else if (mode == 4.0) { pose = te < 1.6 ? 4.0 : pose; fwd = 1.0; }
       else if (mode == 5.0) { pose = rnd2 < 0.08 ? 8.0 : 7.0 - 2.0 * clap; flagUp = 1.0; }
-      else if (mode == 6.0) pose = 5.0;
+      else if (mode == 6.0) { pose = h3 < 0.7 ? 5.0 : pose; fwd = 1.0; }
     }
     // The ground rising with a big hit, and the Mexican wave.
-    if (team != 2.0 && rnd < uCheer * quiet * 1.15 - 0.08) { pose = 6.0 + step(0.8, fract(t * 1.9 + ph)); lift = uCheer * 0.15 * abs(sin(t * 6.0 + ph)); flagUp = 1.0; }
+    if (team != 2.0 && rnd < uCheer * quiet * 1.15 - 0.08) { pose = 6.0 + step(0.8, fract(t * 1.9 + ph)); lift = uCheer * 0.15 * abs(sin(t * (5.0 + 2.0 * h3) + ph)); flagUp = 1.0; }
     float dw = mod(ang - uWave + PI, PI2) - PI;
     float wave = uWaveOn * quiet * exp(-dw * dw * 30.0);
     if (wave > 0.3) { pose = 6.0; lift = wave * 0.28; flagUp = 1.0; }
@@ -394,10 +411,13 @@ const VERT = /* glsl */`
       // Each fan leans a little their own way (a few degrees off upright), and a seated one leans back
       // into the seat: the card's top sits ~20 cm behind its foot, so a stand seen close up has depth
       // within each figure in stereo, not only between the rows. (Standing: nearly upright.)
-      float lean = (rnd2 - 0.5) * 0.14, back = mix(0.2, 0.06, standing);
-      p += right * (cx * 0.425 * (1.0 + 0.12 * far) + sway + cy * lean) * scale;
+      // Builds: broad and slight (the card's width), and some sit lower in the seat. On the edge of
+      // the seat for a near thing (fwd): the top of the card comes forward instead of back.
+      float lean = (rnd2 - 0.5) * 0.14, back = mix(mix(0.2, -0.1, fwd), 0.06, standing);
+      float build = 0.9 + 0.22 * h1(rnd2 * 91.7 + rnd * 3.3), slump = 1.0 - 0.07 * h1(rnd * 17.1 + rnd2 * 41.3) * (1.0 - standing);
+      p += right * (cx * 0.425 * build * (1.0 + 0.12 * far) + sway + cy * lean) * scale;
       p.xz -= n2 * (cy * back * scale);
-      p.y += (cy * 1.7 + standing * 0.4) * scale + lift + 0.006 * sin(t * 1.3 + ph);
+      p.y += (cy * 1.7 * slump + standing * 0.4) * scale + lift + 0.006 * sin(t * 1.3 + ph);
     } else if (kind < 1.5) {
       // A flag held up beside its owner: swings about the hands, the free corner flaps.
       col = 15.0; row = body < 1.5 ? body : 7.0;
@@ -509,7 +529,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
     map: { value: atlas }, uMeanW: { value: Array.from({ length: 16 }, (_, b) => new THREE.Vector4().fromArray(atlas.userData.mean, b * 4)) },
-    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 },
+    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 }, uHeat: { value: new THREE.Vector2(0, 0) },
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
   };
@@ -675,22 +695,23 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
 // ------------------------------------------------------------------ reactions
 // What each kind of moment does to each set of fans: [home, away, neutral]
 // as [mode, share], how long it lasts and how fast it spreads (rad/s round
-// the ground; a boundary starts where the ball went, the rest anywhere).
+// the ground; a boundary starts where the ball went, the rest anywhere), and
+// how much it lifts the ground's mood (uHeat: more fans on their feet between balls).
 const M = MODE;
 const REACT = {
-  four: { h: [M.CELEBRATE, 0.7], a: [M.APPLAUD, 0.25], n: [M.CELEBRATE, 0.45], dur: 4.5, spread: 1.5, fromBall: true },
-  six: { h: [M.CELEBRATE, 0.92], a: [M.APPLAUD, 0.35], n: [M.CELEBRATE, 0.7], dur: 6, spread: 1.3, fromBall: true },
-  boundaryAgainst: { h: [M.APPLAUD, 0.3], a: [M.CELEBRATE, 0.85], n: [M.APPLAUD, 0.35], dur: 4.5, spread: 1.5, fromBall: true },
-  wicketFor: { h: [M.CELEBRATE, 0.95], a: [M.GROAN, 0.8], n: [M.CELEBRATE, 0.6], dur: 6, spread: 3 },
-  wicketAgainst: { h: [M.GROAN, 0.85], a: [M.CELEBRATE, 0.95], n: [M.APPLAUD, 0.4], dur: 5, spread: 3 },
-  milestone: { h: [M.OVATION, 0.9], a: [M.APPLAUD, 0.5], n: [M.OVATION, 0.7], dur: 6, spread: 2 },
+  four: { h: [M.CELEBRATE, 0.7], a: [M.APPLAUD, 0.25], n: [M.CELEBRATE, 0.45], dur: 4.5, spread: 1.5, fromBall: true, heat: 0.25 },
+  six: { h: [M.CELEBRATE, 0.92], a: [M.APPLAUD, 0.35], n: [M.CELEBRATE, 0.7], dur: 6, spread: 1.3, fromBall: true, heat: 0.4 },
+  boundaryAgainst: { h: [M.APPLAUD, 0.3], a: [M.CELEBRATE, 0.85], n: [M.APPLAUD, 0.35], dur: 4.5, spread: 1.5, fromBall: true, heat: 0.2 },
+  wicketFor: { h: [M.CELEBRATE, 0.95], a: [M.GROAN, 0.8], n: [M.CELEBRATE, 0.6], dur: 6, spread: 3, heat: 0.45 },
+  wicketAgainst: { h: [M.GROAN, 0.85], a: [M.CELEBRATE, 0.95], n: [M.APPLAUD, 0.4], dur: 5, spread: 3, heat: 0.35 },
+  milestone: { h: [M.OVATION, 0.9], a: [M.APPLAUD, 0.5], n: [M.OVATION, 0.7], dur: 6, spread: 2, heat: 0.35 },
   dot: { h: [M.APPLAUD, 0.22], a: [M.APPLAUD, 0.12], n: [M.APPLAUD, 0.15], dur: 2.4, spread: 0.9 },
   beaten: { h: [M.OOH, 0.45], a: [M.OOH, 0.35], n: [M.OOH, 0.35], dur: 2.2, spread: 6 },
-  edge: { h: [M.OOH, 0.55], a: [M.OOH, 0.5], n: [M.OOH, 0.45], dur: 2.2, spread: 6 },
-  close: { h: [M.RISE, 0.4], a: [M.RISE, 0.4], n: [M.RISE, 0.3], dur: 2.5, spread: 6 },
-  appeal: { h: [M.RISE, 0.3], a: [M.RISE, 0.3], n: [M.RISE, 0.2], dur: 2.5, spread: 6 },
-  skied: { h: [M.RISE, 0.55], a: [M.RISE, 0.55], n: [M.RISE, 0.45], dur: 3, spread: 6 },
-  dropped: { h: [M.GROAN, 0.7], a: [M.CELEBRATE, 0.5], n: [M.OOH, 0.5], dur: 3.5, spread: 4 },
+  edge: { h: [M.OOH, 0.55], a: [M.OOH, 0.5], n: [M.OOH, 0.45], dur: 2.2, spread: 6, heat: 0.06 },
+  close: { h: [M.RISE, 0.4], a: [M.RISE, 0.4], n: [M.RISE, 0.3], dur: 2.5, spread: 6, heat: 0.1 },
+  appeal: { h: [M.RISE, 0.3], a: [M.RISE, 0.3], n: [M.RISE, 0.2], dur: 2.5, spread: 6, heat: 0.1 },
+  skied: { h: [M.RISE, 0.55], a: [M.RISE, 0.55], n: [M.RISE, 0.45], dur: 3, spread: 6, heat: 0.12 },
+  dropped: { h: [M.GROAN, 0.7], a: [M.CELEBRATE, 0.5], n: [M.OOH, 0.5], dur: 3.5, spread: 4, heat: 0.2 },
   miss: { h: [M.OOH, 0.3], a: [M.APPLAUD, 0.2], n: [M.OOH, 0.25], dur: 2, spread: 6 },
 };
 function react(u, kind, strength, angle, rand) {
@@ -701,5 +722,8 @@ function react(u, kind, strength, angle, rand) {
   u.uMode.value.set(enc(R.h), enc(R.a), enc(R.n), 0);
   const a = R.fromBall && angle != null ? angle : rand() * Math.PI * 2;
   u.uEvt.value.set(u.uTime.value, a, R.spread, R.dur);
+  // The ground's mood: what is left of it (the shader's decay), plus this moment's share.
+  const H = u.uHeat.value, now = u.uTime.value;
+  H.set(Math.min(1, H.x * Math.exp((H.y - now) / 120) + (R.heat ?? 0) * s), now);
   return true;
 }
