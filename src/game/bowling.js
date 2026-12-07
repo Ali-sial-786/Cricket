@@ -19,7 +19,7 @@ import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
 import { Innings, runsText } from './scoring.js';
 import { batProfile } from './squad.js';
-import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
+import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
 import { HINTS } from '../ui/controllerHint.js';
@@ -381,7 +381,7 @@ export class BowlingSession {
     const g = this.game, D = g.input.desktop;
     const rel = new Vec3(0.5, 2.05, -18.95);
     const bw = this.bowler;
-    const kmh = clamp(g.settings.machine.paceKmh, bw.pace[0], bw.pace[1]);
+    const kmh = autoPaceKmh(bw, g.settings.machine.paceKmh);
     const E = CONFIG.bowling.effortHandSpeed;
     const effort = Math.pow((kmh - bw.pace[0]) / Math.max(1, bw.pace[1] - bw.pace[0]), 1 / 0.85);
     const speed = (E[0] + (E[1] - E[0]) * effort) * 2.6 / CONFIG.bowling.paceMultiplier;
