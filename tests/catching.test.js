@@ -112,7 +112,7 @@ function fakeGame() {
   return {
     ball, input: { xr: true, left: mk(), right: mk() }, settings: { difficulty: 'medium', ballFinder: true },
     world: { removeBall() { ball.active = false; } }, timeScaleTarget: 1, ui: { prompt() {} },
-    catchMarker: { position: new THREE.Vector3(), material: { opacity: 1 }, visible: false },
+    catchMarker: { position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1), material: { opacity: 1 }, visible: false },
     sample: () => true, sfx: { catchThud() {} }, beginViewOverride() {}, playerHands: () => [],
   };
 }
@@ -187,6 +187,20 @@ test('into your body with your hands down: off your chest, then down (not a catc
   assert.ok(z < 0.42 && z > 0.42 - C.bodyR - 0.3, `at z ${z}`);
   assert.equal(r, 'dropped');
   assert.ok(b.vel.z < 0, 'it comes back off you');
+});
+
+test('the close catch\'s ring on the turf: in line with the catch point from your eye, in sight', () => {
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false });
+  g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
+  run.update(0.3, Object.assign(g.ball, { pos: new THREE.Vector3(0, 1.25, -5), vel: new THREE.Vector3(0, 0, 20) }));
+  const m = g.catchMarker.position, e = g.input.headPose.p;
+  assert.ok(g.catchMarker.visible && Math.abs(m.y - 0.012) < 1e-9);
+  // the catch point lies on the line from your eye to the ring
+  const k = (e.y - SPEC.y) / (e.y - m.y);
+  assert.ok(Math.hypot(e.x + (m.x - e.x) * k - SPEC.x, e.z + (m.z - e.z) * k - SPEC.z) < 0.02);
+  // and the ring is in front of you, well inside a 96 degree view looking at the catch point
+  const down = Math.atan2(e.y - m.y, Math.hypot(m.x - e.x, m.z - e.z)) * 180 / Math.PI, look = Math.atan2(e.y - SPEC.y, Math.abs(e.z - SPEC.z)) * 180 / Math.PI;
+  assert.ok(down - look < 40, `ring ${down.toFixed(0)} deg down, catch point ${look.toFixed(0)}`);
 });
 
 test('segDist: the ball\'s path this frame, not only where it ended up', () => {

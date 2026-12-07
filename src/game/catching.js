@@ -196,7 +196,7 @@ export class CatchRun {
     if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
     g.timeScaleTarget = this.sky ? C.skyScale : C.slowMo;
     if (!this.sky) {
-      g.catchMarker.position.set(s.x, 0.012, s.z);       // (on the turf, under where you take it)
+      this.placeMark();
       g.catchMarker.material.opacity = 0.55;
       g.catchMarker.visible = true;
     }
@@ -208,6 +208,20 @@ export class CatchRun {
       g.ropeMarker.rotation.set(-Math.PI / 2, Math.atan2(-ox / ol, -oz / ol), 0);
       g.ropeMarker.visible = true;
     }
+  }
+
+  // The close catch's mark on the turf, where it is in line with the catch point as you see it (the ball
+  // crosses the ring as it gets to your hands; under it, the turf at your feet would be out of sight), and
+  // as big there as your hand's reach is round the catch point. (A take at eye height or above: under it.)
+  placeMark() {
+    const g = this.g, s = this.spec, I = g.input, m = g.catchMarker, C = CONFIG.catching;
+    const e = I && I.xr && I.headPose ? I.headPose.p : { x: s.stand.x, y: 1.62, z: s.stand.z };
+    const drop = e.y - s.y;
+    if (drop < 0.15) { m.position.set(s.x, 0.012, s.z); m.scale.setScalar(1); return; }
+    const k = Math.min(e.y / drop, 6), x = e.x + (s.x - e.x) * k, z = e.z + (s.z - e.z) * k;
+    m.position.set(x, 0.012, z);
+    // (0.36 m: the ring's radius at scale 1)
+    m.scale.setScalar(clamp(C.handRadius * this.radius * k / 0.36, 0.8, 3));
   }
 
   // Your hands this frame: [{side, p}], kept.
@@ -252,6 +266,7 @@ export class CatchRun {
     if (!this.sky && g.catchMarker.visible) {
       const u = clamp((t - this.tStart) / Math.max(0.05, this.tArrive - this.tStart), 0, 1);
       g.catchMarker.material.opacity = clamp(0.5 + 0.3 * u + 0.18 * Math.sin((g.clock || 0) * (10 + 24 * u)), 0.3, 1);
+      this.placeMark();
     }
     if (!ball.active) { this.finish('dropped'); return this.result; }
     const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
