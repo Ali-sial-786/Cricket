@@ -152,11 +152,10 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
     } else if (!hitsStumps && aggression > 0.7 && r() < aggression - 0.6) { type = 'drive'; pow = 0.5; }   // on the up (not at one on the stumps): he has to score
     else { type = 'defend'; push = r() < 0.85 + 0.2 * aggression; }
   }
-  // (to a spinner, with men round the bat, there is no soft single to be had: he plays the ball
-  // with a straight bat, under his eyes)
-  // (and he plays it down, a dead bat over the ball, so the block drops at his feet, not to the man at bat-pad)
-  if (push && sp < 27.5) { push = false; dab = false; }
-  const deadBat = type === 'defend' && sp < 27.5;
+  // (to a spinner he pushes into the ring for one as he does to the quicks -- the keeper standing up leaves
+  // it to the ring, fielding.js; a block he plays down, a dead bat over the ball, so it drops at his feet,
+  // not to the man at bat-pad)
+  const deadBat = type === 'defend' && !push && sp < 27.5;
   if (type === 'duck') return { type: 'leave', duck: true, ang: 0, loft: 0, pow: 1 };
   if (type === 'leave') return { type: 'leave', ang: 0, loft: 0, pow: 1 };
   const t = SHOTS[push ? 'push' : type];
@@ -288,7 +287,8 @@ export class AIBatter {
   // how hard the ball is (more when he is going for his shots); what it is depends on the ball:
   //   full and straight / a yorker: playing across the line (a flick, the pad in line), late on it,
   //     stuck on the crease to a yorker (back pad), under it (bowled) or outside the line (the gate);
-  //   a good length on the stumps: through the gate, the outside edge, late, early (the leading edge);
+  //   a good length on the stumps: through the gate, down the wrong line (the pad in line), the outside edge,
+  //     late, early (the leading edge);
   //   outside off: the outside edge (behind), early or late;  a drive: the edge, early (in the air), late;
   //   the pull and cut: the top edge, under it, early, late.
   // The shot may change ('across' plays the flick; 'crease' the back-foot block).
@@ -310,7 +310,8 @@ export class AIBatter {
     else if (straight && L >= 0 && L < 1.6) kind = u < 0.35 ? 'crease' : u < 0.6 ? 'across' : u < 0.75 ? 'under' : 'late';
     else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.3 ? 'across' : u < 0.6 ? 'late' : u < 0.7 ? 'gate' : 'edge';
     else if (shot.type === 'drive') kind = u < 0.4 ? 'edge' : u < 0.75 ? 'early' : u < 0.9 ? 'late' : 'gate';
-    else if (straight) kind = u < 0.12 ? 'gate' : u < 0.7 ? 'edge' : u < 0.85 ? 'late' : 'early';
+    // (to the spinner's turning ball more often down the wrong line: the off-break into the pad)
+    else if (straight) { const ln = (this.skill.line ?? 0.14) * (speed < 27.5 ? 1.5 : 1); kind = u < 0.1 ? 'gate' : u < 0.1 + ln ? 'line' : u < 0.7 ? 'edge' : u < 0.85 ? 'late' : 'early'; }
     else kind = u < 0.65 ? 'edge' : u < 0.85 ? 'early' : 'late';
     ex.kind = kind;
     switch (kind) {
@@ -322,6 +323,8 @@ export class AIBatter {
       case 'late': ex.dt = j(0.05, 0.09); if (straight && L >= 0 && L < 4.2) ex.inside = 0.12; break;
       case 'early': ex.dt = -j(0.03, 0.06); if (shot.type === 'drive') shot.loft += 0.1 + 0.15 * r(); break;
       case 'gate': ex.dx = j(0.12, 0.16); break;       // outside the line: through the gate between bat and pad
+      // down the wrong line: the bat outside it, the front pad across in line with the ball (beaten on the inside, hit on the pad)
+      case 'line': ex.dx = j(0.1, 0.14); ex.inside = 0.04; break;
       case 'edge': ex.dx = -j(0.065, 0.09); break;     // inside the line: the outside edge
       case 'under': ex.dt = j(0.09, 0.11); break;      // (late coming down on the yorker: under the bat)
       case 'top': ex.dy = -j(0.06, 0.1); break;

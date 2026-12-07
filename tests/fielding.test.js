@@ -53,6 +53,26 @@ test('a soft push into the gap gets runs, a block to a close fielder gets none',
   assert.equal(block.runs, 0);
 });
 
+test('standing up to the spinner, the keeper and his slip leave a push into the ring to the ring (a single), but have the dab at their feet', () => {
+  const hit = (toward, speed, elev) => {
+    const world = new PhysicsWorld();
+    const from = new Vec3(0, 0.8, -1.6);
+    const d = new Vec3(toward.x - from.x, 0, toward.z - from.z).normalize();
+    world.launch({ pos: from, vel: new Vec3(d.x * Math.cos(elev), Math.sin(elev), d.z * Math.cos(elev)).scale(speed) });
+    world.ball.batted = true; world.ball.bouncesSinceBat = 0;
+    const f = new Fielding({ rng: makeRng(5), spinner: true, bowlerFields: false });
+    f.onHit(world.ball, 0, predict(world.ball, { maxTime: 10 }));
+    const busy = f.fielders.filter((x) => x.state === 'chase' || x.state === 'backup').map((x) => x.name);
+    return { busy };
+  };
+  // (a push in front of square on the leg side, as the AI batter plays it: about 7 m/s, dying 10 m out)
+  const push = hit({ x: -8, z: -8 }, 7, -0.1);
+  assert.ok(!push.busy.includes('keeper') && !push.busy.includes('slip'), push.busy.join(' '));
+  // (a dead-bat dab that stops a couple of metres in front of him)
+  const dab = hit({ x: 0.3, z: -6 }, 2.5, -0.2);
+  assert.ok(dab.busy.includes('keeper'), dab.busy.join(' '));
+});
+
 // ---- the keeper only has the ball if he can physically reach it ----
 function bowlPast({ x = 0.2, y, vy = -1, spinner = false, speed = 30 }) {
   const f = new Fielding({ rng: makeRng(3), spinner });

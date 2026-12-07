@@ -28,7 +28,7 @@
 
 export const PLAYER_BOWLERS = {
   fast: {
-    key: 'fast', label: 'Fast', spinner: false, pace: [118, 152], paceScale: 1.0, swing: 1.0, seam: 0.75, releaseHeight: 2.2, maxLength: 12.0,
+    key: 'fast', label: 'Fast', spinner: false, pace: [118, 152], stockKmh: 136, paceScale: 1.0, swing: 1.0, seam: 0.75, releaseHeight: 2.2, maxLength: 12.0,
     deliveries: 'seam-up · out-swinger · in-swinger · off-cutter · leg-cutter · slower ball',
     deliveryList: [
       { key: 'stock', label: 'Seam-up', effect: 'Upright seam: straight, nips a little either way' },
@@ -40,7 +40,7 @@ export const PLAYER_BOWLERS = {
     ],
   },
   medium: {
-    key: 'medium', label: 'Medium-fast', spinner: false, pace: [100, 132], paceScale: 0.86, swing: 0.6, seam: 1.4, releaseHeight: 2.1, maxLength: 11.5,
+    key: 'medium', label: 'Medium-fast', spinner: false, pace: [100, 132], stockKmh: 120, paceScale: 0.86, swing: 0.6, seam: 1.4, releaseHeight: 2.1, maxLength: 11.5,
     deliveries: 'seam-up · away-seamer · in-seamer · off-cutter · leg-cutter · slower ball',
     deliveryList: [
       { key: 'stock', label: 'Seam-up', effect: 'Upright seam: hits the deck, nips either way' },
@@ -52,7 +52,7 @@ export const PLAYER_BOWLERS = {
     ],
   },
   offspin: {
-    key: 'offspin', label: 'Off-spin', spinner: true, action: 'off', pace: [62, 98], paceScale: 0.62, releaseHeight: 1.95, maxLength: 10.5,
+    key: 'offspin', label: 'Off-spin', spinner: true, action: 'off', pace: [62, 98], stockKmh: 84, paceScale: 0.62, releaseHeight: 1.95, maxLength: 10.5,
     deliveries: 'off-break · arm ball · doosra',
     deliveryList: [
       { key: 'offbreak', label: 'Off-break', effect: 'Turns in from off stump toward the pads' },
@@ -61,7 +61,7 @@ export const PLAYER_BOWLERS = {
     ],
   },
   legspin: {
-    key: 'legspin', label: 'Leg-spin', spinner: true, action: 'leg', pace: [60, 96], paceScale: 0.6, releaseHeight: 1.9, maxLength: 10.5,
+    key: 'legspin', label: 'Leg-spin', spinner: true, action: 'leg', pace: [60, 96], stockKmh: 82, paceScale: 0.6, releaseHeight: 1.9, maxLength: 10.5,
     deliveries: 'leg-break · googly · top-spinner · slider',
     deliveryList: [
       { key: 'legbreak', label: 'Leg-break', effect: 'Turns away from the bat, to the off side' },
@@ -75,6 +75,12 @@ export const PLAYER_BOWLERS = {
 export const PLAYER_BOWLER_ORDER = ['fast', 'medium', 'offspin', 'legspin'];
 
 export function playerBowler(key) { return PLAYER_BOWLERS[key] || PLAYER_BOWLERS.fast; }
+// The pace the auto run-up bowls at (bowling.js autoBowl; your own arm decides it otherwise): the
+// machine's pace when it is one this bowler bowls at, else his stock pace (stockKmh: the middle of
+// a real one's range -- a finger spinner about 84 km/h, not the 130 the machine is set to for pace).
+export function autoPaceKmh(bowler, machineKmh) {
+  return machineKmh >= bowler.pace[0] && machineKmh <= bowler.pace[1] ? machineKmh : bowler.stockKmh;
+}
 
 // The picked delivery `dir` steps along the bowler's list (wraps round).
 export function stepDelivery(bowler, key, dir = 1) {

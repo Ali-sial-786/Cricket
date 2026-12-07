@@ -215,6 +215,7 @@ export const huddleTrip = (d) => d / HUDDLE_JOG + HUDDLE_HOLD + d / 4.2 + 2.0;
 const LOB_AFTER = 1.3;
 const RELAY_MAX = 22;
 const BOUNDARY_NEAR = 22;     // m: men this close to where a boundary went over walk after it (reactBoundary)         // m: the keeper tosses the ball to a man this close (else straight to the bowler)       // s after the ball is dead before it is tossed back (after the replay's tape ends: TAIL 1 s)        // m: a man with the ball this close to a set of stumps runs in and breaks them himself
+const KEEPER_UP_FRONT = 5;    // m in front of the stumps: as far as a keeper standing up (and his slip) come after a hit ball
 const RELEASE_SET = 4;       // m: a fielder this close to his mark at the release stops and gets set
 const BRAKE = 13;            // m/s^2 pulling up
 // (the wrap out of line: small enough to be inlined everywhere)
@@ -565,7 +566,7 @@ export class Fielding {
     if (end) {
       let n = null, nd = Infinity;
       for (const f of this.fielders) {
-        if (f.state !== 'set' || f.keeper || (f.bowler && !this.bowlerFields)) continue;
+        if (f.state !== 'set' || f.keeper || (f.bowler && !this.bowlerFields) || (this.keeperUp && f === this.fielders[1])) continue;
         const d = hyp(end.x - f.home.x, end.z - f.home.z);
         if (d < nd) { nd = d; n = f; }
       }
@@ -603,6 +604,10 @@ export class Fielding {
         const airborne = !byes && !ground && s.bouncesSinceBat === 0;
         const reachable = airborne ? s.y <= F.catchHeightMax && s.y >= 0.05 : s.y <= 1.2;
         if (!reachable) continue;
+        // (a keeper standing up, and the slip beside him, stay at the stumps for a ball pushed into the
+        // ring: the dab at their feet and the edge are theirs, the push into the gap is the ring's to
+        // field -- and a single)
+        if (this.keeperUp && (f.keeper || fi === 1) && !ground && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) break;
         const d = hyp(s.x - f.pos.x, s.z - f.pos.z);
         const reach = airborne ? F.diveReach : F.reach;
         const need = this.runTime(Math.max(0, d - reach), react);

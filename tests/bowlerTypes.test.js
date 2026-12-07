@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vec3, DEG, makeRng } from '../src/physics/math.js';
 import { mapRelease, playerDelivery } from '../src/game/bowlingInput.js';
-import { PLAYER_BOWLERS, nextBowler, seamFromWrist, stepDelivery } from '../src/game/bowlerTypes.js';
+import { PLAYER_BOWLERS, nextBowler, seamFromWrist, stepDelivery, autoPaceKmh } from '../src/game/bowlerTypes.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 
 const rel = new Vec3(0.45, 2.0, -19.0);
@@ -184,4 +184,14 @@ test('a picked seamer still becomes a yorker or a bouncer by length', () => {
   assert.equal(at(-1.2).name, 'outswinger yorker');
   assert.equal(at(-11.8).name, 'outswinger bouncer');
   assert.equal(at(-6).name, 'outswinger');
+});
+
+test('the auto run-up bowls at the machine pace where the bowler bowls it, else at his stock pace (a finger spinner about 84 km/h, not 98)', () => {
+  assert.equal(autoPaceKmh(PLAYER_BOWLERS.fast, 130), 130);
+  assert.equal(autoPaceKmh(PLAYER_BOWLERS.offspin, 85), 85);
+  for (const t of ['fast', 'medium', 'offspin', 'legspin']) {
+    const b = PLAYER_BOWLERS[t], k = autoPaceKmh(b, t === 'fast' || t === 'medium' ? 60 : 130);
+    assert.ok(k > b.pace[0] + 0.3 * (b.pace[1] - b.pace[0]) && k < b.pace[1] - 0.2 * (b.pace[1] - b.pace[0]), `${t} ${k}`);
+  }
+  assert.ok(autoPaceKmh(PLAYER_BOWLERS.offspin, 130) >= 80 && autoPaceKmh(PLAYER_BOWLERS.offspin, 130) <= 88);
 });
