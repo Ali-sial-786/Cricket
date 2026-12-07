@@ -189,6 +189,8 @@ function stadiumAtlas() {
 }
 
 // The boards' and ribbons' LED face: invented brands, two sets (perimeter, ribbon).
+// The far ad design's prefilter, in full-size texels (4: about one texel of the mip it shows in).
+const FAR_SOFT = 4;
 function ledAtlas() {
   // 2048 x 512: four rows of four ads (perimeter A, B; ribbon A, B), each 512 x 128.
   const W = 2048, H = 512, c = document.createElement('canvas');
@@ -243,8 +245,21 @@ function ledAtlas() {
     gb.fillStyle = fg; gb.textAlign = 'center'; gb.textBaseline = 'alphabetic';
     gb.fillText(far, x + 316, y + (h + cap) / 2, 376);
   }));
+  // Its edges prefiltered about a texel of that mip (the strokes are several), so a letter's edge
+  // moves smoothly across the pixels as the head does instead of stepping (crawl).
+  const bf = document.createElement('canvas');
+  bf.width = W; bf.height = H;
+  const gf = bf.getContext('2d'), pad = 16, row = document.createElement('canvas');
+  row.width = W; row.height = 128 + 2 * pad;
+  const gr = row.getContext('2d');
+  for (let y = 0; y < H; y += 128) {             // (each row of ads on its own: no bleed from the next)
+    gr.drawImage(b, 0, y, W, 1, 0, 0, W, pad); gr.drawImage(b, 0, y + 127, W, 1, 0, pad + 128, W, pad);
+    gr.drawImage(b, 0, y, W, 128, 0, pad, W, 128);
+    gf.save(); gf.beginPath(); gf.rect(0, y, W, 128); gf.clip();
+    gf.filter = `blur(${FAR_SOFT}px)`; gf.drawImage(row, 0, y - pad); gf.restore();
+  }
   const mips = [c, halve(c)];
-  mips.push(halve(halve(b)));
+  mips.push(halve(halve(bf)));
   while (mips[mips.length - 1].width > 1) mips.push(halve(mips[mips.length - 1]));
   const t = new THREE.CanvasTexture(c);
   t.mipmaps = mips;
