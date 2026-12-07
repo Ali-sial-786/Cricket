@@ -683,11 +683,13 @@ const BOWL = {
     shL: [[-0.62, -0.3], [-0.45, -2.6], [-0.2, -2.95], [0, -0.75], [0.3, 0.3], [0.9, 0.1]],
     shLz: [[-0.62, 0.1], [-0.2, 0.18], [0.05, 0.22], [0.4, 0.12], [0.9, 0.1]],
     elL: [[-0.62, -0.5], [-0.45, -0.2], [-0.15, -0.3], [0.05, -1.5], [0.4, -1.3], [0.9, -0.6]],
-    shR: [[-0.62, -0.4], [-0.5, -0.7], [-0.38, 0.0], [-0.3, 0.6], [-0.2, 0.9], [0.08, 4.45], [0.16, 4.75], [0.3, 5.6], [0.9, 6.25]],
+    shR: [[-0.62, -0.4], [-0.5, -0.7], [-0.38, 0.0], [-0.3, 0.6], [-0.2, 0.9], [0.08, 5.1], [0.16, 6.0], [0.3, 6.35], [0.9, 6.25]],
     shRz: [[-0.62, -0.1], [0.08, -0.05], [0.3, 0.45], [0.9, 0.05]],
     elR: [[-0.62, -1.4], [-0.5, -1.8], [-0.38, -0.9], [-0.3, -0.15], [0.3, -0.15], [0.9, -0.4]],
     // Straight-arm circle round the shoulder (psi from vertical, + toward the batter).
-    arm: { u0: -0.34, u1: 0.16, psi0: -2.75, pw: 1.5, w: 13, wd: 25, psiR: 0.22 },
+    // (v0, v1: the arm's speed at the start of the circle and at the release, as multiples of its mean through
+    // it -- a whip, fastest as the ball leaves the hand; wd: how hard it slows after)
+    arm: { u0: -0.34, u1: 0.16, psi0: -2.75, v0: 0.6, v1: 3, wd: 57, psiR: 0.22 },
     // (the step after release lands under where the hips will be half-way through it, so his weight
     // goes over it and on, not past a foot left behind; he runs on through the follow-through,
     // carrying his speed off the pitch, and eases up over the run-off)
@@ -710,7 +712,7 @@ const BOWL = {
     shR: [[-0.62, -0.55], [-0.48, -0.9], [-0.38, -0.2], [-0.3, 0.5], [-0.2, 0.8], [0.08, 4.35], [0.18, 4.8], [0.35, 5.5], [0.75, 6.2]],
     shRz: [[-0.62, 0.15], [-0.48, 0.0], [0.08, -0.05], [0.35, 0.65], [0.75, 0.1]],
     elR: [[-0.62, -1.7], [-0.48, -1.9], [-0.38, -1.0], [-0.3, -0.2], [0.3, -0.35], [0.75, -0.4]],
-    arm: { u0: -0.36, u1: 0.18, psi0: -2.6, pw: 1.4, w: 10.5, wd: 15, psiR: 0.12 },
+    arm: { u0: -0.36, u1: 0.18, psi0: -2.6, v0: 0.7, v1: 2, wd: 40, psiR: 0.12 },
     feet: [['R', -0.36, -0.15, -0.03, 0.02, -1.05], ['L', -0.16, 0.4, -0.08, 0.32, -0.25], ['R', 0.4, 0.75, 0.05, 0.28, 0.3]],
     ft: 0.75, post: 0.6, gaitAt: 0.5, decel: 1.2,
     // the finger-spinner's wrist: cocked back, then the flick through the release (handR about x)
@@ -849,7 +851,7 @@ export class BowlerActor extends Actor {
     const same = n && n.kind === kind && Math.abs(n.rel.x - releasePos.x) < 1e-6 && Math.abs(n.rel.y - releasePos.y) < 1e-6 && Math.abs(n.rel.z - releasePos.z) < 1e-6;
     const run = same ? n : this.planRunup(releasePos, kind);
     this.next = null;
-    run.t0 = t; run.tr = t + run.dur; run.released = false; run.gait = false;
+    run.t0 = t; run.tr = t + run.dur; run.released = false; run.lag = 0; run.gait = false;
     this.run = run;
     this.style = run.style;
     this.side = run.side;
@@ -1005,7 +1007,10 @@ export class BowlerActor extends Actor {
   bowlingArmIK(u) {
     const r = this.run, h = this.h, A = this.style.arm;
     if (u < A.u0 || u > A.u1) return;
-    const psi = u <= 0 ? A.psiR - (A.psiR - A.psi0) * Math.pow(-u / -A.u0, A.pw) : A.psiR + A.w * u - A.wd * u * u;
+    // (s through the circle; its speed eases from v0 up to v1 times the mean at the release and runs on at that
+    // after it, slowing by wd: the arm is fastest as the ball leaves the hand, not slowing into it)
+    const D = A.psiR - A.psi0, s = 1 + u / -A.u0;
+    const psi = u <= 0 ? A.psi0 + D * s * (A.v0 + s * (3 - 2 * A.v0 - A.v1 + s * (A.v0 + A.v1 - 2))) : A.psiR + D * A.v1 / -A.u0 * u - A.wd * u * u;
     const w = u === 0 ? 1 : sstep(A.u0, A.u0 + 0.16, u) * (1 - sstep(A.u1 - 0.1, A.u1, u));
     // (solved onto the circle, then blended in from the FK arm by w -- not
     // the target blended: the IK's elbow plane is not the FK arm's, and the
@@ -1033,7 +1038,10 @@ export class BowlerActor extends Actor {
       const r = this.run, st = this.style;
       let u = t - r.tr;
       let released = false;
-      if (!r.released && u >= 0) { r.released = true; released = true; u = 0; }
+      if (!r.released && u >= 0) { r.released = true; released = true; r.lag = u; u = 0; }
+      // (the release frame is posed at u = 0 however late in its frame the ball went: after it the action
+      // takes that lag up over a few frames, not in one -- the arm is at its fastest there and would hitch)
+      else if (r.released && u > 0) u -= r.lag * (1 - sstep(0, 0.15, u));
       if (u <= st.ft) {
         this.poseKey = 'runup';
         this.pos.set(r.rootX, 0, this.zAt(u));
