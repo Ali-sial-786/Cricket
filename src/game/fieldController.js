@@ -349,11 +349,11 @@ export class FieldController {
     } else if (b.active) {
       L.playerDropped(c.f, b);
       // Put down: the batters (who held back while it was in the air) now run what they can get.
-      const r = this.runs;
-      if (!this.playerBatting && r.active && !r.closed && !c.ret) {
+      const runs = this.runs;
+      if (!this.playerBatting && runs.active && !runs.closed && !c.ret) {
         const bold = 0.25 + 0.5 * (g.aiBatter.aggression || 0.4);
         this.ropeWatch = false; this.turnedBack = false;
-        this.aiRunsLeft = planMoreRuns(L.estimateBack(t), r, bold, g.rng);
+        this.aiRunsLeft = planMoreRuns(L.estimateBack(t), runs, bold, g.rng);
       }
     } else c.f.playerControlled = false;
     this.finishCatch(r === 'caught');
