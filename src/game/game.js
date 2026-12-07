@@ -41,6 +41,7 @@ import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
 import { ShadowPool, Humanoid } from '../render/humanoid.js';
+import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
 import { noteCrowd } from '../render/gestures.js';
@@ -160,10 +161,7 @@ export class Game {
     this.catchMarker = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.85, depthTest: false }));
     this.catchMarker.visible = false; this.catchMarker.renderOrder = 5;
     scene.add(this.catchMarker);
-    this.handMarkers = [0, 1].map(() => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 8), new THREE.MeshLambertMaterial({ color: 0xf2f2f2, emissive: 0x333333, transparent: true, opacity: 0.75 }));
-      m.visible = false; scene.add(m); return m;
-    });
+    this.catchHands = new CatchHands(scene);   // your hands when you catch (render/catchHands.js)
     this._hands = [new Vec3(), new Vec3()];
     this.applyDifficulty();
     this.vision = renderer && renderer.xr ? new VisionCorrector(renderer) : null;     // (vision correction: render/visionCorrect.js)
@@ -528,9 +526,18 @@ export class Game {
   endViewOverride() {
     if (!this.viewOverride) return;
     this.viewOverride = null;
-    for (const m of this.handMarkers) m.visible = false;
+    this.catchHands.hide();
     if (this.input.xr) this.setRig(this.rigState); else this.placeDesktopCamera();
     if (this.input.xr && this.replay && !this.replay.active) this.replay.fade.cut();   // back from the catch: in from dark, not a jump
+  }
+
+  // The chance you are taking (catching.js CatchRun: a match's, or Catching practice's), or null.
+  catchRun() {
+    const s = this.session;
+    if (!s) return null;
+    const c = s.field && s.field.catch;
+    if (c) return c.run || null;
+    return s.run && s.run.holdPos ? s.run : null;      // (practice's; a bowling session's run is its run-up)
   }
 
   // World positions of the player's hands (XR controllers, or a point on the
@@ -1144,13 +1151,15 @@ export class Game {
     if (this.session && this.session.updateViews) this.session.updateViews(dt, paused);
     Humanoid.updateLods(this.input.headPose.p);
     // (a catch: put out there, or a caught-and-bowled chance where you stand -- the marker up)
+    // (your hands: while the chance is on, and while the ball you caught is still in them)
+    const run = this.catchRun(), bo = this.ballOverride;
+    const caughtIn = !!(run && run.held && bo && Math.abs(bo.pos.x - run.holdPos.x) + Math.abs(bo.pos.y - run.holdPos.y) + Math.abs(bo.pos.z - run.holdPos.z) < 1e-3);
     const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
-    if (catching) {
-      const hs = this.playerHands();
-      this.handMarkers.forEach((m, i) => { m.visible = i < hs.length; if (m.visible) m.position.set(hs[i].x, hs[i].y, hs[i].z); });
-      this.catchMarker.lookAt(this.input.headPose.p.x, this.input.headPose.p.y, this.input.headPose.p.z);
-    } else if (this._catching) for (const m of this.handMarkers) m.visible = false;
-    this._catching = catching;
+    if (catching) this.catchMarker.lookAt(this.input.headPose.p.x, this.input.headPose.p.y, this.input.headPose.p.z);
+    if ((catching || caughtIn) && !(this.replay && this.replay.active)) {
+      if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value);
+      this.catchHands.update(paused ? 0 : dt, this.input, run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
+    } else this.catchHands.hide();
     // Particles (point size needs the per-eye half height).
     this.particles.pollContacts(this.contacts);     // (dust where the bat's toe hits the turf)
     this.particles.update(pdtFx(paused, dt), this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2);

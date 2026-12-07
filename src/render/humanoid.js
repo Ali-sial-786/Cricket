@@ -42,6 +42,9 @@ export async function loadAthlete(base = './assets/models/') {
   return RIG;
 }
 
+// The loaded rig (null before loadAthlete): its LOD 0 hand for your own hands when you catch (catchHands.js).
+export const athleteRig = () => RIG;
+
 function prepareRig(meta, bin) {
   const J = {}; for (const [k, v] of Object.entries(meta.joints)) J[k] = new THREE.Vector3(...v);
   const lods = meta.lods.map((lod) => lod.parts.map((p) => {
@@ -186,7 +189,8 @@ function athleteBuild(lods, J, meta) {
 // separated they read as a mitt. Everything past the knuckle line is lengthened along the hand (1.85x:
 // a 17.5 cm hand, the clefts between the fingers twice as deep); the palm, the thumb (it lies beside the
 // palm, short of the knuckles) and the wrist are as they were. No joint moves.
-const KNUCKLE = 0.104, FINGER_K = 0.85;
+export const KNUCKLE = 0.104;          // (m along the hand from the wrist joint: where the fingers start; catchHands.js curls from it too)
+const FINGER_K = 0.85;
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
