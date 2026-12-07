@@ -56,8 +56,9 @@ const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter
 // machine's pace (130 km/h) or, outside the bowler's range, his stock pace (bowlerTypes.js autoPaceKmh),
 // released exactly at the aim; otherwise a
 // pace across his range, a few degrees off the aim, and one of his deliveries at random.
-// profile: the batter (squad.js batProfile; null: the standard one).
-export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null } = {}) {
+// profile: the batter (squad.js batProfile; null: the standard one). hold: how often you hold a chance
+// (null: the level's catchSkill, as the in-game harness takes them; a player new to it holds fewer).
+export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null, hold = null } = {}) {
   const rng = makeRng(seed * 9973 + 7);
   const world = new PhysicsWorld(CONFIG, seed);
   const ai = new AIBatter();
@@ -66,8 +67,9 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   const MIX = aim === 'mix';
   let A = MIX ? null : AIMS[aim][kind];
   const B = CONFIG.bowling;
-  const c = { bowled: 0, lbw: 0, caught: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {} };
-  const ball = { res: '', edge: false };
+  const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {} };
+  const ball = { res: '', edge: false, keeper: null };
+  const krng = makeRng(seed * 7919 + 3);         // (the keeper's: his shy at the stumps, kept off the batting stream)
   let t = 0;
   for (let i = 0; i < n; i++) {
     world.resetWickets(); world.removeBall(); ai.reset();
@@ -90,9 +92,11 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     ai.setProfile(difficulty, profile);
     ai.aggression = aggression;
     const plan = ai.planDelivery(world.ball.clone(), t, rng, { charge: (CONFIG.ai.charge[difficulty] ?? 0.4) });
+    // (down the pitch to it: the keeper, up to the spinner, can stump him if it beats him -- bowling.js keeperHold)
+    ball.keeper = plan.adv ? new Fielding({ rng: krng, spinner: kind === 'spin', bowlerFields: false }) : null;
     playBall(world, ai, plan, t, rng, difficulty, ball);
     let res = ball.res;
-    if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin', c);        // he hit it: the field (from now: the hit)
+    if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin', c, hold);        // he hit it: the field (from now: the hit)
     if (res === 'padNotOut' || res === 'lbw') { c.appeals++; if (ball.plumb) c.plumb++; }
     if (res === 'r0') c.dot++;
     if (res !== 'padNotOut') c[res]++;
@@ -106,15 +110,15 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     if (process.env.AIBAL_LOG && key === process.env.AIBAL_LOG) console.log('LOG', key, (plan.ex && plan.ex.kind) || '-', plan.info.length.toFixed(1), plan.info.xb.toFixed(2), plan.shot.loft.toFixed(2), (ball.exit || 0).toFixed(1), (+ball.q || 0).toFixed(2), ball.vy.toFixed(1), ball.dir.toFixed(2), ball.edge ? 'E' : '.', res);
     const ck = MIX ? A.cls : aim;
     const K = c.byCls[ck] || (c.byCls[ck] = { n: 0, bowled: 0, lbw: 0, caught: 0, shout: 0, runs: 0, b4: 0, dot: 0 });
-    K.n++; K.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught') K[res]++; if (res === 'lbw' || res === 'padNotOut') K.shout++;
+    K.n++; K.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught' || res === 'stumped') K[res] = (K[res] || 0) + 1; if (res === 'lbw' || res === 'padNotOut') K.shout++;
     if (res === 'r4' || res === 'r6') K.b4++; if (res === 'r0' || res === 'beaten' || res === 'left' || res === 'padNotOut') K.dot++;
     const xk = (plan.ex && plan.ex.kind) || '-';
     const X = c.byEx[xk] || (c.byEx[xk] = { n: 0, bowled: 0, lbw: 0, caught: 0, shout: 0, runs: 0 });
-    X.n++; X.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught') X[res]++; if (res === 'lbw' || res === 'padNotOut') X.shout++;
-    if (res === 'bowled' || res === 'lbw' || res === 'caught') S.out++;
+    X.n++; X.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught' || res === 'stumped') X[res] = (X[res] || 0) + 1; if (res === 'lbw' || res === 'padNotOut') X.shout++;
+    if (res === 'bowled' || res === 'lbw' || res === 'caught' || res === 'stumped') S.out++;
     if (res === 'lbw' || res === 'padNotOut') S.pad++;
     if (ball.edge) S.edge++;
-    if (res === 'beaten' || res === 'bowled' || res === 'padNotOut') S.miss++;
+    if (res === 'beaten' || res === 'bowled' || res === 'padNotOut' || res === 'stumped') S.miss++;
   }
   return c;
 }
@@ -122,7 +126,8 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
 // The session's pad box for the AI batter at t (bowling.js checkLive: AIBatter.padAt).
 const _pad = { x: 0, z: 0, halfX: 0.2, front: 0.24, back: 0.24 }, _box = { halfX: 0.2, front: 0.24, back: 0.24 };
 
-// One delivery to the bat or the pads or past, into out: res 'bowled' | 'lbw' | 'padNotOut' | 'beaten' | 'left' | 'r' (hit); edge.
+// One delivery to the bat or the pads or past, into out: res 'bowled' | 'lbw' | 'padNotOut' | 'beaten' | 'stumped' | 'left' | 'r' (hit); edge.
+// out.keeper (a Fielding, when he came down the pitch): the keeper takes what beats him and goes for the stumping.
 function playBall(world, ai, plan, t0, rng, difficulty, out) {
   out.res = playOut(world, ai, plan, t0, rng, difficulty, out);
 }
@@ -138,6 +143,14 @@ function playOut(world, ai, plan, t0, rng, difficulty, out) {
       if (e.type === 'wicket' && e.end === 'batting' && !e.thrown && (!hit || e.t - hit.t < 0.6)) return 'bowled';
     }
     if (hit) return 'r';
+    // (past the bat, he goes back for his ground: bowling.js retreat; the keeper takes it and attacks the stumps)
+    const K = out.keeper;
+    if (K && plan.adv && plan.C && b.pos.z > plan.C.z + 0.35) ai.retreat(t);
+    if (K && !padded && b.active && !b.batted) {
+      K.keeperTrack(b, t); K.update(DT, t, null, null);
+      if (K.keeperTry(b, t) === 'take') return stumping(K, ai, t, difficulty);
+      if (K.keeperMissed) return 'beaten';
+    }
     if (b.active && !b.batted) path.push({ x: b.pos.x, y: b.pos.y, z: b.pos.z });
     if (!padded && plan.shot.type !== 'pull' && plan.shot.type !== 'cut') {
       const pad = ai.padAt(t, _pad);
@@ -155,16 +168,25 @@ function playOut(world, ai, plan, t0, rng, difficulty, out) {
         return given ? 'lbw' : 'padNotOut';
       }
     }
-    if (b.pos.z > 2.4 || !b.active) break;
+    if (b.pos.z > (K ? K.fielders[0].pos.z + 1 : 2.4) || !b.active) break;
   }
   return plan.shot.type === 'leave' ? 'left' : 'beaten';
+}
+
+// The keeper has it and the batter is down the pitch (bowling.js): back in time, a dot; out of his
+// ground (the third umpire's call is the truth), stumped -- standing back, run out by his shy if it hits.
+function stumping(K, ai, t, difficulty) {
+  if (ai.advanceAt(t) <= 0.2) return 'beaten';
+  const at = K.keeperAttack(t, K.rng, CONFIG.keeper.shyHit[difficulty] ?? 0.5), atk = K.attack;
+  if (atk.kind === 'shy' && !atk.hit) return 'beaten';
+  return ai.advanceAt(at) - 0.5 > 0 ? 'stumped' : 'beaten';
 }
 
 // (the striker, where fieldController.js planCatch keeps you out of his space)
 const STRIKER_AT = { x: -0.4, z: -1.1 };
 
 // A ball he hit, to the field: 'caught' | 'r0'..'r6'.
-function field(world, rng, aggression, t0, difficulty, spinner, tally = null) {
+function field(world, rng, aggression, t0, difficulty, spinner, tally = null, hold = null) {
   const b = world.ball;
   const skill = CONFIG.ai[difficulty] || CONFIG.ai.medium;    // (the field's hands and arms by the difficulty, as fieldController.js)
   // (you bowl: the field is the ten others -- modes.js fieldForBowling, bowlerFields false)
@@ -180,7 +202,7 @@ function field(world, rng, aggression, t0, difficulty, spinner, tally = null) {
   let dropAt = Infinity, mine = null, liveAt = Infinity, you = null;
   if (ch) {
     if (tally) tally[ch.kind === 'sky' ? 'skyChances' : 'closeChances']++;
-    if (rng() < skill.catchSkill) { if (tally && ch.kind === 'sky') tally.skyCaught++; return 'caught'; }
+    if (rng() < (hold ?? skill.catchSkill)) { if (tally && ch.kind === 'sky') tally.skyCaught++; return 'caught'; }
     mine = L.fielders[L.plan.fi]; mine.playerControlled = true; dropAt = t0 + ch.tArrive + 0.3;
     // (from when the chance is on you stand at it, and nobody stands in your space -- fieldController.js
     // keepClear: the slip beside the keeper you have become is pushed off, and has no second go at your drop)
