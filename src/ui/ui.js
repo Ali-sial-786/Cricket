@@ -580,7 +580,7 @@ export class UI {
       const cur = g.session && g.session.kind === 'catching' ? g.session.drill : null;
       Object.keys(CATCH_DRILLS).forEach((k, i) => {
         const d = CATCH_DRILLS[k];
-        btn('drill-' + k, R(i), d.name, () => g.actions.catching(k), { variant: 'card', icon: i === 0 ? 'catch' : 'ball', sub: d.sub, size: 30, active: i === 0, tag: cur === k ? 'IN PLAY' : '' });
+        btn('drill-' + k, R(i), d.name, () => g.actions.catching(k), { variant: 'card', icon: i === 0 ? 'catch' : 'ball', sub: d.sub, size: 26, subSize: 20, tag: cur === k ? 'IN PLAY' : '' });   // (the practice cards' sizes: clear of the icon on a 120 high card)
       });
       label(PW / 2, y0 + 134 + 2 * (ch - 30 + 14) + 26, `${CATCH_SET} balls a set · level: ${lv} (Settings) · hand reach ${rad} cm · two hands are safer`, { align: 'center', size: 23, color: C.text2, maxW: CW });
       hint(g.input.xr ? 'You stand where the ball is going: no walking, just reach · Y: menu' : 'Mouse: your hand · Esc: menu');
