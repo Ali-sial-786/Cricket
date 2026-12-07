@@ -80,9 +80,14 @@ test('milestones and summary text', () => {
   assert.match(inn.card.bowlerText(), /^X 0\.5-30-0$/);
 });
 
-test('tail-enders are worse than the top order', () => {
+test('tail-enders are worse than the top order, and the order gets worse a little at a time from the fifth man down', () => {
   assert.ok(batProfile(6).sigma > batProfile(2).sigma);
   assert.equal(batProfile(99).role, 'tail-ender');
+  for (let i = 5; i <= 10; i++) {
+    const a = batProfile(i - 1).sigma, b = batProfile(i).sigma;
+    assert.ok(b > a && b - a <= 0.15, `${i}: ${a} -> ${b}`);
+  }
+  assert.ok(batProfile(10).sigma > batProfile(6).sigma + 0.3, 'the number eleven well below the number seven');
 });
 
 // Parse "Name 12* (7)" back out of the result card's batting lines.

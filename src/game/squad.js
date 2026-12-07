@@ -23,8 +23,14 @@ export const BAT_PROFILES = [
   { role: 'number three', sigma: 0.85, aggr: 0.0, charge: 1.0 },
   { role: 'hitter', sigma: 1.15, aggr: 0.2, charge: 1.5 },
   { role: 'all-rounder', sigma: 1.2, aggr: 0.1, charge: 1.1 },
-  { role: 'tail-ender', sigma: 1.5, aggr: 0.15, charge: 0.9 },
-  { role: 'tail-ender', sigma: 1.75, aggr: 0.25, charge: 0.7 },
+  // (down the order a little worse with each place, not a cliff: the lower order bats, then the bowlers)
+  { role: 'all-rounder', sigma: 1.3, aggr: 0.12, charge: 1.0 },
+  { role: 'lower order', sigma: 1.42, aggr: 0.15, charge: 0.9 },
+  { role: 'lower order', sigma: 1.54, aggr: 0.17, charge: 0.85 },
+  { role: 'tail-ender', sigma: 1.66, aggr: 0.2, charge: 0.8 },
+  { role: 'tail-ender', sigma: 1.78, aggr: 0.22, charge: 0.75 },
+  { role: 'tail-ender', sigma: 1.9, aggr: 0.25, charge: 0.7 },
 ];
 
+// (an eleven: past the eleventh, the last man's)
 export function batProfile(position) { return BAT_PROFILES[Math.min(Math.max(0, position), BAT_PROFILES.length - 1)]; }
