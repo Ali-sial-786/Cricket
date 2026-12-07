@@ -47,10 +47,12 @@ export class BallFinder {
 
   hide() { this.arrowRoot.visible = false; this.halo.visible = false; this.ring.visible = false; }
 
-  // eye: {p, q}; ball: Vector3 or null; landing: {x, z} or null.
-  update(dt, eye, ball, landing) {
+  // eye: {p, q}; ball: Vector3 or null; landing: {x, z} or null; ring: {scale, alpha} -- a skier's
+  // ring (catching.js), sized and faded by the caller, instead of the pulsing landing ring.
+  update(dt, eye, ball, landing, ring = null) {
     this.t += dt;
-    if (!ball) { this.hide(); return; }
+    if (!ball && !ring) { this.hide(); return; }
+    if (!ball) { this.arrowRoot.visible = false; this.halo.visible = false; this.placeRing(eye, landing, ring); return; }
     // Direction to the ball in eye space (looking down -Z).
     _q.copy(eye.q); _qi.copy(_q).invert();
     _d.copy(ball).sub(eye.p);
@@ -76,12 +78,21 @@ export class BallFinder {
       this.halo.scale.setScalar(dist * Math.tan(2.6 * Math.PI / 180));
       this.halo.material.opacity = Math.min(1, (dist - 12) / 8);
     }
+    this.placeRing(eye, landing, ring);
+  }
+  placeRing(eye, landing, ring) {
     this.ring.visible = !!landing;
-    if (landing) {
-      this.ring.position.set(landing.x, 0.03, landing.z);
-      const far = hypot2(landing.x - eye.p.x, landing.z - eye.p.z);
-      this.ring.scale.setScalar(Math.max(1, far / 12) * (1 + 0.08 * Math.sin(this.t * 6)));   // stays visible far away
+    if (!landing) return;
+    this.ring.position.set(landing.x, 0.03, landing.z);
+    const M = this.ring.material;
+    if (ring) {
+      this.ring.scale.setScalar(ring.scale);
+      if (M.opacity !== ring.alpha) M.opacity = ring.alpha;
+      return;
     }
+    if (M.opacity !== 1) M.opacity = 1;
+    const far = hypot2(landing.x - eye.p.x, landing.z - eye.p.z);
+    this.ring.scale.setScalar(Math.max(1, far / 12) * (1 + 0.08 * Math.sin(this.t * 6)));   // stays visible far away
   }
 }
 
