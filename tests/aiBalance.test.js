@@ -13,6 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bowlAt } from './aiBalance.js';
+import { batProfile } from '../src/game/squad.js';
 
 const outs = (c) => c.bowled + c.lbw + c.caught;
 const runs = (c) => c.r1 + 2 * c.r2 + 3 * c.r3 + 4 * c.r4 + 6 * c.r6;
@@ -55,7 +56,11 @@ test('the off-spinner in the same chase: 7-9 an over, dots under half the balls 
 
 test('LBW 15-25% of his dismissals at every level (the fast bowler, chasing)', () => {
   const N = 3000;
-  const got = ['easy', 'medium', 'hard'].map((d) => { const { c, w } = mix(d, N, 43, 0.62); return { d, share: c.lbw / w, say: `${d} ${c.lbw}/${w}` }; });
+  // (two seeds, 6000 balls a level: on one 3000-ball seed the share at medium runs anywhere from 14% to 23%)
+  const got = ['easy', 'medium', 'hard'].map((d) => {
+    const a = mix(d, N, 43, 0.62), b = mix(d, N, 44, 0.62), lbw = a.c.lbw + b.c.lbw, w = a.w + b.w;
+    return { d, share: lbw / w, say: `${d} ${lbw}/${w}` };
+  });
   const say = got.map((g) => g.say).join(', ');
   for (const g of got) assert.ok(g.share >= 0.15 && g.share <= 0.25, say);
 });
@@ -87,4 +92,20 @@ test('the levels stay apart (easy out every 5-10 balls, hard 15 or more; each sc
   // (aggressionNow in a chase: 0.85 needing well over a run a ball, 0.3 with time in hand)
   const hot = mix('medium', N, 33, 0.85), calm = mix('medium', N, 33, 0.3);
   assert.ok(hot.rpo > calm.rpo + 1.5 && hot.bpw < calm.bpw * 0.8, `chasing: ${f1(hot.rpo)} an over, out every ${f1(hot.bpw)}; in no hurry: ${f1(calm.rpo)}, every ${f1(calm.bpw)}`);
+});
+
+test('skiers and outfield catches when you bowl (catching.js chooseCatch): at medium in a chase one every 3-8 overs, more at easy, fewer at hard; more when he has to go for it and from the tail; the edges to the keeper and slip still come', () => {
+  const N = 3000, per = (c) => 6 * c.skyChances / N;
+  const e = mix('easy', N, 51, 0.62).c, m = mix('medium', N, 51, 0.62).c, h = mix('hard', N, 51, 0.62).c;
+  const say = `skiers an over: easy ${per(e).toFixed(2)}, medium ${per(m).toFixed(2)}, hard ${per(h).toFixed(2)}; edges and the like an over at medium ${(6 * m.closeChances / N).toFixed(2)}`;
+  assert.ok(per(m) >= 1 / 8 && per(m) <= 1 / 3, say);
+  assert.ok(per(e) > per(m) && per(m) > per(h) && per(h) > 0.04, say);
+  assert.ok(6 * m.closeChances / N >= 0.15, say);
+  // (yours to take: held at about the level's catchSkill, 0.72)
+  assert.ok(m.skyCaught / m.skyChances > 0.6 && m.skyCaught / m.skyChances < 0.85, say);
+  const hot = mix('medium', N, 51, 0.85).c, calm = mix('medium', N, 51, 0.3).c;
+  assert.ok(per(hot) > 1.5 * per(calm), `needing well over a run a ball ${per(hot).toFixed(2)}, time in hand ${per(calm).toFixed(2)}`);
+  const tail = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed: 51, aggression: 0.62, auto: true, profile: batProfile(9) });
+  const top = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed: 51, aggression: 0.62, auto: true, profile: batProfile(2) });
+  assert.ok(per(tail) > 1.2 * per(top), `a tail-ender ${per(tail).toFixed(2)} an over, the number three ${per(top).toFixed(2)}`);
 });
