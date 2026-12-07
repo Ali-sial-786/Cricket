@@ -55,10 +55,8 @@ export function chooseCatch(samples, { planT = null, bat = null, eyeY = 1.62, R 
   }
   const sky = down >= 0 && Math.abs(samples[down].y - chest) < 0.35
     && (samples[down].t >= C.skyHang || groundDistance(samples[down].x, samples[down].z) >= C.innerRing);
-  if (sky) {
-    const r = skyCatch(samples, down, peak, { bat, chest, eyeY, R, C });
-    if (r) return r;
-  }
+  // (one that comes down where nobody standing inside the rope can reach it, even overhead, is no chance)
+  if (sky) return skyCatch(samples, down, peak, { bat, chest, eyeY, R, C });
   return closeCatch(samples, land, planT, bat, chest, R, C);
 }
 
@@ -103,9 +101,11 @@ function closeCatch(samples, land, planT, bat, chest, R, C) {
 function skyCatch(samples, down, peak, { bat, chest, eyeY, R, C }) {
   // (from the take back up its flight while you would be standing outside the rope: a higher take,
   // up to overhead, so your feet are inside it)
+  // (a quarter of a sample at a time: on a steep one a sample is ~0.3 m of height, and the take that
+  // just has you inside the rope can lie between two)
   const top = eyeY + C.reachUp;
-  for (let i = down; i > peak; i--) {
-    const s = samples[i];
+  for (let j = down * 4; j > peak * 4; j--) {
+    const i = j >> 2, s = (j & 3) ? lerpSample(samples[i], samples[i + 1] || samples[i], (j & 3) / 4) : samples[i];
     if (s.y > top) break;
     const st = standFor(s, bat, C);
     if (!st) continue;
@@ -155,6 +155,11 @@ function standFor(s, bat, C) {
 export function cutTime(kind, tArrive, tPeak, C = CONFIG.catching) {
   if (kind !== 'sky') return Math.max(0, tArrive - C.leadTime);
   return Math.max(C.skyAfterHit, Math.min(tArrive - C.leadTime, Math.min(tPeak, tArrive - C.skyWatch)));
+}
+
+function lerpSample(a, b, u) {
+  const m = (k) => a[k] + (b[k] - a[k]) * u;
+  return { t: m('t'), x: m('x'), y: m('y'), z: m('z'), vx: m('vx'), vy: m('vy'), vz: m('vz'), bouncesSinceBat: a.bouncesSinceBat };
 }
 
 export function sampleAt(samples, t) {

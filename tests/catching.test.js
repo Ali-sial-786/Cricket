@@ -12,7 +12,7 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall } from '../src/game/catchPractice.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
 const BAT = { x: -0.4, z: -1.0 };
@@ -84,6 +84,19 @@ test('on the rope: stood inside it, side-on, a rope catch', () => {
   const b0 = at(S, c.tStart), fx = b0.x - c.stand.x, fz = b0.z - c.stand.z, fl = Math.hypot(fx, fz);
   const cos = (fx * c.face.x + fz * c.face.z) / fl;
   assert.ok(Math.abs(cos - Math.cos(C.ropeTurn)) < 0.02, `turned ${(Math.acos(cos) * 57.3).toFixed(0)}°`);
+});
+
+test('on the rope: overhead with your feet just inside, between two samples; past reach is no chance', () => {
+  const steep = (ang) => {
+    const P = { x: Math.sin(ang) * 64.2, y: 1.4, z: -10.06 + Math.cos(ang) * 64.2 }, a = aimBall({ x: 0.05, y: 0.8, z: -1.9 }, P, 3.6);
+    return flight(a.vel);
+  };
+  const c = chooseCatch(steep(1.5), { planT: 3.45, bat: BAT, eyeY: 1.62 });
+  assert.ok(c && c.kind === 'sky' && c.rope, 'a rope catch');
+  assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn + 1e-6 && groundDistance(c.stand.x, c.stand.z) > R - C.ropeIn - 0.1, 'just inside');
+  assert.ok(c.y <= 1.62 + C.reachUp && c.y > 1.9, `overhead at ${c.y.toFixed(2)} m`);
+  // (this one would need you 2.2 m up with your feet inside: over you, no chance -- not a close catch instead)
+  assert.equal(chooseCatch(steep(0.3), { planT: 3.45, bat: BAT, eyeY: 1.62 }), null);
 });
 
 test('one that bounces first is no chance', () => {

@@ -324,19 +324,17 @@ export class FieldController {
   updateCatch(t) {
     const g = this.game, c = this.catch, b = g.world.ball, L = this.logic;
     if (!c || c.state === 'done') return;
+    let r;
     if (c.state === 'pending') {
       if (t < c.tStart) return;
       c.state = 'live';
       c.f.pos.set(c.spec.stand.x, 0, c.spec.stand.z);
       c.f.speed = 0; c.f.vel.set(0, 0, 0); c.f.state = 'set'; c.f.target = null;
-      c.run.update(t, b);                           // (the cut, the marker, the time scale)
+      r = c.run.update(t, b);                       // (the cut, the marker, the time scale)
       const s = c.spec;
       g.ui.prompt(c.ret ? 'CAUGHT AND BOWLED?  Hands!' : s.rope ? 'ON THE ROPE!  Take it inside' : s.kind === 'sky' ? 'SKIER!  Watch it all the way down' : 'CATCH IT!  Get a hand to the ball', s.kind === 'sky' ? 4 : 8, '#ffd34d');
       g.say('catch_chance', { time: c.tArrive - L.hitT });
-      return;
-    }
-    if (c.state !== 'live') return;
-    const r = c.run.update(t, b);
+    } else if (c.state === 'live') r = c.run.update(t, b);
     if (!r) return;
     if (r === 'caught') {
       const h = c.run.hold();
