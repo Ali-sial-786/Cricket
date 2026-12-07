@@ -1,0 +1,326 @@
+// Catching practice (the menu, beside the nets): a set of balls hit to you by the striker at the far
+// crease -- his own swing, the sound of the bat -- and nothing to bowl. You are stood at a fielding spot
+// for each ball (you never walk: only arms and a lean) and take it with the match's own catch code
+// (catching.js CatchRun): flat catches at the ring, high skiers to the deep, steeplers straight up, catches
+// on the rope, or a mix. The streak and the best streak count; the level sets the hang time and how far
+// from your hand a catch still sticks. A short card at the end.
+import { CONFIG } from '../config.js';
+import { BallState } from '../physics/ball.js';
+import { predict } from '../physics/trajectory.js';
+import { groundDistance, PITCH } from '../physics/pitch.js';
+import { Vec3, clamp, hypot2 } from '../physics/math.js';
+import { CatchRun, cutTime } from './catching.js';
+import { SHOTS } from './aiBatter.js';
+
+export const DRILLS = {
+  mixed: { name: 'Mixed', sub: 'A bit of everything' },
+  ring: { name: 'Ring catches', sub: 'Flat and hard, inside the circle' },
+  deep: { name: 'High skiers', sub: 'Out in the deep, a long way up' },
+  steepler: { name: 'Steeplers', sub: 'Straight up off the top edge' },
+  rope: { name: 'On the rope', sub: 'Take it inside the boundary' },
+};
+// Per level: x CONFIG.catching.handRadius, and the hang time (s) range of each kind of ball.
+export const LEVELS = {
+  easy: { radius: 1.15, ring: [1.25, 1.55], deep: [3.6, 4.2], steepler: [3.9, 4.3], rope: [3.8, 4.2], high: 0.15 },
+  medium: { radius: 1.0, ring: [1.0, 1.3], deep: [3.2, 3.8], steepler: [4.2, 4.7], rope: [3.4, 3.9], high: 0.35 },
+  hard: { radius: 0.85, ring: [0.8, 1.05], deep: [2.8, 3.4], steepler: [4.4, 4.9], rope: [3.0, 3.5], high: 0.6 },
+};
+export const SET_BALLS = 10;
+// Where the bat meets it: the striker's drive, at the batting crease.
+export const CONTACT = { x: 0.05, y: 0.62, z: SHOTS.drive.zc };
+const MIX = ['ring', 'deep', 'steepler', 'rope'];
+const DEG = Math.PI / 180;
+
+// A seeded generator (the same seed: the same balls).
+export function seeded(seed) {
+  let x = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+  return () => (x = (x * 48271) % 2147483647) / 2147483647;
+}
+
+// The velocity off the bat that puts the ball at P (world) T s after it leaves `from`, with the game's
+// own flight (drag): shot at, corrected a few times.
+export function aimBall(from, P, T, opts = {}) {
+  const g = 9.81, st = new BallState();
+  st.pos.set(from.x, from.y, from.z);
+  st.batted = true;
+  // (from above the drag-free shot: Newton then finds the flight that is still in the air at T)
+  const v = [(P.x - from.x) / T * 1.2, (P.y - from.y) / T + 0.5 * g * T + 2, (P.z - from.z) / T * 1.2];
+  const where = (u) => { st.vel.set(u[0], u[1], u[2]); const pr = predict(st, { maxTime: T + 0.1, h: 1 / 240, sampleEvery: 1 / 120, ...opts }); return { s: at(pr.samples, T), pr }; };
+  let cur = where(v), err = Infinity;
+  // (Newton on the three components, the Jacobian by finite differences: drag makes it far from linear)
+  for (let k = 0; k < 16; k++) {
+    const e = [P.x - cur.s.x, P.y - cur.s.y, P.z - cur.s.z];
+    err = Math.hypot(e[0], e[1], e[2]);
+    if (err < 0.005) break;
+    const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], h = 0.05;
+    for (let j = 0; j < 3; j++) {
+      const u = v.slice(); u[j] += h;
+      const q = where(u).s;
+      J[0][j] = (q.x - cur.s.x) / h; J[1][j] = (q.y - cur.s.y) / h; J[2][j] = (q.z - cur.s.z) / h;
+    }
+    const d = solve3(J, e);
+    if (!d) break;
+    // (a step no bigger than 6 m/s, halved until it helps: past a bounce the flight is another curve)
+    const dl = Math.hypot(d[0], d[1], d[2]), k0 = dl > 6 ? 6 / dl : 1;
+    let k1 = k0, next = null, u = null;
+    for (let tries = 0; tries < 6; tries++, k1 *= 0.5) {
+      u = v.map((x, j) => x + d[j] * k1);
+      next = where(u);
+      if (Math.hypot(P.x - next.s.x, P.y - next.s.y, P.z - next.s.z) < err) break;
+    }
+    for (let j = 0; j < 3; j++) v[j] = u[j];
+    cur = next;
+  }
+  const e = [P.x - cur.s.x, P.y - cur.s.y, P.z - cur.s.z];
+  err = Math.hypot(e[0], e[1], e[2]);
+  // (it must get there on the full: a flight that bounces first does not count)
+  for (const q of cur.pr.samples) { if (q.t > T) break; if (q.bouncesSinceBat > 0) { err = Infinity; break; } }
+  return { vel: { x: v[0], y: v[1], z: v[2] }, err, pred: cur.pr };
+}
+// (3x3 linear solve, Cramer's rule; null if singular)
+function solve3(A, b) {
+  const det = (M) => M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  const D = det(A);
+  if (Math.abs(D) < 1e-9) return null;
+  const out = [];
+  for (let j = 0; j < 3; j++) { const M = A.map((r, i) => r.map((x, c) => (c === j ? b[i] : x))); out.push(det(M) / D); }
+  return out;
+}
+function at(samples, t) {
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1], b = samples[i];
+    if (b.t >= t) { const u = (t - a.t) / Math.max(1e-6, b.t - a.t); return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u }; }
+  }
+  return samples[samples.length - 1];
+}
+
+// One ball of a drill: where you stand, the way you face, the ball off the bat, and the catch (a
+// catching.js spec, its times from the hit). eyeY: your standing eye height.
+export function practiceBall(rng, kind, level = 'medium', eyeY = 1.62, C = CONFIG.catching) {
+  // (a ball the bat cannot put there on the full -- rare: too far, too soon -- is rolled again)
+  let b = null;
+  for (let k = 0; k < 6; k++) { b = rollBall(rng, kind, level, eyeY, C); if (b.err < 0.05) return b; }
+  return b;
+}
+function rollBall(rng, kind, level, eyeY, C) {
+  const L = LEVELS[level] || LEVELS.medium, R = CONFIG.field.boundaryRadius;
+  const chest = clamp(eyeY - 0.37, 0.95, 1.45);
+  const r = (a, b) => a + (b - a) * rng();
+  const side = rng() < 0.5 ? -1 : 1;
+  let stand, T, y = chest;
+  if (kind === 'ring') {
+    const d = r(18, 24), a = side * r(25, 110) * DEG;
+    stand = { x: CONTACT.x + Math.sin(a) * d, z: CONTACT.z - Math.cos(a) * d };
+    T = r(...L.ring);
+    if (rng() < L.high) y = rng() < 0.5 ? r(eyeY + 0.05, eyeY + 0.4) : r(0.7, 0.95);     // (above the head, or down at the knees)
+  } else if (kind === 'deep') {
+    const a = side * r(10, 120) * DEG, d0 = r(50, 57);
+    stand = { x: CONTACT.x + Math.sin(a) * d0, z: CONTACT.z - Math.cos(a) * d0 };
+    T = r(...L.deep);
+    if (rng() < L.high) y = r(eyeY, eyeY + 0.35);
+  } else if (kind === 'steepler') {
+    const a = side * r(0, 140) * DEG, d = r(8, 15);
+    stand = { x: CONTACT.x + Math.sin(a) * d, z: CONTACT.z - Math.cos(a) * d };
+    T = r(...L.steepler);
+  } else {
+    // (on the rope: a point on the circle R - ropeIn - a little, somewhere in front of square)
+    const a = side * r(20, 100) * DEG, rr = R - C.ropeIn - r(0.2, 0.6);
+    stand = { x: Math.sin(a) * rr, z: PITCH.centerZ - Math.cos(a) * rr };
+    T = r(...L.rope);
+    if (rng() < L.high) y = r(eyeY, eyeY + 0.35);
+  }
+  // The take: C.standOff in front of you along the line from the bat.
+  const ux = stand.x - CONTACT.x, uz = stand.z - CONTACT.z, ul = hypot2(ux, uz) || 1, u = { x: ux / ul, z: uz / ul };
+  const P = { x: stand.x - u.x * C.standOff, y, z: stand.z - u.z * C.standOff };
+  const shot = aimBall(CONTACT, P, T);
+  const sm = shot.pred;
+  let peak = 0;
+  for (const s of sm.samples) if (s.y > sm.samples[peak].y) peak = sm.samples.indexOf(s);
+  const tPeak = sm.samples[peak].t;
+  const sky = T >= C.skyHang || groundDistance(P.x, P.z) >= C.innerRing;
+  const spec = {
+    kind: sky ? 'sky' : 'close', x: P.x, y: P.y, z: P.z, tArrive: T, dir: u, stand, face: { x: -u.x, z: -u.z },
+    tStart: cutTime(sky ? 'sky' : 'close', T, tPeak, C), rope: groundDistance(stand.x, stand.z) > R - C.ropeNear, peak: sm.samples[peak].y, hang: T,
+  };
+  return { kind, level, stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius };
+}
+
+export function drillKind(drill, i, rng) {
+  if (drill !== 'mixed') return drill;
+  return MIX[(i + Math.floor(rng() * 3)) % MIX.length];
+}
+// A whole set, deterministic for a seed.
+export function practiceSet(seed, drill = 'mixed', level = 'medium', n = SET_BALLS, eyeY = 1.62) {
+  const rng = seeded(seed), out = [];
+  for (let i = 0; i < n; i++) out.push(practiceBall(rng, drillKind(drill, i, rng), level, eyeY));
+  return out;
+}
+
+const KIND_NAME = { ring: 'RING CATCH', deep: 'HIGH SKIER', steepler: 'STEEPLER', rope: 'ON THE ROPE' };
+const BEST_KEY = 'crease.catchBest';
+function loadBest() { try { return JSON.parse(globalThis.localStorage?.getItem(BEST_KEY) || '{}') || {}; } catch { return {}; } }
+function saveBest(b) { try { globalThis.localStorage?.setItem(BEST_KEY, JSON.stringify(b)); } catch { /* private mode: this session only */ } }
+const _c = new Vec3();
+
+export class CatchPractice {
+  constructor(game, { drill = 'mixed', seed = null } = {}) {
+    this.game = game;
+    this.kind = 'catching';
+    this.drill = DRILLS[drill] ? drill : 'mixed';
+    this.title = `Catching · ${DRILLS[this.drill].name}`;
+    this.isBowling = true;           // (no bat in your hand, no helmet: you are fielding)
+    this.state = 'intro';
+    this.seed = seed ?? Math.floor((game.rng ? game.rng() : Math.random()) * 1e9);
+    this.rng = seeded(this.seed);
+    this.n = 0; this.caught = 0; this.streak = 0; this.bestRun = 0;
+    this.best = loadBest();
+    this.timer = 0;
+    this.ball = null; this.run = null; this.hitT = null;
+    this.done = false;
+    this.log = [];
+  }
+  get level() { return this.game.settings.difficulty || 'medium'; }
+  get bestKey() { return `${this.drill}:${this.level}`; }
+
+  enter() {
+    const g = this.game;
+    g.setEnd('bowling');
+    if (g.machine) { g.machine.setVisible(false); g.machine.setCue(0); }
+    g.aiBatter.setDifficulty(g.settings.difficulty);
+    g.aiBatter.reset();
+    if (g.aiBat) g.aiBat.enabled = false;      // (the ball comes off our shot, not his physics bat)
+    g.setTeams(false);
+    g.batterView.runnerOnly = false; g.batterView.running = null; g.batterView.between = false;
+    g.batterView.show(true);
+    g.nonStrikerView.show(false);
+    g.umpires.show(false);
+    g.ui.showHud(false);
+    // The set, worked out now (a few ms a ball: the flights are solved with the game's drag), not between balls in play.
+    const eye = g.input.xr ? clamp(g.standEye ?? 1.62, 1.2, 1.95) : 1.62;
+    this.balls = [];
+    for (let i = 0; i < SET_BALLS; i++) this.balls.push(practiceBall(this.rng, drillKind(this.drill, i, this.rng), this.level, eye));
+    this.state = 'intro'; this.timer = 1.2;
+    g.ui.prompt(`CATCHING · ${DRILLS[this.drill].name.toUpperCase()}  ${SET_BALLS} balls · ${this.level}`, 2.6, '#ffd34d');
+  }
+
+  exit() {
+    const g = this.game;
+    if (this.run && this.run.state !== 'done') this.run.finish('dropped');
+    g.endViewOverride();
+    g.timeScaleTarget = 1;
+    g.catchMarker.visible = false;
+    g.catchSky = null;
+    g.batterView.show(false);
+    if (g.aiBat) g.aiBat.enabled = false;
+    g.aiBatter.reset();
+    g.ballOverride = null;
+    g.ui.showHud(true);
+  }
+
+  footer() { return this.game.input.xr ? 'Reach for the ball with either hand (both together is safer) · Y: menu' : 'Mouse: your hand · Esc: menu'; }
+  handleInput() { /* nothing to press: your hands do it */ }
+  onEvent() { /* the ball's bounces: nothing to judge (the catch is CatchRun's) */ }
+  canChangeBowler() { return false; }
+  quiet() { return this.state === 'flight' ? 'live' : null; }
+
+  update(dt, t) {
+    const g = this.game;
+    if (this.done) return;
+    if (this.state === 'intro' || this.state === 'between') {
+      this.timer -= g.realDt || dt;
+      if (this.timer <= 0) this.place(t);
+      return;
+    }
+    if (this.state === 'wait') {
+      if (t >= this.hitT) this.hit(t);
+      return;
+    }
+    if (this.state === 'flight') {
+      const r = this.run.update(t, g.world.ball);
+      if (r) this.result(r === 'caught', t);
+      return;
+    }
+    if (this.state === 'after') {
+      if (this.run && this.run.held) { g.ballOverride = this._bo || (this._bo = { pos: { x: 0, y: 0, z: 0 } }); const h = this.run.hold(); g.ballOverride.pos.x = h.x; g.ballOverride.pos.y = h.y; g.ballOverride.pos.z = h.z; g.ballView.setVisible(true); }
+      this.timer -= g.realDt || dt;
+      if (this.timer <= 0) {
+        g.ballOverride = null; g.world.removeBall(); g.ballView.setVisible(false);
+        if (this.n >= SET_BALLS) this.finishSet(); else { this.state = 'between'; this.timer = 0.2; }
+      }
+    }
+  }
+
+  // The next ball: you are stood at its spot (in from dark), the striker settles, then swings.
+  place(t) {
+    const g = this.game, b = this.ball = this.balls[this.n], kind = b.kind;
+    if (g.input.xr && g.replay && g.replay.fade) g.replay.fade.cut();
+    g.beginViewOverride(b.stand.x, b.stand.z, b.face.x, b.face.z);
+    this.n++;
+    // The striker's swing: a drive (a pull to one square on the leg side), timed to meet it at hitT.
+    this.hitT = t + 1.9;
+    this.planSwing(this.hitT);
+    this.state = 'wait';
+    const best = this.best[this.bestKey] || 0;
+    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff');
+  }
+
+  planSwing(Tc) {
+    const g = this.game, ai = g.aiBatter, b = this.ball, v = b.vel;
+    const hv = hypot2(v.x, v.z), ang = Math.atan2(v.x, -v.z), loft = clamp(Math.atan2(v.y, hv), 0, 1.2);
+    const type = ang < -1.2 ? 'pull' : 'drive', T = SHOTS[type];
+    const shot = { type, ang: clamp(ang, -1.4, 1.4), loft, pow: 1 };
+    const plan = { shot, info: null, t0: Tc - 0.75, tCommit: Tc - 0.55, adv: 0, tBack: Infinity, tPass: Tc };
+    ai.reset();
+    ai.tReady = Tc - 1.1;
+    ai.buildSwing(plan, T, shot, _c.set(CONTACT.x, CONTACT.y, CONTACT.z), Tc);
+    ai.plan = plan;
+  }
+
+  // Off the bat: the ball on its way (the world's own flight), the sound, and the chance.
+  hit() {
+    const g = this.game, w = g.world, b = this.ball, v = b.vel;
+    w.launch({ pos: CONTACT, vel: v });
+    const ball = w.ball;
+    ball.batted = true; ball.bouncesSinceBat = 0; ball.lastBatTime = w.time;
+    g.ballView.setVisible(true);
+    const sp = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    g.onPhysicsEvent({ type: 'bat', batId: 'ai', t: w.time, quality: 0.9, isEdge: false, face: 'front', speedOut: sp, batSpeed: 22, speedIn: 18, vel: ball.vel.clone(), pos: ball.pos.clone() });
+    this.run = new CatchRun(g, b.spec, w.time, { radius: b.radius, view: false });
+    this.state = 'flight';
+    if (b.spec.kind === 'sky') g.crowdReact('skied');
+  }
+
+  result(ok, t) {
+    const g = this.game, b = this.ball;
+    this.log.push({ kind: b.kind, ok, two: !!(this.run && this.run.two), juggled: !!(this.run && this.run.fumbleT != null) });
+    if (ok) {
+      this.caught++; this.streak++;
+      this.bestRun = Math.max(this.bestRun, this.streak);
+      if (this.streak > (this.best[this.bestKey] || 0)) { this.best[this.bestKey] = this.streak; saveBest(this.best); }
+      g.ui.prompt(`${this.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}   Streak ${this.streak}`, 1.8, '#7dff8a');
+      g.cheer(this.run.great ? 0.9 : 0.6);
+    } else {
+      this.streak = 0;
+      g.ui.prompt(this.run && this.run.fumbleT != null ? 'Put down…  streak back to 0' : 'Dropped…  streak back to 0', 1.8, '#ff9f43');
+      g.crowdReact('dropped');
+    }
+    this.state = 'after';
+    this.timer = ok ? 1.8 : 2.0;
+  }
+
+  finishSet() {
+    const g = this.game, best = this.best[this.bestKey] || 0;
+    this.done = true; this.state = 'done';
+    g.endViewOverride();
+    const by = {};
+    for (const l of this.log) { const k = by[l.kind] || (by[l.kind] = [0, 0]); k[1]++; if (l.ok) k[0]++; }
+    const parts = Object.entries(by).map(([k, [a, n]]) => `${KIND_NAME[k].toLowerCase()} ${a}/${n}`);
+    const two = this.log.filter((l) => l.ok && l.two).length;
+    g.showResult({
+      title: `${this.caught} of ${SET_BALLS} caught`,
+      color: this.caught >= 8 ? '#7dff8a' : this.caught >= 5 ? '#ffd34d' : '#ff9f43',
+      lines: [`Catching · ${DRILLS[this.drill].name} · ${this.level}`, `Best streak ${this.bestRun} · your best ${best}`, `${parts.join(' · ')}${two ? ` · ${two} two-handed` : ''}`],
+      choices: [{ text: 'Go again', fn: () => g.actions.catching(this.drill) }],
+    });
+  }
+}

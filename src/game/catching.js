@@ -1,0 +1,344 @@
+// The player's catches: one piece of code for a chance in a match (fieldController.js, when you bowl)
+// and for Catching practice (catchPractice.js).
+//
+//   chooseCatch   where and how a chance is taken, from the ball's predicted flight: a close catch (an
+//                 edge, a flat one at the ring: the chance starts 0.75 s before it gets to you, in deep
+//                 slow motion, as it always has) or an outfield catch / skier (in the air CONFIG.catching
+//                 .skyHang s or more, or taken beyond the inner ring): you are put there early -- at its
+//                 peak or while it is still climbing -- and watch it come down out of the sky at nearly
+//                 normal speed, the slow motion deepening only in its last moments.
+//   CatchRun      the chance itself, live: the view put where you stand (you never walk: only arms and a
+//                 lean), the time scale, the markers, your hands against the ball (two hands a little more
+//                 forgiving than one; the wrist / forearm just outside the hand pops it up: a fumble, with
+//                 a moment to grab it again), the buzz of the take scaled by the ball's pace, the ball kept
+//                 in the hand that caught it.
+import * as THREE from 'three';
+import { CONFIG } from '../config.js';
+import { clamp, hypot2 } from '../physics/math.js';
+import { groundDistance } from '../physics/pitch.js';
+
+// Closest distance from point (px, py, pz) to the segment a -> b (the ball's path this frame).
+export function segDist(ax, ay, az, bx, by, bz, px, py, pz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az, L = dx * dx + dy * dy + dz * dz;
+  let u = L < 1e-12 ? 0 : ((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / L;
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  const x = ax + dx * u - px, y = ay + dy * u - py, z = az + dz * u - pz;
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
+// Where a chance is taken. samples: predict() samples from the bat (t from the hit); opts:
+//   planT  when the fielder whose catch it is could get there (Fielding.plan.t; null: any time)
+//   bat    the striker {x, z} (you never stand inside his space: C.minGap), or null
+//   eyeY   your standing eye height (the take is about chest high for you: eyeY - 0.37)
+//   R      the boundary radius (m from the middle); you stand C.ropeIn inside it
+// Returns null (no chance for you: it bounces first, or there is nowhere to stand) or
+//   { kind: 'close' | 'sky', x, y, z (the ball at the take), tArrive, tStart (s from the hit),
+//     dir {x, z} (the ball's way along the ground at the take), stand {x, z} (your eyes),
+//     face {x, z} (the way you face as the view cuts to you), rope (a catch on the rope), peak, hang }
+export function chooseCatch(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, C = CONFIG.catching } = {}) {
+  if (!samples || samples.length < 2) return null;
+  const chest = clamp(eyeY - 0.37, 0.95, 1.45);
+  let land = samples.length, peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i].bouncesSinceBat > 0) { land = i; break; }
+    if (samples[i].y > samples[peak].y) peak = i;
+  }
+  if (land < 2) return null;
+  const t0 = planT == null ? 0 : planT - 0.1;
+  // The skier / outfield catch: where it comes down through your chest height, once the fielder could be there.
+  let down = -1;
+  for (let i = Math.max(1, peak); i < land; i++) {
+    const s = samples[i];
+    if (s.t < t0 || s.vy >= 0) continue;
+    if (down < 0 || Math.abs(s.y - chest) < Math.abs(samples[down].y - chest)) down = i;
+    if (s.y < chest) break;
+  }
+  const sky = down >= 0 && Math.abs(samples[down].y - chest) < 0.35
+    && (samples[down].t >= C.skyHang || groundDistance(samples[down].x, samples[down].z) >= C.innerRing);
+  // (one that comes down where nobody standing inside the rope can reach it, even overhead, is no chance)
+  if (sky) return skyCatch(samples, down, peak, { bat, chest, eyeY, R, C });
+  return closeCatch(samples, land, planT, bat, chest, R, C);
+}
+
+// (the close catch: as it always was -- the ball nearest chest height in the moments the fielder could
+// get there, not one that reaches you almost at once, nor one right behind the striker)
+function closeCatch(samples, land, planT, bat, chest, R, C) {
+  const pt = planT == null ? samples[land - 1].t : planT;
+  const fit = (s) => {
+    if (s.t < C.minTime) return false;
+    const hv = hypot2(s.vx, s.vz) || 1, sx = s.x + s.vx / hv * C.standOff, sz = s.z + s.vz / hv * C.standOff;
+    if (groundDistance(sx, sz) > R - C.ropeIn) return false;
+    return !bat || hypot2(sx - bat.x, sz - bat.z) >= C.minGap;
+  };
+  let best = null, first = null;
+  for (let i = 0; i < land; i++) {
+    const s = samples[i];
+    if (s.t < pt - 0.1 || s.t > pt + 0.5) continue;
+    const score = Math.abs(s.y - chest);
+    if (!best || score < best.score) best = { s, score };
+    if (first == null && fit(s)) first = s.t;
+  }
+  if (best && !fit(best.s)) {
+    best = null;
+    for (let i = 0; i < land; i++) {
+      const s = samples[i];
+      if (first == null || s.t > pt + 0.5) break;
+      if (s.t < first || !fit(s)) continue;
+      const score = Math.abs(s.y - chest) + 2 * (s.t - first);
+      if (!best || score < best.score) best = { s, score };
+    }
+  }
+  if (!best) return null;
+  const s = best.s;
+  const hv = hypot2(s.vx, s.vz) || 1, dir = { x: s.vx / hv, z: s.vz / hv };
+  return {
+    kind: 'close', x: s.x, y: clamp(s.y, 0.35, 2.0), z: s.z, tArrive: s.t, dir,
+    stand: { x: s.x + dir.x * C.standOff, z: s.z + dir.z * C.standOff }, face: { x: -dir.x, z: -dir.z },
+    tStart: cutTime('close', s.t, 0, C), rope: false, peak: 0, hang: s.t,
+  };
+}
+
+function skyCatch(samples, down, peak, { bat, chest, eyeY, R, C }) {
+  // (from the take back up its flight while you would be standing outside the rope: a higher take,
+  // up to overhead, so your feet are inside it)
+  // (a quarter of a sample at a time: on a steep one a sample is ~0.3 m of height, and the take that
+  // just has you inside the rope can lie between two)
+  const top = eyeY + C.reachUp;
+  for (let j = down * 4; j > peak * 4; j--) {
+    const i = j >> 2, s = (j & 3) ? lerpSample(samples[i], samples[i + 1] || samples[i], (j & 3) / 4) : samples[i];
+    if (s.y > top) break;
+    const st = standFor(s, bat, C);
+    if (!st) continue;
+    if (groundDistance(st.x, st.z) > R - C.ropeIn) continue;
+    const tA = s.t, tStart = cutTime('sky', tA, samples[peak].t, C);
+    const rope = groundDistance(st.x, st.z) > R - C.ropeNear;
+    // Facing: toward where the ball is as the view cuts to you (it is in front of you, up in the sky).
+    const b = sampleAt(samples, tStart);
+    let fx = b.x - st.x, fz = b.z - st.z, fl = hypot2(fx, fz);
+    if (fl < 0.5) { fx = -st.dir.x; fz = -st.dir.z; fl = 1; }
+    fx /= fl; fz /= fl;
+    if (rope) {
+      // On the rope: stood a little side-on (as a boundary fielder is), so the rope running past
+      // behind you is in the corner of your view, the ball still well in front.
+      const ox = st.x, oz = st.z - (-10.06), ol = hypot2(ox, oz) || 1;
+      const side = (fx * oz / ol - fz * ox / ol) >= 0 ? 1 : -1, a = C.ropeTurn * side, c = Math.cos(a), sn = Math.sin(a);
+      const nx = fx * c - fz * sn, nz = fx * sn + fz * c; fx = nx; fz = nz;
+    }
+    return {
+      kind: 'sky', x: s.x, y: s.y, z: s.z, tArrive: tA, dir: st.dir, stand: { x: st.x, z: st.z }, face: { x: fx, z: fz },
+      tStart, rope, peak: samples[peak].y, hang: tA,
+    };
+  }
+  return null;
+}
+
+// Where you stand for a take at sample s: C.standOff on along its way (it comes down in front of your
+// face), or -- for one dropping nearly straight down, or one that would have you inside the striker's
+// space -- on the side away from him.
+function standFor(s, bat, C) {
+  const hv = hypot2(s.vx, s.vz), sp = Math.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz) || 1;
+  let dx = hv > 1e-3 ? s.vx / hv : 0, dz = hv > 1e-3 ? s.vz / hv : 1;
+  const steep = hv < 0.25 * sp;
+  const gap = (x, z) => !bat || hypot2(x - bat.x, z - bat.z) >= C.skyGap;
+  let x = s.x + dx * C.standOff, z = s.z + dz * C.standOff;
+  if ((steep || !gap(x, z)) && bat) {
+    const ax = s.x - bat.x, az = s.z - bat.z, al = hypot2(ax, az);
+    if (al > 1e-3) { dx = ax / al; dz = az / al; x = s.x + dx * C.standOff; z = s.z + dz * C.standOff; }
+  }
+  if (!gap(x, z)) return null;
+  return { x, z, dir: { x: dx, z: dz } };
+}
+
+// When the chance starts (s from the hit). A close one: C.leadTime before it gets to you. A skier: at its
+// peak, or C.skyWatch before the take if that is sooner -- never before you have seen it leave the bat,
+// never later than a close chance would start.
+export function cutTime(kind, tArrive, tPeak, C = CONFIG.catching) {
+  if (kind !== 'sky') return Math.max(0, tArrive - C.leadTime);
+  return Math.max(C.skyAfterHit, Math.min(tArrive - C.leadTime, Math.min(tPeak, tArrive - C.skyWatch)));
+}
+
+function lerpSample(a, b, u) {
+  const m = (k) => a[k] + (b[k] - a[k]) * u;
+  return { t: m('t'), x: m('x'), y: m('y'), z: m('z'), vx: m('vx'), vy: m('vy'), vz: m('vz'), bouncesSinceBat: a.bouncesSinceBat };
+}
+
+export function sampleAt(samples, t) {
+  for (let i = 1; i < samples.length; i++) if (samples[i].t >= t) return samples[i];
+  return samples[samples.length - 1];
+}
+
+// ------------------------------------------------------------------ the chance, live
+const _f = new THREE.Vector3(), _q = new THREE.Quaternion();
+const SIDES = ['left', 'right'];
+
+export class CatchRun {
+  // spec: from chooseCatch (its times from hitT); opts: { radius: x CONFIG.catching.handRadius,
+  // view: put you at spec.stand (false: you are there already -- a return catch off your own bowling) }
+  constructor(game, spec, hitT, { radius = 1, view = true } = {}) {
+    this.g = game; this.spec = spec; this.hitT = hitT;
+    this.tArrive = hitT + spec.tArrive; this.tStart = hitT + spec.tStart;
+    this.radius = radius; this.view = view;
+    this.state = 'pending';
+    this.prev = null;                 // the ball where it was last frame {x, y, z}
+    this.fumbleT = null;              // a fumble: when it popped up (a second grab until fumbleT + C.juggle)
+    this.held = null;                 // 'left' | 'right' | 'mouse': the hand it is in
+    this.two = false;
+    this.holdPos = new THREE.Vector3();
+    this.result = null;
+    this.great = false;
+  }
+  get sky() { return this.spec.kind === 'sky'; }
+
+  // The chance starts: the view goes to where you stand, the marker, the time scale, the prompt.
+  begin() {
+    const g = this.g, s = this.spec, C = CONFIG.catching;
+    this.state = 'live';
+    if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
+    g.timeScaleTarget = this.sky ? C.skyScale : C.slowMo;
+    if (!this.sky) {
+      g.catchMarker.position.set(s.x, s.y, s.z);
+      g.catchMarker.material.opacity = 0.85;
+      g.catchMarker.visible = true;
+    }
+    g.catchSky = this.sky ? this : null;          // (the ball finder follows it down: game.updateBallFinder)
+  }
+
+  // Your hands this frame: [{side, p}], kept.
+  hands() {
+    const g = this.g, I = g.input, out = this._hands || (this._hands = [{ side: 'left', p: new THREE.Vector3() }, { side: 'right', p: new THREE.Vector3() }]);
+    if (I.xr) {
+      let n = 0;
+      for (let k = 0; k < 2; k++) { const c = I[SIDES[k]]; if (c.connected) { out[n].side = SIDES[k]; out[n].p.copy(c.gripPose.p); n++; } }
+      out.n = n;
+    } else {
+      const h = g.playerHands()[0];
+      out[0].side = 'mouse'; out[0].p.set(h.x, h.y, h.z); out.n = 1;
+    }
+    return out;
+  }
+
+  // The ball in the hand that has it: just in front of the grip (in the palm, not inside the controller).
+  hold() {
+    const g = this.g, I = g.input;
+    if (!this.held) return this.holdPos;
+    if (this.held === 'mouse' || !I.xr) { const h = g.playerHands()[0]; this.holdPos.set(h.x, h.y, h.z); return this.holdPos; }
+    const c = I[this.held], o = I[this.held === 'left' ? 'right' : 'left'];
+    // (two-handed: between them while they are together round it; once they part, in the hand that had it)
+    if (this.two && this.cupped !== false && c.gripPose.p.distanceTo(o.gripPose.p) < CONFIG.catching.twoHandSpan * 1.4) {
+      this.holdPos.copy(c.gripPose.p).lerp(o.gripPose.p, 0.5);
+    } else {
+      this.cupped = false;
+      _q.set(c.gripPose.q.x, c.gripPose.q.y, c.gripPose.q.z, c.gripPose.q.w);
+      this.holdPos.copy(c.gripPose.p).add(_f.set(0, 0.02, -0.06).applyQuaternion(_q));
+    }
+    return this.holdPos;
+  }
+
+  // Each frame while live (game time t; ball: the world's ball). Returns null, 'caught' or 'dropped'.
+  update(t, ball) {
+    const g = this.g, C = CONFIG.catching;
+    if (this.state === 'pending') { if (t < this.tStart) return null; this.begin(); }
+    if (this.state !== 'live') return null;
+    // The slow motion deepens only in the last moments of a skier.
+    if (this.sky && this.fumbleT == null) g.timeScaleTarget = t > this.tArrive - C.deepAt ? C.deepScale : C.skyScale;
+    if (!ball.active) { this.finish('dropped'); return this.result; }
+    const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
+    const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius, r2 = C.handRadius * C.twoHand * this.radius;
+    let best = -1, bd = Infinity, d0 = Infinity, d1 = Infinity;
+    for (let i = 0; i < H.n; i++) {
+      const p = H[i].p, d = segDist(P.x, P.y, P.z, b.x, b.y, b.z, p.x, p.y, p.z);
+      if (i === 0) d0 = d; else d1 = d;
+      if (d < bd) { bd = d; best = i; }
+    }
+    const together = H.n === 2 && H[0].p.distanceTo(H[1].p) < C.twoHandSpan;
+    if (together && d0 < r2 && d1 < r2) { this.take(H[best].side, true, ball, t); return this.result; }
+    if (bd < r1) { this.take(H[best].side, false, ball, t); return this.result; }
+    // Into you with no hand to it (your hands down, or nowhere near): off your chest -- once.
+    if (this.fumbleT == null && this.body(P, b)) {
+      const hv = hypot2(ball.vel.x, ball.vel.z) || 1;
+      this.fumble(ball, t, null, null, { x: -ball.vel.x / hv, z: -ball.vel.z / hv });
+    }
+    // Off the wrist or the forearm (just outside the hand) as it goes past: popped up -- once.
+    // (judged as it starts to go away again: its nearest pass, last frame, was in that zone)
+    else if (this.fumbleT == null && this.closing != null && this.closing < (together ? r2 : r1) + C.fumbleZone && bd > this.closing) {
+      this.fumble(ball, t, H[best].side, H[best].p);
+    }
+    this.closing = bd;
+    P.x = b.x; P.y = b.y; P.z = b.z;
+    const late = this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3;
+    if (ball.bouncesSinceBat > 0 || late) this.finish('dropped');
+    return this.result;
+  }
+
+  // Your body this frame (the ball's path P -> b): through the line down from your head, between your
+  // knees and the top of your chest, within C.bodyR.
+  body(P, b) {
+    const I = this.g.input, hp = I && I.xr && I.headPose ? I.headPose.p : null;
+    if (!hp) return false;
+    const C = CONFIG.catching, top = hp.y - C.bodyTop;
+    for (let k = 1; k <= 4; k++) {
+      const u = k / 4, y = P.y + (b.y - P.y) * u;
+      if (y > top || y < 0.35) continue;
+      if (hypot2(P.x + (b.x - P.x) * u - hp.x, P.z + (b.z - P.z) * u - hp.z) < C.bodyR) return true;
+    }
+    return false;
+  }
+
+  // off: the way it comes off (horizontal unit); otherwise away from the hand it came off.
+  fumble(ball, t, side, hand, off = null) {
+    const g = this.g, C = CONFIG.catching, v = ball.vel, sp = v.length(), b = ball.pos;
+    this.fumbleT = t;
+    this.offBody = !!off;
+    // (most of its pace gone into your arm: up, and off the arm away from the hand -- a moment to grab it again)
+    // (off your chest: its pace back the way it came, a little)
+    const keep = off ? 0 : 0.12, push = off ? 0.6 + 0.06 * hypot2(v.x, v.z) : 0.9;
+    if (!off) { const ox = b.x - hand.x, oz = b.z - hand.z, ol = hypot2(ox, oz) || 1; off = { x: ox / ol, z: oz / ol }; }
+    v.set(v.x * keep + off.x * push, C.jugglePop + Math.min(1.5, sp * 0.03), v.z * keep + off.z * push);
+    if (ball.spin) ball.spin.set(0, 0, 0);
+    this.pulse(side, 0.55, 28);
+    g.sample('gloves', { gain: 0.45, rate: 1.25 }) || (g.sfx && g.sfx.catchThud && g.sfx.catchThud());
+    g.timeScaleTarget = CONFIG.catching.deepScale;
+    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d');
+  }
+
+  take(side, two, ball, t) {
+    const g = this.g, sp = ball.vel.length();
+    this.held = side; this.two = two;
+    this.great = !two || this.fumbleT != null || !!this.spec.rope;
+    g.world.removeBall();
+    // The buzz of the take: harder and longer for a ball that is really travelling.
+    const k = clamp(0.35 + sp / 45, 0.35, 1), ms = Math.round(clamp(35 + sp * 1.6, 35, 110));
+    if (two) { this.pulse('left', k, ms); this.pulse('right', k, ms); } else this.pulse(side, k, ms);
+    g.sample('catch', { gain: clamp(0.5 + sp / 50, 0.5, 1) }) || g.sfx.catchThud();
+    this.hold();
+    this.finish('caught');
+  }
+
+  pulse(side, k, ms) {
+    const I = this.g.input;
+    if (!I.xr) return;
+    if (side === 'left' || side === 'right') I[side].pulse(k, ms);
+  }
+
+  finish(result) {
+    const g = this.g;
+    this.state = 'done';
+    this.result = result;
+    g.timeScaleTarget = 1;
+    g.catchMarker.visible = false;
+    if (g.catchSky === this) g.catchSky = null;
+  }
+
+  // The landing ring for a skier (the ball finder draws it): where it comes down, shrinking as it
+  // does; faded by the skill setting (hard: only while you judge it early on). null: none.
+  ring(t, out) {
+    const g = this.g, s = this.spec;
+    if (!this.sky || this.state !== 'live' || g.settings.ballFinder === false) return null;
+    const u = clamp((this.tArrive - t) / Math.max(0.3, this.tArrive - this.tStart), 0, 1);   // 1 at the cut .. 0 at the take
+    const fadeFrom = { easy: 0, medium: 0.25, hard: 0.55 }[g.settings.difficulty] ?? 0.25;
+    out.x = s.x; out.z = s.z;
+    out.scale = 0.3 + 0.9 * u;
+    out.alpha = fadeFrom > 0 ? clamp((u - fadeFrom * 0.5) / (fadeFrom * 0.5), 0, 1) : 1;
+    return out.alpha > 0.01 ? out : null;
+  }
+}

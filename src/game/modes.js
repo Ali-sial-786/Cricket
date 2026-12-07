@@ -11,6 +11,7 @@ import { SQUADS } from './squad.js';
 import { AIBowler } from './aiBowler.js';
 import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
+import { CatchPractice } from './catchPractice.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
 const HOME = SQUADS.home, AWAY = SQUADS.away;
@@ -95,6 +96,9 @@ export function createSession(game, kind) {
     case 'match':
       return null;          // starts with the toss: see startMatch()
 
+    case 'catching':        // Catching practice (catchPractice.js): the drill picked on its menu page
+      return new CatchPractice(game, { drill: game.catchDrill || 'mixed' });
+
     case 'nets':
     default:
       return bat(game, { kind: 'nets', title: 'Nets · Batting' });
@@ -115,6 +119,7 @@ export function introCtx(game, kind) {
 export function startWithIntro(game, kind) {
   const C = game.ceremony;
   if (kind === 'match') { C.play('intro', introCtx(game, 'match'), () => startMatch(game, { intro: true })); return; }
+  if (kind === 'catching') { game.startSessionObj(createSession(game, kind)); return; }     // (its own prompt says what it is)
   if (kind === 'nets' || kind === 'bowlnets') {
     game.startSessionObj(createSession(game, kind));
     const m = game.settings.machine;

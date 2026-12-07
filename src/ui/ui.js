@@ -14,6 +14,7 @@ import { buildVisionChart } from './visionChart.js';
 import { QUALITY_NAMES, SHARPNESS_NAMES, sharpnessScale } from '../render/quality.js';
 import { CEREMONIES, CEREMONY_NAMES, drawCoinIcon } from '../game/ceremony.js';
 import { SQUADS } from '../game/squad.js';
+import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const signed = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
@@ -485,17 +486,21 @@ export class UI {
       });
       btn('realign', { x: PW - M - 200, y: 22, w: 200, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
       btn('recenter', { x: PW - M - 200 - 12 - 172, y: 22, w: 172, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
-      // Play modes: big cards.
-      const cw = (CW - 2 * 14) / 3, chh = 136, cy0 = 130;
-      const cardR = (i) => ({ x: M + (i % 3) * (cw + 14), y: cy0 + Math.floor(i / 3) * (chh + 14), w: cw, h: chh });
+      // Play modes: big cards -- the practice (four) over the games (three).
+      const chh = 136, cy0 = 130;
+      const cardR = (i) => {
+        const top = i < 4, n = top ? 4 : 3, cw = (CW - (n - 1) * 14) / n, k = top ? i : i - 4;
+        return { x: M + k * (cw + 14), y: cy0 + (top ? 0 : chh + 14), w: cw, h: chh };
+      };
       const cur = playing ? g.session.kind : null;
-      const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 30, tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
+      const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: i < 4 ? 26 : 30, subSize: i < 4 ? 20 : 23, tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
       mode(0, 'nets', 'Nets: Batting', 'Face the bowling machine', 'bat', () => g.actions.play('nets'));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter, no score', 'ball', () => g.actions.play('bowlnets'));
-      mode(2, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} in ${s.overs} over${s.overs > 1 ? 's' : ''}`, 'target', () => g.actions.play('chase'));
-      mode(3, 'over', 'Bowl an Over', 'Defend a total in six balls', 'over', () => g.actions.play('over'));
-      mode(4, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
-      mode(5, 'machine', 'Bowling machine', 'Pace, line, swing and spin', 'machine', () => this.go('machine'));
+      mode(2, 'catching', 'Catching', 'Skiers, steeplers, the rope', 'catch', () => this.go('catching'));
+      mode(3, 'machine', 'Bowling machine', 'Pace, line, swing, spin', 'machine', () => this.go('machine'));
+      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} in ${s.overs} over${s.overs > 1 ? 's' : ''}`, 'target', () => g.actions.play('chase'));
+      mode(5, 'over', 'Bowl an Over', 'Defend a total in six balls', 'over', () => g.actions.play('over'));
+      mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
       // Secondary.
       const sw = (CW - 2 * 14) / 3, sy = 450, sh = 60;
       btn('howto', { x: M, y: sy, w: sw, h: sh }, !s.seenHowTo ? 'How to play · new' : 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
@@ -565,6 +570,20 @@ export class UI {
         tiles.forEach((t, i) => drawHowTile(c, M + (i % cols) * (tw2 + gap), top + Math.floor(i / cols) * (th + gap), tw2, th, t));
       });
       hint('Buttons are for the Touch controllers · the page beside the pitch says the desktop keys');
+      P.set(W, '');
+    } else if (this.page === 'catching') {
+      // Catching practice: the drills, as cards; the level is the game's difficulty (Settings).
+      header('Catching practice', 'catch', () => this.go('main'));
+      const lv = s.difficulty, rad = Math.round(CATCH_LEVELS[lv].radius * CONFIG.catching.handRadius * 100);
+      const ch = 150, y0 = 118;
+      const R = (i) => (i === 0 ? { x: M, y: y0, w: CW, h: 120 } : { x: M + ((i - 1) % 2) * ((CW - 14) / 2 + 14), y: y0 + 134 + Math.floor((i - 1) / 2) * (ch - 30 + 14), w: (CW - 14) / 2, h: ch - 30 });
+      const cur = g.session && g.session.kind === 'catching' ? g.session.drill : null;
+      Object.keys(CATCH_DRILLS).forEach((k, i) => {
+        const d = CATCH_DRILLS[k];
+        btn('drill-' + k, R(i), d.name, () => g.actions.catching(k), { variant: 'card', icon: i === 0 ? 'catch' : 'ball', sub: d.sub, size: 26, subSize: 20, tag: cur === k ? 'IN PLAY' : '' });   // (the practice cards' sizes: clear of the icon on a 120 high card)
+      });
+      label(PW / 2, y0 + 134 + 2 * (ch - 30 + 14) + 26, `${CATCH_SET} balls a set · level: ${lv} (Settings) · hand reach ${rad} cm · two hands are safer`, { align: 'center', size: 23, color: C.text2, maxW: CW });
+      hint(g.input.xr ? 'You stand where the ball is going: no walking, just reach · Y: menu' : 'Mouse: your hand · Esc: menu');
       P.set(W, '');
     } else if (this.page === 'machine') {
       const m = s.machine;

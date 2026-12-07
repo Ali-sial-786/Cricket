@@ -155,6 +155,7 @@ export class Game {
     this.runMarks = buildRunMarks();
     scene.add(this.runMarks);
     this.viewOverride = null;        // temporary rig (catching)
+    this.catchSky = null;            // the skier you are under (catching.js CatchRun), for the ball finder
     this.clock = 0;                  // real seconds since start
     this.catchMarker = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.85, depthTest: false }));
     this.catchMarker.visible = false; this.catchMarker.renderOrder = 5;
@@ -913,7 +914,7 @@ export class Game {
     try { this.audio.update(realDt); } catch (err) { console.warn('audio', err); }   // the listener in your head, the crowd, what has no event of its own
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
-    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets'));
+    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
     cu.uTime.value = now;
     cu.uCheer.value = Math.max(0, cu.uCheer.value - dt * 0.35);
@@ -935,6 +936,14 @@ export class Game {
   // far away, and where it will land while it's in the air.
   updateBallFinder(dt) {
     const ses = this.session, b = this.world.ball;
+    // A skier you are under (catching.js): the ball against the sky and a ring where it comes down,
+    // shrinking as it does (Settings -> Ball finder; faded sooner on the harder levels).
+    const sky = this.catchSky;
+    if (sky && this.viewOverride && b.active) {
+      const ring = sky.ring(this.simTime, this._skyRing || (this._skyRing = { x: 0, z: 0, scale: 1, alpha: 1 }));
+      this.ballFinder.update(dt, this.eye, this.settings.ballFinder !== false ? this.ballView.mesh.position : null, ring, ring);
+      return;
+    }
     const hit = ses && this.state === 'play' && (ses.hit || ses.byes) && (ses.state === 'live' || ses.state === 'settle') && !this.viewOverride;
     let ball = null, landing = null;
     if (hit && this.settings.ballFinder !== false) {
@@ -1134,11 +1143,14 @@ export class Game {
     }
     if (this.session && this.session.updateViews) this.session.updateViews(dt, paused);
     Humanoid.updateLods(this.input.headPose.p);
-    if (this.viewOverride && !this.viewOverride.scene) {
+    // (a catch: put out there, or a caught-and-bowled chance where you stand -- the marker up)
+    const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
+    if (catching) {
       const hs = this.playerHands();
       this.handMarkers.forEach((m, i) => { m.visible = i < hs.length; if (m.visible) m.position.set(hs[i].x, hs[i].y, hs[i].z); });
       this.catchMarker.lookAt(this.input.headPose.p.x, this.input.headPose.p.y, this.input.headPose.p.z);
-    }
+    } else if (this._catching) for (const m of this.handMarkers) m.visible = false;
+    this._catching = catching;
     // Particles (point size needs the per-eye half height).
     this.particles.pollContacts(this.contacts);     // (dust where the bat's toe hits the turf)
     this.particles.update(pdtFx(paused, dt), this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2);
@@ -1428,6 +1440,8 @@ function makeActions(game) {
     visionCopyEye: () => { const v = g.settings.vision; v.L = { ...v.R }; g.applyVision(); persist(); },
     setting: (key, d, lo, hi) => { g.settings[key] = clamp(Math.round((g.settings[key] + d) * 100) / 100, lo, hi); persist(); },
     difficulty: (dir) => { const i = clamp(DIFFS.indexOf(g.settings.difficulty) + dir, 0, 2); g.settings.difficulty = DIFFS[i]; g.applyDifficulty(); persist(); },
+    // Catching practice: a drill (catchPractice.js DRILLS), started from its menu page.
+    catching: (drill = 'mixed') => { g.sfx.init(); g.catchDrill = drill; g.startSession('catching'); },
     bowlCalib: () => { g.bowlCalibPending = 3; g.sfx.init(); g.startSession('bowlnets'); },
     // Bowler page: pick (closes the menu: you are at your mark).
     pickBowler: (key) => {

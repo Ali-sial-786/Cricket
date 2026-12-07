@@ -1,0 +1,235 @@
+// The player's catches (game/catching.js) and Catching practice's balls (game/catchPractice.js):
+//   - a skier / outfield catch is chosen as one: taken coming down through your chest height, the view
+//     at its peak (or skyWatch before the take), you stood clear of the striker and inside the rope
+//   - a flat edge stays the close catch it always was (0.75 s of slow motion before it gets to you)
+//   - the take: one hand, two hands (a little more forgiving), a fumble off the wrist and the grab after it
+//   - practice: seeded and deterministic, and every ball comes to the player's spot on the full
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { BallState } from '../src/physics/ball.js';
+import { predict } from '../src/physics/trajectory.js';
+import { groundDistance } from '../src/physics/pitch.js';
+import { CONFIG } from '../src/config.js';
+import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice } from '../src/game/catchPractice.js';
+import { AIBatter } from '../src/game/aiBatter.js';
+
+const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
+const BAT = { x: -0.4, z: -1.0 };
+function flight(vel, from = { x: 0.05, y: 0.8, z: -1.9 }, maxTime = 8, sampleEvery = 1 / 60) {
+  const b = new BallState();
+  b.pos.set(from.x, from.y, from.z); b.vel.set(vel.x, vel.y, vel.z);
+  b.batted = true; b.bouncesSinceBat = 0;
+  return predict(b, { maxTime, h: 1 / 240, sampleEvery }).samples;
+}
+const at = (samples, t) => samples.find((s) => s.t >= t - 1e-9);
+
+test('a high skier to the deep is an outfield catch, watched coming down', () => {
+  const S = flight({ x: 9, y: 21, z: -17 });
+  let land = S.findIndex((s) => s.bouncesSinceBat > 0), peak = 0;
+  for (let i = 0; i < land; i++) if (S[i].y > S[peak].y) peak = i;
+  const c = chooseCatch(S, { planT: S[land - 1].t - 0.3, bat: BAT, eyeY: 1.62 });
+  assert.ok(c, 'a chance');
+  assert.equal(c.kind, 'sky');
+  assert.ok(c.tArrive > 2.5, `in the air ${c.tArrive.toFixed(2)} s`);
+  // coming down, about chest high for a 1.62 m eye
+  const s = at(S, c.tArrive);
+  assert.ok(s.vy < 0, 'coming down');
+  assert.ok(Math.abs(c.y - 1.25) < 0.2, `taken at ${c.y.toFixed(2)} m`);
+  // the view: at its peak, or skyWatch before the take if that is sooner; never before skyAfterHit
+  assert.ok(c.tStart <= S[peak].t + 1e-9 || Math.abs(c.tArrive - c.tStart - C.skyWatch) < 1e-6);
+  assert.ok(c.tStart >= C.skyAfterHit - 1e-9);
+  assert.ok(c.tArrive - c.tStart >= Math.min(C.skyWatch, c.tArrive - C.skyAfterHit) - 1e-6, 'a good long look at it');
+  // where you stand: standOff on along its way, inside the rope, clear of the striker
+  assert.ok(Math.abs(Math.hypot(c.stand.x - c.x, c.stand.z - c.z) - C.standOff) < 1e-6);
+  assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn);
+  // you face the ball as the view cuts to you (it is in front of you)
+  const b0 = at(S, c.tStart), fx = b0.x - c.stand.x, fz = b0.z - c.stand.z, fl = Math.hypot(fx, fz);
+  assert.ok((fx * c.face.x + fz * c.face.z) / fl > 0.99);
+});
+
+test('a flat edge stays a close catch: deep slow motion for the last 0.75 s', () => {
+  const S = flight({ x: 4, y: 1.2, z: 22 }, { x: 0.05, y: 0.8, z: -1.5 });
+  const c = chooseCatch(S, { planT: 0.35, bat: BAT, eyeY: 1.62 });
+  assert.ok(c, 'a chance');
+  assert.equal(c.kind, 'close');
+  assert.ok(Math.abs(c.tStart - Math.max(0, c.tArrive - C.leadTime)) < 1e-9);
+  assert.ok(c.tArrive >= C.minTime);
+  assert.ok(Math.hypot(c.stand.x - BAT.x, c.stand.z - BAT.z) >= C.minGap);
+});
+
+test('a steepler beside the striker: you stand on the far side of the ball from him', () => {
+  const S = flight({ x: 0.9, y: 26, z: 0.4 });
+  const c = chooseCatch(S, { planT: 0, bat: BAT, eyeY: 1.62 });
+  assert.ok(c, 'a chance');
+  assert.equal(c.kind, 'sky');
+  const dBall = Math.hypot(c.x - BAT.x, c.z - BAT.z), dYou = Math.hypot(c.stand.x - BAT.x, c.stand.z - BAT.z);
+  assert.ok(dYou > dBall, 'further from the striker than the ball is');
+  assert.ok(dYou >= C.skyGap);
+});
+
+test('on the rope: stood inside it, side-on, a rope catch', () => {
+  // (aimed to come down just short of the rope, straight down the ground)
+  const S = flight({ x: 0, y: 20, z: -24.5 });
+  const land = S.findIndex((s) => s.bouncesSinceBat > 0);
+  const g = groundDistance(S[land].x, S[land].z);
+  assert.ok(g > R - 6 && g < R + 2, `comes down ${g.toFixed(1)} m out`);
+  const c = chooseCatch(S, { planT: S[land - 1].t - 0.5, bat: BAT, eyeY: 1.62 });
+  assert.ok(c, 'a chance');
+  assert.equal(c.kind, 'sky');
+  assert.ok(c.rope, 'a rope catch');
+  assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn + 1e-6, 'your feet inside the rope');
+  assert.ok(c.y <= 1.62 + C.reachUp + 1e-6, 'within your reach');
+  // side-on: turned ropeTurn from the line to the ball
+  const b0 = at(S, c.tStart), fx = b0.x - c.stand.x, fz = b0.z - c.stand.z, fl = Math.hypot(fx, fz);
+  const cos = (fx * c.face.x + fz * c.face.z) / fl;
+  assert.ok(Math.abs(cos - Math.cos(C.ropeTurn)) < 0.02, `turned ${(Math.acos(cos) * 57.3).toFixed(0)}°`);
+});
+
+test('on the rope: overhead with your feet just inside, between two samples; past reach is no chance', () => {
+  const steep = (ang) => {
+    const P = { x: Math.sin(ang) * 64.2, y: 1.4, z: -10.06 + Math.cos(ang) * 64.2 }, a = aimBall({ x: 0.05, y: 0.8, z: -1.9 }, P, 3.6);
+    return flight(a.vel);
+  };
+  const c = chooseCatch(steep(1.5), { planT: 3.45, bat: BAT, eyeY: 1.62 });
+  assert.ok(c && c.kind === 'sky' && c.rope, 'a rope catch');
+  assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn + 1e-6 && groundDistance(c.stand.x, c.stand.z) > R - C.ropeIn - 0.1, 'just inside');
+  assert.ok(c.y <= 1.62 + C.reachUp && c.y > 1.9, `overhead at ${c.y.toFixed(2)} m`);
+  // (this one would need you 2.2 m up with your feet inside: over you, no chance -- not a close catch instead)
+  assert.equal(chooseCatch(steep(0.3), { planT: 3.45, bat: BAT, eyeY: 1.62 }), null);
+});
+
+test('one that bounces first is no chance', () => {
+  const S = flight({ x: 2, y: -2, z: -20 });
+  assert.equal(chooseCatch(S, { planT: 0.5, bat: BAT }), null);
+});
+
+// ---------------------------------------------------------------- the take
+function fakeGame() {
+  const mk = () => ({ connected: true, gripPose: { p: new THREE.Vector3(), q: new THREE.Quaternion() }, pulses: [], pulse(k, ms) { this.pulses.push([k, ms]); } });
+  const ball = { active: true, pos: new THREE.Vector3(), vel: new THREE.Vector3(), spin: new THREE.Vector3(), bouncesSinceBat: 0 };
+  return {
+    ball, input: { xr: true, left: mk(), right: mk() }, settings: { difficulty: 'medium', ballFinder: true },
+    world: { removeBall() { ball.active = false; } }, timeScaleTarget: 1, ui: { prompt() {} },
+    catchMarker: { position: new THREE.Vector3(), material: { opacity: 1 }, visible: false },
+    sample: () => true, sfx: { catchThud() {} }, beginViewOverride() {}, playerHands: () => [],
+  };
+}
+const SPEC = { kind: 'close', x: 0, y: 1.25, z: 0, tArrive: 1, tStart: 0.25, dir: { x: 0, z: 1 }, stand: { x: 0, z: 0.42 }, face: { x: 0, z: -1 }, rope: false };
+// The ball comes along z through (0, 1.25, 0) at 20 m/s; the hands at (dx, 1.25, 0.05).
+function play(hands, { regrab = null } = {}) {
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false });
+  g.input.left.connected = hands.length > 1;
+  g.input.right.gripPose.p.set(hands[0], 1.25, 0.05);
+  if (hands.length > 1) g.input.left.gripPose.p.set(hands[1], 1.25, 0.05);
+  const b = g.ball;
+  b.pos.set(0, 1.25, -15); b.vel.set(0, 0, 20);
+  let r = null;
+  for (let t = 0.25; t < 2.4 && !r; t += 1 / 72) {
+    b.pos.addScaledVector(b.vel, 1 / 72);
+    if (run.fumbleT != null) b.vel.y -= 9.81 / 72;
+    if (run.fumbleT != null && regrab) g.input.right.gripPose.p.copy(b.pos).add(regrab);
+    r = run.update(t, b);
+  }
+  return { r, run, g };
+}
+
+test('the take: one hand within its radius, two hands a little further', () => {
+  const r1 = C.handRadius * C.oneHand, r2 = C.handRadius * C.twoHand;
+  assert.ok(r2 > r1);
+  assert.equal(play([r1 - 0.02]).r, 'caught');
+  const two = play([r2 - 0.02, -(r2 - 0.02) * 0.2]);           // (both hands near it, together)
+  assert.equal(two.r, 'caught'); assert.ok(two.run.two, 'two-handed');
+  // the ball between them while they are together; in the hand that had it once they part (never in mid-air)
+  const L = two.g.input.left.gripPose.p, Rg = two.g.input.right.gripPose.p, held = two.run.held === 'left' ? L : Rg;
+  assert.ok(two.run.hold().distanceTo(L.clone().lerp(Rg, 0.5)) < 1e-9);
+  (two.run.held === 'left' ? Rg : L).x += 0.6;
+  assert.ok(two.run.hold().distanceTo(held) < 0.08, 'in the hand');
+  // the buzz on the take, scaled by the ball's pace (20 m/s here)
+  const one = play([0.1]);
+  assert.equal(one.run.held, 'right');
+  const p = one.g.input.right.pulses.at(-1);
+  assert.ok(p[0] > 0.6 && p[0] <= 1 && p[1] > 50, JSON.stringify(p));
+});
+
+test('off the wrist: a fumble pops it up; grab it again, or it is down', () => {
+  const r1 = C.handRadius * C.oneHand, d = r1 + C.fumbleZone * 0.5;
+  const miss = play([d]);
+  assert.ok(miss.run.fumbleT != null, 'fumbled');
+  assert.equal(miss.r, 'dropped');
+  const juggled = play([d], { regrab: new THREE.Vector3(0.05, 0, 0) });
+  assert.ok(juggled.run.fumbleT != null);
+  assert.equal(juggled.r, 'caught');
+  assert.ok(juggled.run.great, 'a juggled catch is a great one');
+  // well clear of the hand: no fumble, just missed
+  const clear = play([r1 + C.fumbleZone + 0.1]);
+  assert.equal(clear.run.fumbleT, null);
+  assert.equal(clear.r, 'dropped');
+});
+
+test('into your body with your hands down: off your chest, then down (not a catch)', () => {
+  // you stand at the stand point (0.42 m behind the catch point), hands hanging at your sides
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false }), b = g.ball;
+  g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
+  g.input.right.gripPose.p.set(0.3, 0.85, 0.42); g.input.left.gripPose.p.set(-0.3, 0.85, 0.42);
+  b.pos.set(0, 1.25, -15); b.vel.set(0, 0, 20);
+  let r = null, z = null;
+  for (let t = 0.25; t < 2.4 && !r; t += 1 / 72) {
+    b.pos.addScaledVector(b.vel, 1 / 72);
+    if (run.fumbleT != null) { if (z == null) z = b.pos.z; b.vel.y -= 9.81 / 72; }
+    r = run.update(t, b);
+  }
+  assert.ok(run.fumbleT != null && run.offBody, 'off the chest');
+  assert.ok(z < 0.42 && z > 0.42 - C.bodyR - 0.3, `at z ${z}`);
+  assert.equal(r, 'dropped');
+  assert.ok(b.vel.z < 0, 'it comes back off you');
+});
+
+test('segDist: the ball\'s path this frame, not only where it ended up', () => {
+  assert.ok(Math.abs(segDist(0, 0, -1, 0, 0, 1, 0.1, 0, 0) - 0.1) < 1e-9);
+  assert.ok(Math.abs(segDist(0, 0, -1, 0, 0, -0.5, 0, 0, 0) - 0.5) < 1e-9);
+});
+
+// ---------------------------------------------------------------- practice
+test('practice: seeded and deterministic', () => {
+  const a = practiceSet(1234, 'mixed', 'medium'), b = practiceSet(1234, 'mixed', 'medium'), c = practiceSet(99, 'mixed', 'medium');
+  assert.equal(a.length, SET_BALLS);
+  assert.deepEqual(a.map((x) => [x.kind, x.stand, x.vel]), b.map((x) => [x.kind, x.stand, x.vel]));
+  assert.notDeepEqual(a.map((x) => x.vel), c.map((x) => x.vel));
+  assert.ok(new Set(a.map((x) => x.kind)).size >= 3, 'mixed is mixed');
+});
+
+test('practice: every ball reaches the player on the full, in reach, inside the rope', () => {
+  for (const level of Object.keys(LEVELS)) {
+    for (const drill of ['ring', 'deep', 'steepler', 'rope', 'mixed']) {
+      for (const seed of [3, 17, 2024]) {
+        for (const p of practiceSet(seed, drill, level, SET_BALLS, 1.62)) {
+          const s = p.spec, tag = `${level} ${drill} ${seed} ${p.kind}`;
+          const S = flight(p.vel, { x: 0.05, y: 0.62, z: -1.95 }, s.tArrive + 0.05, 1 / 240);
+          const q = at(S, s.tArrive);
+          assert.ok(S.filter((x) => x.t <= s.tArrive).every((x) => x.bouncesSinceBat === 0), `${tag}: on the full`);
+          assert.ok(Math.hypot(q.x - s.x, q.y - s.y, q.z - s.z) < 0.1, `${tag}: through the catch point`);
+          assert.ok(S.filter((x) => x.t <= s.tArrive).every((x) => groundDistance(x.x, x.z) < R), `${tag}: never over the rope`);
+          // in reach of where you stand: standOff in front of you, knee to overhead
+          assert.ok(Math.abs(Math.hypot(s.stand.x - s.x, s.stand.z - s.z) - C.standOff) < 1e-6, tag);
+          assert.ok(s.y >= 0.6 && s.y <= 1.62 + C.reachUp, `${tag}: at ${s.y.toFixed(2)} m`);
+          assert.ok(groundDistance(s.stand.x, s.stand.z) <= R - C.ropeIn + 1e-6, `${tag}: inside the rope`);
+          assert.ok(s.tStart >= 0 && s.tStart < s.tArrive, tag);
+          if (p.kind !== 'ring') assert.equal(s.kind, 'sky', tag);
+          if (p.kind === 'rope') assert.ok(s.rope, tag);
+        }
+      }
+    }
+  }
+});
+
+test('practice: the batter\'s swing for each ball is built (the figure you watch hit it)', () => {
+  const ai = new AIBatter(), cp = new CatchPractice({ aiBatter: ai, rng: () => 0.5 }, { drill: 'mixed', seed: 7 });
+  for (const p of practiceSet(7, 'mixed', 'medium')) {
+    cp.ball = p;
+    cp.planSwing(2.0);
+    assert.ok(ai.plan && ai.plan.shot, p.kind);
+    assert.ok(Number.isFinite(ai.plan.omega) && ai.plan.omega > 0 && Math.abs(ai.plan.Tc - 2.0) < 1e-9, `${p.kind}: a swing through contact`);
+  }
+});

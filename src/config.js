@@ -289,6 +289,31 @@ export const CONFIG = {
     standOff: 0.42,          // m you stand behind the catch point
     minTime: 0.3,            // s (game time) from the bat to your catch point at least (sooner: a point further along its flight)
     minGap: 3.0,             // m from the striker to where you stand at least (nearer, his body fills your view)
+    // The outfield catch and the skier (game/catching.js): in the air this long or more before the take,
+    // or taken beyond the inner ring, you are put there early and watch it come down.
+    skyHang: 2.0,            // s from the bat to the take
+    innerRing: 27.4,         // m from the middle of the pitch (30 yards)
+    skyWatch: 2.2,           // s (game) of its flight you watch at least: the view cuts at its peak, or this long before the take if sooner
+    skyAfterHit: 0.35,       // s: never before it has left the bat
+    skyScale: 0.8,           // time scale while it comes down...
+    deepAt: 0.5,             // ...and for the last this-many s (game) before the take...
+    deepScale: 0.35,         // ...this
+    skyGap: 2.2,             // m from the striker at least for a skier's take (you are looking up)
+    reachUp: 0.55,           // m above your eyes: the highest take (overhead)
+    ropeIn: 1.0,             // m inside the rope you stand at least
+    ropeNear: 4,             // m: a take within this of the rope is a catch on the rope
+    ropeTurn: 0.6,           // rad you stand turned side-on there (the rope in the corner of your view)
+    // Your hands: one hand catches within handRadius x oneHand, two together (within twoHandSpan of each
+    // other) within handRadius x twoHand; just outside (fumbleZone more: the wrist, the forearm) it pops up.
+    oneHand: 0.92,
+    twoHand: 1.18,
+    twoHandSpan: 0.34,
+    fumbleZone: 0.11,        // m
+    juggle: 0.75,            // s (game) to grab it again after a fumble
+    bodyR: 0.16,             // m: a ball this near the line down from your head, chest to knees, without a hand to it,
+    bodyTop: 0.22,           // m below your eyes (the top of your chest) ... comes off you: grab it again, or it is down
+    jugglePop: 2.2,          // m/s up off your arm
+    returnReach: 0.9,        // m from your head: a ball coming back at you in the air off your own bowling is your catch
   },
 
   match: {
