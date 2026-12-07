@@ -290,6 +290,7 @@ class Builder {
       S.p.push(p[0], p[1], p[2]); S.nr.push(n[0], n[1], n[2]); S.uv.push(uvs[i][0], uvs[i][1]); S.c.push(tc[0], tc[1], tc[2]);
       const sh = o.fixed ? o.fixed : this.shadeAt(p[0], p[1], p[2], n[0], n[1], n[2]);
       S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.skyv ? o.skyv[i] : o.sky ?? 1), o.emit ?? 0);
+      S.th.push(o.thin ?? 0);
     }
     if (flip) S.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     else S.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -313,6 +314,7 @@ class Builder {
         if (o.tintFn) { const tc = o.tintFn(x, y, z, nx, ny, nz); S.c.push(tc[0], tc[1], tc[2]); } else S.c.push(tint[0], tint[1], tint[2]);
         const sh = o.fixed ? o.fixed : this.shadeAt(x, y, z, nx, ny, nz);
         S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.sky ?? 1), o.emit ?? 0);
+        S.th.push(0);
       }
       S.idx.push(base, base + 1, base + 2);
     }
@@ -324,6 +326,7 @@ class Builder {
     const side = Math.abs(d.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize();
     const up = new THREE.Vector3().crossVectors(side, d).normalize();
     const h = (o.h ?? w) / 2, s = w / 2;
+    if (Math.min(w, o.h ?? w) <= 0.2) o = { ...o, thin: Math.min(w, o.h ?? w) };     // (fades with distance: stadiumMaterial)
     const corners = [[-s, -h], [s, -h], [s, h], [-s, h]];
     for (let k = 0; k < 4; k++) {
       const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % 4];
@@ -344,12 +347,18 @@ class Builder {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(S.p, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
-      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0];
+      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0], far = new Float32Array(n * 4), FT = this.tint(THIN_FADE);
       for (let i = 0; i < n; i++) {
         lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
         col[i * 3] = S.c[i * 3] * L[0]; col[i * 3 + 1] = S.c[i * 3 + 1] * L[1]; col[i * 3 + 2] = S.c[i * 3 + 2] * L[2];
       }
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      for (let i = 0; i < n; i++) {
+        if (!S.th[i]) continue;
+        lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
+        far[i * 4] = FT[0] * L[0]; far[i * 4 + 1] = FT[1] * L[1]; far[i * 4 + 2] = FT[2] * L[2]; far[i * 4 + 3] = S.th[i];
+      }
+      geo.setAttribute('aFar', new THREE.BufferAttribute(far, 4));
       geo.setIndex(S.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(S.idx, 1) : new THREE.Uint16BufferAttribute(S.idx, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, material);
@@ -381,9 +390,23 @@ function stadiumLighting(lights) {
     return out;
   };
 }
+// Thin steel (rails, handrails, posts, truss members: beams 20 cm or less) is a line under a pixel
+// wide past a few tens of metres, and a sub-pixel line of high contrast against seats or sky is what
+// crawls under the smallest head motion. So such a beam's colour fades toward a mid stand tone (its
+// own light) as it narrows below ~1.5 px: the same draw, a few vertex instructions, nothing per pixel.
+// uThinPx: pixels a radian over the 1.5 px kept (the eye buffer's, 2064 wide: 804 / 1.5).
+const THIN_FADE = 0x555b64;
+export const STAND_QUALITY = { uThinPx: { value: 536 } };
 function stadiumMaterial(map) {
   const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true });
   mat.name = 'stadium';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uThinPx = STAND_QUALITY.uThinPx;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aFar;\nuniform float uThinPx;')
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        if (aFar.w > 0.0) vColor.rgb = mix(aFar.rgb, vColor.rgb, clamp(aFar.w * uThinPx / distance((modelMatrix * vec4(position, 1.0)).xyz, cameraPosition), 0.3, 1.0));`);
+  };
+  mat.customProgramCacheKey = () => 'stadium-thin';
   return mat;
 }
 
