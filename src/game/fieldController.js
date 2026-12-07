@@ -346,8 +346,16 @@ export class FieldController {
       // A great catch (one-handed, juggled, on the rope): the commentator's and the crowd's moment.
       if (c.run.great) g.say('catch_chance', { time: 0 });
       g.cheer(c.run.great ? 1 : 0.8);
-    } else if (b.active) L.playerDropped(c.f, b);
-    else c.f.playerControlled = false;
+    } else if (b.active) {
+      L.playerDropped(c.f, b);
+      // Put down: the batters (who held back while it was in the air) now run what they can get.
+      const r = this.runs;
+      if (!this.playerBatting && r.active && !r.closed && !c.ret) {
+        const bold = 0.25 + 0.5 * (g.aiBatter.aggression || 0.4);
+        this.ropeWatch = false; this.turnedBack = false;
+        this.aiRunsLeft = planMoreRuns(L.estimateBack(t), r, bold, g.rng);
+      }
+    } else c.f.playerControlled = false;
     this.finishCatch(r === 'caught');
   }
 
