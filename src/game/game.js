@@ -21,7 +21,7 @@ import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
 import { Replay, tailFor } from './replay.js';
-import { BallFinder, catchRingTexture } from '../render/ballFinder.js';
+import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
 import { CrowdAudio } from '../audio/crowd.js';
 import { MRPlacer } from '../xr/mr.js';
 import { edgeDistance } from '../xr/playArea.js';
@@ -162,6 +162,11 @@ export class Game {
     this.catchMarker.rotation.x = -Math.PI / 2;
     this.catchMarker.visible = false; this.catchMarker.renderOrder = 3;
     scene.add(this.catchMarker);
+    // (a catch on the rope: a line at your feet along the rope, chevrons pointing the way to it; catching.js)
+    this.ropeMarker = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.3), new THREE.MeshBasicMaterial({ map: ropeCueTexture(), transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    this.ropeMarker.rotation.order = 'YXZ';
+    this.ropeMarker.visible = false; this.ropeMarker.renderOrder = 3;
+    scene.add(this.ropeMarker);
     this.handMarkers = [0, 1].map(() => {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 8), new THREE.MeshLambertMaterial({ color: 0xf2f2f2, emissive: 0x333333, transparent: true, opacity: 0.75 }));
       m.visible = false; scene.add(m); return m;

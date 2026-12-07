@@ -217,6 +217,7 @@ export class CatchPractice {
     g.endViewOverride();
     g.timeScaleTarget = 1;
     g.catchMarker.visible = false;
+    if (g.ropeMarker) g.ropeMarker.visible = false;
     g.catchSky = null;
     g.batterView.show(false);
     if (g.aiBat) g.aiBat.enabled = false;

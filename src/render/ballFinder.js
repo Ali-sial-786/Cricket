@@ -149,6 +149,30 @@ export function catchRingTexture() {
   return t;
 }
 
+// A rope catch's cue at your feet (game.ropeMarker, 2.0 x 0.3 m, laid along the rope through where you stand):
+// a soft dashed line, and chevrons on its outer side pointing the way to the rope behind you.
+export function ropeCueTexture() {
+  const W = 512, H = 80, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), y0 = H * 0.62;
+  const fade = x.createLinearGradient(0, 0, W, 0);
+  fade.addColorStop(0, 'rgba(255,255,255,0)'); fade.addColorStop(0.15, 'rgba(255,255,255,1)'); fade.addColorStop(0.85, 'rgba(255,255,255,1)'); fade.addColorStop(1, 'rgba(255,255,255,0)');
+  x.lineCap = 'round';
+  x.shadowColor = AMBER; x.shadowBlur = 6;
+  x.lineWidth = 5; x.strokeStyle = AMBER;
+  for (let u = 12; u < W - 12; u += 30) { x.beginPath(); x.moveTo(u, y0); x.lineTo(u + 18, y0); x.stroke(); }
+  x.lineWidth = 4; x.strokeStyle = 'rgba(255,255,255,0.9)';
+  for (let i = 0; i < 5; i++) {
+    const u = W * (0.18 + i * 0.16);
+    x.beginPath(); x.moveTo(u - 14, y0 - 10); x.lineTo(u, y0 - 26); x.lineTo(u + 14, y0 - 10); x.stroke();
+  }
+  x.shadowBlur = 0;
+  x.globalCompositeOperation = 'destination-in'; x.fillStyle = fade; x.fillRect(0, 0, W, H);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 // The landing ring: amber band with a dark outline, a faint fill, a centre dot
 // and four ticks pointing in (inner radius ~0.55 m, outer ~0.75 m at scale 1).
 function landingTexture() {

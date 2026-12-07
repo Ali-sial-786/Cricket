@@ -201,6 +201,13 @@ export class CatchRun {
       g.catchMarker.visible = true;
     }
     g.catchSky = this.sky ? this : null;          // (the ball finder follows it down: game.updateBallFinder)
+    // On the rope: a line at your feet along it, chevrons pointing out to it (it is a pace behind you).
+    if (s.rope && g.ropeMarker) {
+      const ox = s.stand.x, oz = s.stand.z - (-10.06), ol = hypot2(ox, oz) || 1;
+      g.ropeMarker.position.set(s.stand.x + ox / ol * 0.12, 0.014, s.stand.z + oz / ol * 0.12);
+      g.ropeMarker.rotation.set(-Math.PI / 2, Math.atan2(-ox / ol, -oz / ol), 0);
+      g.ropeMarker.visible = true;
+    }
   }
 
   // Your hands this frame: [{side, p}], kept.
@@ -339,6 +346,7 @@ export class CatchRun {
     this.result = result;
     g.timeScaleTarget = 1;
     g.catchMarker.visible = false;
+    if (g.ropeMarker) g.ropeMarker.visible = false;
     if (g.catchSky === this) g.catchSky = null;
   }
 
