@@ -318,7 +318,7 @@ export class DesktopControls {
     return false;
   }
   held(code) { return this.keys.has(code); }
-  endFrame() { this.pressedKeys.clear(); }
+  endFrame() { if (this.pressedKeys.size) this.pressedKeys.clear(); }   // (clear() makes a new table: only when there is something)
 
   mouseRay(o, d) {
     _v.set(this.nx, this.ny, 0.5).unproject(this.camera);
