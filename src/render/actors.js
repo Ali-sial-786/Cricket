@@ -683,13 +683,13 @@ const BOWL = {
     shL: [[-0.62, -0.3], [-0.45, -2.6], [-0.2, -2.95], [0, -0.75], [0.3, 0.3], [0.9, 0.1]],
     shLz: [[-0.62, 0.1], [-0.2, 0.18], [0.05, 0.22], [0.4, 0.12], [0.9, 0.1]],
     elL: [[-0.62, -0.5], [-0.45, -0.2], [-0.15, -0.3], [0.05, -1.5], [0.4, -1.3], [0.9, -0.6]],
-    shR: [[-0.62, -0.4], [-0.5, -0.7], [-0.38, 0.0], [-0.3, 0.6], [-0.2, 0.9], [0.08, 5.1], [0.16, 6.0], [0.3, 6.35], [0.9, 6.25]],
-    shRz: [[-0.62, -0.1], [0.08, -0.05], [0.3, 0.45], [0.9, 0.05]],
+    shR: [[-0.62, -0.4], [-0.5, -0.7], [-0.38, 0.0], [-0.3, 0.6], [-0.2, 0.9], [0.08, 5.0], [0.16, 5.55], [0.3, 5.75], [0.9, 6.25]],
+    shRz: [[-0.62, -0.1], [0.08, -0.05], [0.25, 0.75], [0.5, 0.55], [0.9, 0.05]],
     elR: [[-0.62, -1.4], [-0.5, -1.8], [-0.38, -0.9], [-0.3, -0.15], [0.3, -0.15], [0.9, -0.4]],
     // Straight-arm circle round the shoulder (psi from vertical, + toward the batter).
     // (v0, v1: the arm's speed at the start of the circle and at the release, as multiples of its mean through
     // it -- a whip, fastest as the ball leaves the hand; wd: how hard it slows after)
-    arm: { u0: -0.34, u1: 0.16, psi0: -2.75, v0: 0.6, v1: 3, wd: 57, psiR: 0.22 },
+    arm: { u0: -0.34, u1: 0.16, psi0: -2.75, v0: 0.6, v1: 3, wd: 78, psiR: 0.22 },
     // (the step after release lands under where the hips will be half-way through it, so his weight
     // goes over it and on, not past a foot left behind; he runs on through the follow-through,
     // carrying his speed off the pitch, and eases up over the run-off)
