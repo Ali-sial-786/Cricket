@@ -303,7 +303,7 @@ export class CatchRun {
     this.pulse(side, 0.55, 28);
     g.sample('gloves', { gain: 0.45, rate: 1.25 }) || (g.sfx && g.sfx.catchThud && g.sfx.catchThud());
     g.timeScaleTarget = CONFIG.catching.deepScale;
-    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d');
+    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d', { gaze: true });
   }
 
   take(side, two, ball, t) {

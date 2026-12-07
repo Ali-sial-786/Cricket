@@ -38,7 +38,7 @@ const DEG = Math.PI / 180;
 const RUN_HINTS = new Set(['RUN', 'ANOTHER', 'GO BACK', 'DIVE']);
 // The big calls also go up on the stadium screen, for this long (real s).
 const STING_SECS = 4;
-const SCREEN_STINGS = new Set(['four', 'six', 'wicket', 'notout', 'review', 'milestone']);
+const SCREEN_STINGS = new Set(['four', 'six', 'wicket', 'notout', 'review', 'milestone', 'catch']);
 const PRESS_SECS = 0.14;       // a clicked button looks pressed this long
 
 // Where the floating panels sit, as seen from your eyes: yaw (degrees, + to
@@ -63,6 +63,7 @@ const MARK_YAW = 15, MARK_PITCH = 20, MARK_DIM = 0.28, MARK_RUN = 0.15, MARK_TAU
 // are never dragged into the middle of the view (following the ball after a
 // shot used to pull the RUN cards across it).
 const FOLLOW_CONE = 9, FOLLOW_IN = 3, CARD_CONE = 32;
+const GAZE_BELOW = 12, GAZE_DIST = 1.4;   // a catch's message: degrees under the middle of your view, m out
 const LIVE_SCALE = 0.82;       // the cards shrink a little while the ball is in play
 
 // Settings, by tab: [tab id, label, icon].
@@ -175,11 +176,15 @@ export class UI {
   // Big hint line (stays `secs`, or until replaced). Empty string clears it.
   // The big calls (FOUR, SIX, OUT, NOT OUT, third umpire) come up as stings,
   // here and on the stadium screen.
-  prompt(text, secs = 3, color = '#ffffff') {
+  // opts.gaze: a catch's message -- just below the middle of where you are looking (up at a skier too),
+  // following your gaze, at full strength at once (it comes with the cut to the catch).
+  prompt(text, secs = 3, color = '#ffffff', opts = null) {
     if (text && this.quiet === 'clear') return;
-    if (text === this.promptText && color === this.promptColor) { this.promptUntil = this.clock + secs; return; }
+    const gaze = !!(opts && opts.gaze);
+    if (text === this.promptText && color === this.promptColor) { this.promptUntil = this.clock + secs; this.promptGaze = gaze; return; }
     this.promptText = text; this.promptColor = color; this.promptUntil = this.clock + secs; this.promptAt = this.clock; this._stale = false;
-    this.promptKind = text ? stingKind(text) : 'info';
+    this.promptGaze = gaze;
+    this.promptKind = text ? (opts && opts.kind) || stingKind(text) : 'info';     // (opts.kind: e.g. practice's 'catch', not a wicket)
     if (text && SCREEN_STINGS.has(this.promptKind)) this.screenSting(this.promptKind, text);
     this.drawPrompt();
   }
@@ -206,6 +211,7 @@ export class UI {
     else if (kind === 'notout') { word = 'NOT OUT'; sub = /^NOT OUT$/i.test(t) ? null : t; }
     else if (kind === 'review') { word = 'DECISION PENDING'; sub = t.replace(/…|\.\.\./g, ''); }
     else if (kind === 'milestone') { const m = /(\d+)/.exec(t); word = m ? m[1] : 'MILESTONE'; sub = t; }
+    else if (kind === 'catch') { word = /WHAT A CATCH/i.test(t) ? 'WHAT A CATCH' : 'CAUGHT'; const m = /STREAK (\d+)/i.exec(t); sub = m ? `STREAK ${m[1]}` : null; }
     this.boardSting = { kind, word, sub, until: this.clock + STING_SECS };
     this.drawBoard();
   }
@@ -294,9 +300,14 @@ export class UI {
     }
     const L = LAYOUT[bowling ? 'bowling' : 'batting'];
     this._fdt = dt;
-    this.follow(this.promptPanel, prompt, L.prompt, eye);
+    if (prompt && this.promptGaze) this.gazePlace(this.promptPanel, eye);
+    else this.follow(this.promptPanel, prompt, L.prompt, eye);
     const small = ses && ses.state === 'live' ? LIVE_SCALE : 1;
-    if (prompt) {
+    if (prompt && this.promptGaze) {
+      const m = this.promptPanel.mesh;
+      m.scale.set(1, 1, 1);
+      m.material.opacity = Math.min(1, Math.max(0, (this.promptUntil - this.clock) / 0.3));
+    } else if (prompt) {
       // The sting comes in (a quick pop, transform only: no texture work) and
       // fades over its last moments; plain messages just fade in and out.
       const t = this.clock - this.promptAt, m = this.promptPanel.mesh;
@@ -328,6 +339,21 @@ export class UI {
     if (!wasShown || m.position.distanceTo(this._pt) > 3) { m.position.copy(this._pt); m.position.y -= 0.035 * dist; panel.shownAt = this.clock; }
     else m.position.lerp(this._pt, Math.min(1, dt * 6));
     // Square on to your eyes (no roll): upright and easy to read.
+    m.lookAt(eye.x, eye.y, eye.z);
+    panel.update();
+  }
+
+  // (updatePrompt's) A catch's message: GAZE_BELOW degrees under the middle of your view, straight
+  // ahead of where you look, following your gaze (smoothed), square on to your eyes.
+  gazePlace(panel, eye) {
+    const m = panel.mesh, wasShown = m.visible;
+    m.visible = true;
+    this._pf.set(0, 0, -1).applyQuaternion(this._pq);
+    const yaw = Math.atan2(this._pf.x, -this._pf.z), pitch = Math.asin(Math.max(-1, Math.min(1, this._pf.y)));
+    const el = Math.max(-75, Math.min(70, pitch / DEG - GAZE_BELOW)) * DEG, c = Math.cos(el), dist = GAZE_DIST;
+    this._pt.set(eye.x + Math.sin(yaw) * c * dist, eye.y + Math.sin(el) * dist, eye.z - Math.cos(yaw) * c * dist);
+    if (!wasShown) { m.position.copy(this._pt); panel.shownAt = this.clock; }
+    else m.position.lerp(this._pt, Math.min(1, (this._fdt || 0) * 8));
     m.lookAt(eye.x, eye.y, eye.z);
     panel.update();
   }

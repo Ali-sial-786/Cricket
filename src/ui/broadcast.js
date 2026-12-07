@@ -230,6 +230,7 @@ const STING = {
   review: { c0: '#123f8f', c1: '#2f7cf6', icon: 'eye', tag: 'REVIEW', word: 'DECISION PENDING' },
   milestone: { c0: '#8a5d05', c1: '#e3a417', icon: 'trophy', tag: 'MILESTONE', word: 'MILESTONE' },
   replay: { c0: '#0c1a33', c1: '#1b3b6e', icon: 'replay', tag: 'ACTION REPLAY', word: 'REPLAY' },
+  catch: { c0: '#0b6b43', c1: '#1db978', icon: 'catch', tag: 'CATCHING', word: 'CAUGHT' },     // (Catching practice: a take, not a wicket)
 };
 
 // The message strip in front of you: a broadcast band for the big calls, a

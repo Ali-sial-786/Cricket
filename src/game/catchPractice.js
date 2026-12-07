@@ -145,15 +145,23 @@ function rollBall(rng, kind, level, eyeY, C) {
   return { kind, level, stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius };
 }
 
-export function drillKind(drill, i, rng) {
-  if (drill !== 'mixed') return drill;
-  return MIX[(i + Math.floor(rng() * 3)) % MIX.length];
+// The kinds of a set's balls: one drill's all the way, or Mixed -- each kind once in every four, the
+// order shuffled, never the same kind twice running (10 balls: 3, 3, 2, 2).
+export function drillKinds(drill, n, rng) {
+  if (drill !== 'mixed') return new Array(n).fill(drill);
+  const out = [];
+  while (out.length < n) {
+    const bag = MIX.slice();
+    for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const x = bag[i]; bag[i] = bag[j]; bag[j] = x; }
+    if (out.length && bag[0] === out[out.length - 1]) bag.push(bag.shift());
+    out.push(...bag);
+  }
+  return out.slice(0, n);
 }
 // A whole set, deterministic for a seed.
 export function practiceSet(seed, drill = 'mixed', level = 'medium', n = SET_BALLS, eyeY = 1.62) {
-  const rng = seeded(seed), out = [];
-  for (let i = 0; i < n; i++) out.push(practiceBall(rng, drillKind(drill, i, rng), level, eyeY));
-  return out;
+  const rng = seeded(seed);
+  return drillKinds(drill, n, rng).map((k) => practiceBall(rng, k, level, eyeY));
 }
 
 const KIND_NAME = { ring: 'RING CATCH', deep: 'HIGH SKIER', steepler: 'STEEPLER', rope: 'ON THE ROPE' };
@@ -198,9 +206,9 @@ export class CatchPractice {
     // The set, worked out now (a few ms a ball: the flights are solved with the game's drag), not between balls in play.
     const eye = g.input.xr ? clamp(g.standEye ?? 1.62, 1.2, 1.95) : 1.62;
     this.balls = [];
-    for (let i = 0; i < SET_BALLS; i++) this.balls.push(practiceBall(this.rng, drillKind(this.drill, i, this.rng), this.level, eye));
+    for (const k of drillKinds(this.drill, SET_BALLS, this.rng)) this.balls.push(practiceBall(this.rng, k, this.level, eye));
     this.state = 'intro'; this.timer = 1.2;
-    g.ui.prompt(`CATCHING · ${DRILLS[this.drill].name.toUpperCase()}  ${SET_BALLS} balls · ${this.level}`, 2.6, '#ffd34d');
+    g.ui.prompt(`CATCHING · ${DRILLS[this.drill].name.toUpperCase()}  ${SET_BALLS} balls · ${this.level}`, 2.6, '#ffd34d', { gaze: true });
   }
 
   exit() {
@@ -261,7 +269,7 @@ export class CatchPractice {
     this.planSwing(this.hitT);
     this.state = 'wait';
     const best = this.best[this.bestKey] || 0;
-    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff');
+    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff', { gaze: true });
   }
 
   planSwing(Tc) {
@@ -297,11 +305,11 @@ export class CatchPractice {
       this.caught++; this.streak++;
       this.bestRun = Math.max(this.bestRun, this.streak);
       if (this.streak > (this.best[this.bestKey] || 0)) { this.best[this.bestKey] = this.streak; saveBest(this.best); }
-      g.ui.prompt(`${this.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}   Streak ${this.streak}`, 1.8, '#7dff8a');
+      g.ui.prompt(`${this.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}   Streak ${this.streak}`, 1.8, '#7dff8a', { gaze: true, kind: 'catch' });
       g.cheer(this.run.great ? 0.9 : 0.6);
     } else {
       this.streak = 0;
-      g.ui.prompt(this.run && this.run.fumbleT != null ? 'Put down…  streak back to 0' : 'Dropped…  streak back to 0', 1.8, '#ff9f43');
+      g.ui.prompt(this.run && this.run.fumbleT != null ? 'Put down…  streak back to 0' : 'Dropped…  streak back to 0', 1.8, '#ff9f43', { gaze: true });
       g.crowdReact('dropped');
     }
     this.state = 'after';

@@ -12,7 +12,7 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds } from '../src/game/catchPractice.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
@@ -232,4 +232,14 @@ test('practice: the batter\'s swing for each ball is built (the figure you watch
     assert.ok(ai.plan && ai.plan.shot, p.kind);
     assert.ok(Number.isFinite(ai.plan.omega) && ai.plan.omega > 0 && Math.abs(ai.plan.Tc - 2.0) < 1e-9, `${p.kind}: a swing through contact`);
   }
+});
+
+test('practice: Mixed deals every kind in turn, shuffled, never the same twice running', () => {
+  for (const seed of [1, 2, 3, 1234, 99]) {
+    const set = practiceSet(seed, 'mixed', 'medium').map((p) => p.kind);
+    const n = {}; for (const k of set) n[k] = (n[k] || 0) + 1;
+    assert.deepEqual(Object.values(n).sort(), [2, 2, 3, 3], `${seed}: ${set}`);
+    for (let i = 1; i < set.length; i++) assert.notEqual(set[i], set[i - 1], `${seed}: ${set}`);
+  }
+  assert.deepEqual(drillKinds('rope', 3, Math.random), ['rope', 'rope', 'rope']);
 });
