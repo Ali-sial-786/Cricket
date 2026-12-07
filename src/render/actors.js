@@ -693,7 +693,7 @@ const BOWL = {
     // (the step after release lands under where the hips will be half-way through it, so his weight
     // goes over it and on, not past a foot left behind; he runs on through the follow-through,
     // carrying his speed off the pitch, and eases up over the run-off)
-    feet: [['R', -0.38, -0.13, -0.04, 0.02, -1.4], ['L', -0.14, 0.33, -0.1, 0.42, -0.15], ['R', 0.37, 0.64, 0.0, 0.52, 0.15, 0.24]],
+    feet: [['R', -0.38, -0.13, -0.04, 0.02, -1.4, 0.16], ['L', -0.14, 0.33, -0.1, 0.42, -0.15], ['R', 0.32, 0.64, 0.0, 0.34, 0.15, 0.2]],
     ft: 0.9, post: 0.32, gaitAt: 0.55, decel: 0.85,
   },
   spin: {
@@ -713,7 +713,7 @@ const BOWL = {
     shRz: [[-0.62, 0.15], [-0.48, 0.0], [0.08, -0.05], [0.35, 0.65], [0.75, 0.1]],
     elR: [[-0.62, -1.7], [-0.48, -1.9], [-0.38, -1.0], [-0.3, -0.2], [0.3, -0.35], [0.75, -0.4]],
     arm: { u0: -0.36, u1: 0.18, psi0: -2.6, v0: 0.7, v1: 2, wd: 40, psiR: 0.12 },
-    feet: [['R', -0.36, -0.15, -0.03, 0.02, -1.05], ['L', -0.16, 0.4, -0.08, 0.32, -0.25], ['R', 0.4, 0.75, 0.05, 0.28, 0.3]],
+    feet: [['R', -0.36, -0.15, -0.03, 0.02, -1.05, 0.14], ['L', -0.16, 0.4, -0.08, 0.32, -0.25, 0.12], ['R', 0.4, 0.75, 0.05, 0.1, 0.3, 0.2]],
     ft: 0.75, post: 0.6, gaitAt: 0.5, decel: 1.2,
     // the finger-spinner's wrist: cocked back, then the flick through the release (handR about x)
     wrist: [[-0.62, 0], [-0.25, -0.35], [0, 0.35], [0.2, 0.45], [0.75, 0.1]],
@@ -955,6 +955,8 @@ export class BowlerActor extends Actor {
       h.update();
       const fkA = h.bones[nm('ankle', side)].getWorldQuaternion(this._fkA || (this._fkA = new THREE.Quaternion()));
       _pl.set(r.rootX + fx + this.wideOff(land), h.ankleHeight * h.root.scale.y, this.zAt(land) + fz);
+      // (a foot carried a long way to its spot comes in over the turf, not skimming it)
+      if (bin) _pl.y += 0.5 * bin * (1 - w * w * w);
       // (the knee over the toes: a pole from the planted foot's direction, not
       // from the FK knee, which crosses the hip-foot line as the leg straightens)
       const pole = h.worldPos(nm('hip', side), _c).lerp(_pl, 0.5).add(_d.set(Math.sin(yaw * 0.7) * 0.8, 0.1, Math.cos(yaw * 0.7) * 0.8));
