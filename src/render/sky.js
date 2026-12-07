@@ -25,37 +25,46 @@ function cloudTexture() {
     }
   };
   // Cumulus as a heightfield of domes (the union of many spheres, the brighter the higher): each
-  // cloud a few big domes along its base, each dome budding smaller domes round its rim, and those
-  // smaller ones again (cauliflower: lobes on lobes, every edge a run of firm, round scallops). The
+  // cloud a few elliptical domes of different sizes on an irregular walk along its long axis, each
+  // budding smaller domes round its rim, and those smaller ones again (cauliflower: lobes on lobes,
+  // never a chain of equal puffs), so the footprints come out varied and elongated. The
   // density is a threshold of the height, so outlines are crisp, lobed curves, not soft blobs, and
   // the height's slope toward the sun (below) shades every billow on its own.
   const cu = mk();
   cu.globalCompositeOperation = 'lighten';            // (max: the union of the domes)
   const DOME = [[0, 1], [0.35, 0.94], [0.55, 0.84], [0.7, 0.71], [0.8, 0.6], [0.88, 0.47], [0.94, 0.34], [0.98, 0.2], [1, 0]];   // sqrt(1 - d^2)
-  const dome = (x, y, rad, a) => wrapDraw(cu, x, y, rad, (px, py) => {
-    const gr = cu.createRadialGradient(px, py, 0, px, py, rad);
-    for (const [s, v] of DOME) gr.addColorStop(s, `rgb(${Math.round(255 * a * (0.42 + 0.58 * v))},0,0)`);
-    cu.fillStyle = gr; cu.beginPath(); cu.arc(px, py, rad, 0, Math.PI * 2); cu.fill();
+  // A dome: an ellipse (aspect k, turned rot), its height falling smoothly to nothing at the rim, so
+  // the density threshold draws a smooth curve however far the layer magnifies it overhead (a jump
+  // at the rim read as square and diamond outlines once bilinear-magnified ~3x straight up).
+  const dome = (x, y, rad, a, k = 1, rot = 0) => wrapDraw(cu, x, y, rad * k, (px, py) => {
+    cu.save(); cu.translate(px, py); cu.rotate(rot); cu.scale(k, 1);
+    const gr = cu.createRadialGradient(0, 0, 0, 0, 0, rad);
+    for (const [s, v] of DOME) gr.addColorStop(s, `rgb(${Math.round(255 * a * v)},0,0)`);
+    cu.fillStyle = gr; cu.beginPath(); cu.arc(0, 0, rad, 0, Math.PI * 2); cu.fill(); cu.restore();
   });
-  const bud = (x, y, rad, a, depth) => {
-    dome(x, y, rad, a);
+  const bud = (x, y, rad, a, depth, rot) => {
+    dome(x, y, rad, a, 1 + r() * 0.6, rot + (r() - 0.5) * 0.8);
     if (depth === 0 || rad < 3) return;
     const n = 4 + Math.floor(r() * 4), a0 = r() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
-      const ang = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 0.9, d = rad * (0.55 + r() * 0.4), k = 0.32 + r() * 0.26;
-      bud(x + Math.cos(ang) * d, y + Math.sin(ang) * d, rad * k, a * (0.8 + r() * 0.2), depth - 1);
+      // children of very different sizes and spacings (no run of equal puffs)
+      const ang = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 1.1, d = rad * (0.6 + r() * 0.4), k = r() < 0.15 ? 0.6 + r() * 0.15 : 0.3 + r() * 0.3;
+      bud(x + Math.cos(ang) * d, y + Math.sin(ang) * d, rad * k, a * (0.78 + r() * 0.22), depth - 1, rot);
     }
   };
   for (let c = 0; c < 17; c++) {
-    const big = r(), size = 26 + big * big * 110, cx = r() * N, cy = r() * N, stretch = 1.3 + r() * 0.9, rot = r() * Math.PI;
-    const n = 3 + Math.floor(size / 25);
+    const big = r(), size = 26 + big * big * 110, rot = r() * Math.PI;
+    // The base domes on an irregular walk along the cloud's long axis, each its own size.
+    let x = r() * N, y = r() * N;
+    const n = 2 + Math.floor(size / 30 + r() * 2);
     for (let i = 0; i < n; i++) {
-      const t = n > 1 ? i / (n - 1) - 0.5 : 0, lx = t * size * stretch * 1.1, ly = (r() - 0.5) * size * 0.35;
-      const rad = size * (0.28 + r() * 0.16) * (1 - Math.abs(t) * 0.5);      // tallest in the middle
-      bud(cx + lx * Math.cos(rot) - ly * Math.sin(rot), cy + lx * Math.sin(rot) + ly * Math.cos(rot), rad, 0.75 + r() * 0.25 - Math.abs(t) * 0.25, size > 60 ? 3 : 2);
+      const rad = size * (0.15 + r() * 0.26);
+      bud(x, y, rad, 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
+      const step = rad * (0.6 + r() * 0.7), turn = rot + (r() - 0.5) * 1.4;
+      x += Math.cos(turn) * step; y += Math.sin(turn) * step;
     }
   }
-  for (let i = 0; i < 40; i++) bud(r() * N, r() * N, 6 + r() * r() * 18, 0.45 + r() * 0.3, 1);   // fragments
+  for (let i = 0; i < 22; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);   // fragments: small lobed tufts
   cu.globalCompositeOperation = 'lighter';
   // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), in blue on the same
   // canvas ('lighter' adds per channel).
@@ -193,16 +202,17 @@ export function buildSky(parent, centreZ) {
         float gdir = uSkyDetail > 0.5 ? gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
         float base = smoothstep(0.15, 0.8, gdir) * (1.0 - up), top = smoothstep(0.15, 0.8, -gdir);
         cr = mix(cr, smoothstep(0.28, 0.55, c1.r), base * 0.55);
-        float dens = cr * fade * (1.0 - 0.86 * up);
+        float dens = cr * fade * (1.0 - 0.3 * up);      // (overhead too: the catch puts your eyes there)
         float rim = sd * sd * sd * sd; rim *= rim;
         // Thin edges are lit through; only the thick cores show the shaded side,
         // and not round the sun, where the glare through the haze fills them in.
         float near = sd * sd * sd; near *= near;
-        float lk = mix(mix(0.92, c1.g, smoothstep(0.1, 0.7, c1.r)), 1.0, max(near * 0.85, up * 0.3));   // (low contrast overhead)
-        // Deep in a cloud is its shadowed underside: greyer, most of all low down where the clouds are
-        // seen side-on (their flat bases); the thin billow edges stay sunlit.
-        float under = smoothstep(0.32, 0.8, c1.a) * (1.0 - near * 0.8) * (0.55 + 0.45 * (1.0 - up));
-        lk *= 1.0 - 0.38 * under;
+        float lk = mix(mix(0.92, c1.g, smoothstep(0.1, 0.7, c1.r)), 1.0, near * 0.85);
+        // Deep in a cloud is its shadowed underside: greyer, the thin billow edges lit through. Most of
+        // all straight up (the catch puts your eyes there), where a cumulus is seen from below and its
+        // whole thick middle is the flat grey base in its own shadow.
+        float under = smoothstep(0.25, 0.75, c1.a) * (1.0 - near * 0.8);
+        lk *= 1.0 - under * (0.38 + 0.24 * up);
         lk = clamp(lk - 0.16 * base + 0.1 * top * (1.0 - c1.r), 0.0, 1.0);
         vec3 cc = mix(uCloudShade, uCloudLit, lk) + uSunHaze * rim * (1.0 - c1.r) * 0.9;
         cc = mix(cc, uHorizon, (1.0 - fade) * 0.5);
