@@ -70,6 +70,37 @@ const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (
 const yawOf = (q) => { _e.set(0, 0, 1).applyQuaternion(q); return Math.atan2(_e.x, _e.z); };
 const v3 = () => new THREE.Vector3(), q4 = () => new THREE.Quaternion();
 
+// Plain data (objects, arrays, numbers, strings, booleans, null) copied into dst, reusing dst's objects and
+// arrays where they are there to reuse: what structuredClone(src) gives, without making new ones each time.
+const own = Object.prototype.hasOwnProperty;
+function copyInto(dst, src) {
+  if (src === null || typeof src !== 'object') return src;
+  if (Array.isArray(src)) {
+    const a = Array.isArray(dst) ? dst : [];
+    if (a.length !== src.length) a.length = src.length;
+    for (let i = 0; i < src.length; i++) a[i] = copyInto(a[i], src[i]);
+    return a;
+  }
+  const o = dst !== null && typeof dst === 'object' && !Array.isArray(dst) ? dst : {};
+  for (const k in o) if (!own.call(src, k)) delete o[k];
+  for (const k in src) if (own.call(src, k)) o[k] = copyInto(o[k], src[k]);
+  return o;
+}
+// The log's entries and saved solver states: made once and filled in place, taken in turn. An entry
+// is filled again only LOG_MAX + 1 frames after it was last, when the log no longer holds it (the
+// log keeps the last LOG_MAX at most); a state only after as many saved states as the log can hold
+// and some. (A log of new objects each frame, each kept 24 s, filled the old generation: the
+// collector's long pauses.)
+const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, z: 0.5, w: 0.5 });
+const logEntry = () => ({
+  t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null, arm: null,
+  _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(), _arm: [0.5, 0.5],
+  _extra: { sweep: null, hit: null, crease: null, live: null }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
+});
+const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
+const xyz = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; return o; };
+const xyzw = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; o.w = v.w; return o; };
+
 export class PlayerBodyView {
   constructor(scene) {
     this.actor = new BatterActor(scene, { team: 'home', seed: 3, playerGrip: true });
@@ -82,6 +113,8 @@ export class PlayerBodyView {
     this.sense = new ShotSense();
     this.feet = new Footwork();
     this.log = [];
+    this._ents = Array.from({ length: LOG_POOL }, logEntry); this._ei = 0;
+    this._states = Array.from({ length: STATE_POOL }, () => ({ sense: null, feet: null, st: null, tw: null, roll: null, eb: null, _tw: null, _roll: null, _eb: null, _pb: null })); this._si = 0;
     this.visible = false;
     this.actor.visible = false;
     this.pat = null;                    // each capture's footwork (see patterns())
@@ -111,6 +144,24 @@ export class PlayerBodyView {
       tw: A._tw ? { ...A._tw } : null, roll: A._roll ? { ...A._roll } : null,
       eb: eb ? { L: eb.L.toArray(), R: eb.R.toArray(), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? eb.pbL.toArray() : null, pbR: eb.pbR ? eb.pbR.toArray() : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
     };
+  }
+  // The same into d, d's own objects and arrays filled in place (the log's saved states).
+  saveStateInto(d) {
+    const A = this.actor, eb = A._eb;
+    d.sense = copyInto(d.sense, this.sense.s);      // (ShotSense.save() and Footwork.save(): their state, cloned)
+    d.feet = copyInto(d.feet, this.feet.s);
+    d.st = copyInto(d.st, this.st);
+    d.tw = A._tw ? (d._tw = copyInto(d._tw, A._tw)) : null;
+    d.roll = A._roll ? (d._roll = copyInto(d._roll, A._roll)) : null;
+    if (eb) {
+      const E = d._eb || (d._eb = { L: [0.5, 0.5, 0.5], R: [0.5, 0.5, 0.5], okL: false, okR: false, pbL: null, pbR: null, pokL: false, pokR: false, pf: null });
+      const P = d._pb || (d._pb = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]);
+      eb.L.toArray(E.L); eb.R.toArray(E.R); E.okL = eb.okL; E.okR = eb.okR;
+      E.pbL = eb.pbL ? eb.pbL.toArray(P[0]) : null; E.pbR = eb.pbR ? eb.pbR.toArray(P[1]) : null;
+      E.pokL = eb.pokL; E.pokR = eb.pokR; E.pf = eb.pf ?? null;
+      d.eb = E;
+    } else d.eb = null;
+    return d;
   }
   loadState(s) {
     const A = this.actor;
@@ -151,18 +202,30 @@ export class PlayerBodyView {
   update(dt, t, batPos, batQuat, ball, head = null, extra = null, off = null, turn = 0, motion = null) {
     const L = this.log, h = this.actor.h;
     if (L.length && t < L[L.length - 1].t) this.reset();
-    const e = {
-      t, dt, mt: motion ? motion.t : t, mdt: motion ? motion.dt : dt, drop: motion && motion.drop ? motion.drop : 0,
-      bp: { x: batPos.x, y: batPos.y, z: batPos.z }, bq: { x: batQuat.x, y: batQuat.y, z: batQuat.z, w: batQuat.w },
-      head: head ? { p: { x: head.p.x, y: head.p.y, z: head.p.z }, q: { x: head.q.x, y: head.q.y, z: head.q.z, w: head.q.w } } : null,
-      off: off ? { x: off.x, y: off.y, z: off.z } : null,
-      ball: ball ? { x: ball.x, y: ball.y, z: ball.z } : null,
-      extra: extra ? { sweep: extra.sweep || null, hit: extra.hit ? { t: extra.hit.t } : null, crease: extra.crease || null, live: extra.ball ? !!extra.ball.live : extra.live ?? null } : null,
-      sc: h.root.scale.x, turn: turn || 0,
-    };
-    if (this.st.n % SNAP_EVERY === 0 || !L.length) e.state = this.saveState();
+    // (the entry and its saved state are the pools', filled in place: see logEntry; the batting
+    // session's sweep and crease are copied, not kept - it makes new ones each frame)
+    const e = this._ents[this._ei];
+    this._ei = (this._ei + 1) % LOG_POOL;
+    e.t = t; e.dt = dt; e.mt = motion ? motion.t : t; e.mdt = motion ? motion.dt : dt; e.drop = motion && motion.drop ? motion.drop : 0;
+    xyz(e.bp, batPos); xyzw(e.bq, batQuat);
+    e.head = head ? (xyz(e._head.p, head.p), xyzw(e._head.q, head.q), e._head) : null;
+    e.off = off ? xyz(e._off, off) : null;
+    e.ball = ball ? xyz(e._ball, ball) : null;
+    if (extra) {
+      const x = e._extra;
+      x.sweep = extra.sweep ? (e._sweep = copyInto(e._sweep, extra.sweep)) : null;
+      x.hit = extra.hit ? ((e._hit.t = extra.hit.t), e._hit) : null;
+      x.crease = extra.crease ? (e._crease = copyInto(e._crease, extra.crease)) : null;
+      x.live = extra.ball ? !!extra.ball.live : extra.live ?? null;
+      e.extra = x;
+    } else e.extra = null;
+    e.sc = h.root.scale.x; e.turn = turn || 0; e.arm = null;
+    if (this.st.n % SNAP_EVERY === 0 || !L.length) {
+      e.state = this.saveStateInto(this._states[this._si]);
+      this._si = (this._si + 1) % STATE_POOL;
+    } else e.state = null;
     this.solve(e);
-    e.arm = this.armsNow();
+    e.arm = this.armsNow(e._arm);
     L.push(e);
     while (L.length > LOG_MAX || (L.length && t - L[0].t > LOG_SECONDS)) L.shift();
     this.actor.bat.visible = false;
@@ -234,11 +297,13 @@ export class PlayerBodyView {
 
   // How far each arm is lengthened (the gloves on a bat out of the figure's
   // reach): [left, right], 1 = its own length. Logged every frame, because a
-  // replay poses joints only.
-  armsNow() {
+  // replay poses joints only. out: an array of two to fill instead of a new one.
+  armsNow(out = null) {
     const A = this.actor, h = A.h;
     if (!A._stretched) return null;
-    return [h.bones.elbowL.position.length() / A.armRest.elbowL.length(), h.bones.elbowR.position.length() / A.armRest.elbowR.length()];
+    const a = out || [0, 0];
+    a[0] = h.bones.elbowL.position.length() / A.armRest.elbowL.length(); a[1] = h.bones.elbowR.position.length() / A.armRest.elbowR.length();
+    return a;
   }
   setArms(k) {
     const A = this.actor, h = A.h;
