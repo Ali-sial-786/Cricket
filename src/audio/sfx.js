@@ -159,6 +159,28 @@ export class Sfx {
   }
 
   // ------------------------------------------------------------ primitives
+  // Nodes made ahead (prepare), so that a moment that must not stall (the release) only sets them up
+  // and starts them: a node of each kind taken from the ones made ahead, else made now. A node made
+  // a second early is the same node: nothing about the sound, or when it starts, changes.
+  _mk(kind) {
+    const S = this._spare, c = this.ctx;
+    if (S && S.ctx === c && S[kind].length) return S[kind].pop();
+    return kind === 'src' ? c.createBufferSource() : kind === 'bq' ? c.createBiquadFilter() : kind === 'gain' ? c.createGain() : c.createOscillator();
+  }
+  // Make nodes ahead until there are want[kind] of each kind; at most `most` this call (spread over frames).
+  prepare(want, most = 4) {
+    if (!this.ok) return;
+    const c = this.ctx;
+    if (!this._spare || this._spare.ctx !== c) this._spare = { ctx: c, src: [], bq: [], gain: [], osc: [] };
+    const S = this._spare;
+    for (const kind in want) {
+      while (S[kind].length < want[kind] && most > 0) {
+        S[kind].push(kind === 'src' ? c.createBufferSource() : kind === 'bq' ? c.createBiquadFilter() : kind === 'gain' ? c.createGain() : c.createOscillator());
+        most--;
+      }
+    }
+  }
+
   // Each: when (s from now), out (a node; else pos -> at(); else the effects group), prio.
   _dest(o, dur) {
     if (o.out) return o.out;
@@ -171,13 +193,13 @@ export class Sfx {
     const { type = 'bandpass', freq = 1000, q = 1, gain = 0.5, attack = 0.002, decay = dur, sweep = 0, pink = false, prio = 1 } = o;
     const c = this.ctx, out = this._dest(o, attack + decay), t = c.currentTime + (o.when || 0);
     if (!this.budget.admit(c.currentTime, (o.when || 0) + attack + decay, prio)) return;
-    const src = c.createBufferSource();
+    const src = this._mk('src');
     src.buffer = pink ? this.pinkBuf : this.noiseBuf;
     src.playbackRate.value = 0.8 + Math.random() * 0.4;
-    const f = c.createBiquadFilter();
+    const f = this._mk('bq');
     f.type = type; f.frequency.value = freq; f.Q.value = q;
     if (sweep) { f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, freq * sweep), t + attack + decay); }
-    const g = c.createGain();
+    const g = this._mk('gain');
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + attack);      // (an exponential ramp cannot reach 0)
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
@@ -191,11 +213,11 @@ export class Sfx {
     const { type = 'sine', gain = 0.3, attack = 0.002, slide = 0, detune = 0, prio = 1 } = o;
     const c = this.ctx, out = this._dest(o, attack + dur), t = c.currentTime + (o.when || 0);
     if (!this.budget.admit(c.currentTime, (o.when || 0) + attack + dur, prio)) return;
-    const osc = c.createOscillator();
+    const osc = this._mk('osc');
     osc.type = type; osc.detune.value = detune;
     osc.frequency.setValueAtTime(freq, t);
     if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq * slide), t + attack + dur);
-    const g = c.createGain();
+    const g = this._mk('gain');
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + dur);
@@ -215,13 +237,13 @@ export class Sfx {
     const dest = this._dest(o, dur + attack);
     const c = this.ctx, t = c.currentTime + o.when, end = t + attack + dur;
     if (!this.budget.admit(c.currentTime, o.when + attack + dur, prio)) return;
-    const osc = c.createOscillator(); osc.type = 'sawtooth';
+    const osc = this._mk('osc'); osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(f0 * rnd(0.97, 1.03), t);
     osc.frequency.linearRampToValueAtTime(f0 * 1.06, t + dur * 0.25);           // (the shout's rise and fall)
     osc.frequency.exponentialRampToValueAtTime(f0 * glide, end);
-    const br = c.createBufferSource(); br.buffer = this.noiseBuf;
-    const bg = c.createGain(); bg.gain.value = breath;
-    const env = c.createGain();
+    const br = this._mk('src'); br.buffer = this.noiseBuf;
+    const bg = this._mk('gain'); bg.gain.value = breath;
+    const env = this._mk('gain');
     env.gain.setValueAtTime(0.0001, t);
     env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t + attack);
     env.gain.setTargetAtTime(gain * 0.7, t + attack, dur * 0.5);
@@ -229,10 +251,10 @@ export class Sfx {
     br.connect(bg);
     const v0 = VOWEL[vowels[0]] || VOWEL.a, v1 = VOWEL[vowels[vowels.length - 1]] || v0;
     for (let k = 0; k < 3; k++) {
-      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = [6, 10, 14][k];
+      const f = this._mk('bq'); f.type = 'bandpass'; f.Q.value = [6, 10, 14][k];
       f.frequency.setValueAtTime(v0[k], t);
       if (vowels.length > 1) f.frequency.linearRampToValueAtTime(v1[k], t + attack + dur * 0.7);
-      const fg = c.createGain(); fg.gain.value = [1, 0.55, 0.3][k];
+      const fg = this._mk('gain'); fg.gain.value = [1, 0.55, 0.3][k];
       osc.connect(f); bg.connect(f); f.connect(fg).connect(env);
     }
     env.connect(dest);

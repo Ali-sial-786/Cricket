@@ -421,6 +421,17 @@ export class Commentary {
     return [kind, named || DELIVERY[kind] || ''];
   }
 
+  // The clips the release call of a delivery described by ctx (as the game will say 'release') could be
+  // made of, decoded ahead: the director asks during the run-up, so the release frame only starts one
+  // (one not yet decoded would start late, its beginning skipped). Nothing is chosen or said here.
+  warmRelease(ctx) {
+    const B = this.backend;
+    if (!B.ready || !B.preload) return;
+    const ev = this._deliveryLine(ctx)[1], vs = ev ? this.manifest.clips[ev] : null;
+    if (!Array.isArray(vs)) return;
+    for (const v of vs) for (const p of v) if (p && !B.ready(p[0])) B.preload([p[0]]);
+  }
+
   // Where the shot went, for the boundary call.
   _region(six) {
     if (this.regionHint != null) return this.regionHint;
@@ -918,8 +929,10 @@ class WebAudioVoices {
       if (!buf || dead || this.ctx !== c) return;
       const late = c.currentTime - t0;
       if (late >= buf.duration - 0.05) return;
-      g = c.createGain(); g.gain.value = gain;
-      src = c.createBufferSource(); src.buffer = buf;
+      // (nodes the director had made ahead in the run-up, if there are any: Sfx.prepare)
+      const S = this.sfx && this.sfx._mk && this.sfx.ctx === c ? this.sfx : null;
+      g = S ? S._mk('gain') : c.createGain(); g.gain.value = gain;
+      src = S ? S._mk('src') : c.createBufferSource(); src.buffer = buf;
       src.connect(g).connect(this._out(c));
       src.start(0, late > 0.03 ? late : 0);
     }).catch(() => {});

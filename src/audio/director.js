@@ -15,6 +15,9 @@ import { Vec3, hypot2, hypot3, distGT, distLT } from '../physics/math.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rr = (k = 0.04) => 1 - k + Math.random() * 2 * k;
 const UI_SAMPLES = new Set(['umpire_out', 'umpire_not_out', 'chime', 'drs_stinger', 'coin', 'cam_whoosh']);
+// The release's sounds, made ahead in the run-up (Sfx.prepare): the whoosh (a noise), the grunt (a voice) and
+// the commentator's call (a clip and its gain); the machine's thunk is made of fewer.
+const RELEASE_KIT = { src: 3, bq: 4, gain: 7, osc: 1 };
 
 // A bat contact, by its quality and speed: sweet | mistimed | edge | toe | block | handle.
 export function batKind(e) {
@@ -119,6 +122,21 @@ export class AudioDirector {
     return true;
   }
 
+  // A ball on its way (the run-up, the machine's count): the release's nodes made a few a frame, and the
+  // commentator's call of this ball decoded, described as batting.js's release() will (once a ball), so
+  // that the release frame only starts them. What is heard, and when, is as it was.
+  readyRelease(ses) {
+    this.sfx.prepare(RELEASE_KIT, 4);
+    const d = ses.delivery, s = ses.settingsUsed, C = this.g.commentary;
+    if (!d || !s || !C || !C.warmRelease || this._warmed === d) return;
+    this._warmed = d;
+    const len = d.length;
+    try {
+      C.warmRelease({ type: s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name) ? s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_') : s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast',
+        length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
+    } catch { /* (only a warm-up) */ }
+  }
+
   // ------------------------------------------------------------ physics events
   physics(e) {
     if (!this.on) return;
@@ -205,6 +223,7 @@ export class AudioDirector {
     const ses = g.session, play = g.state === 'play', replay = !!(g.replay && g.replay.active);
     if (!this.on) return;
     s.listen(g.eye.p, g.eye.q);
+    if (ses && (ses.state === 'runup' || ses.state === 'cue')) this.readyRelease(ses);
     s.setDuck(g.commentary && g.commentary.speaking() ? MIX.duck.crowd : 1);
     const nets = !!ses && (ses.kind === 'nets' || ses.kind === 'bowlnets');
     const cu = this._cu || (this._cu = {});
