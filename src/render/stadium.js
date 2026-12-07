@@ -202,6 +202,7 @@ function ledAtlas() {
       ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'shield'], ['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble'], ['WICKET WATER', '#18a0d8', '#0f74a0', '#ffffff', 'bolt'],
       ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps'], ['BOUNDARY BUILDERS', '#f2c12e', '#d9a514', '#111111', 'moon']],
   ];
+  const words = [];
   sets.forEach((set, si) => set.forEach(([txt, bg0, bg1, fg, icon], i) => {
     const x = (i % 4) * 512, y = (si * 2 + Math.floor(i / 4)) * 128, h = 128;
     const gr = g.createLinearGradient(x, y, x + 512, y + h); gr.addColorStop(0, bg0); gr.addColorStop(1, bg1);
@@ -221,18 +222,55 @@ function ledAtlas() {
     g.fillStyle = fg; g.font = '800 58px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillText(txt, x + 120, y + h / 2 + 3, 372);
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 510, y, 2, h);
+    words.push({ txt, x: x + 120, y: y + h / 2 + 3, fg });
   }));
+  // Far off the lettering is plain blocks: from the third mip down (an ad under ~1 px a texel, past
+  // ~30 m from a 2064-wide eye) each word is a bar of its own mean colour, so the far boards carry
+  // the ads' colours and layout but no letter strokes a pixel wide to crawl under head motion.
+  // Hand-made mips: free per pixel (the same one fetch), the switch where trilinear blends anyway.
+  const b = document.createElement('canvas');
+  b.width = W; b.height = H;
+  const gb = b.getContext('2d');
+  gb.drawImage(c, 0, 0);
+  for (const wd of words) {
+    g.font = '800 58px system-ui, sans-serif';
+    const k = Math.min(1, 372 / g.measureText(wd.txt).width), sp = g.measureText(' ').width;
+    let x0 = wd.x;
+    for (const part of wd.txt.split(' ')) {
+      const w = Math.max(4, Math.round(g.measureText(part).width * k)), y0 = Math.round(wd.y - 23), bh = 44;
+      const px = g.getImageData(Math.round(x0), y0, w, bh).data;
+      const lin = (v) => Math.pow(v / 255, 2.2), enc = (v) => Math.round(255 * Math.pow(v / (px.length / 4), 1 / 2.2));
+      let r = 0, gg = 0, bb = 0;                    // (the mean light, as the eye and the GPU's filter average)
+      for (let i = 0; i < px.length; i += 4) { r += lin(px[i]); gg += lin(px[i + 1]); bb += lin(px[i + 2]); }
+      gb.fillStyle = `rgb(${enc(r)},${enc(gg)},${enc(bb)})`;
+      gb.fillRect(Math.round(x0), y0, w, bh);
+      x0 += (g.measureText(part).width + sp) * k;
+    }
+  }
+  const mips = [c, halve(c)];
+  mips.push(halve(halve(b)));
+  while (mips[mips.length - 1].width > 1) mips.push(halve(mips[mips.length - 1]));
   const t = new THREE.CanvasTexture(c);
+  t.mipmaps = mips;
+  t.generateMipmaps = false;
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
   t.anisotropy = 4;
   return t;
 }
+const halve = (src) => {
+  const m = document.createElement('canvas');
+  m.width = Math.max(1, src.width >> 1); m.height = Math.max(1, src.height >> 1);
+  const g = m.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, 0, 0, m.width, m.height);
+  return m;
+};
 
 // ------------------------------------------------------------------ builder
 // Quads into per-sector arrays: position, normal, uv, tint, shade (sun, sky, emit).
 class Builder {
-  constructor(sectors, shadeAt) { this.n = sectors; this.shadeAt = shadeAt; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sh: [], idx: [] })); this.col = new THREE.Color(); }
+  constructor(sectors, shadeAt) { this.n = sectors; this.shadeAt = shadeAt; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sh: [], th: [], idx: [] })); this.col = new THREE.Color(); }
   sector(x, z) { return Math.floor((angOf(x, z) / 360) * this.n) % this.n; }
   tint(hex) { this.col.set(hex); return [this.col.r, this.col.g, this.col.b]; }
   // pts: 4 corners [x,y,z]; nrm: one [x,y,z] or 4; uvs: 4 [u,v]; o: { tint, tints (one a corner), emit, sky, sun, sector }
