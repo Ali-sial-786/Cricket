@@ -196,11 +196,32 @@ export class CatchRun {
     if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
     g.timeScaleTarget = this.sky ? C.skyScale : C.slowMo;
     if (!this.sky) {
-      g.catchMarker.position.set(s.x, s.y, s.z);
-      g.catchMarker.material.opacity = 0.85;
+      this.placeMark();
+      g.catchMarker.material.opacity = 0.55;
       g.catchMarker.visible = true;
     }
     g.catchSky = this.sky ? this : null;          // (the ball finder follows it down: game.updateBallFinder)
+    // On the rope: a line at your feet along it, chevrons pointing out to it (it is a pace behind you).
+    if (s.rope && g.ropeMarker) {
+      const ox = s.stand.x, oz = s.stand.z - (-10.06), ol = hypot2(ox, oz) || 1;
+      g.ropeMarker.position.set(s.stand.x + ox / ol * 0.12, 0.014, s.stand.z + oz / ol * 0.12);
+      g.ropeMarker.rotation.set(-Math.PI / 2, Math.atan2(-ox / ol, -oz / ol), 0);
+      g.ropeMarker.visible = true;
+    }
+  }
+
+  // The close catch's mark on the turf, where it is in line with the catch point as you see it (the ball
+  // crosses the ring as it gets to your hands; under it, the turf at your feet would be out of sight), and
+  // as big there as your hand's reach is round the catch point. (A take at eye height or above: under it.)
+  placeMark() {
+    const g = this.g, s = this.spec, I = g.input, m = g.catchMarker, C = CONFIG.catching;
+    const e = I && I.xr && I.headPose ? I.headPose.p : { x: s.stand.x, y: 1.62, z: s.stand.z };
+    const drop = e.y - s.y;
+    if (drop < 0.15) { m.position.set(s.x, 0.012, s.z); m.scale.setScalar(1); return; }
+    const k = Math.min(e.y / drop, 6), x = e.x + (s.x - e.x) * k, z = e.z + (s.z - e.z) * k;
+    m.position.set(x, 0.012, z);
+    // (0.36 m: the ring's radius at scale 1)
+    m.scale.setScalar(clamp(C.handRadius * this.radius * k / 0.36, 0.8, 3));
   }
 
   // Your hands this frame: [{side, p}], kept.
@@ -241,6 +262,12 @@ export class CatchRun {
     if (this.state !== 'live') return null;
     // The slow motion deepens only in the last moments of a skier.
     if (this.sky && this.fumbleT == null) g.timeScaleTarget = t > this.tArrive - C.deepAt ? C.deepScale : C.skyScale;
+    // (the close catch's mark on the turf: brighter, pulsing faster, as the ball gets to you)
+    if (!this.sky && g.catchMarker.visible) {
+      const u = clamp((t - this.tStart) / Math.max(0.05, this.tArrive - this.tStart), 0, 1);
+      g.catchMarker.material.opacity = clamp(0.5 + 0.3 * u + 0.18 * Math.sin((g.clock || 0) * (10 + 24 * u)), 0.3, 1);
+      this.placeMark();
+    }
     if (!ball.active) { this.finish('dropped'); return this.result; }
     const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
     const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius, r2 = C.handRadius * C.twoHand * this.radius;
@@ -265,7 +292,15 @@ export class CatchRun {
     }
     this.closing = bd;
     P.x = b.x; P.y = b.y; P.z = b.z;
-    const late = this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3;
+    // (after a fumble, down as soon as that is clear -- no hanging about in slow motion: past the top of
+    // its pop with no hand near it, or falling below your lowest hand)
+    let gone = false;
+    if (this.fumbleT != null && ball.vel.y < 0) {
+      let low = 0.5;                                // (no hand tracked: half a metre)
+      if (H.n) { low = Infinity; for (let i = 0; i < H.n; i++) low = Math.min(low, H[i].p.y); }
+      gone = bd > C.juggleNear || b.y < Math.min(low - 0.2, 0.9) || b.y < 0.3;
+    }
+    const late = gone || (this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3);
     if (ball.bouncesSinceBat > 0 || late) this.finish('dropped');
     return this.result;
   }
@@ -297,8 +332,8 @@ export class CatchRun {
     if (ball.spin) ball.spin.set(0, 0, 0);
     this.pulse(side, 0.55, 28);
     g.sample('gloves', { gain: 0.45, rate: 1.25 }) || (g.sfx && g.sfx.catchThud && g.sfx.catchThud());
-    g.timeScaleTarget = CONFIG.catching.deepScale;
-    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d');
+    g.timeScaleTarget = C.juggleScale;
+    g.ui.prompt(this.offBody ? 'Off your chest… grab it!' : 'Juggled… grab it!', 1.2, '#ffd34d', { gaze: true });
   }
 
   take(side, two, ball, t) {
@@ -326,6 +361,7 @@ export class CatchRun {
     this.result = result;
     g.timeScaleTarget = 1;
     g.catchMarker.visible = false;
+    if (g.ropeMarker) g.ropeMarker.visible = false;
     if (g.catchSky === this) g.catchSky = null;
   }
 

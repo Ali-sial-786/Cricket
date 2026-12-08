@@ -100,18 +100,21 @@ test('feet stand on the turf: standing, crouching, running, diving, picking up',
   const F = new actors.FielderActor(scene, { team: 'away', seed: 3 });
   const K = new actors.FielderActor(scene, { team: 'away', seed: 4, keeper: true, pads: true, gloves: true });
   const base = { x: 5, z: 5, face: 0, speed: 0, state: 'set', action: null };
-  const run = (A, s, T, ctx = {}) => {
+  const run = (A, s, T, ctx = {}, from = 0) => {
     let low = Infinity, high = -Infinity;
     for (let t = 0; t < T; t += 1 / 60) {
       A.update(1 / 60, { ...base, ...s(t) }, { t, ball: null, delivering: true, ...ctx });
       const y = lowestVertex(A.h);
-      low = Math.min(low, y); high = Math.max(high, y);
+      if (t >= from) { low = Math.min(low, y); high = Math.max(high, y); }
     }
     return { low, high };
   };
-  // standing at his mark, down into the set as the bowler runs in
-  let r = run(F, () => ({}), 2);
-  assert.ok(r.low > -0.006 && r.high < 0.012, `fielder standing: lowest point ${r.low}..${r.high}`);
+  // standing at his mark, down into the set as the bowler runs in: a split step (a little hop, the
+  // feet going out into the set in the air), then on the turf, not hovering
+  let r = run(F, () => ({}), 0.8);
+  assert.ok(r.low > -0.006 && r.high > 0.02 && r.high < 0.07, `fielder's split step: lowest point ${r.low}..${r.high}`);
+  r = run(F, () => ({}), 2);
+  assert.ok(r.low > -0.006 && r.high < 0.012, `fielder standing in his set: lowest point ${r.low}..${r.high}`);
   // the keeper's crouch: on the turf (up on his toes), not in it, not hovering
   r = run(K, () => ({ crouch: true }), 2);
   assert.ok(r.low > -0.006 && r.high < 0.02, `keeper crouched: ${r.low}..${r.high}`);

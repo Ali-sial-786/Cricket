@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vec3, Quat, Pose } from '../src/physics/math.js';
 import { PhysicsWorld, InterpolatedBatProvider } from '../src/physics/world.js';
-import { BatGeometry } from '../src/physics/bat.js';
+import { BatGeometry, aiBatConfig } from '../src/physics/bat.js';
 import { CONFIG } from '../src/config.js';
 import { cfgWith, kmh } from './helpers.js';
 
@@ -124,6 +124,38 @@ test('edge contact deflects the ball sideways and kills pace', () => {
   const dev = Math.asin(Math.abs(edge.vel.x) / edge.vel.length()) * 180 / Math.PI;
   assert.ok(dev > 10, `edge deflection ${dev}°`);
   assert.ok(edge.vel.length() < 0.8 * middle.vel.length(), 'edge is slower');
+});
+
+// A cross bat (the pull, the hook: blade flat, its edges up and down) hit on the edge (across = side
+// of the blade, local x; 1.05: the ball's centre just beyond it) by a 130 km/h ball, no gravity.
+function crossBatEdge(cfgBat, across, flat = true) {
+  const geom = new BatGeometry(cfgBat), qz = new Quat();
+  qz.setFromAxisAngle(new Vec3(0, 0, 1), flat ? Math.PI / 2 : 0);
+  const q = new Quat().multiplyQuats(qz, Q_FACE_BOWLER), pose = new Pose();
+  pose.q.copy(q);
+  const hand = new Vec3(0.3, 1.0, -1.5).sub(pose.toWorld(new Vec3(), new Vec3(0, geom.sweetY, geom.faceZ)));
+  pose.p.copy(hand);
+  const at = pose.toWorld(new Vec3(), new Vec3(across * geom.bladeHalf.x, geom.sweetY, 0));
+  const up = pose.dirToWorld(new Vec3(), new Vec3(Math.sign(across), 0, 0)).y;
+  const world = new PhysicsWorld(noGravity());
+  world.addBat('ai', { poseAt: (t, o) => { o.q.copy(q); o.p.copy(hand); return o; }, velAt: (t, l, a, g) => { l.set(0, 0, 0); a.set(0, 0, 0); g.copy(hand); } }, geom);
+  world.launch({ pos: new Vec3(at.x, at.y, -12), vel: new Vec3(0, 0, kmh(130)) });
+  world.advanceTo(0.6);
+  const e = world.drainEvents().find((x) => x.type === 'bat'), v = world.ball.vel;
+  return { up, edge: !!(e && e.isEdge), vy: v.y, h: Math.hypot(v.x, v.z) };
+}
+
+test('off a cross bat the AI top edge goes up, not on: skied over the keeper; your bat, his other edges and his straight bat as before', () => {
+  const across = crossBatEdge(CONFIG.bat, 1.05).up > 0 ? 1.05 : -1.05;      // (the edge that faces up)
+  const ai = crossBatEdge(aiBatConfig(), across), you = crossBatEdge(CONFIG.bat, across);
+  const say = `AI vy ${ai.vy.toFixed(1)} on ${ai.h.toFixed(1)}; your bat vy ${you.vy.toFixed(1)} on ${you.h.toFixed(1)}`;
+  assert.ok(ai.edge && you.edge, say);
+  assert.ok(ai.vy > 13 && ai.h < 10, say);                         // (3 s and more in the air, 15-20 m back)
+  assert.ok(you.vy < 9 && you.h > 14, say);                        // (yours: as it was)
+  const low = crossBatEdge(aiBatConfig(), -across), lowYou = crossBatEdge(CONFIG.bat, -across);
+  assert.ok(Math.abs(low.vy - lowYou.vy) < 0.2 && Math.abs(low.h - lowYou.h) < 0.2, 'the bottom edge as before');
+  const str = crossBatEdge(aiBatConfig(), 1.05, false), strYou = crossBatEdge(CONFIG.bat, 1.05, false);
+  assert.ok(Math.abs(str.vy - strYou.vy) < 0.2 && Math.abs(str.h - strYou.h) < 0.2, 'a straight bat\'s edge as before');
 });
 
 test('no tunnelling: stationary bat across the line, 110–150 km/h, 72/90/120 Hz, many phases', () => {

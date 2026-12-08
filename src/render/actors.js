@@ -28,6 +28,10 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const _q = new THREE.Quaternion();
 const _reach = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _left = new THREE.Vector3();
+const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.Vector3(), _lkT = new THREE.Vector3(), _lkQ = new THREE.Quaternion();
+const LOCK_RUN = 1.6;               // the feet held at a walk / setting off / pulling up, below this speed (m/s)
+const LOCK_STEP = 0.24;             // a held foot let go on the turf steps back to the pose's spot in this long (s)
+const LOCK_MAX = 0.35;               // a held foot no further than this from where the pose has it (m)
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const TRUNK_SHARE = [['spine', 0.45], ['chest', 0.55]], TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
 // The fielders' states in which a far man may be posed less often (FielderActor.calm).
@@ -278,6 +282,8 @@ export class FielderActor extends Actor {
     this.ready = 0;
     this.foldArms = this.keeper ? 0 : 0.25;
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
+    this._rdv = 0;                     // (set by move())
+    this._lk = { L: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, any: false };     // (lockFeet)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -291,7 +297,7 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, locked = false, xfade = false;
     h.reset();
     const act = s.action;
     const ta = act ? t - act.t0 : 0;
@@ -343,6 +349,7 @@ export class FielderActor extends Actor {
       posePickup(h, ta / act.dur);
       this.apply();
       this.plant(0.16, true);
+      xfade = true;
       // The palm over the ball (the wrist a hand's length above it), not the wrist in it.
       if (act.ball && ta < act.dur * 0.6) { h.update(); h.ikArm('R', _f.copy(act.ball).setY(Math.max(act.ball.y, 0.036) + 0.07 * h.root.scale.y), h.worldPos('shoulderR', _a).add(_b.set(0, -0.2, 0)).add(this.forward(_c).multiplyScalar(-0.3))); }
     } else if (act && act.type === 'throw' && ta < (clips ? THROW_LEAD + this.throwTail() : 0.9) && (ta < THROW_LEAD + 0.15 || this.speed < 0.4)) {
@@ -357,6 +364,7 @@ export class FielderActor extends Actor {
         poseThrow(h, ta / 0.75);
       }
       this.apply();
+      locked = true;
     } else if (s.state === 'celebrate' || (act && act.type === 'catch' && act.success && ta > 0.45)) {
       const k = sstep(0.3, 0.7, act ? ta : 1);
       if (clips) {
@@ -399,6 +407,7 @@ export class FielderActor extends Actor {
       poseReady(h, this.keeper ? 0.35 : 0.2, this.keeper);
       this.apply();
       this.plant(0.22, true);
+      xfade = true;
       const b = act.breakAt;
       const sweep = b != null ? sstep(b - 0.14, b, t) * (1 - sstep(b + 0.2, b + 0.6, t)) : 0;
       if (sweep > 0.02) { _e.copy(act.stumps); _e.y += BAILS_SWEEP; this.reachBoth(_e, 1); }
@@ -457,6 +466,9 @@ export class FielderActor extends Actor {
       }
       this.apply();
       gest = !act && !s.ceremony;
+      // (setting off, pulling up, walking: the planted foot stays planted while the body goes over it; at a run
+      // the stride already matches the ground covered)
+      locked = this.speed < LOCK_RUN && !this.far;
     } else if (clips && !this.keeper) {
       // Standing at his mark; as the bowler runs in, down into a low, wide set.
       this.poseKey = 'stand';
@@ -466,6 +478,9 @@ export class FielderActor extends Actor {
         const k = sstep(0, 1, this.ready) * (0.8 + 0.25 * hash01(this.seed, 7.7));
         applyClip(h, 'set', t + this.idleOff, k, MASK_LEGS);
         for (let i = 0; i < READY_TOP.length; i++) { const r = READY_TOP[i]; _e2.set(r[1], 0, r[2]); _q.setFromEuler(_e2); h.bones[r[0]].quaternion.slerp(_q, k); }
+        // (the split step: the feet go out into the set -- and back in after it -- in a little hop off the
+        // turf, as fast as the legs blend, not slid across it)
+        if (this.ready < 0.999 && this._rdv) h.bones.hips.position.y += Math.min(0.06, 0.012 * 6 * this.ready * (1 - this.ready) * Math.abs(this._rdv)) / h.root.scale.y;
       }
       this.apply();
       gest = !act && !s.ceremony; idleOK = !act && !s.await && !s.ceremony;
@@ -491,8 +506,52 @@ export class FielderActor extends Actor {
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
     this.watch(ctx.ball, dt, mood);
     this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
+    // (on the pose shown: a cross-fade into or out of the throw slides the feet as much as the throw does)
+    // (and through the cross-fade into a take over the stumps or a pick-up: a change of stance is stepped, not slid)
+    if (locked || this._lk.any || (xfade && this._from)) this.lockFeet(dt, locked || !!this._from);
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);
+  }
+  // Planted feet held where they came down: the authored throw keeps its root still while the weight goes
+  // through, so its planted feet slide (about 2 cm a frame), and the man may still be moving as he lets go.
+  // A foot on the turf stays on the spot it landed on, the leg solved to it; lifted, it is handed back to
+  // the clip in the air over a few frames. hold = false: no new plants, and a held foot steps back to the
+  // pose's spot (then nothing more is done).
+  lockFeet(dt, hold) {
+    const h = this.h, K = this._lk;
+    K.any = hold;
+    h.update();
+    const floor = h.ankleHeight * h.root.scale.y, fall = Math.exp(-dt / 0.06);
+    for (const sd of SIDES) {
+      const k = K[sd], an = nm('ankle', sd), a = h.worldPos(an, _lkA);
+      let lift = 0;
+      if (k.on && a.y > floor + 0.045) k.on = false;                                  // lifted: let go (back to the pose's in the air)
+      else if (k.on && !hold) {                                                       // let go on the turf: a step to where the pose has it
+        k.on = false;
+        if (hyp(k.ox, k.oz) > 0.02) { k.st = 0; k.sx = k.ox; k.sz = k.oz; }
+      } else if (!k.on && hold && a.y < floor + 0.03) { k.on = true; k.st = -1; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // down where it is shown
+      if (k.on) {
+        k.ox = k.x - a.x; k.oz = k.z - a.z;
+        const d = hyp(k.ox, k.oz);
+        if (d > LOCK_MAX) { k.ox *= LOCK_MAX / d; k.oz *= LOCK_MAX / d; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // (no further than a leg will go: beyond that it drags)
+      } else if (k.st >= 0) {
+        k.st += dt;
+        const p = Math.min(1, k.st / LOCK_STEP), e = 1 - p * p * (3 - 2 * p);
+        k.ox = k.sx * e; k.oz = k.sz * e;
+        lift = 0.05 * Math.sin(Math.PI * p) * Math.min(1, hyp(k.sx, k.sz) / 0.1);
+        if (p >= 1) k.st = -1;
+      } else { k.ox *= fall; k.oz *= fall; }
+      if (Math.abs(k.ox) + Math.abs(k.oz) < 0.002) continue;
+      K.any = true;
+      h.bones[an].getWorldQuaternion(_lkQ);
+      // (the knee kept in the plane it bends in)
+      h.worldPos(nm('hip', sd), _lkB);
+      const knee = h.worldPos(nm('knee', sd), _lkP);
+      _lkB.lerp(a, 0.5); _lkB.subVectors(knee, _lkB);
+      if (_lkB.lengthSq() > 1e-4) knee.addScaledVector(_lkB.normalize(), 0.5); else knee.addScaledVector(this.forward(_lkB), 0.5);
+      h.ikLeg(sd, _lkT.set(a.x + k.ox, a.y + lift, a.z + k.oz), knee);
+      h.setWorldQuat(an, _lkQ);
+    }
   }
   // Every frame, posed or not: where he is, his turn and stride, how far down into his set he is.
   move(dt, s, ctx) {
@@ -505,7 +564,9 @@ export class FielderActor extends Actor {
     this._dlv = ctx.delivering ? (this._dlv || 0) + dt : 0;
     const lag = this.keeper ? 0 : 0.35 * hash01(this.seed, 3.3);
     const wantReady = (s.state === 'set' || s.state === 'walkin' || s.state === 'ready') && ctx.delivering && this._dlv >= lag ? 1 : s.await && this.speed < 1.2 ? (this.keeper ? 0.32 : 0.45) : 0;
+    const r0 = this.ready;
     this.ready += clamp(wantReady - this.ready, -dt * 3, dt * 4);
+    this._rdv = dt > 0 ? (this.ready - r0) / dt : 0;        // (how fast he is going down into it / coming up: the split step's hop)
   }
   // The pose LOD's frame (FieldView): moved every frame; a keypose made for time tk (null:
   // none this frame, the one between shown), its stride as it will be then.

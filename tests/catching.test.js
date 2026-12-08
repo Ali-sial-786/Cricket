@@ -12,7 +12,7 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds } from '../src/game/catchPractice.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
@@ -112,7 +112,7 @@ function fakeGame() {
   return {
     ball, input: { xr: true, left: mk(), right: mk() }, settings: { difficulty: 'medium', ballFinder: true },
     world: { removeBall() { ball.active = false; } }, timeScaleTarget: 1, ui: { prompt() {} },
-    catchMarker: { position: new THREE.Vector3(), material: { opacity: 1 }, visible: false },
+    catchMarker: { position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1), material: { opacity: 1 }, visible: false },
     sample: () => true, sfx: { catchThud() {} }, beginViewOverride() {}, playerHands: () => [],
   };
 }
@@ -158,6 +158,12 @@ test('off the wrist: a fumble pops it up; grab it again, or it is down', () => {
   const miss = play([d]);
   assert.ok(miss.run.fumbleT != null, 'fumbled');
   assert.equal(miss.r, 'dropped');
+  // (while you go for it again: most of the way back to real time, not the deep slow motion)
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false });
+  run.update(0.3, Object.assign(g.ball, { pos: new THREE.Vector3(0, 1.25, 0), vel: new THREE.Vector3(0, 0, 20) }));
+  run.fumble(g.ball, 0.9, 'right', new THREE.Vector3(d, 1.25, 0.05));
+  assert.equal(g.timeScaleTarget, C.juggleScale);
+  assert.ok(C.juggleScale >= 0.5 && C.juggleScale > C.deepScale);
   const juggled = play([d], { regrab: new THREE.Vector3(0.05, 0, 0) });
   assert.ok(juggled.run.fumbleT != null);
   assert.equal(juggled.r, 'caught');
@@ -174,16 +180,33 @@ test('into your body with your hands down: off your chest, then down (not a catc
   g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
   g.input.right.gripPose.p.set(0.3, 0.85, 0.42); g.input.left.gripPose.p.set(-0.3, 0.85, 0.42);
   b.pos.set(0, 1.25, -15); b.vel.set(0, 0, 20);
-  let r = null, z = null;
+  let r = null, z = null, lastT = 0;
   for (let t = 0.25; t < 2.4 && !r; t += 1 / 72) {
     b.pos.addScaledVector(b.vel, 1 / 72);
     if (run.fumbleT != null) { if (z == null) z = b.pos.z; b.vel.y -= 9.81 / 72; }
-    r = run.update(t, b);
+    r = run.update(t, b); lastT = t;
   }
   assert.ok(run.fumbleT != null && run.offBody, 'off the chest');
+  // (and over as soon as it falls below your hands, not after the whole juggle window)
+  assert.ok(lastT - run.fumbleT < C.juggle - 0.1, `down after ${(lastT - run.fumbleT).toFixed(2)} s`);
+  assert.equal(g.timeScaleTarget, 1, 'out of slow motion');
   assert.ok(z < 0.42 && z > 0.42 - C.bodyR - 0.3, `at z ${z}`);
   assert.equal(r, 'dropped');
   assert.ok(b.vel.z < 0, 'it comes back off you');
+});
+
+test('the close catch\'s ring on the turf: in line with the catch point from your eye, in sight', () => {
+  const g = fakeGame(), run = new CatchRun(g, SPEC, 0, { view: false });
+  g.input.headPose = { p: new THREE.Vector3(0, 1.62, 0.42) };
+  run.update(0.3, Object.assign(g.ball, { pos: new THREE.Vector3(0, 1.25, -5), vel: new THREE.Vector3(0, 0, 20) }));
+  const m = g.catchMarker.position, e = g.input.headPose.p;
+  assert.ok(g.catchMarker.visible && Math.abs(m.y - 0.012) < 1e-9);
+  // the catch point lies on the line from your eye to the ring
+  const k = (e.y - SPEC.y) / (e.y - m.y);
+  assert.ok(Math.hypot(e.x + (m.x - e.x) * k - SPEC.x, e.z + (m.z - e.z) * k - SPEC.z) < 0.02);
+  // and the ring is in front of you, well inside a 96 degree view looking at the catch point
+  const down = Math.atan2(e.y - m.y, Math.hypot(m.x - e.x, m.z - e.z)) * 180 / Math.PI, look = Math.atan2(e.y - SPEC.y, Math.abs(e.z - SPEC.z)) * 180 / Math.PI;
+  assert.ok(down - look < 40, `ring ${down.toFixed(0)} deg down, catch point ${look.toFixed(0)}`);
 });
 
 test('segDist: the ball\'s path this frame, not only where it ended up', () => {
@@ -232,4 +255,14 @@ test('practice: the batter\'s swing for each ball is built (the figure you watch
     assert.ok(ai.plan && ai.plan.shot, p.kind);
     assert.ok(Number.isFinite(ai.plan.omega) && ai.plan.omega > 0 && Math.abs(ai.plan.Tc - 2.0) < 1e-9, `${p.kind}: a swing through contact`);
   }
+});
+
+test('practice: Mixed deals every kind in turn, shuffled, never the same twice running', () => {
+  for (const seed of [1, 2, 3, 1234, 99]) {
+    const set = practiceSet(seed, 'mixed', 'medium').map((p) => p.kind);
+    const n = {}; for (const k of set) n[k] = (n[k] || 0) + 1;
+    assert.deepEqual(Object.values(n).sort(), [2, 2, 3, 3], `${seed}: ${set}`);
+    for (let i = 1; i < set.length; i++) assert.notEqual(set[i], set[i - 1], `${seed}: ${set}`);
+  }
+  assert.deepEqual(drillKinds('rope', 3, Math.random), ['rope', 'rope', 'rope']);
 });

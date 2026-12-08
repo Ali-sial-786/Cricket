@@ -312,6 +312,14 @@ export class AIBatter {
       ex.kind = 'skied'; shot.loft += 0.15 + 0.15 * r(); shot.pow = (shot.pow ?? 1) * 0.6;
       return ex;
     }
+    // Down the pitch to the spinner and beaten in the flight: it dips on him short of where he went to
+    // meet it and turns past the bat -- the keeper, standing up, has the bails off before he is back
+    // (or it hits the stumps). A wicket that needs no catch (its own chance: skill.flight).
+    if (shot.charge && r() < (this.skill.flight ?? 0)) {
+      const j = (a, b) => a + (b - a) * r();
+      ex.kind = 'flight'; ex.dx = (r() < 0.5 ? -1 : 1) * j(0.16, 0.26); ex.dy = j(0.06, 0.14); ex.dt = -j(0.02, 0.05);
+      return ex;
+    }
     if (!(r() < p)) return ex;
     const u = r(), j = (a, b) => a + (b - a) * r(), L = info.length;
     const straight = info.hitsStumps || Math.abs(info.xb) < 0.12;

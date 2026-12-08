@@ -21,7 +21,7 @@ import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
 import { Replay, tailFor } from './replay.js';
-import { BallFinder } from '../render/ballFinder.js';
+import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
 import { CrowdAudio } from '../audio/crowd.js';
 import { MRPlacer } from '../xr/mr.js';
 import { edgeDistance } from '../xr/playArea.js';
@@ -157,9 +157,16 @@ export class Game {
     this.viewOverride = null;        // temporary rig (catching)
     this.catchSky = null;            // the skier you are under (catching.js CatchRun), for the ball finder
     this.clock = 0;                  // real seconds since start
-    this.catchMarker = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.85, depthTest: false }));
-    this.catchMarker.visible = false; this.catchMarker.renderOrder = 5;
+    // (a close catch's mark: a thin dashed ring on the turf under the catch point, depth-tested; catching.js pulses it)
+    this.catchMarker = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: catchRingTexture(), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+    this.catchMarker.rotation.x = -Math.PI / 2;
+    this.catchMarker.visible = false; this.catchMarker.renderOrder = 3;
     scene.add(this.catchMarker);
+    // (a catch on the rope: a line at your feet along the rope, chevrons pointing the way to it; catching.js)
+    this.ropeMarker = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.3), new THREE.MeshBasicMaterial({ map: ropeCueTexture(), transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    this.ropeMarker.rotation.order = 'YXZ';
+    this.ropeMarker.visible = false; this.ropeMarker.renderOrder = 3;
+    scene.add(this.ropeMarker);
     this.handMarkers = [0, 1].map(() => {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 8), new THREE.MeshLambertMaterial({ color: 0xf2f2f2, emissive: 0x333333, transparent: true, opacity: 0.75 }));
       m.visible = false; scene.add(m); return m;
@@ -1148,7 +1155,6 @@ export class Game {
     if (catching) {
       const hs = this.playerHands();
       this.handMarkers.forEach((m, i) => { m.visible = i < hs.length; if (m.visible) m.position.set(hs[i].x, hs[i].y, hs[i].z); });
-      this.catchMarker.lookAt(this.input.headPose.p.x, this.input.headPose.p.y, this.input.headPose.p.z);
     } else if (this._catching) for (const m of this.handMarkers) m.visible = false;
     this._catching = catching;
     // Particles (point size needs the per-eye half height).

@@ -35,8 +35,8 @@
 //   turf        the turf's / pitch's blade-and-clay detail texture
 //   particles   share of dust / spark particles spawned
 //   visionSteps / visionRegion  caps on the vision correction's steps per frame and corrected area (when it is on)
-// The eye buffers' own size (the framebuffer scale) is the headset's recommended size unless the
-// player asks for more in Settings (Sharpness): it is never lowered and never raised by itself.
+// The eye buffers' own size (the framebuffer scale) is the player's Sharpness setting, fixed for the session;
+// on Auto with Standard sharpness the drawn part of it is stepped down before the levels (sharpSteps).
 export const LEVELS = [
   { name: 'Ultra',   hz: 90, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  turfFar: 1e4, sky: 1, particles: 1.0,  visionSteps: 6, visionRegion: 1.0 },
   { name: 'High',    hz: 72, foveation: 0.25, viewport: 1.0, crowd: 1.0,  crowdAnim: true,  shadows: 2, detail: true,  lodNear: 13, turf: true,  turfFar: 1e4, sky: 1, particles: 1.0,  visionSteps: 4, visionRegion: 1.0 },
@@ -75,6 +75,28 @@ export const NATIVE_SCALE = 1.2;          // (until a session has told us the he
 export function sharpnessScale(name, native) {
   const n = Math.min(1.5, Math.max(1, native > 0 ? native : NATIVE_SCALE));
   return name === 'lighter' ? 1 : name === 'high' ? Math.min(1.6, n * 1.15) : n;
+}
+
+// In a session the eye buffers' size is fixed, but the part of them drawn is not (XRView.requestViewportScale,
+// render/session.js): on Auto, with Sharpness left at Standard, a GPU that falls short gives up sharpness
+// first, toward Lighter's pixel count, before the graphics ladder takes anything (the sky, the turf's far
+// detail, foveation: the owner's "auto is worse"), and gets it back last. The steps, as viewport scales of
+// a Standard eye buffer: full, half-way, and Lighter's size (1 / native: the browser's recommended size).
+// Sharpness chosen by the player (Lighter, High) or a fixed graphics level is never moved.
+export function sharpSteps(native) {
+  const n = Math.min(1.5, Math.max(1, native > 0 ? native : NATIVE_SCALE)), low = 1 / n;
+  return [1, (1 + low) / 2, low];
+}
+export const sharpMovable = (quality, sharpness, viewportOK) => quality === 'auto' && sharpness === 'standard' && !!viewportOK;
+// Which of the two (graphics level `level`, sharpness step `sharp` of `steps`) answers late frames
+// blamed on the GPU, and which may climb on a clean spell. One ladder in effect: at 90 Hz (level 0) the
+// rate goes first, as before; at 72 Hz sharpness steps down to its last before the levels drop; coming
+// back, the levels climb first (while they can, `gClimbOK`) and sharpness last.
+// -> { g: blame the levels, s: blame sharpness, sClimbOK }
+export function graphicsTurn(level, sharp, steps, movable, blame, gClimbOK) {
+  if (!movable) return { g: blame, s: false, sClimbOK: false };
+  const sLeft = sharp < steps - 1;
+  return { g: blame && (level === 0 || !sLeft), s: blame && level >= 1 && sLeft, sClimbOK: !(level > 0 && gClimbOK) };
 }
 
 // Where the next session starts, from how this one went (the display rate is only ever raised
