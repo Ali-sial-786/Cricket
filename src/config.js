@@ -247,9 +247,9 @@ export const CONFIG = {
     // pad in line: LBW) rather than an edge -- a better batter covers his edge and is beaten on the inside.
     // miscue: the chance (times 0.4 + his aggression, times his profile's sigma) that a lofted drive is skied --
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5 },
-    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.34, miscue: 0.45 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.08, intent: 0.15, catchSkill: 0.88, line: 0.26, miscue: 0.14 },
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11 },
+    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.34, miscue: 0.45, flight: 0.08 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.08, intent: 0.15, catchSkill: 0.88, line: 0.26, miscue: 0.14, flight: 0.05 },
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
@@ -311,7 +311,9 @@ export const CONFIG = {
     twoHand: 1.18,
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m
-    juggle: 0.75,            // s (game) to grab it again after a fumble
+    juggle: 0.75,            // s (game) to grab it again after a fumble...
+    juggleNear: 0.45,        // m: ...while a hand is this near it once it starts to drop (else it is down at once)
+    juggleScale: 0.6,        // the time scale while you go for it again (most of the way back to real time)
     bodyR: 0.16,             // m: a ball this near the line down from your head, chest to knees, without a hand to it,
     bodyTop: 0.22,           // m below your eyes (the top of your chest) ... comes off you: grab it again, or it is down
     jugglePop: 2.2,          // m/s up off your arm

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, sharpnessScale, SHARPNESS_NAMES } from '../src/render/quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, sharpnessScale, SHARPNESS_NAMES, sharpSteps, sharpMovable, graphicsTurn } from '../src/render/quality.js';
 
 // Drive the governor with frames at `hz`, each with probability `miss` of having missed one refresh.
 function run(gov, stats, { seconds, hz = 90, miss = 0, rng = Math.random, paused = false, t0 = 0, onLevel = null }) {
@@ -205,6 +205,68 @@ test('governor: benchmark decides fast (drops in well under a second, climbs aft
   g2.benchmark(6); let at = null;
   run(g2, s2, { seconds: 2, miss: 0.4, rng: seeded(5), onLevel: (l, t) => { if (at == null) at = t; } });
   assert.ok(g2.level >= 2 && at < 1500, `${g2.level} at ${at}`);
+});
+
+test('sharpness steps on Auto: from the full Standard buffer down to exactly Lighter\'s pixels', () => {
+  for (const n of [undefined, 1, 1.2, 1.35, 1.5, 2]) {
+    const st = sharpSteps(n);
+    assert.equal(st.length, 3); assert.equal(st[0], 1);
+    if (sharpnessScale('standard', n) > 1) assert.ok(st[1] < st[0] && st[2] < st[1], 'each step draws less');
+    else assert.deepEqual(st, [1, 1, 1], 'Standard is Lighter there: nothing to give');
+    assert.ok(Math.abs(st[2] * sharpnessScale('standard', n) - sharpnessScale('lighter', n)) < 1e-12, 'the last step is Lighter');
+  }
+  // only Auto with Sharpness left at Standard, and only where the drawn viewport can be scaled
+  assert.equal(sharpMovable('auto', 'standard', true), true);
+  assert.equal(sharpMovable('auto', 'standard', false), false);
+  assert.equal(sharpMovable('auto', 'high', true), false, 'a player\'s High is kept');
+  assert.equal(sharpMovable('auto', 'lighter', true), false);
+  for (const q of QUALITY_NAMES.slice(1)) assert.equal(sharpMovable(q, 'standard', true), false, `a fixed ${q} level keeps its sharpness`);
+});
+
+// perf.js's graphics side in miniature: the level and the sharpness governors, one change at a time.
+function runGraphics(g, s, stats, { seconds, hz = 72, miss = 0, rng, movable = true, log, gClimbOK = (lv) => lv > 1 }) {
+  let t = stats.lastAt || 0;
+  const p = 1000 / hz;
+  for (let i = 0; i < seconds * hz; i++) {
+    const m = rng() < miss ? 1 : 0;
+    t += p * (1 + m);
+    stats.frame(t, 2, 1);
+    const dt = (p * (1 + m)) / 1000, full = stats.spanMs >= 900, l0 = g.level, s0 = s.level, ok = gClimbOK(g.level);
+    const T = graphicsTurn(g.level, s.level, 3, movable, true, ok);
+    g.update(dt, stats.latePct, false, full, T.g, ok);
+    s.update(dt, stats.latePct, false, full, T.s, T.sClimbOK);
+    if (g.level !== l0) { s.clean = 0; s.hold = s.holdS; }
+    if (s.level !== s0) { g.clean = 0; g.hold = g.holdS; }
+    if (g.level !== l0 || s.level !== s0) log.push(`L${g.level}S${s.level}`);
+  }
+}
+
+test('Auto, GPU short at 72 Hz: sharpness steps down to Lighter before any level drops, and comes back last', () => {
+  const opt = { holdS: 1, climbS: 3, badS: 0.5 };
+  const g = new Governor({ ...opt, start: 1, top: 1 }), s = new Governor({ ...opt, levels: 3, start: 0 }), stats = new FrameStats(), log = [], rng = seeded(4);
+  runGraphics(g, s, stats, { seconds: 4, miss: 0.3, rng, log });
+  assert.deepEqual(log.slice(0, 2), ['L1S1', 'L1S2'], 'sharpness first, a step at a time');
+  runGraphics(g, s, stats, { seconds: 4, miss: 0.3, rng, log });
+  assert.ok(log.includes('L2S2'), 'then the levels, with sharpness already at Lighter');
+  const down = log.length;
+  runGraphics(g, s, stats, { seconds: 120, miss: 0, rng, log });
+  const up = log.slice(down), firstS = up.findIndex((x) => /S1$/.test(x));
+  assert.ok(up.length >= 3 && firstS > 0, up.join(' '));
+  assert.ok(up.slice(0, firstS).every((x) => /S2$/.test(x)) && up[firstS - 1] === 'L1S2', 'the levels climb back first');
+  assert.equal(up[up.length - 1], 'L1S0', 'then sharpness, to the full Standard size');
+});
+
+test('sharpness is not moved off Auto / Standard, nor at 90 Hz (the rate goes first)', () => {
+  const opt = { holdS: 1, climbS: 3, badS: 0.5 };
+  // not movable (a fixed level, High or Lighter chosen, no viewport scaling): the levels drop as before
+  let g = new Governor({ ...opt, start: 1 }), s = new Governor({ ...opt, levels: 3, start: 0 }), log = [];
+  runGraphics(g, s, new FrameStats(), { seconds: 4, miss: 0.3, rng: seeded(5), movable: false, log });
+  assert.ok(log.length >= 1 && log.every((x) => /S0$/.test(x)), log.join(' '));
+  // at Ultra (90 Hz) the first step is the rate, then sharpness at 72
+  g = new Governor({ ...opt, start: 0 }); s = new Governor({ ...opt, levels: 3, start: 0 }); log = [];
+  runGraphics(g, s, new FrameStats(), { seconds: 3, hz: 90, miss: 0.3, rng: seeded(6), log, gClimbOK: () => false });
+  assert.equal(log[0], 'L1S0');
+  assert.equal(log[1], 'L1S1');
 });
 
 test('device key and start level', () => {

@@ -21,7 +21,7 @@ import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
 import { Replay, tailFor } from './replay.js';
-import { BallFinder } from '../render/ballFinder.js';
+import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
 import { CrowdAudio } from '../audio/crowd.js';
 import { MRPlacer } from '../xr/mr.js';
 import { edgeDistance } from '../xr/playArea.js';
@@ -158,9 +158,16 @@ export class Game {
     this.viewOverride = null;        // temporary rig (catching)
     this.catchSky = null;            // the skier you are under (catching.js CatchRun), for the ball finder
     this.clock = 0;                  // real seconds since start
-    this.catchMarker = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.012, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.85, depthTest: false }));
-    this.catchMarker.visible = false; this.catchMarker.renderOrder = 5;
+    // (a close catch's mark: a thin dashed ring on the turf under the catch point, depth-tested; catching.js pulses it)
+    this.catchMarker = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: catchRingTexture(), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+    this.catchMarker.rotation.x = -Math.PI / 2;
+    this.catchMarker.visible = false; this.catchMarker.renderOrder = 3;
     scene.add(this.catchMarker);
+    // (a catch on the rope: a line at your feet along the rope, chevrons pointing the way to it; catching.js)
+    this.ropeMarker = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.3), new THREE.MeshBasicMaterial({ map: ropeCueTexture(), transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    this.ropeMarker.rotation.order = 'YXZ';
+    this.ropeMarker.visible = false; this.ropeMarker.renderOrder = 3;
+    scene.add(this.ropeMarker);
     this.catchHands = new CatchHands(scene);   // your hands when you catch (render/catchHands.js)
     this._hands = [new Vec3(), new Vec3()];
     this.applyDifficulty();
@@ -1157,7 +1164,6 @@ export class Game {
     const run = this.catchRun(), bo = this.ballOverride;
     const caughtIn = !!(run && run.held && bo && Math.abs(bo.pos.x - run.holdPos.x) + Math.abs(bo.pos.y - run.holdPos.y) + Math.abs(bo.pos.z - run.holdPos.z) < 1e-3);
     const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
-    if (catching) this.catchMarker.lookAt(this.input.headPose.p.x, this.input.headPose.p.y, this.input.headPose.p.z);
     if ((catching || caughtIn) && !(this.replay && this.replay.active)) {
       if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value);
       this.catchHands.update(paused ? 0 : dt, this.input, run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);

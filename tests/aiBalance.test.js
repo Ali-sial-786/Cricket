@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { bowlAt } from './aiBalance.js';
 import { batProfile } from '../src/game/squad.js';
 
-const outs = (c) => c.bowled + c.lbw + c.caught;
+const outs = (c) => c.bowled + c.lbw + c.caught + c.stumped;
 const runs = (c) => c.r1 + 2 * c.r2 + 3 * c.r3 + 4 * c.r4 + 6 * c.r6;
 const mix = (difficulty, n, seed, aggression = 0.5, kind = 'fast') => {
   const c = bowlAt({ aim: 'mix', kind, difficulty, n, seed, aggression, auto: true });
@@ -26,7 +26,7 @@ const f1 = (x) => x.toFixed(1);
 
 test('medium, a sensible mix: a wicket every 11-18 balls, 5.5-8 an over, a boundary every 4.5-8.5, dots 38-52%; caught the commonest dismissal, LBW 15-25%', () => {
   const N = 3000, m = mix('medium', N, 21), { c, w } = m;
-  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
+  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c/st ${c.bowled}/${c.lbw}/${c.caught}/${c.stumped}`;
   assert.ok(m.bpw >= 11 && m.bpw <= 18, say);
   assert.ok(m.rpo >= 5.5 && m.rpo <= 8, say);
   assert.ok(m.bpb >= 4.5 && m.bpb <= 8.5, say);
@@ -38,7 +38,7 @@ test('medium, a sensible mix: a wicket every 11-18 balls, 5.5-8 an over, a bound
 
 test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowling.js aggressionNow): about 7-9 an over, a wicket every 10-16 balls, LBW still 15-25%', () => {
   const N = 3000, m = mix('medium', N, 41, 0.62), { c, w } = m;
-  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
+  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c/st ${c.bowled}/${c.lbw}/${c.caught}/${c.stumped}`;
   assert.ok(m.rpo >= 6.8 && m.rpo <= 9, say);
   assert.ok(m.bpw >= 10 && m.bpw <= 16, say);
   assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.25, say);
@@ -47,11 +47,28 @@ test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowlin
 
 test('the off-spinner in the same chase: 7-9 an over, dots under half the balls (he works it round for one), a wicket every 10-17 balls, LBW a regular way out', () => {
   const N = 3000, m = mix('medium', N, 41, 0.62, 'spin'), { c, w } = m;
-  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c ${c.bowled}/${c.lbw}/${c.caught}`;
+  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c/st ${c.bowled}/${c.lbw}/${c.caught}/${c.stumped}`;
   assert.ok(m.rpo >= 6.8 && m.rpo <= 9, say);
   assert.ok(m.dots < 0.5, say);
   assert.ok(m.bpw >= 10 && m.bpw <= 17, say);
   assert.ok(c.lbw / w >= 0.12 && c.lbw / w <= 0.28, say);
+});
+
+// (REVIEW12: a player new to catching in VR holds far fewer than the level's catchSkill; the wicket
+// rate off good-length spin must not hang on his hands -- some of it is bowled, LBW and stumped)
+test('the off-spinner at a good length, medium: a wicket every 15-24 balls if you hold 72% or 50% of your chances, under 30 if you hold 30%; stumpings come when he charges and is beaten in the flight', () => {
+  const N = 4000, at = (hold) => {
+    const c = bowlAt({ aim: 'goodOff', kind: 'spin', difficulty: 'medium', n: N, seed: 61, aggression: 0.5, auto: true, hold });
+    return { c, bpw: N / Math.max(1, outs(c)), rpo: 6 * runs(c) / N };
+  };
+  const a = at(0.72), b = at(0.5), d = at(0.3);
+  const say = [a, b, d].map((m, i) => `hold ${[72, 50, 30][i]}%: every ${f1(m.bpw)} (${f1(m.rpo)} an over), b/lbw/c/st ${m.c.bowled}/${m.c.lbw}/${m.c.caught}/${m.c.stumped}`).join('; ');
+  assert.ok(a.bpw >= 15 && a.bpw <= 24 && b.bpw >= 15 && b.bpw <= 24, say);
+  assert.ok(d.bpw < 30, say);
+  // (stumped a regular way out off him, not the main one)
+  const w = outs(b.c);
+  assert.ok(b.c.stumped / w >= 0.08 && b.c.stumped / w <= 0.3, say);
+  assert.ok(b.c.bowled + b.c.lbw + b.c.stumped >= 0.4 * w, say);
 });
 
 test('LBW 15-25% of his dismissals at every level (the fast bowler, chasing)', () => {

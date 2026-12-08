@@ -8,8 +8,8 @@
 //               reads its viewport (the binding's getViewSubImage / the layer's getViewport, wrapped).
 //               Where the browser does not have it, the request is skipped and the lever does nothing.
 //   framebuffer the eye buffers' size (sharpness): fixed when the session starts (three:
-//               setFramebufferScaleFactor before setSession), so it is tuned from one session to the
-//               next (render/quality.js nextSharpness) or set in the settings.
+//               setFramebufferScaleFactor before setSession): the player's Settings choice. In the session
+//               only the viewport lever above can draw less of it (on Auto, render/quality.js sharpSteps).
 //   rate        session.updateTargetFrameRate: the highest supported rate at or under the level's.
 import { toLocal, bestSpot } from './playArea.js';
 import { CONFIG } from '../config.js';
