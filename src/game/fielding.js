@@ -608,12 +608,18 @@ export class Fielding {
         // ring: the dab at their feet and the edge are theirs, the push into the gap is the ring's to
         // field -- and a single)
         if (this.keeperUp && (f.keeper || fi === 1) && !ground && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) break;
+        // (nor, standing back, does he or his slip go for a catch out in front of the wicket -- a leading
+        // edge ballooning into the ring is the ring's: square and behind, it can be his)
+        if ((f.keeper || fi === 1) && airborne && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;
         const d = hyp(s.x - f.pos.x, s.z - f.pos.z);
         const reach = airborne ? F.diveReach : F.reach;
         const need = this.runTime(Math.max(0, d - reach), react);
         if (need <= s.t) {
           const cand = { fi, t: s.t, x: s.x, y: s.y, z: s.z, airborne, slack: s.t - need, dist: d };
-          if (!best || cand.t < best.t) best = cand;
+          // (first there takes it; a ball that comes down out of the sky is reachable by several at the same
+          // moment -- then the man with the most time under it calls, not whoever is first in the list: the
+          // keeper does not run 13 m to square leg for a ballooned edge that square leg is standing under)
+          if (!best || cand.t < best.t - 1e-6 || (cand.t <= best.t + 1e-6 && cand.slack > best.slack)) best = cand;
           break;
         }
       }

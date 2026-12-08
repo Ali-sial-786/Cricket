@@ -124,3 +124,32 @@ test('standing up to the spinner he breaks the wicket himself; standing back he 
   back.keeperAttack(0.5, () => 0.99, 0.5);
   assert.equal(back.attack.hit, false);
 });
+
+test('a leading edge ballooning out in front of the wicket is not the keeper\'s catch (he and his slip stay square or behind); a skier several can get under goes to the man with the most time', () => {
+  const plan = (toward, speed, elevDeg) => {
+    const world = new PhysicsWorld();
+    const from = new Vec3(0, 0.8, -1.6), e = elevDeg * Math.PI / 180;
+    const d = new Vec3(toward.x - from.x, 0, toward.z - from.z).normalize();
+    world.launch({ pos: from, vel: new Vec3(d.x * Math.cos(e), Math.sin(e), d.z * Math.cos(e)).scale(speed) });
+    world.ball.batted = true; world.ball.bouncesSinceBat = 0;
+    const f = new Fielding({ rng: makeRng(5), spinner: false, bowlerFields: false });
+    f.onHit(world.ball, 0, predict(world.ball, { maxTime: 10 }));
+    return { p: f.plan, name: f.plan ? f.fielders[f.plan.fi].name : null, f };
+  };
+  // (up 2.4 s, down 8 m in front of the bat on the leg side: before, the keeper ran 13 m forward and took it)
+  const front = plan({ x: -4, z: -8 }, 12, 74);
+  assert.ok(!(front.p && front.p.airborne && (front.name === 'keeper' || front.name === 'slip')), `${front.name} ${front.p && front.p.airborne}`);
+  // (straight up the pitch, 12 m out: mid-on's, not the keeper's -- before, it was his on a tie)
+  const straight = plan({ x: -3, z: -12 }, 13.5, 72);
+  assert.ok(straight.name !== 'keeper' && straight.name !== 'slip', straight.name);
+  // (square on the leg side, 12 m out: his to take, coming round from behind the stumps)
+  const square = plan({ x: -17, z: 2 }, 14, 66);
+  assert.ok(square.p && square.p.airborne, 'a catch square of the wicket');
+  // (whoever has it, he had the most time of all who could be under it when it came down)
+  const { p, f } = square;
+  for (let fi = 0; fi < f.fielders.length; fi++) {
+    if (fi === p.fi || f.fielders[fi].bowler) continue;
+    const o = f.fielders[fi], s = { x: p.x, z: p.z }, need = f.runTime(Math.max(0, Math.hypot(s.x - o.pos.x, s.z - o.pos.z) - f.cfg.field.diveReach), o.keeper || fi === 1 ? f.cfg.field.keeperReaction : f.cfg.field.fielderReaction);
+    assert.ok(p.t - need <= p.slack + 1e-6, `${o.name} had more time under it than ${f.fielders[p.fi].name}`);
+  }
+});
