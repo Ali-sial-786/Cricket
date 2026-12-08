@@ -96,9 +96,11 @@ const _sp = new Vec3();
 
 // The AI striker's bat (when you bowl): the original restitution curve - 0.12 far
 // from the sweet spot, 0.096 off the toe / side, quality straight onto it - so
-// his mishits, edges and catches are as they were; your bat's floor was raised.
+// his mishits, edges and catches are as they were; your bat's floor was raised. Off its top edge
+// (a cross bat: the pull or hook a fraction under the ball) the ball goes up, about 17 m/s, and only a
+// few m/s on behind: skied over the keeper, 3 s and more in the air (resolveBatContact thinEdgeLift).
 export function aiBatConfig(c = CONFIG.bat) {
-  return { ...c, restitutionMin: 0.12, restitutionEnd: 0.12 * 0.8, edgeBlend: false };
+  return { ...c, restitutionMin: 0.12, restitutionEnd: 0.12 * 0.8, edgeBlend: false, thinEdgeLift: 0.4, thinEdgeLiftCarry: 1.6 };
 }
 
 // Compute contact quality and restitution from the local contact.
@@ -217,7 +219,10 @@ export function resolveBatContact(geom, ball, pose, cLocal, batLinVel, batAngVel
   const thin = (q.face === 'front' || q.face === 'side') ? smoothstep(c.thinEdgeStart, c.thinEdgeFull, q.across) : 0;
   if (thin > 0) {
     pose.dirToWorld(_xw, _tmp.set(Math.sign(cLocal.x) || 1, 0, 0));
-    _tmp.copy(_vin).scale(c.thinEdgeRetain).addScaled(_vb, 0.15).addScaled(_xw, speedIn * c.thinEdgeSidePush);
+    // (a cross bat's top edge -- the pull or hook a fraction under it: the edge that took it faces up, and
+    // the ball goes up off it, losing its pace on: skied behind the wicket. geom.cfg.thinEdgeLift, the AI's bat)
+    const lift = (geom.cfg.thinEdgeLift ?? 0) * smoothstep(0.55, 0.9, _xw.y);
+    _tmp.copy(_vin).scale(c.thinEdgeRetain * (1 - lift * (geom.cfg.thinEdgeLiftCarry ?? 0))).addScaled(_vb, 0.15).addScaled(_xw, speedIn * (c.thinEdgeSidePush + lift));
     ball.vel.lerp(_tmp, thin);
     q.isEdge = true;
   }
