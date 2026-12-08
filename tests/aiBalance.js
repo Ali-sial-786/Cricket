@@ -20,7 +20,7 @@ import { aiWillReview } from '../src/game/edgeTrack.js';
 import { Fielding } from '../src/game/fielding.js';
 import { planRuns } from '../src/game/running.js';
 import { FIELD_CLEAR, FAST_CLEAR } from '../src/game/playerSpace.js';
-import { chooseCatch } from '../src/game/catching.js';
+import { chooseCatch, planFrom } from '../src/game/catching.js';
 
 const DT = 1 / 72;
 const UMPIRE = { easy: 0.8, medium: 0.86, hard: 0.92 };      // (lbwFlow.js ACC)
@@ -176,7 +176,7 @@ function field(world, rng, aggression, t0, difficulty, spinner, tally = null) {
   // take it or drop it -- here at the level's catchSkill, as the in-game harness takes them; a chance
   // with no point to take it from, the fielder there takes himself)
   // (catching.js chooseCatch: a close one -- an edge, a flat one at the ring -- or a skier / outfield catch)
-  const ch = L.plan && L.plan.airborne ? chooseCatch(pred.samples, { planT: L.plan.t, bat: STRIKER_AT, eyeY: 1.62 }) : null;
+  const ch = L.plan && L.plan.airborne ? chooseCatch(pred.samples, { ...planFrom(L), bat: STRIKER_AT, eyeY: 1.62 }) : null;
   let dropAt = Infinity, mine = null, liveAt = Infinity, you = null;
   if (ch) {
     if (tally) tally[ch.kind === 'sky' ? 'skyChances' : 'closeChances']++;
