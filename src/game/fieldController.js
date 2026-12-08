@@ -14,7 +14,7 @@ import { Vec3, clamp, smoothstep as sstep, hypot2, hypot3 } from '../physics/mat
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { HINTS } from '../ui/controllerHint.js';
-import { chooseCatch, CatchRun } from './catching.js';
+import { chooseCatch, planFrom, CatchRun } from './catching.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
 // A kept circle {x, z, r, soft} from pool[i], refilled.
@@ -291,7 +291,9 @@ export class FieldController {
   planCatch(t) {
     const g = this.game, L = this.logic, p = L.plan;
     const bat = g.batterView && g.batterView.actor ? g.batterView.actor.pos : null;
-    const spec = chooseCatch(this.pred.samples, { planT: p ? p.t : null, bat, eyeY: this.eyeY() });
+    // (a chance that cannot be a fair one -- too soon, out of reach of a standing player, or somewhere he
+    // could not have got to -- is his own: he takes it, or not, at his catchSkill)
+    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY() });
     if (!spec) return;
     this.catch = { f: L.fielders[p.fi], fi: p.fi, state: 'pending', spec, run: new CatchRun(g, spec, L.hitT), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
     const f = this.catch.f;

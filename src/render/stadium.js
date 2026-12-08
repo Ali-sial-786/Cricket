@@ -189,27 +189,28 @@ function stadiumAtlas() {
 }
 
 // The boards' and ribbons' LED face: invented brands, two sets (perimeter, ribbon).
+// The far ad design's prefilter, in full-size texels (4: about one texel of the mip it shows in).
+const FAR_SOFT = 4;
 function ledAtlas() {
   // 2048 x 512: four rows of four ads (perimeter A, B; ribbon A, B), each 512 x 128.
   const W = 2048, H = 512, c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
+  // [name, background from, to, ink, mark, far word]
   const sets = [
-    [['CREASE', '#0d1f4a', '#13306e', '#ffffff', 'stumps'], ['OVERARM ENERGY', '#c8e62a', '#a6c81a', '#111111', 'bolt'], ['SILLY POINT COLA', '#c0181c', '#8e0f12', '#ffffff', 'bubble'],
-      ['LONG ON TRAVEL', '#0f7b7a', '#0a5554', '#ffffff', 'swoosh'], ['NIGHTWATCH INSURANCE', '#2b1650', '#170a33', '#f2c12e', 'moon'], ['GULLY GRILL', '#e8661c', '#b84a0f', '#ffffff', 'flame'],
-      ['FOLLOW-ON FIBRE', '#1c64d8', '#0f3f99', '#ffffff', 'dots'], ['DEEP COVER BANK', '#0f4d34', '#083322', '#ffffff', 'shield']],
-    [['NO BALL RADIO 101.4', '#111111', '#2a2a2a', '#ffd34d', 'dots'], ['GOOD LENGTH OUTFITTERS', '#f4f4f4', '#d8d8d8', '#14285a', 'swoosh'], ['MAIDEN OVER TEA', '#5b2a6e', '#3d1a4b', '#ffffff', 'bubble'],
-      ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'shield'], ['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble'], ['WICKET WATER', '#18a0d8', '#0f74a0', '#ffffff', 'bolt'],
-      ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps'], ['BOUNDARY BUILDERS', '#f2c12e', '#d9a514', '#111111', 'moon']],
+    [['CREASE', '#0d1f4a', '#13306e', '#ffffff', 'stumps', 'CREASE'], ['OVERARM ENERGY', '#c8e62a', '#a6c81a', '#111111', 'bolt', 'OVERARM'], ['SILLY POINT COLA', '#c0181c', '#8e0f12', '#ffffff', 'bubble', 'COLA'],
+      ['LONG ON TRAVEL', '#0f7b7a', '#0a5554', '#ffffff', 'swoosh', 'LONG ON'], ['NIGHTWATCH INSURANCE', '#2b1650', '#170a33', '#f2c12e', 'moon', 'NIGHTWATCH'], ['GULLY GRILL', '#e8661c', '#b84a0f', '#ffffff', 'flame', 'GULLY'],
+      ['FOLLOW-ON FIBRE', '#1c64d8', '#0f3f99', '#ffffff', 'dots', 'FIBRE'], ['DEEP COVER BANK', '#0f4d34', '#083322', '#ffffff', 'shield', 'DEEP COVER']],
+    [['NO BALL RADIO 101.4', '#111111', '#2a2a2a', '#ffd34d', 'dots', 'NO BALL'], ['GOOD LENGTH OUTFITTERS', '#f4f4f4', '#d8d8d8', '#14285a', 'swoosh', 'LENGTH'], ['MAIDEN OVER TEA', '#5b2a6e', '#3d1a4b', '#ffffff', 'bubble', 'MAIDEN'],
+      ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'shield', 'HOWZAT'], ['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble', 'THIRD MAN'], ['WICKET WATER', '#18a0d8', '#0f74a0', '#ffffff', 'bolt', 'WICKET'],
+      ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps', 'CREASE VR'], ['BOUNDARY BUILDERS', '#f2c12e', '#d9a514', '#111111', 'moon', 'BOUNDARY']],
   ];
-  const words = [];
-  sets.forEach((set, si) => set.forEach(([txt, bg0, bg1, fg, icon], i) => {
-    const x = (i % 4) * 512, y = (si * 2 + Math.floor(i / 4)) * 128, h = 128;
-    const gr = g.createLinearGradient(x, y, x + 512, y + h); gr.addColorStop(0, bg0); gr.addColorStop(1, bg1);
+  // One ad's ground and its mark at the left (s: the mark's scale, lw: its line width).
+  const ground = (g, x, y, bg0, bg1, fg, icon, s, lw) => {
+    const h = 128, gr = g.createLinearGradient(x, y, x + 512, y + h); gr.addColorStop(0, bg0); gr.addColorStop(1, bg1);
     g.fillStyle = gr; g.fillRect(x, y, 512, h);
     g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(x, y, 512, 10);
-    // A simple mark at the left, then the name.
-    g.save(); g.translate(x + 64, y + h / 2); g.fillStyle = fg; g.strokeStyle = fg; g.lineWidth = 7;
+    g.save(); g.translate(x + 64, y + h / 2); g.scale(s, s); g.fillStyle = fg; g.strokeStyle = fg; g.lineWidth = lw / s;
     if (icon === 'stumps') for (const sx of [-18, 0, 18]) g.fillRect(sx - 4, -34, 8, 68);
     if (icon === 'bolt') { g.beginPath(); g.moveTo(8, -40); g.lineTo(-20, 6); g.lineTo(0, 6); g.lineTo(-8, 40); g.lineTo(22, -8); g.lineTo(2, -8); g.closePath(); g.fill(); }
     if (icon === 'bubble') { g.beginPath(); g.arc(0, 0, 32, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(-8, -8, 9, 0, Math.PI * 2); g.fill(); }
@@ -219,36 +220,46 @@ function ledAtlas() {
     if (icon === 'dots') for (let k = 0; k < 9; k++) { g.beginPath(); g.arc(((k % 3) - 1) * 22, (Math.floor(k / 3) - 1) * 22, 7, 0, Math.PI * 2); g.fill(); }
     if (icon === 'shield') { g.beginPath(); g.moveTo(-28, -32); g.lineTo(28, -32); g.lineTo(28, 4); g.quadraticCurveTo(0, 40, 0, 40); g.quadraticCurveTo(-28, 26, -28, 4); g.closePath(); g.fill(); }
     g.restore();
-    g.fillStyle = fg; g.font = '800 58px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText(txt, x + 120, y + h / 2 + 3, 372);
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 510, y, 2, h);
-    words.push({ txt, x: x + 120, y: y + h / 2 + 3, fg });
-  }));
-  // Far off the lettering is plain blocks: from the third mip down (an ad under ~1 px a texel, past
-  // ~30 m from a 2064-wide eye) each word is a bar of its own mean colour, so the far boards carry
-  // the ads' colours and layout but no letter strokes a pixel wide to crawl under head motion.
+  };
+  // Far off (from the third mip down: an ad under ~1 texel a pixel, past ~30 m from a 2064-wide
+  // eye) each ad is its far design instead: a bolder mark and one heavy word, its caps ~60% of the
+  // board's height, strokes still a few texels wide at that mip, so the far boards read as names and
+  // logos, not as fine print (crawling) or blocks (redacted). Smaller still, the filter's own mean.
   // Hand-made mips: free per pixel (the same one fetch), the switch where trilinear blends anyway.
   const b = document.createElement('canvas');
   b.width = W; b.height = H;
   const gb = b.getContext('2d');
-  gb.drawImage(c, 0, 0);
-  for (const wd of words) {
-    g.font = '800 58px system-ui, sans-serif';
-    const k = Math.min(1, 372 / g.measureText(wd.txt).width), sp = g.measureText(' ').width;
-    let x0 = wd.x;
-    for (const part of wd.txt.split(' ')) {
-      const w = Math.max(4, Math.round(g.measureText(part).width * k)), y0 = Math.round(wd.y - 23), bh = 44;
-      const px = g.getImageData(Math.round(x0), y0, w, bh).data;
-      const lin = (v) => Math.pow(v / 255, 2.2), enc = (v) => Math.round(255 * Math.pow(v / (px.length / 4), 1 / 2.2));
-      let r = 0, gg = 0, bb = 0;                    // (the mean light, as the eye and the GPU's filter average)
-      for (let i = 0; i < px.length; i += 4) { r += lin(px[i]); gg += lin(px[i + 1]); bb += lin(px[i + 2]); }
-      gb.fillStyle = `rgb(${enc(r)},${enc(gg)},${enc(bb)})`;
-      gb.fillRect(Math.round(x0), y0, w, bh);
-      x0 += (g.measureText(part).width + sp) * k;
-    }
+  sets.forEach((set, si) => set.forEach(([txt, bg0, bg1, fg, icon, far], i) => {
+    const x = (i % 4) * 512, y = (si * 2 + Math.floor(i / 4)) * 128, h = 128;
+    ground(g, x, y, bg0, bg1, fg, icon, 1, 7);
+    g.fillStyle = fg; g.font = '800 58px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(txt, x + 120, y + h / 2 + 3, 372);
+    ground(gb, x, y, bg0, bg1, fg, icon, 1.3, 12);
+    // As large as fits (caps ~60% of the height), squeezed no narrower than 0.8, else smaller.
+    let size = 104;
+    gb.font = `900 ${size}px system-ui, sans-serif`;
+    const w0 = gb.measureText(far).width;
+    if (w0 * 0.8 > 376) { size = Math.floor((size * 376) / (w0 * 0.8)); gb.font = `900 ${size}px system-ui, sans-serif`; }
+    const cap = gb.measureText(far).actualBoundingBoxAscent || size * 0.72;
+    gb.fillStyle = fg; gb.textAlign = 'center'; gb.textBaseline = 'alphabetic';
+    gb.fillText(far, x + 316, y + (h + cap) / 2, 376);
+  }));
+  // Its edges prefiltered about a texel of that mip (the strokes are several), so a letter's edge
+  // moves smoothly across the pixels as the head does instead of stepping (crawl).
+  const bf = document.createElement('canvas');
+  bf.width = W; bf.height = H;
+  const gf = bf.getContext('2d'), pad = 16, row = document.createElement('canvas');
+  row.width = W; row.height = 128 + 2 * pad;
+  const gr = row.getContext('2d');
+  for (let y = 0; y < H; y += 128) {             // (each row of ads on its own: no bleed from the next)
+    gr.drawImage(b, 0, y, W, 1, 0, 0, W, pad); gr.drawImage(b, 0, y + 127, W, 1, 0, pad + 128, W, pad);
+    gr.drawImage(b, 0, y, W, 128, 0, pad, W, 128);
+    gf.save(); gf.beginPath(); gf.rect(0, y, W, 128); gf.clip();
+    gf.filter = `blur(${FAR_SOFT}px)`; gf.drawImage(row, 0, y - pad); gf.restore();
   }
   const mips = [c, halve(c)];
-  mips.push(halve(halve(b)));
+  mips.push(halve(halve(bf)));
   while (mips[mips.length - 1].width > 1) mips.push(halve(mips[mips.length - 1]));
   const t = new THREE.CanvasTexture(c);
   t.mipmaps = mips;

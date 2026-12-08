@@ -289,8 +289,13 @@ export const CONFIG = {
     leadTime: 0.75,          // s (game time) before the ball arrives that the chance starts
     handRadius: 0.24,        // m: ball centre within this of either hand = caught
     standOff: 0.42,          // m you stand behind the catch point
-    minTime: 0.3,            // s (game time) from the bat to your catch point at least (sooner: a point further along its flight)
-    minGap: 3.0,             // m from the striker to where you stand at least (nearer, his body fills your view)
+    // A fair chance (game/catching.js chooseCatch), or it is the fielder's own:
+    minReal: 1.5,            // s (real, after the slow motion) from the cut to the take at least: find the ball, react, move your hands
+    slowMin: 0.1,            // the deepest slow motion for a close one that is on you sooner (the keeper standing up)
+    takeLow: 0.5,            // m: the lowest take (a crouch)...
+    takeHigh: 0.28,          // ...the highest of a close one: m above your eyes (a skier: reachUp)
+    minGap: 3.0,             // m from the striker to where you stand at least (nearer, his body fills your view)...
+    upGap: 1.5,              // ...for the keeper standing up, and his slip: he is that near
     // The outfield catch and the skier (game/catching.js): in the air this long or more before the take,
     // or taken beyond the inner ring, you are put there early and watch it come down.
     skyHang: 2.0,            // s from the bat to the take

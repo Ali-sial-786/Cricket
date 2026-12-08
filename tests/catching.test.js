@@ -11,7 +11,7 @@ import { BallState } from '../src/physics/ball.js';
 import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
-import { chooseCatch, CatchRun, segDist } from '../src/game/catching.js';
+import { chooseCatch, CatchRun, segDist, planFrom, closeScale, skyReal } from '../src/game/catching.js';
 import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds } from '../src/game/catchPractice.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 
@@ -55,8 +55,65 @@ test('a flat edge stays a close catch: deep slow motion for the last 0.75 s', ()
   assert.ok(c, 'a chance');
   assert.equal(c.kind, 'close');
   assert.ok(Math.abs(c.tStart - Math.max(0, c.tArrive - C.leadTime)) < 1e-9);
-  assert.ok(c.tArrive >= C.minTime);
+  assert.ok((c.tArrive - c.tStart) / c.scale >= C.minReal - 1e-9, 'time enough, real');
+  assert.ok(c.scale <= C.slowMo && c.scale >= C.slowMin);
   assert.ok(Math.hypot(c.stand.x - BAT.x, c.stand.z - BAT.z) >= C.minGap);
+});
+
+// ---------------------------------------------------------------- fair chances
+const KEEPER_UP = { x: 0, z: 0.75 };
+// an edge off a spinner, on to the keeper standing up (the ball at ~14 m/s, from the bat at z -1.3)
+const upEdge = (vy = 1.6, vx = 0.6, y0 = 0.7) => flight({ x: vx, y: vy, z: 14 }, { x: 0.1, y: y0, z: -1.3 }, 2);
+
+test('the keeper standing up: the catch is at his gloves, slowed deeper (not 2.5 m behind him at his ankles)', () => {
+  const S = upEdge();
+  const c = chooseCatch(S, { planT: 0.12, bat: BAT, eyeY: 1.62, from: KEEPER_UP, react: CONFIG.field.keeperReaction, up: true });
+  assert.ok(c, 'still a chance for you');
+  assert.equal(c.kind, 'close');
+  assert.ok(Math.hypot(c.stand.x - KEEPER_UP.x, c.stand.z - KEEPER_UP.z) < 1.2, `you stand ${Math.hypot(c.stand.x - KEEPER_UP.x, c.stand.z - KEEPER_UP.z).toFixed(2)} m from his spot`);
+  assert.ok(c.y >= C.takeLow, `taken at ${c.y.toFixed(2)} m`);
+  assert.ok(c.scale < C.slowMo && c.scale >= C.slowMin, `time scale ${c.scale}`);
+  assert.ok(c.tArrive / c.scale >= C.minReal - 1e-9, 'time enough, real');
+  // (the rule for the time scale: C.slowMo, deeper for one that is on you sooner, none under slowMin)
+  assert.equal(closeScale(0.6), C.slowMo);
+  assert.ok(Math.abs(closeScale(0.2) - 0.2 / C.minReal) < 1e-12);
+  assert.equal(closeScale(C.slowMin * C.minReal - 0.01), null);
+});
+
+test('no chance for you that is not a fair one: too soon, too low, or where the fielder could not be', () => {
+  const ok = { planT: 0.12, bat: BAT, eyeY: 1.62, from: KEEPER_UP, react: CONFIG.field.keeperReaction, up: true };
+  // past him at his ankles: too low for anyone standing
+  assert.equal(chooseCatch(upEdge(-0.4, 0.3, 0.4), ok), null);
+  // squirting wide of him (2 m to his side as it passes, and going away): he could not have got there
+  assert.equal(chooseCatch(upEdge(1.6, 14), ok), null);
+  // the same flight, the fielder already over there: yours
+  const near = chooseCatch(upEdge(1.6, 14), { ...ok, from: { x: 2.4, z: 0.9 } });
+  assert.ok(near && near.kind === 'close');
+});
+
+test('a skier: you are put where that fielder could have got to by the take (a top edge over the keeper is his own)', () => {
+  // a top edge, up over the keeper's head and coming down ~19 m behind him: the keeper's plan
+  const S = flight({ x: -2.5, y: 15, z: 7.5 });
+  const land = S.findIndex((s) => s.bouncesSinceBat > 0);
+  assert.ok(Math.hypot(S[land].x, S[land].z - 5) > 15);
+  const opts = { planT: 0.25, bat: BAT, eyeY: 1.62, react: CONFIG.field.keeperReaction };
+  const far = chooseCatch(S, { ...opts, from: { x: 0, z: 5 } });
+  if (far) assert.ok(Math.hypot(far.stand.x, far.stand.z - 5) - CONFIG.field.reach <= (far.tArrive - CONFIG.field.keeperReaction) * CONFIG.field.fielderSpeed + 1e-6, 'one he could get under');
+  // from 40 m away nobody gets under it: not yours
+  assert.equal(chooseCatch(S, { ...opts, from: { x: 30, z: -30 } }), null);
+  // and every skier is watched long enough, real
+  const c = chooseCatch(S, { ...opts, from: { x: -6, z: 12 } });
+  assert.ok(c && c.kind === 'sky' && skyReal(c.tArrive, c.tStart) >= C.minReal);
+});
+
+test('planFrom: the planned fielder, where he is, his reaction, the keeper up', () => {
+  const V = (x, z) => ({ x, z });
+  const L = { plan: { fi: 0, t: 0.3 }, keeperUp: true, fielders: [{ keeper: true, name: 'keeper', pos: V(0, 0.75) }, { name: 'slip', pos: V(0.9, 1.8) }, { name: 'cover', pos: V(20, -15) }] };
+  assert.deepEqual(planFrom(L), { planT: 0.3, from: { x: 0, z: 0.75 }, react: CONFIG.field.keeperReaction, up: true });
+  L.plan.fi = 2;
+  assert.deepEqual(planFrom(L), { planT: 0.3, from: { x: 20, z: -15 }, react: CONFIG.field.fielderReaction, up: false });
+  L.plan = null;
+  assert.equal(planFrom(L).from, null);
 });
 
 test('a steepler beside the striker: you stand on the far side of the ball from him', () => {
