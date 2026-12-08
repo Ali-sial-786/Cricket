@@ -21,7 +21,8 @@ const RB = 0.036;                                   // the ball's radius (CONFIG
 const BEND_K = 1 / (RB + 0.015), BEND_L = 0.065, BEND_Y = 0.028;   // the fingers' bend at curl 1 (1/m), how far it runs, its centre-line
 const THUMB = { y: 0.01, z: 0.04, k: 1.0 };          // the thumb's turn across the palm: its axis (along the hand) and rad at curl 1
 const PULL_N = 0.14, PULL_T = 0.04;                 // m a hand may be drawn toward the ball it cups: along its palm's normal, across it
-const FORE = 0.3, FADE = [0.22, 0.12];               // m of forearm kept behind the wrist joint (to the elbow), and where it fades out
+const FORE = 0.3, FADE = [0.2, 0.1];                  // m of forearm kept behind the wrist joint (to the elbow), and where it fades out
+const ARM_BEND = 0.65;                                // rad the forearm is turned down from the hand's line
 
 // The hand's geometry in its own frame, and where a ball sits in it at a curl (for the placing).
 function handGeometry(R) {
@@ -37,9 +38,13 @@ function handGeometry(R) {
     if (t < -FORE || d.addScaledVector(a, -t).length() > 0.075) continue;
     map[v] = pos.length / 3;
     d.set(P.getX(v), P.getY(v), P.getZ(v)).sub(o);
-    pos.push(t, d.dot(n), d.dot(z));
+    // (the forearm turned down from the wrist, away from the thumb, as it runs from a controller held
+    // pointing ahead -- not straight back at your eyes, where you would look down it into its faded end)
+    const b = ARM_BEND * THREE.MathUtils.smoothstep(-t, 0, 0.04), cb = Math.cos(b), sb = Math.sin(b), pt = t, pz = d.dot(z);
+    pos.push(pt * cb - pz * sb, d.dot(n), pt * sb + pz * cb);
     q.set(N.getX(v), N.getY(v), N.getZ(v));
-    nrm.push(q.dot(a), q.dot(n), q.dot(z));
+    const nt = q.dot(a), nz = q.dot(z);
+    nrm.push(nt * cb - nz * sb, q.dot(n), nt * sb + nz * cb);
     const ao = 0.55 + 0.45 * KT.getY(v), fade = THREE.MathUtils.smoothstep(t, -FADE[0], -FADE[1]);
     col.push(ao, ao, ao, fade);
   }
@@ -98,8 +103,11 @@ export function nestle(geo, c, out) {
   return out.set(bx, by, zc);
 }
 
-function handMaterial(curl) {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xc89a7a, vertexColors: true, transparent: true });
+// (two passes over the one geometry: the hand and the forearm's solid part opaque, then the faded end
+// blended without writing depth -- else, the forearm running back toward your eyes, its faded end hid
+// the hand behind it)
+function handMaterial(curl, fade) {
+  const mat = new THREE.MeshLambertMaterial({ color: 0xc89a7a, vertexColors: true, transparent: fade, depthWrite: !fade });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uCurl = curl;
     const K = KNUCKLE.toFixed(4), f = (x) => x.toFixed(4);
@@ -120,8 +128,10 @@ function handMaterial(curl) {
         }
         if (tw > 0.0) { float dy_ = transformed.y - ${f(THUMB.y)}, dz_ = transformed.z - ${f(THUMB.z)};
           transformed.y = ${f(THUMB.y)} + dy_ * pc + dz_ * ps; transformed.z = ${f(THUMB.z)} - dy_ * ps + dz_ * pc; }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        if (diffuseColor.a ${fade ? '>=' : '<'} 0.995) discard;`);
   };
-  mat.customProgramCacheKey = () => 'catchHand1';
+  mat.customProgramCacheKey = () => 'catchHand2' + (fade ? 'f' : 'o');
   return mat;
 }
 
@@ -139,18 +149,18 @@ export class CatchHands {
     const off = this.b1.clone().applyQuaternion(toGrip).multiplyScalar(-1).add(new THREE.Vector3(HOLD.x, HOLD.y, HOLD.z));
     this.hands = [0, 1].map((i) => {
       const curl = { value: CURL.open };
-      const mesh = new THREE.Mesh(geo, handMaterial(curl));
-      mesh.position.copy(off); mesh.quaternion.copy(toGrip);
-      mesh.frustumCulled = false; mesh.name = i ? 'catchHandR' : 'catchHandL';
+      const mesh = new THREE.Mesh(geo, handMaterial(curl, false)), fade = new THREE.Mesh(geo, handMaterial(curl, true));
+      for (const m of [mesh, fade]) { m.position.copy(off); m.quaternion.copy(toGrip); m.frustumCulled = false; }
+      mesh.name = i ? 'catchHandR' : 'catchHandL'; fade.name = mesh.name + 'Fade';
       const grip = new THREE.Group();                             // at the controller's grip
       const mirror = new THREE.Group();                           // (the left hand: the right one mirrored across the grip's x)
       if (i === 0) mirror.scale.x = -1;
-      mirror.add(mesh); grip.add(mirror);
+      mirror.add(mesh, fade); grip.add(mirror);
       grip.visible = false;
       scene.add(grip);
-      return { grip, mirror, mesh, curl, target: CURL.open };
+      return { grip, mirror, mesh, fade, curl, target: CURL.open };
     });
-    this.material = this.hands.map((h) => h.mesh.material);
+    this.material = this.hands.flatMap((h) => [h.mesh.material, h.fade.material]);
     // (the desktop's one hand: raised in front of you, palm to the ball, fingers up)
     this.deskQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0)));
     this.visible = false;
