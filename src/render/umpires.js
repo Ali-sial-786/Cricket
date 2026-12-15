@@ -245,7 +245,7 @@ class UmpireActor extends Actor {
   }
 }
 
-const UMP_WIDE = 1.75;      // m off the middle stump's line, on the side away from the bowler, when the AI bowls
+const UMP_WIDE = 1.6;      // m off the middle stump's line, on the side away from the bowler, when the AI bowls
 const ARMS = ['shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR'];
 // Standing about (clasp): slots of UMP_SLOT s, each with one of these for his hands (null: behind his back).
 const UMP_SLOT = 6.5, UMP_HANDS = [null, null, 'front', 'pockets', 'count', null, 'front'];

@@ -385,7 +385,9 @@ const BODY_GAP = 0.32;       // any joint of a lunging body to another's trunk a
 // should stand (after running, the bowler changing sides of the wicket, you
 // standing on his spot) he walks there, and the next ball waits for him.
 const NS_Z = -19.0;          // just behind the popping crease (bat grounded in his ground)
-const NS_X = 1.75;           // m out from the middle: outside the return crease on the side away from the bowler's arm (setSide), clear of your line to him
+const NS_HURRY = 4.2;         // m/s: still on his way back to his mark as the bowler runs in
+const NS_BEHIND = 0.9;       // z: behind your end, where he crosses the pitch on his way back (never in front of you)
+const NS_X = 2.4;           // m out from the middle: outside the return crease on the side away from the bowler's arm (setSide), clear of your line to him
 const NS_BACKUP = 1.5;       // m he walks down the pitch as the ball is bowled
 // A batter pulled up near your head after a run (the run itself leaves him at the edge of
 // your space): he walks on, at a walk, out to your side -- the side he is on, lat m across
@@ -433,6 +435,7 @@ export class NonStrikerView {
     this.side = new THREE.Vector3();         // stepped aside out of the player's way
     this.crew = null;
     this.goal = { x: this.home.x, z: this.home.z };
+    this.way = { x: this.home.x, z: this.home.z };     // (routeOut: where he is walking to next)
     this.show(false);
   }
   show(v) { this.visible = v; this.actor.visible = v; if (!v) this.actor.h.replayVisible = false; }
@@ -480,11 +483,15 @@ export class NonStrikerView {
       this.moving = false;
       return;
     }
-    const d = hyp(G.x - a.pos.x, G.z - a.pos.z);
+    let d = hyp(G.x - a.pos.x, G.z - a.pos.z);
     if (!a.task && d > 0.12) a.task = walkTask(G, this.restFace(), { speed: d > 6 ? 3.4 : 1.7 });
     if (a.task) {
       const k = a.task;
-      k.to = G; k.face = this.restFace();
+      // (never across your line to the bowler: back from your end he crosses behind you, then up his own side)
+      if (k.kind !== 'in') d = this.routeOut(a, G);
+      k.to = this.way.x !== G.x || this.way.z !== G.z ? this.way : G; k.face = this.restFace();
+      // (still on his way as the bowler runs in: he hurries)
+      if (opts.backingUp && k.speed < NS_HURRY) k.speed = NS_HURRY;
       const there = stepWalk(a, dt, this.obstacles(a));
       const fade = k.kind === 'in' ? sstep(0, 0.9, k.age) : 1;
       a.h.setFade(fade); a.h.replayVisible = fade > 0.5;
@@ -507,6 +514,20 @@ export class NonStrikerView {
     if (joy > 0.001 || this.hold) a.updateMoving(dt, t, null, false, 0, joy);     // (his side has won: off his bat, arms and bat up; a ceremony: standing, bat carried)
     else a.updateLeaning(dt, t, look, tap);
     this.moving = false;
+  }
+  // Where he walks to next on the way to G (this.way): G itself unless that takes him across the striker's
+  // line to the bowler (the middle of the pitch in front of you): from the wrong side of it he first goes
+  // round behind your end, out on his own side to his lane, then up it. Returns the distance left to G.
+  routeOut(a, G) {
+    const W = this.way, side = G.x >= 0 ? 1 : -1, x = a.pos.x, z = a.pos.z, lane = side * (NS_X - 0.25);
+    W.x = G.x; W.z = G.z;
+    const d = hyp(G.x - x, G.z - z);
+    if (z > G.z + 2.5 && x * side < NS_X - 0.6) {
+      if (x * side < 0.4 && z < NS_BEHIND - 0.5 && z > -4.5) { W.x = x; W.z = NS_BEHIND + 0.5; if (z > NS_BEHIND - 1.2) { W.x = lane; } }   // (back behind your end first, then across)
+      else if (z < -1.5 || x * side >= 0.4) { W.x = lane; W.z = Math.max(G.z, z - 1.6); }                     // (out to his lane, then up it)
+      else { W.x = lane; W.z = NS_BEHIND + 0.5; }
+    }
+    return d;
   }
   // He walks to his mark (task: one he already has, e.g. coming in from the gate).
   walkHome(task = null) {
