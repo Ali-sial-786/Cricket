@@ -135,6 +135,9 @@ await page.addInitScript(({ manual }) => {
     if (c.parent !== g.scene) g.scene.add(c);   // world space
     c.position.set(x, y, z); c.up.set(0, 1, 0); c.lookAt(lx, ly, lz);
     c.fov = fov; c.aspect = innerWidth / innerHeight; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+    // Figures near the free camera at full detail, as the game picks them from its own viewer (else a close-up of
+    // a man far from the game's eye shows his far mesh). The game's next frame picks again from its own eye.
+    if (window.__Humanoid) window.__Humanoid.updateLods(c.position);
     g.renderer.render(g.scene, c);
   };
   window.__camOff = () => {
@@ -167,6 +170,7 @@ log(`harness: root=${root} scenario=${path.basename(scenarioPath)} ${width}x${he
 await page.goto(base, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: +(process.env.TIMEOUT_MS || 900000), polling: 500 });
 log(`harness: loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+await page.evaluate(async () => { try { window.__Humanoid = (await import('/src/render/humanoid.js')).Humanoid; } catch (e) { console.warn('harness: no Humanoid for __cam LODs', e.message); } });
 if (MANUAL) await page.evaluate(() => window.__manual(true));
 // Pictures show the game only: the page's hero card and help (DOM over the canvas) are hidden unless KEEP_DOM=1.
 if (process.env.KEEP_DOM !== '1' && scenario.keepDom !== true) await page.addStyleTag({ content: 'body > *:not(#app):not(:has(canvas)) { display: none !important; }' });
