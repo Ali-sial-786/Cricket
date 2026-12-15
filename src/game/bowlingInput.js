@@ -44,6 +44,22 @@ export function paceFloorKmh(bowler = null, cfg = CONFIG) {
   return bowler ? bowler.pace[0] * (B.minPaceFrac ?? 0.62) : B.paceFloorKmh;
 }
 
+// The marker is where you mean it to pitch. At a good length a hand's width either way does not matter
+// and the assist takes it out; at the very fullest lengths it is the whole ball, and nobody lands six
+// in a row on the toes: aimed at the yorker, the length you get is off by a few tens of centimetres
+// (m, + shorter), more the fuller you aim and the faster you bowl it (CONFIG.bowling.yorkerMiss) -- a
+// little too full and it is a low full toss, a little short a half-volley, both there to be hit.
+// Only with an rng (a real release); none, and the marker is exact (the tests that check the marker).
+export function yorkerMiss(aimLen, kmh, rng, cfg = CONFIG) {
+  const Y = cfg.bowling.yorkerMiss;
+  if (!rng || !Y) return 0;
+  const k = clamp((Y.from - aimLen) / (Y.from - Y.full), 0, 1);
+  if (k <= 0) return 0;
+  const pace = clamp((kmh - Y.kmh[0]) / (Y.kmh[1] - Y.kmh[0]), 0, 1);
+  const g = rng.gauss ? rng.gauss() : Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+  return g * Y.sigma * k * (Y.slow + (1 - Y.slow) * pace);
+}
+
 // Inputs: releasePos, handVel, handAngVel (world), palmDir (world unit vector
 // out of the palm, optional), swingChoice (-1 in, 0, +1 out), aim ({x,z} or
 // null), assist, neutralElevDeg (optional), rng (optional).
@@ -83,7 +99,7 @@ export function mapRelease({ releasePos, handVel, handAngVel, palmDir = null, sw
     const lat = Math.tan((azDeg - azAim) * B.lineGain * DEG) * dist * scale;
     const lenErr = -dElev * B.lengthPerDeg * scale;
     const aimLen = PITCH.battingStumpsZ - aim.z;
-    length = clamp(aimLen + lenErr, B.lengthRange[0], maxLen);
+    length = clamp(aimLen + lenErr + yorkerMiss(aimLen, kmh, rng, cfg), B.lengthRange[0], maxLen);
     const tz = PITCH.battingStumpsZ - Math.max(0.3, length);
     target = { x: aim.x + lat, z: tz };
     line = rel.x + (target.x - rel.x) * toStumps / (target.z - rel.z);

@@ -10,16 +10,22 @@
 // Seed 2 (the spinner's field) was re-recorded once, in round 13, when the slip standing up beside the
 // keeper stopped being sent to back up a ball hit into the ring (fielding.js onHit: a man from the ring
 // goes): the same outcomes, the backup man differs on two hits from the eighth ball on.
+// Seeds 2 and 5 were re-recorded once, in round 15, when a man going for a catch he has time for began to
+// judge it (fielding.js planChase takeSpot / underPace): he runs to where it comes down to his hands, pulls
+// up, turns to face it and waits for it, instead of sprinting to the earliest point and over-running it.
+// Every outcome is the same and the same man goes for every ball; seed 2 differs from the bowler's catch
+// (ball 3) on, seed 5 from mid-on's catch (ball 6, taken 10 frames later, at the chest) on, and its fine
+// leg's drop (ball 10) is over 138 frames sooner (he dropped it standing under it, not running past it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
   [{ seed: 1, balls: 14 }, '5b821ac4', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, '49d1eabc', 11799],
+  [{ seed: 2, balls: 14, spinner: true }, 'da8886db', 11799],
   [{ seed: 3, balls: 14, bowlerFields: false }, 'aa95ef5f', 12050],
   [{ seed: 4, balls: 14, greedy: 2 }, '29fce07d', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '47442845', 12622],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '43f8a434', 12484],
   [{ seed: 6, balls: 14, greedy: 3 }, '44dfb8d0', 13155],
 ];
 

@@ -297,7 +297,7 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, locked = false, xfade = false;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, locked = false, xfade = false, up = 0;
     h.reset();
     const act = s.action;
     const ta = act ? t - act.t0 : 0;
@@ -387,7 +387,12 @@ export class FielderActor extends Actor {
     } else if (act && act.type === 'catch' && ta < 0.6) {
       if (this.speed > 0.3) this.locomote(t); else this.idle(t);
       this.apply();
-      if (act.target) this.reachBoth(act.target, 1);
+      if (act.target && act.success && !act.dive) {
+        // (taken: the hands give with it, in toward the chest)
+        h.update();
+        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
+        this.reachBoth(_e.lerpVectors(act.target, _e, sstep(0.03, 0.3, ta)), 1);
+      } else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
     } else if (act && act.type === 'break') {
       // Stumping: lunge in and sweep the gloves (ball in the right) into the bails.
@@ -418,8 +423,13 @@ export class FielderActor extends Actor {
       poseReady(h, this.keeper ? (this.kCrouch ?? 0.6) * (1 - sstep(0.3, 1.0, ta)) : 0, true);
       this.apply();
       this.plant(0.24, true);
-      if (act.target && ta < 0.4) this.reachBoth(act.target, 1);
-      else this.handsToChest();
+      // (the gloves give with it, back in toward his chest, rather than jumping there)
+      if (act.target && ta < 0.45) {
+        const give = sstep(0.04, 0.42, ta);
+        h.update();
+        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
+        this.reachBoth(_e.lerpVectors(act.target, _e, give), 1 - 0.4 * give);
+      } else this.handsToChest();
       gest = ta > 0.6;                                   // (ball in the gloves: he can appeal / celebrate with it)
     } else if (this.keeper && act && act.type === 'kmiss' && ta < 1.9 && this.speed < 0.7) {
       // It has beaten him: up out of the crouch, turning from the waist to watch it go, then hands on hips.
@@ -449,10 +459,36 @@ export class FielderActor extends Actor {
       this.kCrouch += clamp(want - this.kCrouch, -2.5 * dt, 2.5 * dt);
       poseIdle(h, t, 1);
       poseReady(h, this.kCrouch, true);
+      // (his weight goes across over the foot on the side it is coming, as he rises with it)
+      if (s.leap) {
+        const lx = clamp((s.leap.x - this.pos.x) * Math.cos(this.heading), -0.5, 0.5);
+        h.bones.hips.position.x += lx * 0.14 * sstep(-0.6, -0.2, lu) / h.root.scale.x;
+        h.addRot('spine', 0, 0, -lx * 0.25 * sstep(-0.6, -0.2, lu));
+      }
       this.apply();
       this.plant(0.26 + 0.05 * Math.sin(this.phase), true);
-      if (s.leap && t > s.leap.t - 0.22) this.reachBoth(_e.set(s.leap.x, clamp(s.leap.y, 0.15, 2.0), this.pos.z - 0.25), 1);
-      else this.glovesFront(clamp(this.kCrouch / 0.5, 0, 1));
+      // (the gloves low and together, then across to its line and up with it as it rises off the pitch -- at
+      // the ball's own height, never ahead of it -- to where it will reach him)
+      this.glovesFront(clamp(this.kCrouch / 0.5, 0, 1));
+      const gw = s.leap ? sstep(-0.5, -0.2, lu) : 0;
+      if (gw > 0.001) {
+        const ly = clamp(s.leap.y, 0.15, 2.0), y = ctx.ball && lu < 0 ? clamp(ctx.ball.y, 0.15, Math.max(0.15, ly)) : ly;
+        this.reachBlend(_e.set(s.leap.x, mix(y, ly, sstep(-0.12, -0.02, lu)), this.pos.z - 0.25), gw);
+      }
+    } else if (clips && !this.keeper && !act && s.under >= 0 && s.under < UNDER_SHOW && this.speed <= 0.25) {
+      // Under a catch he has judged, and still: weight even, knees soft, the upper back arched a little so
+      // his eyes stay on it up in the sky; the hands come up together to where it will come down.
+      this.poseKey = 'under';
+      applyClip(h, 'idle', t + this.idleOff);
+      const w = sstep(UNDER_SHOW, UNDER_HANDS, s.under);
+      applyClip(h, 'set', t + this.idleOff, 0.28 * w, MASK_LEGS);
+      if (ctx.ball) {
+        up = clamp((Math.atan2(ctx.ball.y - 1.6, hyp(ctx.ball.x - this.pos.x, ctx.ball.z - this.pos.z)) - 0.55) / 0.6, 0, 1) * sstep(0, 0.4, s.under);
+        h.addRot('spine', -0.06 * up, 0, 0); h.addRot('chest', -0.2 * up, 0, 0);
+      }
+      this.apply();
+      if (w > 0.001) this.handsUnder(s, w);
+      locked = !this.far;
     } else if (this.speed > 0.25) {
       this.poseKey = 'move';
       this.locomote(t, this.keeper ? 0.05 : 0);
@@ -465,6 +501,7 @@ export class FielderActor extends Actor {
         h.addRot('spine', -0.05, 0, 0); h.addRot('neck', -0.04, 0, 0);
       }
       this.apply();
+      if (!act && !this.keeper && s.under >= 0 && s.under < UNDER_LATE) this.handsUnder(s, sstep(UNDER_LATE, 0.1, s.under));      // (taking it on the move)
       gest = !act && !s.ceremony;
       // (setting off, pulling up, walking: the planted foot stays planted while the body goes over it; at a run
       // the stride already matches the ground covered)
@@ -505,6 +542,7 @@ export class FielderActor extends Actor {
     if (s.huddle) this._hkind = s.huddle === 4 ? (this.seed % 2 ? 'head' : 'hips') : s.huddle === 2 ? 'clap' : s.huddle === 3 || this.seed % 3 === 0 ? 'arms' : 'highfive';
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
     this.watch(ctx.ball, dt, mood);
+    if (up > 0.001) h.addRot('head', -0.3 * up, 0, 0);          // (under a skier: the head back, past what a glance gives, to keep it in sight)
     this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
     // (on the pose shown: a cross-fade into or out of the throw slides the feet as much as the throw does)
     // (and through the cross-fade into a take over the stumps or a pick-up: a change of stance is stepped, not slid)
@@ -691,6 +729,20 @@ export class FielderActor extends Actor {
     _a.copy(target).addScaledVector(_left, -0.045 * amt);
     h.ikArm('R', _a, _b.copy(pole).addScaledVector(_left, -0.6));
   }
+  // Both hands up to where a catch he is under will come down (s.ux, s.uy, s.uz), by w; not for one
+  // coming down behind him (he takes that over his shoulder: the catch's own reach does it).
+  handsUnder(s, w) {
+    this.forward(_fwd);
+    if ((s.ux - this.pos.x) * _fwd.x + (s.uz - this.pos.z) * _fwd.z < 0.1) return;
+    this.reachBlend(_e.set(s.ux, s.uy, s.uz), w);
+  }
+  // Both hands to target, by w of the way from where the pose has them.
+  reachBlend(target, w) {
+    const B = this.h.bones, Q = this._gs.q;
+    for (let i = 0; i < ARMS6.length; i++) Q[i].copy(B[ARMS6[i]].quaternion);
+    this.reachBoth(target, 1);
+    if (w < 1) for (let i = 0; i < ARMS6.length; i++) { const b = B[ARMS6[i]].quaternion; _q.copy(b); b.copy(Q[i]).slerp(_q, w); }
+  }
   handsToChest() {
     const h = this.h;
     h.update();
@@ -714,6 +766,8 @@ const LUNGE_RATE = 7;                // m/s: the fastest a diving / lunging body
 const WRIST_MIN = 0.1;               // wrist above the turf when a hand reaches down (the glove is under it)
 const THROW_LEAD = 0.47;            // the logic starts the throw this long before the ball leaves the hand
 const THROW_FOLLOW = 1.3;           // follow-through playback rate
+const UNDER_SHOW = 1.6, UNDER_HANDS = 0.45;   // s before a judged catch comes down: he starts to get set / his hands are up
+const UNDER_LATE = 0.35;            // s: arriving on the move, his hands come up this late
 // Over the clip's low, wide legs: leaning in, eyes up, hands out in front
 // ready to move either way (local x / z rotations, slerped in).
 const READY_TOP = [['spine', 0.36, 0], ['chest', 0.12, 0], ['neck', -0.22, 0], ['head', -0.18, 0],
@@ -1326,6 +1380,9 @@ const ELBOW_FWD = 0.2;               // elbows out in front of the shoulders, ov
 // (feet about shoulder width, knees softly flexed over the toes, the front toe opened a little down
 // the pitch: a deep, wide crouch splayed the pads like wings from behind -- review 5 #10)
 const STANCE_LEAN = 0.38, STANCE_KNEES = 0.04, STANCE_DROP = 0.18, FRONT_OPEN = 0.42;
+// (the AI's stance: knees a little more flexed than your figure's, and up on the balls of both feet --
+// the heels a touch off the turf -- until the shot takes over)
+const AI_KNEES = 0.11, AI_TOES = 0.12;
 const FOOT_FRONT = 0.2, FOOT_BACK = 0.26;      // your feet: front foot ahead of your head, back foot behind it             // bottom hand to top hand, up the handle
 const GRIP_ROLL = 0.8;              // how far a hand may roll round the handle from the textbook grip (rad)
 const POLE_RATE = 10;              // rad/s: your figure's elbow bend direction turns at most this fast (steadyPole)
@@ -1723,13 +1780,21 @@ export class BatterActor extends Actor {
     this.bat.quaternion.copy(batQuat);
     const fl = _a.set(STANCE.footL[0], 0, STANCE.footL[1]);
     const fr = _b.set(STANCE.footR[0], 0, STANCE.footR[1]);
-    let hipsDrop = STANCE_KNEES, lean = STANCE_LEAN, weight = 0.5, heel = 0, elbowUp = 0, swing = null, open = FRONT_OPEN, leaveSway = 0;
+    const ai = !opts.head;
+    let hipsDrop = ai ? AI_KNEES : STANCE_KNEES, lean = STANCE_LEAN, weight = 0.5, heel = 0, elbowUp = 0, swing = null, open = FRONT_OPEN, leaveSway = 0, toes = ai ? AI_TOES : 0, trigLift = 0;
     const p = opts.plan;
     const adv = opts.adv || 0;
     if (p && t >= p.t0) {
       const type = p.shot.type;
       const trig = sstep(p.t0 + 0.04, p.t0 + 0.2, t);
       fr.x += 0.06 * trig; fr.z += 0.04 * trig;       // trigger movement: back and across
+      // (...the front foot pressed a little forward with it, the weight a touch back, then off the toes once he moves)
+      if (ai) {
+        const press = trig * (1 - sstep(p.tCommit, p.tCommit + 0.15, t));
+        fl.z -= 0.035 * press; trigLift = 0.03 * Math.sin(Math.PI * trig);
+        weight -= 0.04 * press;
+        toes *= 1 - sstep(p.tCommit, p.tCommit + 0.12, t);
+      }
       if (p.feet && type !== 'leave') {
         const Tc = p.Tc ?? p.tCommit + 0.3;
         const tLand = Math.max(p.tCommit + 0.12, Tc - 0.06);
@@ -1792,6 +1857,8 @@ export class BatterActor extends Actor {
         }
       }
     }
+    // (the trigger's little steps are steps: both feet just off the turf as they go, not slid)
+    if (trigLift > 0) { fl.y = Math.max(fl.y, trigLift); fr.y = Math.max(fr.y, trigLift); }
     if (adv > 0.001) {                               // skipping down the pitch (and scrambling back)
       const ph = adv / 0.55 * Math.PI * 2;
       fl.z -= adv + 0.1 * Math.max(0, Math.sin(ph)); fr.z -= adv - 0.1 * Math.max(0, Math.sin(ph));
@@ -1838,7 +1905,7 @@ export class BatterActor extends Actor {
       H.y = Math.min(H.y, mix(H.y, hy, k));
     }
     this.footL.copy(fl); this.footR.copy(fr);
-    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp, heel, sweep, swing, t, yawL: heading + open, yawR: heading - 0.04 });
+    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp, heel, sweep, swing, t, yawL: heading + open, yawR: heading - 0.04, toes });
     if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
     else h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
     h.syncShadow();
@@ -1958,7 +2025,7 @@ export class BatterActor extends Actor {
     this.forward(_fwd);
     _left.set(_fwd.z, 0, -_fwd.x);
     if (sw > 0.01) this.kneel(o.sweep, sw, o.sweep.planted ? o.yawL : undefined, o.yawR);
-    else this.plantFeetYaw(fl, fr, o.yawL ?? o.heading, o.yawR ?? o.heading, o.heel > 0.01 ? 0.75 * o.heel : 0);
+    else this.plantFeetYaw(fl, fr, o.yawL ?? o.heading, o.yawR ?? o.heading, Math.max(o.heel > 0.01 ? 0.75 * o.heel : 0, o.toes || 0), o.toes || 0);
     if (o.swing && Math.abs(o.swing.pivot) > 0.01) h.addRot('ankleR', 0, clamp(o.swing.pivot, -0.3, 1.2), 0);   // the back foot turns on its toe
     // (the same knee poles as the feet were planted with: a foot a hair under the turf must not flick its knee about)
     if (sw <= 0.01) { h.update(); h.clearFoot('L', this._poleL); h.clearFoot('R', this._poleR); if (!o.noLegClear) this.legsClearOfBat(batPos, batQuat); }
@@ -1969,16 +2036,16 @@ export class BatterActor extends Actor {
   // toeR: the back heel up by this angle (rad), pivoting on the ball of the
   // foot: the ankle rises with it (rotating the foot about the ankle instead
   // would push the toes into the turf).
-  plantFeetYaw(fl, fr, yawL, yawR, toeR = 0) {
+  plantFeetYaw(fl, fr, yawL, yawR, toeR = 0, toeL = 0) {
     const h = this.h;
     h.update();
     for (let n = 0; n < 2; n++) {
-      const side = n ? 'R' : 'L', target = n ? fr : fl, yaw = n ? yawR : yawL;
+      const side = n ? 'R' : 'L', target = n ? fr : fl, yaw = n ? yawR : yawL, toe = n ? toeR : toeL;
       h.worldPos(nm('knee', side), _pole).add(_e.set(Math.sin(yaw) * 0.7, 0, Math.cos(yaw) * 0.7));
       _ft.copy(target); _ft.y += h.ankleHeight * h.root.scale.y;
-      if (side === 'R' && toeR > 0) {
+      if (toe > 0) {
         const fx = Math.sin(yaw), fz = Math.cos(yaw), b = h.toeLength * h.root.scale.y;
-        _ft.x += fx * b * (1 - Math.cos(toeR)); _ft.z += fz * b * (1 - Math.cos(toeR)); _ft.y += b * Math.sin(toeR);
+        _ft.x += fx * b * (1 - Math.cos(toe)); _ft.z += fz * b * (1 - Math.cos(toe)); _ft.y += b * Math.sin(toe);
       }
       h.ikLeg(side, _ft, _pole);
       (this[nm('_pole', side)] ||= new THREE.Vector3()).copy(_pole);
@@ -1986,6 +2053,7 @@ export class BatterActor extends Actor {
     h.setWorldQuat('ankleL', _q.setFromAxisAngle(_up, yawL));
     h.setWorldQuat('ankleR', _q.setFromAxisAngle(_up, yawR));
     if (toeR > 0) h.addRot('ankleR', toeR, 0, 0);
+    if (toeL > 0) h.addRot('ankleL', toeL, 0, 0);
   }
 
   // The captured sweep at its lowest (the finish, settled): legs relative to

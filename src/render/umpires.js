@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { Actor } from './actors.js';
 import { plantFeet, keys, sstep, nm, SIDE_SG, hyp } from './anim.js';
-import { hash01, envelope } from './gestures.js';
+import { hash01, envelope, live, lookSteady } from './gestures.js';
 import { clipsReady } from './clips.js';
 import { poseEvery } from './humanoid.js';
 import { PITCH } from '../physics/pitch.js';
@@ -12,6 +12,8 @@ import { walkTask, stepWalk } from './crew.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const _t = new THREE.Vector3(), _f = new THREE.Vector3(), _l = new THREE.Vector3();
+const _fl = new THREE.Vector3(), _fr = new THREE.Vector3(), _ql = new THREE.Quaternion(), _qr = new THREE.Quaternion();
+const _crease = new THREE.Vector3(0, 0.1, PITCH.bowlingStumpsZ + 1.22), _bat = new THREE.Vector3(0, 1.0, PITCH.battingStumpsZ);
 
 class UmpireActor extends Actor {
   constructor(scene, seed) {
@@ -20,6 +22,8 @@ class UmpireActor extends Actor {
     // (what the frame code and the ceremonies set later, declared now as it was -- unset -- so both umpires have one shape)
     this.nodAt = undefined; this.still = undefined; this.goal = undefined; this.mark = undefined; this.rest = undefined;
     this.placed = undefined; this._dodge = undefined; this._arm = undefined;
+    // (the delivery: s since the bowler set off, how far down into his watch he is, which way his weight went)
+    this.dlvT = -1; this.crouch = 0; this.relT = -1; this.leanSide = seed % 2 ? 1 : -1; this.amp = 1; this.dh = 0;
   }
   signal(type, now, dur = 2.6) { this.sig = { type, t0: now, dur }; }
   // (ceremonies: still = standing square, hands behind his back, eyes on what he is shown -- no idling, no dodging; nod(now): a nod)
@@ -48,6 +52,12 @@ class UmpireActor extends Actor {
         _t.lerp(_a, w);
         _b.addScaledVector(_f, 0.3 * w);
       }
+      // (the delivery: whatever his hands were doing, they come together in front of him, low, quiet)
+      if (this.dh > 0.001) {
+        h.worldPos('hips', _a).addScaledVector(_f, 0.2 * sc).add(_c.set(0, 0.01 * sc, 0)).addScaledVector(_l, sg * 0.035);
+        _t.lerp(_a, this.dh);
+        _b.addScaledVector(_f, 0.3 * this.dh * (1 - (mode === 'front' ? w : 0)));
+      }
       h.ikArm(side, _t, _b);
     }
   }
@@ -75,7 +85,8 @@ class UmpireActor extends Actor {
   // signal, no nod, not dodging, not a ceremony -- his pose is made every 2nd / 3rd frame
   // a frame or two ahead and shown between; his place every frame.
   update(dt, now, look) {
-    const D = this._dodge, calm = !this.sig && this.speed <= 0.25 && !this.still && !(D && D.e > 0) && !(this.nodAt != null && now - this.nodAt < 1);
+    const D = this._dodge, calm = !this.sig && this.speed <= 0.25 && !this.still && !(D && D.e > 0) && !(this.nodAt != null && now - this.nodAt < 1)
+      && this.dlvT < 0 && this.relT < 0 && this.crouch < 0.001;      // (not while he settles or crouches: the keyposes' in-betweens would slide his feet)
     const div = poseEvery(this.pos, calm), tk = this.lodNext(div, this.seed % 3, now, dt);
     if (div > 1 && tk === null) { this.apply(); this.lodShow(now); return; }
     if (div > 1) {
@@ -95,6 +106,9 @@ class UmpireActor extends Actor {
     const s = this.sig;
     this.poseKey = walking ? 'move' : s ? s.type : 'idle';
     this.apply();
+    // The delivery: as the bowler runs in, his weight goes onto one foot and back, and he settles; at the
+    // release he is down a little, knees soft, leaning in, still; then up again once it has gone by.
+    if (!walking && !this.still && (this.crouchNow(dt) > 0.001 || (this.dlvT >= 0 && this.relT < 0))) this.watchStance();
     if (!this.far) {
       this.footWorld(_a, 0.13, 0.02); this.footWorld(_b, -0.13, 0);
       // (With the idle clip the feet are already planted where it stands them.)
@@ -118,13 +132,51 @@ class UmpireActor extends Actor {
     }
     // (a ceremony: upright, not the idle's easy slouch)
     if (this.still) { h.addRot('spine', -0.07, 0, 0); h.addRot('chest', -0.04, 0, 0); }
-    if (look && !(s && s.type === 'notout')) h.lookAt(look, 0.7);
+    // (eyes on the ball while it is live -- at a neck's pace; until the bowler lets it go, on the crease at his end, then the batter)
+    if (look && !(s && s.type === 'notout')) lookSteady(h, look, 0.7, dt, this._gs, 9);
     // a nod (nodAt: when it began, on his clock)
     const nu = this.nodAt != null ? now - this.nodAt : -1;
     if (nu > 0 && nu < 0.9) { const k = Math.sin(Math.PI * 2 * nu / 0.45) * (1 - sstep(0.5, 0.9, nu)) * sstep(0, 0.08, nu); h.addRot('neck', 0.15 * k, 0, 0); h.addRot('head', 0.1 * k, 0, 0); }
     if (!this.far) this.smooth(dt);
     h.syncShadow();
     this.posed(now);
+  }
+  // How far down into his watching stance he is (0..1), moved on by dt: settling over the run-up (dlvT),
+  // all the way at the release (relT), up again when the ball has gone past or the delivery is over.
+  crouchNow(dt) {
+    this.dh = Math.max(0, Math.min(1, this.dh + (this.dlvT >= 0 || this.relT >= 0 ? 1 : -1) * dt / 0.7));
+    let want = 0;
+    if (this.relT >= 0) want = this.relT < 0.9 ? 1 : 0;
+    else if (this.dlvT >= 0) want = 0.5 * sstep(0.2, 1.4, this.dlvT);
+    const r = want > this.crouch ? (this.relT >= 0 ? 4 : 0.8) : 1.4;
+    this.crouch += Math.max(-r * dt, Math.min(r * dt, want - this.crouch));
+    return this.crouch;
+  }
+  // The stance over the idle: hips down and back, a lean in from the hips, the weight across onto one foot
+  // early in the run-up and back between the feet; the feet stay where the idle has them (legs solved to them).
+  watchStance() {
+    const h = this.h, sc = h.root.scale.y || 1, c = sstep(0, 1, this.crouch) * this.amp;
+    // (onto one foot as the bowler sets off, back between them as he settles, then a slow sway while he waits)
+    const t = this.dlvT, lat = this.relT < 0 && t >= 0 ? (this.leanSide * 0.035 * sstep(0, 0.45, t) * (1 - sstep(0.7, 1.5, t)) + 0.014 * sstep(1.3, 1.9, t) * Math.sin((t - 1.3) * 2.6)) * this.amp : 0;
+    if (c < 0.001 && Math.abs(lat) < 0.001) return;
+    h.update();
+    h.worldPos('ankleL', _fl); h.worldPos('ankleR', _fr);
+    h.bones.ankleL.getWorldQuaternion(_ql); h.bones.ankleR.getWorldQuaternion(_qr);
+    const P = h.bones.hips.position;
+    P.y -= (0.075 * c + 0.6 * Math.abs(lat)) / sc; P.z -= 0.035 * c / sc; P.x += lat / sc;      // (onto one leg the hips sink a little: the other, straight in the idle, still reaches its foot)
+    h.addRot('spine', 0.13 * c, 0, -lat * 1.2); h.addRot('chest', 0.06 * c, 0, 0);
+    h.addRot('neck', -0.12 * c, 0, 0); h.addRot('head', -0.06 * c, 0, 0);       // (head up: eyes still level on the pitch)
+    h.update();
+    // (each knee kept in the plane it bends in -- a pole of our own would twist the leg in one frame)
+    for (let n = 0; n < 2; n++) {
+      const side = n ? 'R' : 'L', a = n ? _fr : _fl;
+      h.worldPos(n ? 'hipR' : 'hipL', _t).lerp(h.worldPos(n ? 'ankleR' : 'ankleL', _b), 0.5);
+      h.worldPos(n ? 'kneeR' : 'kneeL', _c);
+      _t.subVectors(_c, _t);
+      if (_t.lengthSq() > 1e-6) _c.addScaledVector(_t.normalize(), 0.5); else _c.addScaledVector(this.forward(_f), 0.5);
+      h.ikLeg(side, a, _c);
+      h.setWorldQuat(n ? 'ankleR' : 'ankleL', n ? _qr : _ql);
+    }
   }
   pose(s, tt, u) {
     const h = this.h, B = h.bones, A = this._arm || (this._arm = ARMS.map(() => new THREE.Quaternion()));
@@ -206,6 +258,7 @@ export class UmpireView {
     this.place(false);
     this.show(false);
     this.look = new THREE.Vector3(0, 1, -1);
+    this._bz = 0; this._bok = false;
   }
   // Where the umpires stand. The bowler's-end umpire: behind the stumps, on
   // the far side of them from the bowler's run-up (side: which side the
@@ -266,8 +319,26 @@ export class UmpireView {
   // obstacles: circles {x, z, r} for a walking umpire to go round (set by the field controller).
   update(dt, now) {
     if (!this.visible) return;
+    // (the delivery, as the fielders see it -- FieldView: the bowler on his way in until the ball is dealt
+    // with; the ball while it is live)
+    // (the ball in the bowler's hand is not watched: only once it is let go -- fast toward the batter)
+    const dlv = !!live.delivering, b = live.ball;
+    const vz = b && this._bok && dt > 0 ? (b.z - this._bz) / dt : 0;
+    if (b) { this._bz = b.z; this._bok = true; } else this._bok = false;
+    const ball = b && (!dlv || this.main.relT >= 0 || vz > 12) ? b : null;
     for (let n = 0; n < 2; n++) {
       const u = n ? this.leg : this.main;
+      if (dlv && dt > 0) {
+        u.dlvT = u.dlvT < 0 ? 0 : u.dlvT + dt;
+        // (let go: the ball in the air by the bowling crease)
+        if (u.relT < 0 && ball && ball.y > 0.5 && ball.z > PITCH.bowlingStumpsZ - 1.5 && ball.z < PITCH.bowlingStumpsZ + 6) u.relT = 0;
+        else if (u.relT >= 0) u.relT += dt;
+      }
+      else if (!dlv) { u.dlvT = -1; u.relT = u.relT >= 0 && u.relT < 0.9 ? u.relT + dt : -1; }
+      u.amp = n ? 0.6 : 1;
+      // what he watches: the ball while it is live; in the run-up the bowler's end umpire the crease at his end
+      // (the front foot), the square-leg umpire the batter; else whatever he was given
+      const look = ball || (dlv ? (n || u.dlvT < 0.8 ? _bat : _crease) : this.look);
       if (u.mark) {
         u.goal.x = u.mark.x + u.off.x; u.goal.z = u.mark.z + u.off.z;
         const d = hyp(u.goal.x - u.pos.x, u.goal.z - u.pos.z);
@@ -275,7 +346,7 @@ export class UmpireView {
         if (u.task && dt > 0) { u.task.to = u.goal; u.task.face = u.rest; if (stepWalk(u, dt, this.obstacles || null)) u.task = null; }
         if (!u.task) u.speed = 0;
       }
-      u.update(dt, now, this.look);
+      u.update(dt, now, look);
     }
   }
 }

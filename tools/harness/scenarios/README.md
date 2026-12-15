@@ -1,0 +1,120 @@
+# Gate scenarios
+
+Run from the repo root (or a worktree). Every scenario runs through `tools/harness/run.mjs` (one browser,
+software GL). `GAME_ROOT=<tree>` tests another tree with this harness. All but `xr.mjs`'s session start run on
+stepped frames (simulated time), so a busy machine changes how long they take, not what they do.
+
+## The merge gate
+
+    tools/harness/scenarios/gate.sh [outDir]
+    BASE_ROOT=<base tree> tools/harness/scenarios/gate.sh [outDir]      # + the cost compare
+
+npm test, smoke, xr and (with `BASE_ROOT`) the cost compare, then a summary:
+
+    tests: # pass 521 # fail 0 (PASS)
+    SMOKE: errlines=0 ok=3/3            (+ the three mode lines)
+    XR: errors=0 presenting=true inXR=true views=2 input=2 vision=true
+    COSTDELTA: draws <d> upd <d> ms rend <d> ms rendS <d> ms (min-of-runs means; ...)   (+ table rows)
+    GATE: PASS | FAIL
+
+Exit 0 when tests pass, `SMOKE` is `errlines=0 ok=3/3` and XR has no errors and is in VR. The cost compare is
+reported, not judged. env: `RUNS` (cost runs per side, default 2), `GPU=1` (the GPU compare too, ~5 min),
+`SKIP_TESTS=1`. About 12 min with `BASE_ROOT` on a quiet machine (tests 1.7, smoke 3, xr 1.3, cost 2x2x2.3).
+`BASE_ROOT` is any tree with `index.html`, `src`, `assets` (three.js is taken from this repo's
+`node_modules` when the base has none), e.g. `git archive main index.html src assets | tar -x -C /tmp/base`.
+
+## smoke.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/smoke.mjs <out>
+
+Three modes, 3 balls each: `chase` (you bat against the AI bowler; the desktop bat is driven by a controller
+timed to the ball's predicted arrival: lifted while it comes, through the vertical as it arrives), `over`
+(you bowl an over to the AI batter) and `bowlnets` (nets, you bowl); bowling uses the desktop auto run-up and
+auto bowl (key B: `autoRun` / `autoBowl`). Per ball: ask for the next ball every simulated second
+(`BattingSession.requestNext`; bowling: the X button's cut of the wait in `settle`, then B at the mark) until
+`session.state === 'live'` (40 s: `NOT-LIVE`), then play until it is not live (60 s: `STUCK`).
+
+    {"mode":"chase","log":["1:live@397:settle:-:hit", ...],"ok":true}
+    SMOKE: errlines=0 ok=3/3
+
+Token `<i>:live@<frames>:<state after>:<shot>:<hit>`: frames from the first ask to live; the AI batter's shot
+type when you bowl (else `-`); `hit` if the bat touched the ball. A mode is ok when every ball went live and
+ended, no page error came in it, and (chase) the bat hit at least 2 of 3. env: `MODES`, `BALLS` (3), `SEED`
+(a seeded run), `DRAW_EVERY` (6: the game updates every frame, every 6th is drawn; 1 draws all, ~4x slower).
+
+## xr.mjs
+
+    XR=1 node tools/harness/run.mjs tools/harness/scenarios/xr.mjs <out>
+
+IWER (Meta Quest 3, stereo). Forces the graphics level (`perf.force`, `QUALITY`, default low), enters VR with
+`game.requestXR('vr')` (real time until the session presents), then steps XR frames on a simulated clock
+(IWER stamps frames with `performance.now()`, which is put on the stepped clock). Passes the safety and
+calibration screens, plays a chase (`PLAY_S` simulated s, default 8), turns on vision correction as Settings
+does (`settings.vision`, `applyVision`; sphere `RX` in each eye, default -2, cylinder in the right) and plays on.
+
+    session {"presenting":true,"inXR":true,"views":2,"inputSources":2,"handedness":"left,right","gameInput":{...},"rt":"960x540","fov":90,...}
+    play {"frames":576,"states":"idle>runup>live>settle>idle","balls":1,"inXR":true,"fps":72}
+    on {"active":true,"info":{"R":172,"views":2,"live":true,"eyes":[...]},"fps":72,"play":{...}}
+    errors 0 []
+    XR: errors=0 presenting=true inXR=true views=2 input=2 vision=true
+
+Pictures `xr_stereo.png`, `xr_vision.png` (the emulator's canvas: both eyes). `vision=true` needs it active,
+drawing 2 views and a kernel with taps in both eyes. The emulated eye buffer is the canvas (960x540, 480x540
+an eye) with IWER's 90 degree vertical fov, not the headset's.
+
+## cost.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/cost.mjs <out>            # one run
+    BASE_ROOT=<tree> RUNS=3 node tools/harness/scenarios/cost.mjs <out>          # compare, interleaved
+    RUNS=3 node tools/harness/scenarios/cost.mjs <out>                           # this tree N times (noise)
+
+A deterministic passage: quality forced (`QUALITY`, high), every random choice seeded (`__seed`: Math.random,
+`game.rng` -- AI bowler, AI batter, fielders -- and the physics rng), the stepped clock on a fixed base, no
+audio, a chase started directly, the smoke controller batting. `WARM` (300) frames, then `FRAMES` (960) in a
+cycle of four: mono timed, mono counted (every WebGL call counted by wrappers on the context, never on a timed
+frame), stereo timed (an ArrayCamera of two eyes side by side, as three draws an XR frame), stereo counted.
+The page is cross-origin isolated (a 5 us clock). A per-frame digest of ball position, score and state proves
+the repeat: two runs of a build print the same digest (compare prints `deterministic: ... same digest`).
+
+    COST {"m":{"upd":{n,med,mean,tmean,p25,p75,max},"rend":...,"rendS":...,"draws":...,"drawsS":...,"calls":...,
+          "programs":...,"textures":...,"uniforms":...,"buffers":...,"gl":...,"glS":...},"digest":"b91aedc8",
+          "timeline":"0:idle 171:runup 337:live ...","clockRes":0.005,...}
+
+`upd` = CPU ms of `game.frame()`, `rend` = CPU ms of the draw (mono), `rendS` = stereo; `tmean` = 10%-trimmed
+mean; `per` = the per-frame times. Compare prints a table (base, build, delta, delta%, run-to-run spread of each
+side) and `COSTDELTA: ...`. Because the passage repeats frame for frame, the CPU deltas use the min-of-runs
+mean: for each frame the fastest of that side's runs, averaged (what other loads on the machine added to one
+run drops out). Counts are exact (spread 0). Noise measured with a build against an identical base tree,
+RUNS=3, on the shared machine at load average 5-6 on 4 CPUs: min-of-runs deltas -0.035 (frame), +0.041 (mono
+draw), -0.011 ms (stereo draw); p25 deltas +0.010 / +0.043 / +0.015 ms; trimmed means move 0.07-0.12 ms and
+plain means more. So ~0.05 ms is resolvable with RUNS=3 on a busy machine; read a smaller change as noise.
+A run is ~2.5 min (RUNS=3 compare: ~15 min).
+
+## gpu.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/gpu.mjs <out>
+    BASE_ROOT=<tree> RUNS=3 node tools/harness/scenarios/gpu.mjs <out>
+
+A GPU-cost proxy in software GL: the wall time of a draw plus a 1-pixel `readPixels` (SwiftShader's
+rasterising inside the time), median of `N` (15) draws, of four fixed views (`crease` down the pitch from the
+batter's eye, `pitch` looking down, `sky` looking up, `stands` side-on) in a Quest-eye-shaped 774x828 canvas
+(vertical fov `FOV`, 96), with the whole scene and with each group hidden in turn (`crowd`, `stadium` -- the
+bowl, roofs, screens: the stadium's tree but crowd, sky and boards --, `sky`, `boards` -- the LED boards --,
+`players` -- every figure); variants are drawn in turn, draw by draw. Output `GPU {...}` and a table of ms per
+view and variant with what each group costs. Compare as for cost. Noise: 5-8% of a view's time between runs on
+a shared machine; what a group costs within one run is steadier. env: `N`, `QUALITY`, `FOV`, `VIEWS`, `GROUPS`.
+
+## pictures.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/pictures.mjs <out>
+    PICS=bowler_mark,face PREFIX=after_ node tools/harness/run.mjs tools/harness/scenarios/pictures.mjs <out>
+
+The standard set at Quest 3 eye resolution (2064x2208), vertical fov `FOV` (96), seeded, `QUALITY` high:
+`menu`, `bowler_mark`, `bowler_runup`, `bowler_release`, `ball_flight` (the batter's view from your figure's
+eyes in its stance, a chase), `batter_view` (the bowler's view of the AI batter from the release point),
+`fielder` (cover point), `skier` (looking up at a ball 16 m overhead), `stands_close`, `stands_far`, `face`
+(the AI batter's face at 0.8 m). Files `<out>/<PREFIX><name>.png`; a `PICTURES:` line at the end. ~40 s.
+
+## probe.mjs
+
+A minimal example: start a chase, 20 s of frames, two pictures.

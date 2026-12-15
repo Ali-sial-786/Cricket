@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Vec3, makeRng } from '../src/physics/math.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
-import { Fielding, FIELD } from '../src/game/fielding.js';
+import { Fielding, FIELD, stopTime } from '../src/game/fielding.js';
 
 // Launch a "hit" ball from the batter toward (dirX, dirZ) and play it out.
 function play({ toward, speed, elev, catchSkill = 1, seed = 5 }) {
@@ -152,4 +152,61 @@ test('a leading edge ballooning out in front of the wicket is not the keeper\'s 
     const o = f.fielders[fi], s = { x: p.x, z: p.z }, need = f.runTime(Math.max(0, Math.hypot(s.x - o.pos.x, s.z - o.pos.z) - f.cfg.field.diveReach), o.keeper || fi === 1 ? f.cfg.field.keeperReaction : f.cfg.field.fielderReaction);
     assert.ok(p.t - need <= p.slack + 1e-6, `${o.name} had more time under it than ${f.fielders[p.fi].name}`);
   }
+});
+
+// A skier (in the air ~3.5-4.4 s, 35-50 m out), played at 72 Hz: the catcher's speed, frame by frame,
+// until he takes it. -> { f (catcher), plan, sp: [speeds], take: catch action or null }
+function skier({ toward, speed, elev }) {
+  const world = new PhysicsWorld(undefined, 3);
+  const from = new Vec3(-0.2, 0.8, -1.6);
+  const d = new Vec3(toward.x - from.x, 0, toward.z - from.z).normalize();
+  world.launch({ pos: from, vel: new Vec3(d.x * Math.cos(elev), Math.sin(elev), d.z * Math.cos(elev)).scale(speed) });
+  world.ball.batted = true; world.ball.bouncesSinceBat = 0;
+  const L = new Fielding({ rng: makeRng(4), catchSkill: 0.72 });
+  L.onHit(world.ball, 0, predict(world.ball, { maxTime: 10 }));
+  const plan = L.plan, f = L.fielders[plan.fi], sp = [];
+  let take = null;
+  for (let t = 1 / 72; t < 8 && !take && world.ball.active && world.ball.bouncesSinceBat === 0; t += 1 / 72) {
+    world.advanceTo(t);
+    L.update(1 / 72, t, world.ball, world);
+    sp.push(f.speed);
+    if (f.action && f.action.type === 'catch') take = f.action;
+  }
+  return { f, plan, sp, take };
+}
+const stillFor = (sp) => { let n = 0; for (let i = sp.length - 1; i >= 0 && sp[i] < 0.3; i--) n++; return n / 72; };
+
+test('under a skier he has time for, the fielder gets there, pulls up smoothly and is still well before he takes it at the chest', () => {
+  // (mid-off, cover, midwicket: ~1.4-1.5 s of slack on the earliest he could get a hand to it; mid-off, ~1.1 s)
+  for (const [toward, speed, elev, minStill] of [[{ x: 14, z: -38 }, 24, 1.0, 0.5], [{ x: 25, z: -25 }, 22, 1.05, 0.5], [{ x: -32, z: -21 }, 23, 1.05, 0.5], [{ x: 9, z: -40 }, 25, 1.0, 0.25]]) {
+    const { f, sp, take, plan } = skier({ toward, speed, elev });
+    assert.ok(take, `${f.name}: a take`);
+    assert.ok(plan.take, `${f.name}: judged`);
+    assert.ok(!take.dive, `${f.name}: no dive`);
+    assert.ok(sp[sp.length - 1] < 0.3, `${f.name}: still at the take (${sp[sp.length - 1].toFixed(2)} m/s)`);
+    assert.ok(stillFor(sp) >= minStill, `${f.name}: still ${stillFor(sp).toFixed(2)} s before the take`);
+    assert.ok(take.target.y > 0.9 && take.target.y <= 1.45, `${f.name}: taken at ${take.target.y.toFixed(2)} m`);
+    // never speeds up again once he is pulling up: from his top speed on, the speed only falls
+    let top = 0; for (let i = 1; i < sp.length; i++) if (sp[i] > sp[top]) top = i;
+    for (let i = top + 1; i < sp.length; i++) assert.ok(sp[i] <= sp[i - 1] + 1e-9, `${f.name}: speeds up again at frame ${i}`);
+    // and pulls up over strides, not in a stop: about UNDER_DEC (6.5 m/s^2), well short of a sudden stop (BRAKE, 13), while still running (> 1.2 m/s)
+    for (let i = top + 1; i < sp.length; i++) if (sp[i - 1] > 1.2) assert.ok((sp[i - 1] - sp[i]) * 72 < 8, `${f.name}: pulled up at ${((sp[i - 1] - sp[i]) * 72).toFixed(1)} m/s^2`);
+  }
+});
+
+test('a skier he can only just reach he still runs through at full pace (and the same man goes for it)', () => {
+  const { f, sp, take, plan } = skier({ toward: { x: 30, z: -28 }, speed: 25, elev: 1.0 });
+  assert.equal(f.name, 'cover');
+  assert.ok(plan.slack < 0.4, `slack ${plan.slack}`);
+  assert.ok(take, 'a take');
+  assert.ok(sp[sp.length - 1] > 5, `on the run at the take (${sp[sp.length - 1].toFixed(2)} m/s)`);
+});
+
+test('stopTime: from standing, a short way is up and down; a long way is mostly at top speed', () => {
+  assert.ok(Math.abs(stopTime(0, 0, 6.5, 7.5, 6.5)) < 1e-9);
+  const short = stopTime(2, 0, 6.5, 7.5, 6.5);
+  assert.ok(short > 0.9 && short < 1.2, short);
+  const long = stopTime(40, 0, 6.5, 7.5, 6.5);
+  assert.ok(Math.abs(long - (6.5 / 7.5 + (40 - 6.5 * 6.5 / 15 - 6.5 * 6.5 / 13) / 6.5 + 1)) < 1e-9, long);
+  assert.ok(stopTime(10, 6.5, 6.5, 7.5, 6.5) < long);
 });
