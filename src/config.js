@@ -255,7 +255,7 @@ export const CONFIG = {
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
     easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.3 },
     medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.08, premed: 0.55 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.3, miscue: 0.14, flight: 0.05, premed: 0.6 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.3, miscue: 0.08, flight: 0.05, premed: 0.6 },
     // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
     // the full one before it is bowled. fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
     // shorter than `len` m moves his expectation `learn` of the way to 1, each longer one toward 0; he sets up
