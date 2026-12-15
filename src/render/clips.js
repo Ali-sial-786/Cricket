@@ -173,7 +173,9 @@ export function applyLocomotion(h, phase, speed, weight = 1, mask = MASK_ALL) {
   }
   if (k < 1) h.blendFrom(R.snap, k);
   // (the captured walk is wide-legged and bent-kneed: refined toward an everyday walk, by how much of it is walk)
-  if ((mask & LEG_BITS) === LEG_BITS && _w[0] * k > 0.02) refineWalk(h, cyc, _w[0] * k);
+  // (up to an everyday pace: faster, where the jog comes in and nothing holds the feet, the capture as it is)
+  const rw = _w[0] * k * (1 - sstep(1.45, 1.75, speed));
+  if ((mask & LEG_BITS) === LEG_BITS && rw > 0.02) refineWalk(h, cyc, rw);
   // Each gait is grounded frame by frame (floorTable), but a blend of two at
   // different points of their cycles (or of the walk over the idle) is not:
   // land the blended pose's contact foot on the ground the same way.
