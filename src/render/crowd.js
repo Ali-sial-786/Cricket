@@ -471,7 +471,12 @@ const FRAG = /* glsl */`
     // darker band under the next row's heads; far off that is what reads as tiers of people.
     c *= 0.55 + 0.45 * smoothstep(0.12, 0.5, vCy);
     float th = mix(0.32, 0.2, smoothstep(1.5, 6.0, texels));    // far: mips average a figure with its holes
-    float a = smoothstep(th, th + max(fwidth(tx.a), 0.02), tx.a);
+    // The edge. Near (a fan tens of pixels tall), one pixel's worth of alpha: crisp. Far, a fixed band
+    // of the mip-filtered alpha instead: fwidth of a filtered alpha differs from one 2x2 pixel quad to
+    // the next, so a one-pixel edge built from it re-cuts every silhouette as the head moves (the
+    // stand crawl, REVIEW13 #4: measured 1.33x -> 1.06x the resampling floor in the lower stand).
+    float farK = smoothstep(1.5, 4.0, texels);
+    float a = smoothstep(th - 0.16 * farK, th + mix(max(fwidth(tx.a), 0.02), 0.16, farK), tx.a);
     if (a < 0.01) discard;
     gl_FragColor = vec4(c, a);
     #include <tonemapping_fragment>

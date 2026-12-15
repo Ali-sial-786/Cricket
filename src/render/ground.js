@@ -73,7 +73,7 @@ function blob(g, x, y, rx, ry, c, a, rot = 0) {
 
 // ------------------------------------------------------------------ detail
 // One 512^2 tile, linear data: R = grass blades (mean 0.5), G = clay grain and
-// hairline crazing (mean ~0.5), B = whitewash coverage for the creases.
+// short branching cracks (mean ~0.5), B = whitewash coverage for the creases.
 // Only fine features (< ~1.5 cm), so the 0.8 m repeat never shows as a grid.
 // Splatted straight into typed arrays (a canvas would need every stroke drawn
 // nine times to wrap): ~20 ms.
@@ -101,15 +101,38 @@ function detailTexture() {
     const lt = q() < 0.5;
     line(R, q() * N, q() * N, q() * Math.PI * 2, 3 + q() * 9, (lt ? 1 : -1) * (0.12 + q() * 0.22), 0.8 + q() * 1.4);
   }
-  // Clay: grain, small stones, a fine crazing of hairline cracks.
+  // Clay: grain, small stones, fine cracks.
   for (let i = 0; i < 40000; i++) splat(G, q() * N, q() * N, (q() < 0.5 ? 1 : -1) * (0.2 + q() * 0.35));
   for (let i = 0; i < 260; i++) {
     const x = q() * N, y = q() * N, rr = 1 + q() * 2.5, v = 0.15 + q() * 0.25;
     for (let dy = -rr; dy <= rr; dy += 0.7) for (let dx = -rr; dx <= rr; dx += 0.7) if (dx * dx + dy * dy < rr * rr) splat(G, x + dx, y + dy, v * 0.4);
   }
-  for (let i = 0; i < 70; i++) {
-    let x = q() * N, y = q() * N, a = q() * Math.PI * 2;
-    for (let s = 0; s < 8; s++) { a += (q() - 0.5) * 1.3; const l = 6 + q() * 10; line(G, x, y, a, l, -0.45); x += Math.cos(a) * l; y += Math.sin(a) * l; }
+  // Fine cracks: the crazing of a drying pitch is a network of short straight cracks meeting at
+  // angles, so they are the edges of cells (a jittered 8 x 8 grid of seeds, ~10 cm a cell, wrapping):
+  // about half the edges cracked, each its own depth, a dark core one to two texels wide with a
+  // lighter crumbled lip both sides (REVIEW13 #14: long wandering one-texel strokes read as hairs).
+  {
+    const C = 8, cell = N / C, sx = new Float32Array(C * C), sy = new Float32Array(C * C);
+    for (let k = 0; k < C * C; k++) { sx[k] = ((k % C) + 0.15 + q() * 0.7) * cell; sy[k] = (Math.floor(k / C) + 0.15 + q() * 0.7) * cell; }
+    const pairHash = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b), v = Math.sin(lo * 127.1 + hi * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const wrap = (d) => (d > N / 2 ? d - N : d < -N / 2 ? d + N : d);
+    const near = new Int32Array(C * C * 9);                          // each cell's 3 x 3 neighbours (wrapping)
+    for (let c = 0; c < C * C; c++) for (let n = 0; n < 9; n++) near[c * 9 + n] = (((c / C | 0) + (n / 3 | 0) - 1 + C) % C) * C + (((c % C) + (n % 3) - 1 + C) % C);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const c0 = (Math.floor(y / cell) * C + Math.floor(x / cell)) * 9;
+      let d1 = 1e9, d2 = 1e9, k1 = -1, k2 = -1, ax = 0, ay = 0, bx = 0, by = 0;
+      for (let n = 0; n < 9; n++) {
+        const k = near[c0 + n], dx = wrap(sx[k] - x - 0.5), dy = wrap(sy[k] - y - 0.5), d = dx * dx + dy * dy;
+        if (d < d1) { d2 = d1; k2 = k1; bx = ax; by = ay; d1 = d; k1 = k; ax = dx; ay = dy; } else if (d < d2) { d2 = d; k2 = k; bx = dx; by = dy; }
+      }
+      const h = pairHash(k1, k2);
+      if (h > 0.5) continue;                                         // this edge has not cracked
+      const e = (d2 - d1) / (2 * Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)));   // texels to the edge between the two cells
+      const w = 0.6 + h * 1.6, depth = 0.25 + h * 0.4;
+      const core = 1 - Math.min(1, Math.max(0, (e - w + 0.7) / 1.4));
+      const lip = Math.max(0, 1 - Math.abs(e - w - 1.4) / 1.2);
+      G[y * N + x] += -depth * core + 0.12 * lip * (1 - core);
+    }
   }
   // Whitewash: mostly solid, thin in soft patches, grainy.
   for (let i = 0; i < 160; i++) {
@@ -383,11 +406,23 @@ function pitchTexture() {
     let x = X0 + 0.25 + r() * (X1 - X0 - 0.5), z = Z0 + 1 + r() * (Z1 - Z0 - 2);
     if (Math.abs(z - CZ) > 6 && r() < 0.55) continue;
     let a = r() * Math.PI * 2;
-    const pts = [[x, z]], n = 2 + Math.floor(r() * 4);
-    for (let s = 0; s < n; s++) { a += (r() - 0.5) * 1.4; const l = 0.03 + r() * 0.06; x += Math.cos(a) * l; z += Math.sin(a) * l; pts.push([x, z]); }
-    const path = (dx, dz) => { g.beginPath(); g.moveTo(pts[0][0] + dx, pts[0][1] + dz); for (const p of pts) g.lineTo(p[0] + dx, p[1] + dz); };
-    g.strokeStyle = rgb([226, 212, 176], 0.35); g.lineWidth = 0.004; path(0.003, 0.003); g.stroke();
-    g.strokeStyle = rgb([96, 74, 48], 0.4 + r() * 0.3); g.lineWidth = 0.003 + r() * 0.003; path(0, 0); g.stroke();
+    // A crack: two or three nearly straight runs (turning at angles, not wandering), a branch off
+    // it at a wide angle half the time; wide enough to be a crack at this map's 7.6 mm a texel, with
+    // its lighter crumbled lip drawn first along one side.
+    const pts = [[x, z]], n = 2 + Math.floor(r() * 2), lip = r() < 0.5 ? 1 : -1;
+    for (let s = 0; s < n; s++) { a += (r() - 0.5) * 0.7; const l = 0.04 + r() * 0.05; x += Math.cos(a) * l; z += Math.sin(a) * l; pts.push([x, z]); }
+    const lines = [pts];
+    if (r() < 0.5) {
+      const k = 1 + Math.floor(r() * (pts.length - 1)), p0 = pts[k - 1], p1 = pts[k], t = 0.3 + r() * 0.4;
+      const bx = p0[0] + (p1[0] - p0[0]) * t, bz = p0[1] + (p1[1] - p0[1]) * t, ba = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) + (r() < 0.5 ? 1 : -1) * (0.7 + r() * 0.5), bl = 0.025 + r() * 0.035;
+      lines.push([[bx, bz], [bx + Math.cos(ba) * bl, bz + Math.sin(ba) * bl]]);
+    }
+    const w = 0.004 + r() * 0.003, nx = -Math.sin(a) * lip * w * 1.2, nz = Math.cos(a) * lip * w * 1.2;
+    const path = (P, dx, dz) => { g.beginPath(); g.moveTo(P[0][0] + dx, P[0][1] + dz); for (const p of P) g.lineTo(p[0] + dx, p[1] + dz); };
+    g.strokeStyle = rgb([232, 218, 182], 0.4); g.lineWidth = w * 0.9;
+    for (const P of lines) { path(P, nx, nz); g.stroke(); }
+    const dark = 0.35 + r() * 0.25;
+    lines.forEach((P, k) => { g.strokeStyle = rgb([92, 70, 46], dark * (k ? 0.85 : 1)); g.lineWidth = w * (k ? 0.75 : 1); path(P, 0, 0); g.stroke(); });
   }
   // Ball marks on a good length at both ends, mostly in the off-stump channel.
   for (const [sz, dir] of [[PITCH.battingStumpsZ, -1], [PITCH.bowlingStumpsZ, 1]]) {
@@ -461,7 +496,7 @@ function pitchTexture() {
 function ropeTexture() {
   const [c, g] = canvas2d(1024, 128);
   g.fillStyle = '#1c2433'; g.fillRect(0, 0, 1024, 64);              // back (v 0.5..1)
-  const panels = [['#f4f4f0', '#1a3d8f', 'CREASE'], ['#14285a', '#f2c12e', 'GOOD LENGTH'], ['#b3221c', '#ffffff', 'GULLY GRILL'], ['#f2c12e', '#14285a', 'NO BALL RADIO']];
+  const panels = [['#f4f4f0', '#1a3d8f', 'CREASE VR'], ['#14285a', '#f2c12e', 'MARBLEWOOD'], ['#b3221c', '#ffffff', 'QUILLBY COLA'], ['#f2c12e', '#14285a', 'PIPERWICK FM']];
   panels.forEach(([bg, fg, text], i) => {
     const x = i * 256;
     g.fillStyle = bg; g.fillRect(x, 64, 256, 64);

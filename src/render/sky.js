@@ -1,11 +1,12 @@
 // Sky, built for Quest 3S: one dome whose shader paints the late-afternoon
 // gradient (deep zenith, hazy warm horizon, a brighter aureole round the sun),
 // the sun disc and its glow where the key light comes from (lighting.js), and
-// two cloud layers from one baked 1024^2 texture: fair-weather cumulus
-// (density + baked sun-side shading) and high cirrus drifting slowly. Two
-// fetches, no loops. The clouds lie on a flat layer (direction / height), so
-// they shrink and flatten toward the horizon like real ones. Plus a hazy
-// distant skyline on an open cylinder behind the stands.
+// two populations of fair-weather cumulus from one baked 1024^2 texture
+// (density + baked sun-side shading; the second twice the size, turned,
+// drifting slowly), the sky showing both. Two fetches, no loops. The clouds
+// lie on a flat layer (direction / height), so they shrink and flatten toward
+// the horizon like real ones. Plus a hazy distant skyline on an open cylinder
+// behind the stands.
 import * as THREE from 'three';
 import { SUN_DIR, HAZE_COLOR } from './lighting.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -52,15 +53,20 @@ function cloudTexture() {
       bud(x + Math.cos(ang) * d, y + Math.sin(ang) * d, rad * k, a * (0.78 + r() * 0.22), depth - 1, rot);
     }
   };
-  for (let c = 0; c < 17; c++) {
-    const big = r(), size = 26 + big * big * 110, rot = r() * Math.PI;
+  // Three kinds, so not every cloud is the same cauliflower: heaped cumulus (most), long flat-based
+  // streets (stretched domes in a straight line) and ragged, broken ones (low domes the noise below
+  // eats into: torn edges and holes).
+  for (let c = 0; c < 21; c++) {
+    const big = r(), kind = r(), street = kind < 0.22, ragged = kind > 0.72;
+    const size = 26 + big * big * 110, rot = r() * Math.PI;
     // The base domes on an irregular walk along the cloud's long axis, each its own size.
     let x = r() * N, y = r() * N;
-    const n = 2 + Math.floor(size / 30 + r() * 2);
+    const n = 2 + Math.floor(size / 30 + r() * 2) + (street ? 2 : 0);
     for (let i = 0; i < n; i++) {
       const rad = size * (0.15 + r() * 0.26);
-      bud(x, y, rad, 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
-      const step = rad * (0.6 + r() * 0.7), turn = rot + (r() - 0.5) * 1.4;
+      if (street) dome(x, y, rad * 1.1, 0.75 + r() * 0.2, 1.8 + r() * 0.8, rot);
+      bud(x, y, rad * (street ? 0.7 : 1), ragged ? 0.56 + r() * 0.12 : 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
+      const step = rad * (street ? 1.1 + r() * 0.5 : 0.6 + r() * 0.7), turn = rot + (r() - 0.5) * (street ? 0.3 : 1.4);
       x += Math.cos(turn) * step; y += Math.sin(turn) * step;
     }
   }
@@ -137,7 +143,7 @@ function cloudTexture() {
 const lin = (hex) => { const c = new THREE.Color(hex); return new THREE.Vector3(c.r, c.g, c.b); };
 
 // Quality hooks (uniforms: switching them recompiles nothing). uSkyDetail 1: the full sky; 0: one
-// cloud layer and no screen-space shading of the cloud edges (the cirrus fetch and the
+// cloud population and no screen-space shading of the cloud edges (the second fetch and the
 // derivatives skipped; flatter, softer-edged clouds).
 export const SKY_QUALITY = { uSkyDetail: { value: 1 } };
 
@@ -187,8 +193,19 @@ export function buildSky(parent, centreZ) {
         // out into streaks on the way up; the layer's own foreshortening stays at the horizon.)
         vec2 cp = d.xz / (h + 0.09) * (1.0 + 0.9 * h);
         float up = smoothstep(0.35, 0.85, h);
+        // The one cumulus tile repeats every ~7 units of the layer, so (REVIEW13 #10: the clouds repeated
+        // one lobed outline) the second fetch is a second population from the same texture, twice the
+        // size, turned 65 deg and drifting slowly; the sky shows both (a texel takes the denser one's
+        // channels, so no cloud is faded into a ghost), and their repeats never line up. Both lookups
+        // stay isotropic (a stretched one cost more anisotropic taps: ~5% of a sky-filling frame).
+        // (The second fetch was the cirrus layer: its strands, seen in the layer's perspective, read
+        // as god-ray streaks over the whole sky.)
         vec4 c1 = texture2D(uClouds, cp * 0.15 + vec2(0.31, 0.17));
-        vec4 c2 = uSkyDetail > 0.5 ? texture2D(uClouds, cp * 0.07 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime) : vec4(0.0);
+        if (uSkyDetail > 0.5) {
+          vec2 q = vec2(0.42 * cp.x + 0.91 * cp.y, -0.91 * cp.x + 0.42 * cp.y);
+          vec4 c2 = texture2D(uClouds, q * 0.072 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
+          c1 = c1.r >= c2.r ? c1 : c2;       // (the union: each texel the denser of the two, whole)
+        }
         float fade = smoothstep(0.015, 0.16, h);
         // Fair-weather cumulus bank toward the horizon; a clearer, deeper sky overhead, with crisper,
         // broken (not blurrier) edges where the texture is magnified most.
@@ -216,7 +233,6 @@ export function buildSky(parent, centreZ) {
         lk = clamp(lk - 0.16 * base + 0.1 * top * (1.0 - c1.r), 0.0, 1.0);
         vec3 cc = mix(uCloudShade, uCloudLit, lk) + uSunHaze * rim * (1.0 - c1.r) * 0.9;
         cc = mix(cc, uHorizon, (1.0 - fade) * 0.5);
-        sky = mix(sky, mix(uHorizon, uCloudLit, 0.6) * (0.92 + 0.12 * rim), c2.b * fade * 0.4 * (1.0 - 0.85 * up));
         sky = mix(sky, cc, dens);
         // The sun: a hot disc, a tight glow and a wide one, dimmed through cloud.
         float disc = smoothstep(0.99990, 0.99994, sd);

@@ -48,7 +48,7 @@ export function ballGeometry(r) {
 // Colour (1024 x 512, equirectangular: v = 0.5 is the seam) and a small
 // relief/wear map (R: stitch relief for the bump, G: the scuffed half).
 const KINDS = {
-  white: { leather: '#f3efe4', shade: 'rgba(120,108,88,', stitch: '#2c3036', stitchHi: 'rgba(160,170,180,0.55)', quarter: 'rgba(150,140,120,0.5)', seamBed: '#e2dccd', scuff: [0.74, 0.70, 0.62] },
+  white: { leather: '#f3efe4', shade: 'rgba(120,108,88,', stitch: '#2c3036', stitchHi: 'rgba(160,170,180,0.55)', quarter: 'rgba(150,140,120,0.5)', seamBed: '#e2dccd', scuff: [0.86, 0.84, 0.79] },
   red: { leather: '#8f1d18', shade: 'rgba(40,6,4,', stitch: '#efe6d2', stitchHi: 'rgba(255,255,255,0.6)', quarter: 'rgba(60,10,8,0.6)', seamBed: '#7a1612', scuff: [0.55, 0.30, 0.26] },
 };
 const _maps = {};
@@ -134,6 +134,8 @@ function ballMaps(kind) {
 
 // Phong with the relief as a bump map; the scuffed half (relief G) loses its
 // shine and greys toward worn leather as `wear` goes up.
+// The ball's own light (see the rim below): outgoing = lit x keep + albedo x lift (linear).
+export const BALL_LIGHT = { keep: 0.8, lift: 0.55 };
 export function ballMaterial(kind = 'white') {
   const M = ballMaps(kind);
   const wear = { value: 0.3 };
@@ -143,15 +145,22 @@ export function ballMaterial(kind = 'white') {
     sh.uniforms.uWear = wear;
     sh.uniforms.uScuff = { value: new THREE.Color().setRGB(...M.scuff) };
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uWear;\nuniform vec3 uScuff;\nfloat ballRough = 0.0;')
+      .replace('#include <common>', `#include <common>\nuniform float uWear;\nuniform vec3 uScuff;\nfloat ballRough = 0.0;\n#define BALL_KEEP ${BALL_LIGHT.keep.toFixed(3)}\n#define BALL_LIFT ${BALL_LIGHT.lift.toFixed(3)}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         ballRough = texture2D( bumpMap, vBumpMapUv ).g * uWear;
         diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * uScuff, ballRough );`)
       .replace('#include <specularmap_fragment>', `#include <specularmap_fragment>
         specularStrength *= 1.0 - 0.85 * clamp( ballRough * 1.6, 0.0, 1.0 );`)
-      // A dark rim where the surface turns away from you: the ball keeps an outline on the pale
-      // pitch (white on beige) and against bright stands, a pixel at most at its distance in play.
-      .replace('#include <opaque_fragment>', `outgoingLight *= 1.0 - 0.55 * smoothstep( 0.3, 0.9, 1.0 - abs( dot( normalize( vNormal ), normalize( vViewPosition ) ) ) );
+      // A white ball reads white in every light (REVIEW13 #9): its shaded side, lit only by the sky
+      // and the olive turf bounce, came out a dark grey-khaki against a bright sky (a skier, backlit)
+      // and in the bowler's hand. Lacquered white leather in daylight is never that dark: a neutral
+      // lift of its own colour (the light it scatters from the whole sunlit ground and stands) keeps
+      // the shaded side near-white and dilutes the olive, the lit side only a little brighter (the
+      // tone curve's shoulder). Then a dark rim where the surface turns away from you: the ball keeps
+      // an outline on the pale pitch (white on beige), against bright stands and the sky, a pixel at
+      // most at its distance in play.
+      .replace('#include <opaque_fragment>', `outgoingLight = outgoingLight * BALL_KEEP + diffuseColor.rgb * BALL_LIFT;
+        outgoingLight *= 1.0 - 0.55 * smoothstep( 0.3, 0.9, 1.0 - abs( dot( normalize( vNormal ), normalize( vViewPosition ) ) ) );
         #include <opaque_fragment>`);
   };
   m.customProgramCacheKey = () => 'ball-wear-rim';
