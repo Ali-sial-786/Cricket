@@ -222,8 +222,8 @@ const BRAKE = 13;            // m/s^2 pulling up
 // down to his hands, pulls up smoothly, gets still and waits for it; one without it runs through it as before.
 const TAKE_Y = 1.4;          // m: the ball taken at about the chest / chin by a man standing under it
 const STAND_BACK = 0.35;     // m: he stands this far on along its line from that point (his hands in front of him)
-const UNDER_DEC = 6.5;       // m/s^2: pulling up under it (a judged slow-down over a few strides, not BRAKE's sudden stop)
-const UNDER_NEAR = 0.2;      // m: this close, slow, he is there (his hands make up the rest)
+const UNDER_DEC = 7.5;       // m/s^2: pulling up under it (a judged slow-down over a few strides, not BRAKE's sudden stop)
+const UNDER_NEAR = 0.35;      // m: this close, slow, he is there (his hands make up the rest)
 const UNDER_SPARE = 0.9;     // s: still, under it, this long before it comes down, when he has the time
 const UNDER_HANG = 1.2;      // s: a ball in the air this long before he could be there is judged; less, he just goes for it
 const TURN_STILL = 6.5;      // rad/s: how fast a man standing (busy with the ball) turns (driveOne)

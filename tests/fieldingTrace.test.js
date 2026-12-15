@@ -25,7 +25,7 @@ const CASES = [
   [{ seed: 2, balls: 14, spinner: true }, 'da8886db', 11799],
   [{ seed: 3, balls: 14, bowlerFields: false }, 'aa95ef5f', 12050],
   [{ seed: 4, balls: 14, greedy: 2 }, '29fce07d', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '297bacf3', 12484],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '43f8a434', 12484],
   [{ seed: 6, balls: 14, greedy: 3 }, '44dfb8d0', 13155],
 ];
 
