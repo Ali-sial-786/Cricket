@@ -1,0 +1,49 @@
+// The generated head's shape (headMesh.js; REVIEW13 #5: "long thin neck columns, flat chins, barely
+// modelled mouths", a light seam down the neck): no crease down the midline, an adult jaw (11-13
+// cm across its angles, its lower border clear of the neck), a chin that stands forward of the throat,
+// lips that stand off the face with their corners tucked in. Pure geometry (the field).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { headLandmarks, headField } from '../src/render/headMesh.js';
+
+const H = headLandmarks({ E: 1.646, C: 1.525, ex: 0.0315, zE: 0.1313, re: 0.0118 });
+const f = headField(H, true);
+// the surface along a ray from inside: (x, y, z) start, direction d; the distance to it
+function surf(p, d, max = 0.3) {
+  let lo = 0, hi = max;
+  if (f(p[0], p[1], p[2]) >= 0) return 0;
+  for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (f(p[0] + d[0] * m, p[1] + d[1] * m, p[2] + d[2] * m) < 0) lo = m; else hi = m; }
+  return lo;
+}
+
+test('no crease down the middle of the chin, throat and neck', () => {
+  const e = 0.0015;
+  for (let y = 1.44; y < H.mouth - 0.008; y += 0.004) {      // (above, the nose's own ridge is round, not a crease)
+    // the front surface on the midline at this height
+    const zs = 0.03 + surf([0, y, 0.03], [0, 0, 1]);
+    const z = zs - 0.0005;       // just inside it
+    const d0 = f(0, y, z), d1 = f(e, y, z);
+    // a crease is a kink in x: the field's second difference across x = 0 as big as its slope; smooth, it is O(e^2)
+    const second = Math.abs(2 * (d1 - d0));
+    assert.ok(second < 0.0001, `crease at y=${y.toFixed(3)}: ${second.toExponential(2)}`);
+  }
+});
+
+test('an adult jaw: 11-13 cm across its angles (skin), its lower border standing off the throat', () => {
+  const gy = H.C + 0.036, gz = H.zE - 0.086;
+  const half = surf([0, gy, gz], [1, 0, 0]);
+  assert.ok(half > 0.055 && half < 0.066, `across the angles ${(2 * half * 100).toFixed(1)} cm (skin over the jaw and its muscle)`);
+  // the chin's front is well forward of the throat's front just under it
+  const chinZ = surf([0, H.C + 0.01, 0.05], [0, 0, 1]) + 0.05;
+  const throatZ = surf([0, H.C - 0.035, 0.0], [0, 0, 1]);
+  assert.ok(chinZ - throatZ > 0.04, `chin ${chinZ.toFixed(3)} throat ${throatZ.toFixed(3)}`);
+});
+
+test('lips stand off the face: the lips forward of the skin beside the mouth, the corners tucked in', () => {
+  const mid = surf([0, H.mouth + 0.004, 0.05], [0, 0, 1]);
+  const side = surf([0.03, H.mouth + 0.004, 0.05], [0, 0, 1]);
+  const corner = surf([0.0205, H.mouth, 0.05], [0, 0, 1]);
+  const lipEdge = surf([0.013, H.mouth + 0.004, 0.05], [0, 0, 1]);
+  assert.ok(mid - side > 0.008, `lips ${((mid - side) * 1000).toFixed(1)} mm proud`);
+  assert.ok(lipEdge - corner > 0.0015, `corner tucked ${((lipEdge - corner) * 1000).toFixed(1)} mm`);
+});

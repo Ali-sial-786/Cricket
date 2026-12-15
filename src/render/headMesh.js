@@ -31,6 +31,9 @@ function cone(px, py, pz, a, b, ra, rb) {
 }
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const smax = (a, b, k) => -smin(-a, -b, k);
+// a pair of shapes mirrored across the midline, joined smoothly there (s(x) with |x| would leave a crease
+// down the middle where the two meet: the seam that ran down the neck and the chin, REVIEW13 #5)
+const pair = (s, x, k) => smin(s(x), s(-x), k);
 
 // L: landmarks (bind metres): E eye line, C chin, ex eye half-spacing, zE eyeball centre z, re eyeball radius.
 export function headLandmarks(L) {
@@ -56,12 +59,14 @@ export function headField(H, eyes = true) {
     // full cheeks: a smooth convex surface from the cheekbone down to the jaw
     d = smin(d, ell(ax, y, z, [0.034, mouth + 0.014, zE - 0.033], [0.022, 0.027, 0.03]), 0.03);   // (no sag under the jaw line)
     d = smin(d, ell(ax, y, z, [0, C + 0.014, zE - 0.048], [0.042, 0.012, 0.044]), 0.016);
-    // the mandible: chin to angle, angle up the ramus
-    const go = [0.048, C + 0.034, zE - 0.088];
+    // the mandible: chin to angle, angle up the ramus (an adult's jaw: 10 cm across the angles, its
+    // lower border a clear line from the chin back and up to them, the two halves meeting smoothly at the chin)
+    const go = [0.0445, C + 0.036, zE - 0.086];
     // (blended in softly: a tighter join read as a step in the jaw's outline inside 1 m, REVIEW12 #12)
-    d = smin(d, cone(ax, y, z, [0.015, C + 0.012, zF - 0.021], go, 0.012, 0.013), 0.03);
-    d = smin(d, cone(ax, y, z, go, [0.05, E - 0.028, zE - 0.098], 0.013, 0.011), 0.022);
-    d = smin(d, ell(ax, y, z, [0, C + 0.014, zF - 0.02], [0.027, 0.017, 0.013]), 0.026);   // the chin
+    d = smin(d, pair((sx) => cone(sx, y, z, [0.014, C + 0.011, zF - 0.02], go, 0.0115, 0.0125), x, 0.012), 0.024);
+    d = smin(d, pair((sx) => cone(sx, y, z, go, [0.048, E - 0.028, zE - 0.096], 0.0125, 0.011), x, 0.01), 0.02);
+    d = smin(d, ell(ax, y, z, [0, C + 0.014, zF - 0.02], [0.027, 0.017, 0.013]), 0.022);   // the chin
+    d = smin(d, ell(ax, y, z, [0, C + 0.009, zF - 0.0135], [0.0155, 0.0115, 0.0085]), 0.012);   // (its point: the mental protuberance, rounded, forward of the jaw)
     // neck (to below the collar), the sternomastoids
     // (about 15% narrower than the head at mid-neck, sloping out into the shoulders under the collar)
     // (narrower only above the collar: as wide as the collar's opening at it, sloping out below it)
@@ -70,7 +75,7 @@ export function headField(H, eyes = true) {
     let n = Math.sqrt(nx * nx + nz * nz) * nrx - nrx;
     n = smax(n, y - (E - 0.01), 0.03);
     d = smin(d, n, 0.03);
-    d = smin(d, cone(ax, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008), 0.03);   // (the sternomastoids: soft relief, not cords)
+    d = smin(d, pair((sx) => cone(sx, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008), x, 0.012), 0.03);   // (the sternomastoids: soft relief, not cords)
     if (z < zE - 0.045 || y > brow + 0.03 || y < C - 0.01) return d;   // (the features below are all on the face)
     // brow ridge, cheekbones
     d = smin(d, ell(ax, y, z, [0, brow - 0.002, zF - 0.009], [0.052, 0.0095, 0.012]), 0.018);
@@ -82,10 +87,14 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0, nose + 0.0068, zF + 0.0105], [0.0074, 0.0066, 0.0066]), 0.006);  // (a rounded tip)
     d = smin(d, ell(ax, y, z, [0, nose + 0.0045, zF + 0.0065], [0.0088, 0.0064, 0.0085]), 0.01);
     d = smin(d, ell(ax, y, z, [0.0115, nose + 0.0045, zF + 0.001], [0.0078, 0.0072, 0.008]), 0.011);
-    // lips, the line between them
-    d = smin(d, ell(ax, y, z, [0, mouth + 0.005, zF - 0.008], [0.0195, 0.005, 0.0075]), 0.008);
+    // lips, the line between them: the upper with a bow at its middle and a fuller edge; the philtrum's
+    // two ridges from the nose to the bow; the mouth's corners tucked in
+    d = smin(d, ell(ax, y, z, [0, mouth + 0.0055, zF - 0.0075], [0.0195, 0.0056, 0.0078]), 0.008);
+    d = smin(d, ell(ax, y, z, [0.0045, mouth + 0.0066, zF - 0.0062], [0.0062, 0.0032, 0.0052]), 0.004);
     d = smin(d, ell(ax, y, z, [0, mouth - 0.006, zF - 0.0085], [0.0175, 0.0064, 0.0078]), 0.008);
-    d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.021, 0.0009, 0.008]), 0.0025);
+    d = smin(d, pair((sx) => cone(sx, y, z, [0.0052, mouth + 0.011, zF - 0.0055], [0.0042, nose - 0.006, zF - 0.002], 0.0022, 0.0018), x, 0.004), 0.005);
+    d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.021, 0.0011, 0.0085]), 0.0025);
+    d = smax(d, -ell(ax, y, z, [0.0208, mouth - 0.0003, zF - 0.0135], [0.003, 0.0032, 0.0042]), 0.004);
     if (eyes) {
       // sockets carved in front of each eyeball, lids over it with an almond opening
       d = smax(d, -ell(ax, y, z, [ex, E + 0.001, zE + 0.01], [0.017, 0.0115, 0.009]), 0.008);
@@ -156,9 +165,12 @@ function ear(H, s, lod, f) {
     return p.addScaledVector(N, h).toArray();
   };
   // front: concha deep at the centre, the antihelix ridge, the helix rim rolled forward
-  const hF = (sr) => 0.0015 + 0.0085 * sstep(0.3, 0.72, sr) - 0.0028 * Math.exp(-(((sr - 0.86) / 0.06) ** 2)) + 0.0042 * sstep(0.9, 1, sr);
+  // (and near: the tragus, a small flap over the concha's front, a little below its middle)
+  const TR = 4.36;
+  const hF = (sr, al = 0) => 0.0015 + 0.0085 * sstep(0.3, 0.72, sr) - 0.0028 * Math.exp(-(((sr - 0.86) / 0.06) ** 2)) + 0.0042 * sstep(0.9, 1, sr)
+    + (lod ? 0 : 0.0052 * Math.exp(-(((sr - 0.5) / 0.16) ** 2)) * Math.exp(-((Math.atan2(Math.sin(al - TR), Math.cos(al - TR)) / 0.42) ** 2)));
   pos.push(pt(0, 0, hF(0)));
-  for (const sr of radial) for (let k = 0; k < na; k++) pos.push(pt(sr, (k / na) * Math.PI * 2, hF(sr), sr > 0.97 ? 0.985 : 1));
+  for (const sr of radial) for (let k = 0; k < na; k++) { const al = (k / na) * Math.PI * 2; pos.push(pt(sr, al, hF(sr, al), sr > 0.97 ? 0.985 : 1)); }
   for (let k = 0; k < na; k++) idx.push(0, 1 + k, 1 + (k + 1) % na);
   for (let r = 1; r < radial.length; r++) { const p0 = 1 + (r - 1) * na, p1 = 1 + r * na; for (let k = 0; k < na; k++) { const k1 = (k + 1) % na; idx.push(p0 + k, p1 + k, p0 + k1, p0 + k1, p1 + k, p1 + k1); } }
   // back: from the rim (just behind it) into the head

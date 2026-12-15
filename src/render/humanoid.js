@@ -1486,7 +1486,7 @@ function kitMaterial(fig = null) {
           float sh = clamp(fh + nb * (1.0 - 0.7 * max(dk, clamp(beard * 2.0, 0.0, 1.0))) + 0.7 * cb, 0.0, 1.0);   // (no pale streak down a dark or bearded face's nose)
           gSpec = mix(gSpec, 0.022 + 0.04 * sh, 1.0 - clamp(beard + lip, 0.0, 1.0)); gShin = mix(gShin, 4.5 + 3.0 * sh, 1.0 - lip);
           gSpecC = mix(vec3(1.0), vec3(1.0, 0.82, 0.66), dk); }
-        gBounce = 1.0 + 1.2 * dk;
+        gBounce = (1.0 + 1.2 * dk) * (1.0 - 0.65 * smoothstep(uFaceMisc.w - 0.034, uFaceMisc.w - 0.05, yy));   // (not under the jaw: its shadow there is what draws the jaw's line)
         // zinc cream (now and then): a thin, worn stripe down the bridge of the nose, not a blob
         float zx = abs(vBind.x) / 0.0055, zy = (vBind.y - uFaceMisc.y - 0.004) / 0.019;
         float zc = uLook2.w * 0.45 * smoothstep(1.0, 0.6, zx) * smoothstep(1.0, 0.7, abs(zy)) * step(uFaceMisc.z - 0.006, vBind.z);
