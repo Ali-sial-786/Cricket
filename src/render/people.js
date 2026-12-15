@@ -295,6 +295,7 @@ export class FieldView {
   // states from Fielding.states(); ctx = {t, ball (THREE.Vector3|null), delivering}
   update(dt, states, ctx) {
     live.ball = ctx.ball || null;                // (the AI bowler watches it too)
+    live.delivering = !!ctx.delivering;          // (and the umpires: the bowler on his way in, the ball on its way)
     if (!this.visible) return;
     for (let i = 0; i < this.actors.length && i < states.length; i++) {
       const a = this.actors[i], s = states[i];
