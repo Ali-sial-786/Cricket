@@ -1,0 +1,9 @@
+{
+  "name": "crease-harness",
+  "private": true,
+  "description": "Headless test harness for Crease VR (Playwright + software GL; IWER for WebXR). Not deployed.",
+  "type": "module",
+  "dependencies": {
+    "iwer": "2.9.2"
+  }
+}
