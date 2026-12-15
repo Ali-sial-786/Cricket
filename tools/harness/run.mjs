@@ -26,7 +26,9 @@
 //
 // In the page: window.__game (set by src/main.js when loading is done), window.__step(n, hz),
 // window.__cam(x,y,z, lx,ly,lz, fov), window.__camOff() (give the camera back to the game),
-// window.__harnessErrors, window.__simT (ms of simulated time).
+// window.__harnessErrors, window.__simT (ms of simulated time), window.__seed(n) (async: reseed Math.random,
+// game.rng and the physics rng, and put the stepped clock on a fixed base: a repeatable passage).
+// In stepped mode no frame runs on the wall clock at all: manual mode starts as the game is set ready.
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -137,6 +139,22 @@ await page.addInitScript(({ manual }) => {
     camState = null;
   };
   window.__wantManual = manual;
+  // Stepped mode from the game's very first frame: main.js sets window.__game just before it starts its
+  // animation loop, so no frame runs on the wall clock (a busy machine would run a different number of them).
+  let gameRef;
+  Object.defineProperty(window, '__game', { configurable: true, get: () => gameRef, set: (v) => { gameRef = v; if (manual && v) window.__manual(true); } });
+  // Determinism (cost runs, digests): __seed(n) reseeds Math.random, game.rng and the physics world's rng
+  // (both seeded from Date.now at load) and puts the stepped clock on a fixed base, so the same build plays
+  // the same passage frame for frame. Call it before starting the session to be repeated.
+  window.__seed = async (n = 1) => {
+    const { makeRng } = await import('/src/physics/math.js');
+    const r = makeRng((n * 7919 + 13) >>> 0);
+    Math.random = () => r();
+    const g = window.__game;
+    if (g) { g.rng = makeRng(n >>> 0 || 1); if (g.world) g.world.rng = makeRng(((n + 6) >>> 0) || 7); }
+    if (isManual) window.__simT = 1e7;
+    return n;
+  };
 }, { manual: MANUAL });
 
 const t0 = Date.now();
