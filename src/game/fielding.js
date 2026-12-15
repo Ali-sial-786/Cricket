@@ -261,7 +261,7 @@ export class Fielding {
     // whole life of the object, so the per-frame code that reads it stays fast)
     this.keepOut = undefined; this.obstacles = undefined; this.lobTarget = undefined; this.lobFrom = undefined;
     this.keeperUp = undefined; this.keeperHow = undefined; this.attack = undefined; this.pendingRuns = undefined;
-    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this._states = null; this.nStatic = -1;
+    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this._states = null; this.nStatic = -1; this.nowT = 0;
     // (every field a fielder ever has, from the start and in this order: one
     // shape for all eleven, so the per-frame loops over them stay monomorphic)
     this.fielders = FIELD.map((f) => ({
@@ -1172,6 +1172,7 @@ export class Fielding {
     // going (he speeds up, turns and pulls up at a body's pace: no instant
     // starts, stops or changes of direction), and a facing that turns toward
     // the way he is going, or, standing, toward what he is watching.
+    this.nowT = t;
     if (this.hurry > 0) this.hurry = Math.max(0, this.hurry - dt);
     if (this.dead && this.started) this.goHome(dt, t);
     const watch = ball ? ball.pos : this.ballOverride ? this.ballOverride.pos : null;
@@ -1742,7 +1743,7 @@ export class Fielding {
   // For rendering.
   // (the same objects every call, refilled: read them before the next call)
   states() {
-    const F = this.fielders, S = this._states || (this._states = F.map(() => ({ x: 0, z: 0, face: 0, speed: 0, hidden: false, state: 'set', action: null, leap: null, crouch: false, await: false, armsUp: false, huddle: 0 })));
+    const F = this.fielders, S = this._states || (this._states = F.map(() => ({ x: 0, z: 0, face: 0, speed: 0, hidden: false, state: 'set', action: null, leap: null, crouch: false, await: false, armsUp: false, huddle: 0, under: -1, ux: 0, uy: 0, uz: 0 })));
     for (let i = 0; i < F.length; i++) {
       const f = F[i], s = S[i];
       s.x = f.pos.x; s.z = f.pos.z; s.face = f.yaw; s.speed = f.speed;
@@ -1752,6 +1753,10 @@ export class Fielding {
       // over the stumps, waiting for the throw: gloves up, a little crouched
       s.await = f.state === 'stumps' && !!f.target && distLT(f.pos.x - f.target.x, f.pos.z - f.target.z, 0.5) && !this.dead;
       s.armsUp = f.state === 'celebrate';
+      // going for a catch he has judged: s until it comes down to his hands, and where (under < 0: not)
+      const tk = f.state === 'chase' ? this.underTake(f) : null;
+      s.under = tk ? Math.max(0, (this.planT0 ?? this.nowT) + tk.t - this.nowT) : -1;
+      if (tk) { s.ux = tk.x; s.uy = tk.y; s.uz = tk.z; }
       // the wicket huddle: 1 in the ring, 2 come in from the deep, 3 the man in the middle
       s.huddle = f.state === 'huddle' ? (f.huddleMood === 'dejected' ? 4 : f.huddleInner ? 1 : 2) : f.huddleCenter && f.huddleUntil != null ? 3 : 0;
     }
