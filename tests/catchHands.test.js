@@ -71,3 +71,41 @@ test('the fingers close on the take in the hand that has it, the other stays ope
   ch.hide();
   assert.equal(ch.hands[1].grip.visible, false);
 });
+
+// REVIEW13 #12: the forearm ran on from the wrist at a fixed turn, and at a take its faded end could lie
+// over the ball (tinting it). It now goes from the wrist toward a guessed elbow (aimForearm): down and back
+// toward your shoulder, never across your line of sight to the ball in your hand.
+test('the forearm goes from the wrist toward your elbow, out of your line of sight to the ball', { skip }, async () => {
+  const { hands, ch } = await load();
+  const eye = new THREE.Vector3(0, 1.6, 0);
+  const headPose = { p: eye.clone(), q: new THREE.Quaternion() };
+  const poses = [
+    { name: 'chest, ahead', p: [0.18, 1.2, -0.42], e: [0, 0, 0] },
+    { name: 'low, at the knees', p: [0.2, 0.6, -0.35], e: [-0.9, 0, 0] },
+    { name: 'high, over the head', p: [0.12, 2.05, -0.25], e: [1.2, 0, 0] },
+    { name: 'wide, at the side', p: [0.55, 1.4, -0.2], e: [0.2, -1.0, 0] },
+  ];
+  const run = { held: 'right', two: false, holdPos: new THREE.Vector3() };
+  for (const P of poses) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...P.e));
+    const input = { xr: true, headPose, left: { connected: false, gripPose: { p: new THREE.Vector3(), q: new THREE.Quaternion() } }, right: { connected: true, gripPose: { p: new THREE.Vector3(...P.p), q } } };
+    for (let i = 0; i < 5; i++) ch.update(1 / 72, input, run, null, null);
+    const h = ch.hands[1], m = h.mesh, Pa = m.geometry.attributes.position, A = h.arm.value, v = new THREE.Vector3();
+    m.updateMatrixWorld(true);
+    const wrist = m.localToWorld(new THREE.Vector3()), ball = new THREE.Vector3(hands.HOLD.x, hands.HOLD.y, hands.HOLD.z).applyQuaternion(q).add(input.right.gripPose.p);
+    const seg = ball.clone().sub(eye), sl = seg.length(); seg.normalize();
+    let end = null, nearest = Infinity;
+    for (let i = 0; i < Pa.count; i++) {
+      if (Pa.getX(i) > -0.1) continue;
+      v.set(Pa.getX(i), Pa.getY(i), Pa.getZ(i)).applyMatrix3(A);
+      m.localToWorld(v);
+      const t = v.clone().sub(eye).dot(seg);
+      if (t > 0 && t < sl) nearest = Math.min(nearest, v.clone().sub(eye).sub(seg.clone().multiplyScalar(t)).length());
+      if (Pa.getX(i) < -0.18 && !end) end = v.clone();
+    }
+    assert.ok(nearest > 0.045, `${P.name}: the forearm comes within ${(nearest * 100).toFixed(1)} cm of your line of sight to the ball`);
+    // toward the shoulder (right, below and behind your eyes) more than the wrist is
+    const sh = new THREE.Vector3(0.19, 1.36, 0.06);
+    assert.ok(end.distanceTo(sh) < wrist.distanceTo(sh), `${P.name}: the forearm's end is no nearer your shoulder than the wrist`);
+  }
+});

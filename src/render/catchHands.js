@@ -6,6 +6,12 @@
 // drawn in toward it until its palm meets the ball (the hands are where the controllers are;
 // only that last few centimetres is made up). The left hand is the right one mirrored.
 //
+// The skin is shaded as skin (REVIEW13 #12): light wrapped round the fingers with a warm band where it
+// turns into shade, a soft sheen, palms paler than the backs, nails on the fingertips; a sweatband at
+// the wrist. The forearm runs from the wrist toward where your elbow would be (a two-bone guess from
+// your head and the controller), so it goes down and back out of your line of sight to the ball, and
+// its faded end never lies over the ball at the take.
+//
 // Built once (catchHands(scene) after the rig has loaded); update() each frame allocates nothing.
 // The fingers curl from the knuckle line (humanoid.js KNUCKLE) round an arc, in the hand's own frame,
 // the thumb brought in across the palm as they close.
@@ -22,14 +28,19 @@ const BEND_K = 1 / (RB + 0.015), BEND_L = 0.065, BEND_Y = 0.028;   // the finger
 const THUMB = { y: 0.01, z: 0.04, k: 1.0 };          // the thumb's turn across the palm: its axis (along the hand) and rad at curl 1
 const PULL_N = 0.14, PULL_T = 0.04;                 // m a hand may be drawn toward the ball it cups: along its palm's normal, across it
 const FORE = 0.3, FADE = [0.2, 0.1];                  // m of forearm kept behind the wrist joint (to the elbow), and where it fades out
-const ARM_BEND = 0.65;                                // rad the forearm is turned down from the hand's line
+const ARM_BEND = 0.65;                                // rad the forearm is turned down from the hand's line, with no elbow to aim at (the desktop)
+const WRIST_MAX = 1.25;                               // rad the forearm may turn from the hand's line at the wrist
+const BAND = [-0.064, -0.026];                        // m behind the wrist joint: the sweatband
+// Your arm, for the elbow's guess: the shoulder from the eyes (m: out to the side, down, back, in the head's
+// level frame), the upper arm and the forearm (wrist joint to elbow).
+const SHOULDER = { side: 0.19, down: 0.24, back: 0.06 }, UPPER = 0.29, FOREARM = 0.262;
 
 // The hand's geometry in its own frame, and where a ball sits in it at a curl (for the placing).
 function handGeometry(R) {
   const body = R.lods[0].find((p) => p.name === 'Athlete_Body').geo;
   const P = body.attributes.position, N = body.attributes.normal, KT = body.attributes.kit, I = body.index.array;
   const { o, a, n } = R.grip, z = new THREE.Vector3().crossVectors(a, n);
-  const map = new Int32Array(P.count).fill(-1), pos = [], nrm = [], col = [];
+  const map = new Int32Array(P.count).fill(-1), pos = [], nrm = [], col = [], kind = [];
   const d = new THREE.Vector3(), q = new THREE.Vector3();
   for (let v = 0; v < P.count; v++) {
     if (KT.getX(v) !== 5 || P.getX(v) >= 0) continue;          // (skin, on the figure's right)
@@ -40,24 +51,56 @@ function handGeometry(R) {
     d.set(P.getX(v), P.getY(v), P.getZ(v)).sub(o);
     // (the forearm turned down from the wrist, away from the thumb, as it runs from a controller held
     // pointing ahead -- not straight back at your eyes, where you would look down it into its faded end)
-    const b = ARM_BEND * THREE.MathUtils.smoothstep(-t, 0, 0.04), cb = Math.cos(b), sb = Math.sin(b), pt = t, pz = d.dot(z);
-    pos.push(pt * cb - pz * sb, d.dot(n), pt * sb + pz * cb);
+    // (turned at the wrist toward the elbow in the vertex shader, uArm: here it runs straight on from the hand)
+    pos.push(t, d.dot(n), d.dot(z));
     q.set(N.getX(v), N.getY(v), N.getZ(v));
-    const nt = q.dot(a), nz = q.dot(z);
-    nrm.push(nt * cb - nz * sb, q.dot(n), nt * sb + nz * cb);
+    nrm.push(q.dot(a), q.dot(n), q.dot(z));
     const ao = 0.55 + 0.45 * KT.getY(v), fade = THREE.MathUtils.smoothstep(t, -FADE[0], -FADE[1]);
     col.push(ao, ao, ao, fade);
+    kind.push(0);
   }
   const idx = [];
   for (let i = 0; i < I.length; i += 3) {
     const A = map[I[i]], B = map[I[i + 1]], C = map[I[i + 2]];
     if (A >= 0 && B >= 0 && C >= 0) idx.push(A, B, C);
   }
+  // the sweatband: a ribbed sleeve round the wrist, its section the forearm's own a few millimetres out,
+  // its edges rolled (kind 1: the shader gives it its colour and ribs)
+  {
+    const NA = 20, base = pos.length / 3, rows = [[BAND[0], 0.0015], [BAND[0] + 0.004, 0.0038], [BAND[1] - 0.004, 0.0038], [BAND[1], 0.0015]];
+    let cy = 0, cz = 0, cn = 0;
+    for (let i = 0; i < base; i++) if (pos[i * 3] > BAND[0] - 0.006 && pos[i * 3] < BAND[1] + 0.006) { cy += pos[i * 3 + 1]; cz += pos[i * 3 + 2]; cn++; }
+    cy /= Math.max(1, cn); cz /= Math.max(1, cn);
+    const rAt = (t, ang) => {
+      let r = 0.026;
+      for (let i = 0; i < base; i++) {
+        if (Math.abs(pos[i * 3] - t) > 0.008) continue;
+        const dy = pos[i * 3 + 1] - cy, dz = pos[i * 3 + 2] - cz, da = Math.atan2(dz, dy) - ang;
+        if (Math.abs(Math.atan2(Math.sin(da), Math.cos(da))) < 0.4) r = Math.max(r, Math.hypot(dy, dz));
+      }
+      return r;
+    };
+    for (const [t, out] of rows) for (let k = 0; k < NA; k++) {
+      const ang = (k / NA) * Math.PI * 2, r = rAt(t, ang) + out;
+      pos.push(t, cy + Math.cos(ang) * r, cz + Math.sin(ang) * r);
+      const tilt = t === BAND[0] ? -0.6 : t === BAND[1] ? 0.6 : 0;
+      nrm.push(tilt, Math.cos(ang), Math.sin(ang));
+      col.push(0.9, 0.9, 0.9, 1);
+      kind.push(1);
+    }
+    for (let r = 0; r < rows.length - 1; r++) for (let k = 0; k < NA; k++) {
+      const a0 = base + r * NA + k, a1 = base + r * NA + (k + 1) % NA, b0 = a0 + NA, b1 = a1 + NA;
+      idx.push(a0, a1, b0, a1, b1, b0);
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.attributes.normal.normalized = false;
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setAttribute('kind', new THREE.Float32BufferAttribute(kind, 1));
   g.setIndex(idx);
+  { const Nn = g.attributes.normal; for (let i = 0; i < Nn.count; i++) { const x = Nn.getX(i), y = Nn.getY(i), w = Nn.getZ(i), l = Math.hypot(x, y, w) || 1; Nn.setXYZ(i, x / l, y / l, w / l); } }
   g.computeBoundingSphere();
   return g;
 }
@@ -106,14 +149,22 @@ export function nestle(geo, c, out) {
 // (two passes over the one geometry: the hand and the forearm's solid part opaque, then the faded end
 // blended without writing depth -- else, the forearm running back toward your eyes, its faded end hid
 // the hand behind it)
-function handMaterial(curl, fade) {
+// arm: { value: Matrix3 } the forearm's turn at the wrist (hand frame), shared by a hand's two passes.
+// ball: { value: Vector4 } the ball (world xyz, w 1 when it counts): the faded pass is never drawn over it.
+function handMaterial(curl, arm, fade, ball) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xc89a7a, vertexColors: true, transparent: fade, depthWrite: !fade });
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uCurl = curl;
+    sh.uniforms.uCurl = curl; sh.uniforms.uArm = arm; sh.uniforms.uBallW = ball;
     const K = KNUCKLE.toFixed(4), f = (x) => x.toFixed(4);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uCurl;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+        uniform float uCurl; uniform mat3 uArm; attribute float kind;
+        varying vec3 vHandP; varying vec3 vHandN; varying float vKind; varying vec3 vWorldP;`)
       .replace('#include <beginnormal_vertex>', `
         vec3 objectNormal = vec3(normal);
+        vHandP = position; vHandN = normal; vKind = kind;
+        // (the forearm, behind the wrist joint, turned toward the elbow: all of it past 3.5 cm back, eased in from the wrist)
+        float aw = 1.0 - smoothstep(-0.035, 0.0, position.x);
+        objectNormal = normalize(mix(objectNormal, uArm * objectNormal, aw));
         float cs_ = position.x - ${K}, ck = uCurl * ${f(BEND_K)} + 1e-4, cth = cs_ > 0.0 ? ck * min(cs_, ${f(BEND_L)}) : 0.0;
         float cc = cos(cth), csn = sin(cth);
         objectNormal.xy = vec2(objectNormal.x * cc - objectNormal.y * csn, objectNormal.x * csn + objectNormal.y * cc);
@@ -122,20 +173,75 @@ function handMaterial(curl, fade) {
         objectNormal.yz = vec2(objectNormal.y * pc + objectNormal.z * ps, -objectNormal.y * ps + objectNormal.z * pc);`)
       .replace('#include <begin_vertex>', `
         vec3 transformed = vec3(position);
+        if (aw > 0.0) transformed = mix(transformed, uArm * transformed, aw);
         if (cs_ > 0.0) {
           float e_ = max(0.0, cs_ - ${f(BEND_L)}), m_ = position.y - ${f(BEND_Y)};
           transformed.x = ${K} + csn / ck + e_ * cc - m_ * csn; transformed.y = ${f(BEND_Y)} + (1.0 - cc) / ck + e_ * csn + m_ * cc;
         }
         if (tw > 0.0) { float dy_ = transformed.y - ${f(THUMB.y)}, dz_ = transformed.z - ${f(THUMB.z)};
-          transformed.y = ${f(THUMB.y)} + dy_ * pc + dz_ * ps; transformed.z = ${f(THUMB.z)} - dy_ * ps + dz_ * pc; }`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-        if (diffuseColor.a ${fade ? '>=' : '<'} 0.995) discard;`);
+          transformed.y = ${f(THUMB.y)} + dy_ * pc + dz_ * ps; transformed.z = ${f(THUMB.z)} - dy_ * ps + dz_ * pc; }
+        vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vHandP; varying vec3 vHandN; varying float vKind; varying vec3 vWorldP; uniform vec4 uBallW;
+        float gSSS = 1.0, gSpec = 0.05;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (diffuseColor.a ${fade ? '>=' : '<'} 0.995) discard;
+        ${fade ? `// (the faded forearm is never blended over the ball: where it is in front of it, it is not drawn)
+        if (uBallW.w > 0.5) {
+          vec3 r = vWorldP - cameraPosition, b = uBallW.xyz - cameraPosition; float rl = length(r); vec3 rd = r / rl;
+          float tb = dot(b, rd);
+          if (rl < tb && length(b - rd * tb) < ${f(RB * 1.25)}) discard;
+        }` : ''}
+        {
+          // skin (hand frame, before the curl: x along the hand, y out of the palm). The palm and the
+          // fingers' undersides paler and pinker (the more so on dark skin), the backs and knuckles a shade
+          // darker; nails on the backs of the fingertips; a faint mottle
+          vec3 sk = diffuseColor.rgb;
+          float lum = dot(sk, vec3(0.3, 0.55, 0.15)), dark = smoothstep(0.45, 0.15, lum);
+          float palm = smoothstep(-0.1, 0.6, vHandN.y) * smoothstep(-0.03, 0.0, vHandP.x);
+          vec3 palmC = mix(sk * vec3(1.08, 0.98, 0.94), mix(sk, vec3(0.78, 0.6, 0.52), 0.55), dark);
+          sk = mix(sk, palmC, palm);
+          float knuck = exp(-pow((vHandP.x - ${K}) / 0.012, 2.0)) * smoothstep(0.0, -0.6, vHandN.y);
+          sk *= 1.0 - 0.1 * knuck - 0.05 * smoothstep(0.0, -0.7, vHandN.y);
+          float tipX = vHandP.x - ${K};
+          float nail = smoothstep(0.052, 0.06, tipX) * smoothstep(-0.35, -0.7, vHandN.y);
+          sk = mix(sk, mix(vec3(0.86, 0.68, 0.64), sk, 0.35) * (0.95 + 0.1 * dark), nail * 0.85);
+          gSpec = mix(0.05, 0.3, nail);
+          sk *= 1.0 + 0.035 * sin(vHandP.x * 210.0 + 1.3 * sin(vHandP.z * 170.0)) * sin(vHandP.z * 190.0 - vHandP.y * 120.0);
+          diffuseColor.rgb = sk;
+          // the sweatband: off-white towelling in ribs round the wrist, its rolled edges in shade
+          if (vKind > 0.5) {
+            float rib = 0.93 + 0.07 * sin(atan(vHandP.z, vHandP.y) * 44.0);
+            float edge = smoothstep(0.0, 0.006, min(vHandP.x - ${f(BAND[0])}, ${f(BAND[1])} - vHandP.x));
+            diffuseColor.rgb = vec3(0.9, 0.89, 0.86) * rib * (0.78 + 0.22 * edge);
+            gSSS = 0.0; gSpec = 0.0;
+          }
+        }`)
+      .replace('#include <lights_lambert_pars_fragment>', `
+        varying vec3 vViewPosition;
+        struct LambertMaterial { vec3 diffuseColor; float specularStrength; };
+        // skin: light wrapped round the fingers, a warm red band where it turns into shade, a soft broad sheen
+        void RE_Direct_Hand( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          float nl = dot( geometryNormal, directLight.direction ), w = 0.35 * gSSS + 0.1;
+          vec3 irr = directLight.color * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
+          irr += directLight.color * gSSS * vec3( 0.4, 0.12, 0.05 ) * max( 0.0, max( 0.0, ( nl + 0.5 ) / 1.5 ) - max( nl, 0.0 ) );
+          reflectedLight.directDiffuse += irr * BRDF_Lambert( material.diffuseColor );
+          vec3 H = normalize( directLight.direction + geometryViewDir );
+          reflectedLight.directSpecular += directLight.color * gSpec * pow( max( dot( geometryNormal, H ), 0.0 ), 12.0 ) * smoothstep( -0.05, 0.3, nl );
+        }
+        void RE_IndirectDiffuse_Hand( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+        }
+        #define RE_Direct RE_Direct_Hand
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_Hand`);
   };
-  mat.customProgramCacheKey = () => 'catchHand2' + (fade ? 'f' : 'o');
+  mat.customProgramCacheKey = () => 'catchHand4' + (fade ? 'f' : 'o');
   return mat;
 }
 
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _s = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _qa = new THREE.Quaternion();
+const _x = new THREE.Vector3(-1, 0, 0);
 
 export class CatchHands {
   constructor(scene) {
@@ -147,9 +253,10 @@ export class CatchHands {
     this.b2 = nestle(geo, CURL.two, new THREE.Vector3());        // ... and cupped in two
     // The hand placed so the ball held in it is at HOLD.
     const off = this.b1.clone().applyQuaternion(toGrip).multiplyScalar(-1).add(new THREE.Vector3(HOLD.x, HOLD.y, HOLD.z));
+    this.ballW = { value: new THREE.Vector4() };                   // (the ball, world: see handMaterial)
     this.hands = [0, 1].map((i) => {
-      const curl = { value: CURL.open };
-      const mesh = new THREE.Mesh(geo, handMaterial(curl, false)), fade = new THREE.Mesh(geo, handMaterial(curl, true));
+      const curl = { value: CURL.open }, arm = { value: new THREE.Matrix3().setFromMatrix4(_m.makeRotationY(-ARM_BEND)) };
+      const mesh = new THREE.Mesh(geo, handMaterial(curl, arm, false, this.ballW)), fade = new THREE.Mesh(geo, handMaterial(curl, arm, true, this.ballW));
       for (const m of [mesh, fade]) { m.position.copy(off); m.quaternion.copy(toGrip); m.frustumCulled = false; }
       mesh.name = i ? 'catchHandR' : 'catchHandL'; fade.name = mesh.name + 'Fade';
       const grip = new THREE.Group();                             // at the controller's grip
@@ -158,7 +265,7 @@ export class CatchHands {
       mirror.add(mesh, fade); grip.add(mirror);
       grip.visible = false;
       scene.add(grip);
-      return { grip, mirror, mesh, fade, curl, target: CURL.open };
+      return { grip, mirror, mesh, fade, curl, arm, target: CURL.open };
     });
     this.material = this.hands.flatMap((h) => [h.mesh.material, h.fade.material]);
     // (the desktop's one hand: raised in front of you, palm to the ball, fingers up)
@@ -179,6 +286,8 @@ export class CatchHands {
   update(dt, input, run, desk, headQ) {
     this.visible = true;
     const held = run && run.held, two = held && run.two && run.cupped !== false;
+    { const b = held ? run.holdPos : run && run.g && run.g.world && run.g.world.ball ? run.g.world.ball.pos : null;
+      if (b) this.ballW.value.set(b.x, b.y, b.z, 1); else this.ballW.value.w = 0; }
     for (let i = 0; i < 2; i++) {
       const h = this.hands[i], side = i ? 'right' : 'left', g = h.grip;
       h.target = !held ? CURL.open : two ? CURL.two : (held === side || held === 'mouse') ? CURL.one : CURL.rest;
@@ -197,6 +306,7 @@ export class CatchHands {
         g.quaternion.copy(_q.set(headQ.x, headQ.y, headQ.z, headQ.w)).multiply(this.deskQ);
         g.position.set(desk.x, desk.y, desk.z).sub(_v.set(HOLD.x, HOLD.y, HOLD.z).applyQuaternion(g.quaternion));
       }
+      if (input.xr) this.aimForearm(h, i ? 1 : -1, input.headPose);
       // Cupped in two: each hand drawn in toward the ball until its palm meets it.
       if (two && input.xr) {
         g.updateMatrixWorld(true);
@@ -212,5 +322,40 @@ export class CatchHands {
         g.position.add(_v);
       }
     }
+  }
+
+  // The forearm turned at the wrist toward where your elbow is (a guess): your shoulder from your eyes
+  // (SHOULDER, in the head's level frame), the elbow where an upper arm and a forearm of your length
+  // meet between it and your wrist, bent down and out (as an arm reaching for a ball is). side: -1
+  // left, +1 right; head: { p, q } (world). Into h.arm (the hand frame), at most WRIST_MAX from the hand's line.
+  aimForearm(h, side, head) {
+    if (!head || !head.p) return;
+    const hq = head.q;
+    _f.set(0, 0, -1).applyQuaternion(_qa.set(hq.x, hq.y, hq.z, hq.w)).setY(0);
+    if (_f.lengthSq() < 1e-6) _f.set(0, 0, -1);
+    _f.normalize(); _r.set(-_f.z, 0, _f.x);                          // (level: ahead, and to the right)
+    _s.set(head.p.x, head.p.y, head.p.z).addScaledVector(_r, side * SHOULDER.side).addScaledVector(_f, -SHOULDER.back);
+    _s.y -= SHOULDER.down;
+    h.grip.updateMatrixWorld(true);
+    _w.set(0, 0, 0); h.mesh.localToWorld(_w);                        // (the wrist joint: the hand frame's origin)
+    _v.subVectors(_w, _s);
+    const D = Math.min(UPPER + FOREARM - 1e-3, Math.max(0.08, _v.length()));
+    _v.normalize();
+    // (the bend's way: down, and out to the arm's side, square to the shoulder-to-wrist line)
+    _u.set(0, -1, 0).addScaledVector(_r, side * 0.6);
+    _u.addScaledVector(_v, -_u.dot(_v));
+    if (_u.lengthSq() < 1e-6) _u.set(0, -1, 0).addScaledVector(_v, -_v.y);
+    _u.normalize();
+    const a = (UPPER * UPPER - FOREARM * FOREARM + D * D) / (2 * D), hh = Math.sqrt(Math.max(0, UPPER * UPPER - a * a));
+    _e.copy(_s).addScaledVector(_v, a).addScaledVector(_u, hh);      // the elbow (world)
+    h.mesh.worldToLocal(_e);                                          // (the hand frame: the mirror for the left hand included)
+    const l = _e.length();
+    if (l < 1e-4) return;
+    _e.multiplyScalar(1 / l);
+    // from the hand's line behind the wrist (-x) to the elbow, at most WRIST_MAX
+    const ang = Math.acos(Math.max(-1, Math.min(1, _e.dot(_x))));
+    _qa.setFromUnitVectors(_x, _e);
+    if (ang > WRIST_MAX) _qa.slerp(_q.identity(), 1 - WRIST_MAX / ang);
+    h.arm.value.setFromMatrix4(_m.makeRotationFromQuaternion(_qa));
   }
 }
