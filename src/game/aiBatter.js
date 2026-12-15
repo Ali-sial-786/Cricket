@@ -24,11 +24,12 @@ const UP = new Vec3(0, 1, 0);
 // A block keeps the hands in by the ball, so it reaches less far (defOff).
 export const REACH = { off: 1.1, defOff: 0.95, leg: -1.0, high: 2.0 };
 const offReach = (type) => (type === 'defend' || type === 'backdef' ? REACH.defOff : REACH.off);
-export const canReach = (x, y, type) => x <= offReach(type) && x >= REACH.leg && y <= REACH.high;
+// (sx: where he stands across from his guard, + to off: stepped away to leg, -0.4 or so, he reaches that much less far to off)
+export const canReach = (x, y, type, sx = 0) => x - sx <= offReach(type) && x - sx >= REACH.leg && y <= REACH.high;
 // Where his pads are (x) for a ball he plays at (plan.C) or leaves: with the
 // front leg by the ball, but never further to leg than his stance (a ball down
 // the leg side goes past his legs, not into them).
-export const padX = (plan) => Math.max(plan && plan.C ? plan.C.x - 0.14 : BASE.x, BASE.x);
+export const padX = (plan) => plan && plan.away ? BASE.x - plan.away : Math.max(plan && plan.C ? plan.C.x - 0.14 : BASE.x, BASE.x);
 // The front pad's box playing forward (AIBatter.padAt), for the ball's centre: the pad (16 cm across) and
 // the ball's radius either side of the shin (`off` m to the off side of the foot); its middle `ahead` m
 // behind the foot, reaching `front` toward the bowler (its face 2 cm ahead of the foot) and `back` behind.
@@ -114,7 +115,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   const full = fullness(L, sp);
   const attack = r() < aggression;
   const mistake = r() < skill.mistakeRate;
-  let type, push = false, pow = 1, glance = false, dab = false;
+  let type, push = false, pow = 1, glance = false, dab = false, dig = false;
   if (L < 0) type = 'drive';                                // full toss: hit it
   else if (yb > 1.3) {                                      // bouncer
     if (xb > 0.35 && attack) type = 'cut';
@@ -126,9 +127,15 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
     else if (xb < -0.12) type = attack || r() < 0.7 ? 'pull' : 'backdef';
     else type = hitsStumps ? ((attack || r() < 0.35) && yb > 0.95 ? 'pull' : 'backdef') : (attack || r() < 0.55 ? 'pull' : 'leave');
   } else if (L < 1.5) {                                     // yorker: dig it out
-    if (xb < -0.25) type = 'flick';
+    // (expecting it -- the last few have been full -- he is ready to come down on it and squeeze it
+    // into a gap for one, or open the face to third man, rather than just keep it out; stepped away
+    // to leg to make room, he jams it out through the off side, or squeezes it past the keeper)
+    const e = info.expect || 0;
+    if (info.pre === 'away') { if (r() < 0.3) { type = 'defend'; dig = dab = true; } else type = 'drive'; }
+    else if (xb < -0.25) type = 'flick';
     else if (xb > 0.55) type = attack ? 'drive' : 'leave';
-    else type = attack && r() < 0.3 ? 'drive' : 'defend';
+    else if (attack && r() < 0.3) type = 'drive';
+    else { type = 'defend'; dig = e > 0 && r() < 0.15 + 0.6 * e; dab = dig && xb > -0.05 && r() < 0.45; }
     pow = 0.55;
   } else if (full > 0) {                                    // pitched up: the half-volley is there to drive
     const drive = r() < Math.min(0.95, (0.4 + 0.6 * full) * (0.6 + aggression));
@@ -160,7 +167,10 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   if (type === 'leave') return { type: 'leave', ang: 0, loft: 0, pow: 1 };
   const t = SHOTS[push ? 'push' : type];
   let ang = 0;
-  if (type === 'drive') ang = clamp(xb * 2.2, -0.55, 0.8);
+  // (backed away to leg: hit inside-out through extra cover -- jammed out from a yorker, straighter still)
+  if (type === 'drive' && info.pre === 'away') ang = L >= 0 && L < 1.5 ? clamp(xb * 1.1, -0.1, 0.4) : clamp(xb * 1.3, 0, 0.5);
+  else if (type === 'drive') ang = clamp(xb * 2.2, -0.55, 0.8);
+  else if (dig) ang = dab ? 0.42 + 0.15 * r() : (r() < 0.5 ? -1 : 1) * (0.2 + 0.18 * r());   // dug out: squeezed to third man, or angled into a gap
   else if (dab) ang = 0.5 + 0.15 * r();                            // opened the face: down to third man
   // into the gap in front of square: off the stumps to leg (into the bigger gap), outside off to the off side
   else if (push) ang = (r() < clamp(0.75 - 3 * xb, 0.2, 0.85) ? -1 : 1) * (t.ang[0] + (t.ang[1] - t.ang[0]) * r()) + clamp(xb * 0.3, -0.06, 0.08);
@@ -194,6 +204,7 @@ export class AIBatter {
     this.plan = null;
     this.skill = cfg.ai.medium;
     this.aggression = 0.4;
+    this.expect = 0;                  // how much he expects the full one (sawLength)
     this.tReady = null;               // when the backlift started (the bowler is about to deliver)
     this.stancePose = STANCE_POSE.clone();
     this._pose = new Pose(); this._pre = new Pose(); this._sw = new Pose();
@@ -204,6 +215,27 @@ export class AIBatter {
 
   setDifficulty(d) { this.skill = this.cfg.ai[d] || this.cfg.ai.medium; }
 
+  // What he has been getting: expect (0..1) goes up with each full one (a yorker, or the full toss or
+  // half-volley that one came out as) and down with each that is not (CONFIG.ai.fullBall). A batter at
+  // the death knows when the bowler is going for the toes.
+  sawLength(L) {
+    const F = this.cfg.ai.fullBall;
+    if (!F) return;
+    this.expect = this.expect * (1 - F.learn) + (L < F.len ? F.learn : 0);
+  }
+
+  // Before the ball is bowled, from what he expects: set up for the full one (CONFIG.ai.fullBall; the
+  // skill's premed). 'out' -- stand a stride out of his crease, so the yorker is a full toss to him; 'away'
+  // -- back away to leg, so it is outside his off stump with room to hit it through the off side. Either
+  // way he is committed, and a ball of another length catches him out of position. null: neither.
+  premeditate(r, speed) {
+    const F = this.cfg.ai.fullBall;
+    if (!F || speed < 27.5) return null;                 // (the spinner he goes down the pitch to: planDelivery's charge)
+    const p = (this.skill.premed ?? 0) * clamp((this.expect - F.from) / F.span, 0, 1) * (0.5 + this.aggression);
+    if (!(p > 0) || !(r() < p)) return null;
+    return r() < F.out ? { kind: 'out', d: F.outM[0] + (F.outM[1] - F.outM[0]) * r() } : { kind: 'away', d: F.awayM[0] + (F.awayM[1] - F.awayM[0]) * r() };
+  }
+
   // A particular batter: profile.sigma scales the timing / placement errors
   // of the difficulty's standard batter (1 = standard, more = worse).
   setProfile(d, profile = null) {
@@ -213,6 +245,8 @@ export class AIBatter {
   }
 
   reset() { this.plan = null; this.tReady = null; }
+  // (a new innings, or a new game: he has seen nothing yet)
+  forget() { this.expect = 0; }
 
   // The bowler is in the delivery stride: pick the bat up.
   setReady(t) { if (this.tReady == null) this.tReady = t; }
@@ -224,9 +258,22 @@ export class AIBatter {
     const gauss = () => { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     if (this.tReady == null || this.tReady > t0 - 0.1) this.tReady = t0 - 0.1;
     const info = analyzeDelivery(state, this.skill.readFactor, this.cfg);
+    const speed = hypot3(state.vel.x, state.vel.y, state.vel.z);
+    // Set up for the full one before it is bowled (premeditate): the ball as he will meet it -- from a
+    // stride down, its length that much less (inside 0.3 m: a full toss to him); backed away, its line
+    // that much further outside his off stump.
+    const exp = this.expect;
+    const pre = this.premeditate(r, speed);
+    this.sawLength(info.length);
+    let rel = info;
+    if (pre) {
+      const L = pre.kind === 'out' ? (info.length < 0 || info.length - pre.d < 0.3 ? -1 : info.length - pre.d) : info.length;
+      rel = { ...info, length: L, xb: info.xb + (pre.kind === 'away' ? pre.d : 0), pre: pre.kind };
+    }
+    rel.expect = exp;
     // (intent: a better batter backs himself to go after the ball he can hit)
-    const shot = chooseShot(info, this.skill, clamp(this.aggression + (this.skill.intent || 0), 0, 1), r);
-    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5) };
+    const shot = chooseShot(rel, this.skill, clamp(this.aggression + (this.skill.intent || 0), 0, 1), r);
+    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0 };
     if (shot.type === 'leave') {
       plan.leavePose = shot.duck ? DUCK_POSE : LEAVE_POSE;
       plan.tSwingStart = plan.tCommit + 0.25;
@@ -234,8 +281,9 @@ export class AIBatter {
       this.plan = plan;
       return plan;
     }
+    if (pre) { plan.pre = pre.kind; if (pre.kind === 'out') plan.adv = pre.d; else plan.away = pre.d; }
+    const sx = -plan.away;
     // Down the pitch to a slow, flighted ball (risk: beaten in the flight and stumped).
-    const speed = hypot3(state.vel.x, state.vel.y, state.vel.z);
     const chance = (opts.charge ?? 0) * (0.25 + 0.75 * this.aggression);
     if (chance > 0 && speed < 27.5 && info.length > 2.6 && info.length < 8 && Math.abs(info.xb) < 0.45 && r() < chance) {
       plan.adv = clamp(info.length - 2.0, 0.6, 1.5);
@@ -245,23 +293,24 @@ export class AIBatter {
       shot.charge = true;
     }
     // What goes wrong (if anything) in playing it: decided now, carried through the late correction.
-    const ex = this.misplay(info, shot, speed, r, plan);
+    const ex = this.misplay(info, shot, speed, r, plan, rel);
     const T = SHOTS[shot.push ? 'push' : shot.type];
     let zc = T.zc - plan.adv;
     if (shot.type === 'drive' && !plan.adv && info.length >= 0 && info.length < 1.6) zc = -1.35; // dig out yorkers
     const c = crossingAtZ(info.pred, zc) || crossingAtZ(info.pred, -1.2);
-    if (!c || !canReach(c.x, c.y, shot.type)) {                         // out of reach: let it go
+    if (!c || !canReach(c.x, c.y, shot.type, sx)) {                     // out of reach: let it go
       const duck = !!c && c.y > REACH.high;
-      plan.shot = { type: 'leave', duck, ang: 0, loft: 0 }; plan.adv = 0; plan.leavePose = duck ? DUCK_POSE : LEAVE_POSE;
+      plan.shot = { type: 'leave', duck, ang: 0, loft: 0 }; plan.adv = 0; plan.away = 0; plan.leavePose = duck ? DUCK_POSE : LEAVE_POSE;
       plan.tSwingStart = plan.tSwingEnd = plan.tCommit + (c ? 0.25 : 0); this.plan = plan; return plan;
     }
     // (a block is played late, under the eyes, with the hands by the ball: placed a good deal better than a swing)
     // (and a drive at a half-volley -- pitched up, nothing to read after it lands -- better than one at a good length, and better timed)
-    const halfVolley = shot.type === 'drive' && !plan.adv && info.length >= 1.4 && info.length < 4.2;
+    // (set up for the full one and getting it -- a stride out to a full toss, backed away from the full one -- the same)
+    const halfVolley = shot.type === 'drive' && ((!plan.adv && info.length >= 1.4 && info.length < 4.2) || (plan.pre && rel.length < 2.6));
     const ps = this.skill.posSigma * (shot.type === 'defend' || shot.type === 'backdef' ? DEF_POS : halfVolley ? HALF_VOLLEY_POS : 1);
     // (Cp: where he reads it -- his feet and pads go there; C: where the bat goes, with the misplay)
-    const Cp = new Vec3(clamp(c.x + gauss() * ps, REACH.leg, offReach(shot.type)), clamp(c.y + gauss() * ps * 0.7, 0.06, REACH.high), c.z);
-    const C = new Vec3(clamp(Cp.x + ex.dx, REACH.leg, offReach(shot.type)), clamp(Cp.y + ex.dy, 0.04, REACH.high), c.z);
+    const Cp = new Vec3(clamp(c.x + gauss() * ps, REACH.leg + sx, offReach(shot.type) + sx), clamp(c.y + gauss() * ps * 0.7, 0.06, REACH.high), c.z);
+    const C = new Vec3(clamp(Cp.x + ex.dx, REACH.leg + sx, offReach(shot.type) + sx), clamp(Cp.y + ex.dy, 0.04, REACH.high), c.z);
     const Tc = t0 + c.t + gauss() * this.skill.timingSigma * (halfVolley ? HALF_VOLLEY_POS : 1) + ex.dt;
     this.buildSwing(plan, T, shot, C, Tc, Cp);
     this.plan = plan;
@@ -272,10 +321,13 @@ export class AIBatter {
   // that moves late): its pace, the movement he did not pick (m at the stumps), the length (a
   // good length is hardest to get forward or back to; a yorker hardest of all) and the line
   // (at the stumps or in the corridor outside off he has to play).
-  static hardness(info, speed, misread) {
-    const L = info.length;
+  // (expecting the yorker -- info.expect -- he is ready for it, and it is that much less hard; set up for the
+  // full one -- info.pre -- and it is not, he is caught out of position: CONFIG.ai.fullBall)
+  static hardness(info, speed, misread, cfg = CONFIG) {
+    const L = info.length, F = cfg.ai.fullBall || {};
     const pace = clamp((speed - 18) / 20, 0, 1.1);
-    const len = L < 0 ? 0 : Math.exp(-(((L - goodLength(speed)) / 1.5) ** 2)) + (L < 1.6 ? 0.8 : 0);
+    const len = (L < 0 ? 0 : Math.exp(-(((L - goodLength(speed)) / 1.5) ** 2)) + (L < 1.6 ? 0.8 * (1 - (F.ready ?? 0) * (info.expect || 0)) : 0))
+      * (info.pre && L > 2.6 ? F.caught ?? 1 : 1) + (info.pre ? (F.move ?? 0) : 0);   // (on the move as it is bowled)
     const move = clamp(misread / 0.06, 0, 1);
     const line = info.xb > -0.15 && info.xb < 0.32 ? 1 : 0.6;
     return (0.2 + 0.4 * pace + 0.5 * len * (0.3 + 0.7 * pace) + 0.2 * move) * line;
@@ -293,15 +345,18 @@ export class AIBatter {
   //   a drive: the edge, early (in the air), late; a lofted one skied (its own chance: skill.miscue);
   //   the pull and cut: the top edge, under it, early, late.
   // The shot may change ('across' plays the flick; 'crease' the back-foot block).
-  misplay(info, shot, speed, r, plan) {
+  // rel: the ball as he meets it (planDelivery: from a stride down the pitch, or backed away to leg), info by default.
+  misplay(info, shot, speed, r, plan, rel = info) {
     const ex = plan.ex = { kind: null, dx: 0, dy: 0, dt: 0 };
     if (shot.type === 'leave') return ex;
     const tr = analyzeDelivery(info.state, 1, this.cfg);
     const misread = Math.hypot(tr.xb - info.xb, 0.5 * (tr.yb - info.yb));
-    const H = AIBatter.hardness(info, speed, misread);
+    const H = AIBatter.hardness(rel, speed, misread, this.cfg);
     const attacking = shot.type === 'drive' || shot.type === 'pull' || shot.type === 'cut' || shot.charge;
     // (to a spinner he has longer to see it: a misplay is rarer -- the men round the bat punish the ones he makes)
-    const p = clamp(this.skill.err * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
+    // (errFull: a better batter is surer against the full straight one -- his misplays come more at a good length)
+    const fullStraight = (info.hitsStumps || Math.abs(info.xb) < 0.12) && rel.length >= 0 && (rel.length < 1.6 || fullness(rel.length, speed) > 0);
+    const p = clamp(this.skill.err * (fullStraight ? this.skill.errFull ?? 1 : 1) * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
     ex.p = p; ex.H = H;
     // The slog skied: going over the top (a lofted drive) he gets under it, off the bottom of the bat --
     // up, and not far: a skier for the man in the deep or the one running back from the ring. More when
@@ -321,10 +376,12 @@ export class AIBatter {
       return ex;
     }
     if (!(r() < p)) return ex;
-    const u = r(), j = (a, b) => a + (b - a) * r(), L = info.length;
+    const u = r(), j = (a, b) => a + (b - a) * r(), L = rel.length;
     const straight = info.hitsStumps || Math.abs(info.xb) < 0.12;
     let kind;
-    if (shot.type === 'pull' || shot.type === 'cut') kind = u < 0.45 ? 'top' : u < 0.6 ? 'under' : u < 0.8 ? 'early' : 'late';
+    // (backed away to leg and swinging at one on the stumps: missed, it is bowled -- under it, past the edge, late or the inside edge on)
+    if (plan.pre === 'away' && shot.type === 'drive') kind = u < 0.3 ? 'under' : u < 0.55 ? 'edge' : u < 0.8 ? 'miss' : 'late';
+    else if (shot.type === 'pull' || shot.type === 'cut') kind = u < 0.45 ? 'top' : u < 0.6 ? 'under' : u < 0.8 ? 'early' : 'late';
     else if (straight && L >= 0 && L < 1.6) kind = u < 0.35 ? 'crease' : u < 0.6 ? 'across' : u < 0.75 ? 'under' : 'late';
     else if (straight && L >= 0 && fullness(L, speed) > 0 && !shot.charge) kind = u < 0.45 ? 'across' : u < 0.75 ? 'late' : u < 0.85 ? 'gate' : 'edge';
     else if (shot.type === 'drive') kind = u < 0.4 ? 'edge' : u < 0.75 ? 'early' : u < 0.9 ? 'late' : 'gate';
@@ -396,7 +453,8 @@ export class AIBatter {
     plan.tSwingEnd = Tc + plan.Tf;
     plan.foot = T.foot;
     // Hands at the top of the backswing and at the finish (relative to the contact hands).
-    const bx = BASE.x, bz = BASE.z - adv;
+    const away = plan.away || 0;
+    const bx = BASE.x - away, bz = BASE.z - adv;
     const top = new Vec3(bx + T.top[0], T.top[1], bz + T.top[2]);
     if (T.foot === 'front' && !adv) top.x += clamp(C.x * 0.35, -0.1, 0.18);
     plan.Dtop = top.sub(Hc).addScaled(plan.lin, -this.linTheta(th0, T.linW));
@@ -419,7 +477,7 @@ export class AIBatter {
     }
     // Footwork (x, z of each foot at contact, before any advance down the
     // pitch is added) and where the weight goes.
-    const feet = { L: [STANCE_FEET.L[0], STANCE_FEET.L[1]], R: [STANCE_FEET.R[0] + 0.06, STANCE_FEET.R[1] + 0.04] };
+    const feet = { L: [STANCE_FEET.L[0] - away, STANCE_FEET.L[1]], R: [STANCE_FEET.R[0] + 0.06 - away, STANCE_FEET.R[1] + 0.04] };
     const type = shot.type;
     const Cz = Cp.z + adv, Hz = Hc.z + adv;
     if (type === 'pull' || type === 'cut') {
@@ -430,7 +488,9 @@ export class AIBatter {
     } else if (T.foot === 'front') {
       const reach = type === 'defend' ? 0.12 : type === 'flick' ? 0.17 : 0.14;      // foot to the pitch of the ball
       const inside = plan.ex && plan.ex.inside != null ? plan.ex.inside : type === 'flick' ? 0.02 : 0.2;
-      feet.L = [clamp(Cp.x - inside, -0.6, 0.42), clamp(Cz + reach, -2.3, -1.4)];
+      // (backed away: the front foot stays well to leg of the ball, the arms free to hit it)
+      feet.L = away ? [clamp(Math.min(Cp.x - 0.5, STANCE_FEET.L[0] - 0.5 * away), -1.0, 0.42), clamp(Cz + reach, -2.3, -1.4)]
+        : [clamp(Cp.x - inside, -0.6, 0.42), clamp(Cz + reach, -2.3, -1.4)];
       if (feet.L[1] - feet.R[1] < -1.05) feet.R[1] = feet.L[1] + 1.05;     // a long stride drags the back foot
     } else {
       feet.R = [clamp(Cp.x - 0.36, -0.5, 0.05), -0.68];
@@ -460,7 +520,8 @@ export class AIBatter {
     const cur = this.currentC(t);
     p.Cfrom = cur.clone();
     const ex = p.ex || NO_EX;      // (the misplay stays in: he corrects his read of the ball, not his stroke)
-    p.Cto = cur.clone().lerp(new Vec3(clamp(c.x + ex.dx, REACH.leg, offReach(p.shot.type)), clamp(c.y + ex.dy, 0.04, REACH.high), c.z), k);   // (no further than he can reach)
+    const sx = -(p.away || 0);
+    p.Cto = cur.clone().lerp(new Vec3(clamp(c.x + ex.dx, REACH.leg + sx, offReach(p.shot.type) + sx), clamp(c.y + ex.dy, 0.04, REACH.high), c.z), k);   // (no further than he can reach)
     p.TcFrom = this.currentTc(t);
     p.TcTo = p.TcFrom + ((tState + c.t + ex.dt) - p.TcFrom) * k;
     p.blendStart = t;
@@ -565,7 +626,8 @@ export class AIBatter {
     const front = p.foot === 'front';
     out.adv = this.advanceAt(t);
     out.z = AI_HOME.z + (front ? -0.45 : 0.15) * k - out.adv;
-    out.x = AI_HOME.x + clamp(p.C.x * 0.6, -0.1, 0.45) * k;       // (across to off; not off to leg after one down the leg side)
+    out.x = p.away ? AI_HOME.x - p.away * k                          // (backed away to leg)
+      : AI_HOME.x + clamp(p.C.x * 0.6, -0.1, 0.45) * k;             // (across to off; not off to leg after one down the leg side)
     out.lean = (front ? 0.25 : -0.05) * k;
     return out;
   }

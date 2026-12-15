@@ -10,6 +10,10 @@
 // is yours when you bowl (fieldController.js planCatch), taken here at the level's catchSkill as the
 // in-game harness takes them. The off-spinner (at the auto run-up's 84 km/h) is milked for singles in
 // a chase, not blocked: 7-9 an over, under half the balls dots.
+// REVIEW13: yorkers every ball are no longer a cheat (he sees them coming: digs them out, stands out
+// of his crease or backs away to hit them, and not every one lands -- bowlingInput.js yorkerMiss),
+// while one he does not expect is still the best ball you have; and hard takes a wicket every
+// 18-25 balls even for a player who holds only 30% of his chances.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bowlAt } from './aiBalance.js';
@@ -87,7 +91,8 @@ test('full and straight, or a yorker on the stumps: a plumb LBW shout every 10-2
   const at = (difficulty) => {
     const t = { n: 0, appeals: 0, plumb: 0, lbw: 0, bowled: 0, caught: 0 };
     for (const aim of ['fullMiddle', 'yorker']) {
-      const c = bowlAt({ aim, kind: 'fast', difficulty, n: N, seed: 27, aggression: 0.5, auto: true });
+      // (each one a surprise: bowled every ball he would see the yorker coming -- the test below)
+      const c = bowlAt({ aim, kind: 'fast', difficulty, n: N, seed: 27, aggression: 0.5, auto: true, expect: 0 });
       t.n += N; t.appeals += c.appeals; t.plumb += c.plumb; t.lbw += c.lbw; t.bowled += c.bowled; t.caught += c.caught;
     }
     return t;
@@ -100,12 +105,23 @@ test('full and straight, or a yorker on the stumps: a plumb LBW shout every 10-2
   assert.ok(e.plumb > 1.5 * m.plumb && m.plumb > 1.3 * h.plumb, `easy: ${say(e)}; medium: ${say(m)}; hard: ${say(h)}`);
 });
 
-test('the levels stay apart (easy out every 5-10 balls, hard 15 or more; each scores faster than the one below) and chasing hard brings more runs and more wickets', () => {
-  const N = 3000, e = mix('easy', N, 33), m = mix('medium', N, 33), h = mix('hard', N, 33);
+// (the levels compared as you play them -- your arm, and the same hands: you hold half your chances at every
+// level, your catching is yours, not the level's; at the level's own catchSkill, 0.88 at hard, hard's edges are
+// mostly held; two seeds, 6000 balls a level)
+test('the levels stay apart (your arm, holding half your chances: easy out every 5-10 balls, hard 15 or more, each level 1.1x or more the one below; each scores faster than the one below) and chasing hard brings more runs and more wickets', () => {
+  const N = 3000, at = (d) => {
+    let w = 0, r = 0;
+    for (const seed of [33, 34]) { const c = bowlAt({ aim: 'mix', kind: 'fast', difficulty: d, n: N, seed, aggression: 0.5, auto: false, hold: 0.5 }); w += outs(c); r += runs(c); }
+    return { bpw: 2 * N / Math.max(1, w), rpo: 6 * r / (2 * N) };
+  };
+  const e = at('easy'), m = at('medium'), h = at('hard');
   const say = `balls a wicket / an over: easy ${f1(e.bpw)} / ${f1(e.rpo)}, medium ${f1(m.bpw)} / ${f1(m.rpo)}, hard ${f1(h.bpw)} / ${f1(h.rpo)}`;
   assert.ok(e.bpw >= 5 && e.bpw <= 10 && h.bpw >= 15, say);
-  assert.ok(e.bpw * 1.25 < m.bpw && m.bpw * 1.25 < h.bpw, say);
+  assert.ok(e.bpw * 1.25 < m.bpw && m.bpw * 1.1 < h.bpw, say);
   assert.ok(e.rpo < m.rpo && m.rpo < h.rpo, say);
+  // (at the level's own catchSkill -- the in-game harness's hands -- hard is still no easier than medium)
+  const hc = mix('hard', N, 33), mc = mix('medium', N, 33);
+  assert.ok(hc.bpw >= 13 && hc.bpw >= 0.9 * mc.bpw, `at catchSkill: hard every ${f1(hc.bpw)}, medium every ${f1(mc.bpw)}`);
   // (aggressionNow in a chase: 0.85 needing well over a run a ball, 0.3 with time in hand)
   const hot = mix('medium', N, 33, 0.85), calm = mix('medium', N, 33, 0.3);
   assert.ok(hot.rpo > calm.rpo + 1.5 && hot.bpw < calm.bpw * 0.8, `chasing: ${f1(hot.rpo)} an over, out every ${f1(hot.bpw)}; in no hurry: ${f1(calm.rpo)}, every ${f1(calm.bpw)}`);
@@ -122,7 +138,42 @@ test('skiers and outfield catches when you bowl (catching.js chooseCatch): at me
   assert.ok(m.skyCaught / m.skyChances > 0.6 && m.skyCaught / m.skyChances < 0.85, say);
   const hot = mix('medium', N, 51, 0.85).c, calm = mix('medium', N, 51, 0.3).c;
   assert.ok(per(hot) > 1.5 * per(calm), `needing well over a run a ball ${per(hot).toFixed(2)}, time in hand ${per(calm).toFixed(2)}`);
-  const tail = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed: 51, aggression: 0.62, auto: true, profile: batProfile(9) });
-  const top = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed: 51, aggression: 0.62, auto: true, profile: batProfile(2) });
-  assert.ok(per(tail) > 1.2 * per(top), `a tail-ender ${per(tail).toFixed(2)} an over, the number three ${per(top).toFixed(2)}`);
+  // (two seeds: on one the share runs anywhere from 1.1x to 1.4x)
+  const two = (pos) => [51, 52].reduce((a, seed) => a + bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed, aggression: 0.62, auto: true, profile: batProfile(pos) }).skyChances, 0);
+  const tail = two(9), top = two(2);
+  assert.ok(tail > 1.2 * top, `a tail-ender ${(3 * tail / N).toFixed(2)} an over, the number three ${(3 * top / N).toFixed(2)}`);
+});
+
+// (as REVIEW13 bowled them: your arm -- a pace across the bowler's range, a few degrees off the aim, any of his deliveries)
+const arm = (aim, difficulty, n, seed, hold, extra = {}) => {
+  const c = bowlAt({ aim, kind: 'fast', difficulty, n, seed, aggression: 0.5, auto: false, hold, ...extra });
+  return { c, bpw: n / Math.max(1, outs(c)), rpo: 6 * runs(c) / n, dots: (c.r0 + c.beaten + c.left) / n };
+};
+
+test('yorkers every ball at medium (REVIEW13): at least 4 an over and a wicket no more often than a sensible mix -- he sets up for them, and some come out full tosses and half-volleys', () => {
+  const N = 3000, y = arm('yorker', 'medium', N, 71, 0.3), m = arm('mix', 'medium', N, 71, 0.3);
+  const say = `yorkers: ${f1(y.rpo)} an over, a wicket every ${f1(y.bpw)}, dots ${(100 * y.dots).toFixed(0)}%, b/lbw/c ${y.c.bowled}/${y.c.lbw}/${y.c.caught}, set up out/away ${y.c.pre.out}/${y.c.pre.away}; the mix: ${f1(m.rpo)} an over, every ${f1(m.bpw)}`;
+  assert.ok(y.rpo >= 4 && y.rpo <= 8, say);
+  assert.ok(y.bpw >= 0.9 * m.bpw, say);
+  assert.ok(y.dots < 0.75, say);
+  // (he stands out of his crease or backs away to most of them once he has seen a few, both ways)
+  assert.ok(y.c.pre.out > 0.15 * N && y.c.pre.away > 0.15 * N, say);
+  // (a sensible mix gives him no reason to: hardly ever)
+  assert.ok(m.c.pre.out + m.c.pre.away < 0.05 * N, say);
+});
+
+test('the yorker he does not expect is still your best ball (under 3.5 an over, a wicket every 9-16 balls, more often than the mix); the same yorker he knows is coming goes for 5 or more', () => {
+  const N = 3000, s = arm('yorker', 'medium', N, 73, 0.3, { expect: 0 }), k = arm('yorker', 'medium', N, 73, 0.3, { expect: 1 }), m = arm('mix', 'medium', N, 73, 0.3);
+  const say = `a surprise: ${f1(s.rpo)} an over, a wicket every ${f1(s.bpw)} (b/lbw/c ${s.c.bowled}/${s.c.lbw}/${s.c.caught}); expected: ${f1(k.rpo)}, every ${f1(k.bpw)}; the mix every ${f1(m.bpw)}`;
+  assert.ok(s.rpo < 3.5 && s.bpw >= 9 && s.bpw <= 16 && s.bpw < m.bpw, say);
+  assert.ok(k.rpo >= 5 && k.bpw > s.bpw * 1.1, say);
+});
+
+test('hard, a sensible mix (REVIEW13): a wicket every 18-25 balls and 8-9.5 an over even if you hold only 30% of your chances; easier to get out the more you hold; medium and easy still give wickets more often', () => {
+  // (4000 balls: on 3000 one seed's rate runs anywhere from 19 to 25)
+  const N = 4000, h3 = arm('mix', 'hard', N, 75, 0.3), h7 = arm('mix', 'hard', N, 75, 0.72), m3 = arm('mix', 'medium', N, 75, 0.3), e3 = arm('mix', 'easy', N, 75, 0.3);
+  const say = `hard at 30%: every ${f1(h3.bpw)}, ${f1(h3.rpo)} an over (b/lbw/c ${h3.c.bowled}/${h3.c.lbw}/${h3.c.caught}); at 72%: every ${f1(h7.bpw)}; medium at 30% every ${f1(m3.bpw)}, ${f1(m3.rpo)}; easy every ${f1(e3.bpw)}, ${f1(e3.rpo)}`;
+  assert.ok(h3.bpw >= 18 && h3.bpw <= 25 && h3.rpo >= 8 && h3.rpo <= 9.5, say);
+  assert.ok(h7.bpw < h3.bpw, say);
+  assert.ok(m3.bpw < h3.bpw && e3.bpw < m3.bpw && e3.rpo < m3.rpo && m3.rpo < h3.rpo, say);
 });
