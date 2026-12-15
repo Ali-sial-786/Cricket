@@ -2,11 +2,11 @@
 // gradient (deep zenith, hazy warm horizon, a brighter aureole round the sun),
 // the sun disc and its glow where the key light comes from (lighting.js), and
 // two populations of fair-weather cumulus from one baked 1024^2 texture
-// (density + baked sun-side shading; the second larger, stretched, drifting
-// slowly), the sky showing both. Two fetches, no loops. The clouds lie on a
-// flat layer (direction / height), so they shrink and flatten toward the
-// horizon like real ones. Plus a hazy
-// distant skyline on an open cylinder behind the stands.
+// (density + baked sun-side shading; the second twice the size, turned,
+// drifting slowly), the sky showing both. Two fetches, no loops. The clouds
+// lie on a flat layer (direction / height), so they shrink and flatten toward
+// the horizon like real ones. Plus a hazy distant skyline on an open cylinder
+// behind the stands.
 import * as THREE from 'three';
 import { SUN_DIR, HAZE_COLOR } from './lighting.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -194,19 +194,16 @@ export function buildSky(parent, centreZ) {
         vec2 cp = d.xz / (h + 0.09) * (1.0 + 0.9 * h);
         float up = smoothstep(0.35, 0.85, h);
         // The one cumulus tile repeats every ~7 units of the layer, so (REVIEW13 #10: the clouds repeated
-        // one lobed outline) each repeat is bent and stretched differently by slow fields of the layer
-        // position (a few sines, no fetch, periods of 12-25 units that never line up with the tile), and
-        // the second fetch is a second population from the same texture: larger, stretched ~1.6:1 the
-        // other way, drifting slowly; the sky shows both (a texel takes the denser one's channels, so
-        // no cloud is faded into a ghost), and a cloud and its copy differ in size, aspect and outline.
-        // (It was the cirrus layer: its strands, seen in the layer's perspective, read as god-ray
-        // streaks over the whole sky.)
-        vec2 wv = vec2(sin(cp.y * 0.47 + 1.3) + 0.5 * sin(cp.x * 0.31 - cp.y * 0.17 + 0.6), sin(cp.x * 0.39 + 2.1) + 0.5 * sin(cp.y * 0.27 + cp.x * 0.13 + 4.0));
-        float asp = 1.0 + 0.3 * sin(cp.x * 0.23 + cp.y * 0.11 + 0.9);
-        vec4 c1 = texture2D(uClouds, vec2(cp.x * asp, cp.y / asp) * 0.15 + wv * 0.04 + vec2(0.31, 0.17));
+        // one lobed outline) the second fetch is a second population from the same texture, twice the
+        // size, turned 65 deg and drifting slowly; the sky shows both (a texel takes the denser one's
+        // channels, so no cloud is faded into a ghost), and their repeats never line up. Both lookups
+        // stay isotropic (a stretched one cost more anisotropic taps: ~5% of a sky-filling frame).
+        // (The second fetch was the cirrus layer: its strands, seen in the layer's perspective, read
+        // as god-ray streaks over the whole sky.)
+        vec4 c1 = texture2D(uClouds, cp * 0.15 + vec2(0.31, 0.17));
         if (uSkyDetail > 0.5) {
           vec2 q = vec2(0.42 * cp.x + 0.91 * cp.y, -0.91 * cp.x + 0.42 * cp.y);
-          vec4 c2 = texture2D(uClouds, q * vec2(0.058, 0.093) + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
+          vec4 c2 = texture2D(uClouds, q * 0.072 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
           c1 = c1.r >= c2.r ? c1 : c2;       // (the union: each texel the denser of the two, whole)
         }
         float fade = smoothstep(0.015, 0.16, h);
