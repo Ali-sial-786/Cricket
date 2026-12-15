@@ -40,7 +40,7 @@ const NAMES = ['ALDERTON', 'BRANDT', 'CASWELL', 'DESAI', 'ELLERY', 'FARROW', 'GU
 
 // ------------------------------------------------------------------ per-player look
 // Deterministic from the seed: the same man looks the same every session.
-// role: 'player' | 'umpire' | 'self' (your own body: no extras on the arms you look at).
+// role: 'player' | 'umpire' | 'self' (your own body: no long sleeves; a wide wristband above each glove).
 // kind: what he does, for his build ('pace' a fast bowler, 'keeper', 'bat'; else a fielder).
 export function lookFor(seed, team, role = 'player', kind = '') {
   let s = (seed * 2654435761) >>> 0;
@@ -94,7 +94,7 @@ export function lookFor(seed, team, role = 'player', kind = '') {
     const mp = Math.max(0, m), mn = Math.max(0, -m), lo = (x) => Math.max(-0.0035, x);
     L.body = [lo(0.009 * f + 1.5 * j()), lo(0.008 * f + 0.01 * mp - 0.0015 * mn + j()), lo(0.032 * Math.pow(mp, 1.5) - 0.003 * mn + j()), lo(0.005 * f + 0.004 * m + j())];
   }
-  if (role === 'self') { L.sweatband = 0; L.sleeves = 0; L.build = 0; L.body = [0, 0, 0, 0]; }
+  if (role === 'self') { L.sweatband = 2; L.sleeves = 0; L.build = 0; L.body = [0, 0, 0, 0]; }   // (2: a wide wristband above each glove's cuff, in the trim: the arms you look down at read as a batter's)
   return L;
 }
 

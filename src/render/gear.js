@@ -484,9 +484,11 @@ function pad(P, part, s, keeper, S, lod) {
 function battingGlove(P, part, s, S, lod, playerGrip) {
   const hand = 'hand' + s, sx = s === 'L' ? 1 : -1, G = PALM;
   const fingers = [[0.0332, 0.0119, 0.0296], [0.0112, 0.0124, 0.0302], [-0.0108, 0.0117, 0.0298], [-0.0318, 0.0103, 0.0282]];   // z, roll radius, wrap radius
-  const aoF = (fz, rf) => (x, y, z) => {
-    const d = Math.hypot(x, y + G), side = Math.min(1, Math.abs(z - fz) / rf);
-    return clamp(0.62 + 0.38 * sstep(HANDLE_R + 0.004, 0.042, d), 0, 1) * (1 - 0.3 * side * side);
+  // (and, close up, the stitched grooves between a finger's rolls in shadow: the rolls read as padded segments)
+  const aoF = (fz, rf, g1 = 9, g2 = 9) => (x, y, z) => {
+    const d = Math.hypot(x, y + G), side = Math.min(1, Math.abs(z - fz) / rf), b = Math.atan2(-(y + G), sx * x);
+    const groove = Math.max(Math.exp(-Math.pow((b - g1) / 0.09, 2)), Math.exp(-Math.pow((b - g2) / 0.09, 2)));
+    return clamp(0.62 + 0.38 * sstep(HANDLE_R + 0.004, 0.042, d), 0, 1) * (1 - 0.3 * side * side) * (1 - 0.38 * groove);
   };
   // The fist is built round a straight-across handle (along Z at y = -G) and
   // then turned about the palm so it wraps the diagonal one.
@@ -510,12 +512,19 @@ function battingGlove(P, part, s, S, lod, playerGrip) {
       const pts = arc(sx, 0, -G, fz, R, -0.3, end, n);
       const radii = pts.map((_, k) => {
         const b = mix(-0.3, end, k / n), groove = Math.max(Math.exp(-Math.pow((b - g1) / 0.07, 2)), Math.exp(-Math.pow((b - g2) / 0.07, 2)));
-        return rf * (b > g2 ? 0.93 : 1) * (1 - 0.16 * groove);
+        return rf * (b > g2 ? 0.93 : 1) * (1 - (lod ? 0.16 : 0.24) * groove);
       });
-      fpart(tube(pts, radii, lod ? 4 : playerGrip ? 10 : 7, { caps: true, up: [0, 0, 1] }), WHITE, { ao: aoF(fz, rf), m: 31 });
+      fpart(tube(pts, radii, lod ? 4 : playerGrip ? 10 : 7, { caps: true, up: [0, 0, 1] }), WHITE, { ao: lod ? aoF(fz, rf) : aoF(fz, rf, g1, g2), m: 31 });
     }
     // padded back of the hand, palm, team stripe
-    part(P, pillow([0.015, 0.043, 0.046], 0.45, 10, 6), hand, KIT.padShirt, [sx * 0.022, -0.037, 0.001], [0, 0, sx * 0.08], null, { m: 31, ao: (x, y, z) => 0.85 + 0.15 * sstep(-0.07, -0.02, y) });
+    if (lod) part(P, pillow([0.015, 0.043, 0.046], 0.45, 10, 6), hand, KIT.padShirt, [sx * 0.022, -0.037, 0.001], [0, 0, sx * 0.08], null, { m: 31, ao: (x, y, z) => 0.85 + 0.15 * sstep(-0.07, -0.02, y) });
+    else {
+      // (near: the back of the hand in three padded bars, the one over the knuckles in the team's trim,
+      // with a crease between them: a batting glove's segmented back, not one smooth cushion)
+      for (const [yc, hy, col] of [[-0.0655, 0.0125, KIT.trim], [-0.038, 0.0128, KIT.padShirt], [-0.0105, 0.0128, KIT.padShirt]]) {
+        part(P, pillow([0.015, hy, 0.046], 0.4, 12, 8), hand, col, [sx * (0.022 + 0.004 * sstep(-0.03, -0.06, yc)), yc, 0.001], [0, 0, sx * 0.08], null, { m: 31, ao: (x, y, z) => 0.78 + 0.22 * sstep(hy, hy * 0.45, Math.abs(y - yc)) });
+      }
+    }
     fpart(pillow([0.013, 0.036, 0.043], 0.5, 8, 6).translate(-sx * 0.017, -0.035, 0.0), LEATHER, { ao: 0.82, m: 31 });
     // thumb: from the palm's index side round the palm side of the handle
     fpart(tube([[-sx * 0.014, -0.018, 0.038], [-sx * 0.028, -0.045, 0.05], [-sx * 0.031, -0.07, 0.056]], [0.0145, 0.014, 0.0132], 7), WHITE, { ao: 0.92, m: 31 });

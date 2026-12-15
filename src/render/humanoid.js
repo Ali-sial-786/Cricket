@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { nm, hyp, hyp3 } from './anim.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildGear } from './gear.js';
+import { buildGear, WAIST_LID } from './gear.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
 import { buildTrousers } from './trousers.js';
 import { replaceHead } from './headMesh.js';
@@ -801,7 +801,7 @@ const KIT_GLSL_COMMON = /* glsl */`
 // (float32 values printed so they come back as the same float32)
 const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull', 'uGripO', 'uGripA', 'uGripN',
   'uCrestAt', 'uSponsorAt', 'uMakerAt', 'uNumberAt', 'uCapAt', 'uGlyph', 'uMakerUV',
-  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck'];
+  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck', 'uBackL', 'uBackR'];
 let CONST_GLSL = null;
 function constGlsl(u) {
   if (CONST_GLSL) return CONST_GLSL;
@@ -859,6 +859,8 @@ function constValues() {
     uTrunkBones: { value: new THREE.Vector4(RIG.index.spine, RIG.index.chest, RIG.index.shoulderL, RIG.index.shoulderR) },
     uArmBones: { value: new THREE.Vector2(RIG.index.elbowL, RIG.index.elbowR) },
     uFpNeck: { value: new THREE.Vector3(0.03, RIG.J.neck.y - 0.02, RIG.J.neck.z + 0.008) },   // your neck's close: height of its dome, the collar height, its z (bind)
+    // (bind space: the way the back of each hand faces, gear.js's sx; the forearm's outer side)
+    uBackL: { value: new THREE.Vector3(1, 0, 0).applyQuaternion(RIG.bindQ.handL) }, uBackR: { value: new THREE.Vector3(-1, 0, 0).applyQuaternion(RIG.bindQ.handR) },
     uLegIdx: { value: new THREE.Vector3(RIG.index.hipL, RIG.index.kneeL, RIG.index.ankleL) },
     uLegIdxR: { value: new THREE.Vector3(RIG.index.hipR, RIG.index.kneeR, RIG.index.ankleR) },
   };
@@ -992,7 +994,7 @@ function kitMaterial(fig = null) {
           kc = FIG(4).rgb; mt = vec4(vHeadW > 0.5 ? 0.2 : 0.45, 0.05, 6.0, 1.0);   // (the face: little wrap, so its planes show and the far cheek falls into shade)
           vec2 at = armAt(position);
           float arm = step(0.5, vArmW) * step(at.x, 0.97);
-          push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + uLook.w * 0.003 * step(0.82, at.x) * step(at.x, 0.95));
+          push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + step(0.5, uLook.w) * 0.003 * step(uLook.w > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95));
           // the hair stands off the scalp (headMesh.js: colour.g marks the ears, which have none)
           // (5..13 mm, more on a longer top; under a cap, hat or helmet only below its rim)
           if (vHeadW > 0.5 && color.g < 0.5) {
@@ -1130,7 +1132,7 @@ function kitMaterial(fig = null) {
         uniform sampler2D uFaceMap; uniform sampler2D uDecal;
         uniform vec4 uFaceRect; uniform vec4 uFaceMisc; uniform vec4 uEye; uniform vec3 uKneeL; uniform vec3 uAnkleL; uniform vec4 uLegAxis;
         uniform vec4 uCrestAt; uniform vec4 uSponsorAt; uniform vec4 uMakerAt; uniform vec4 uNumberAt; uniform vec4 uCapAt;
-        uniform vec4 uMakerUV; uniform vec4 uGlyph;
+        uniform vec4 uMakerUV; uniform vec4 uGlyph; uniform vec3 uBackL; uniform vec3 uBackR;
         uniform float uDetail;
         ${KIT_GLSL_COMMON}
         float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0;
@@ -1340,12 +1342,33 @@ function kitMaterial(fig = null) {
       vec2 at = armAt(vBind);
       if (vArmW > 0.5 && at.x < 0.97) {
         float sl = vLookZW.x * step(0.08, at.x) * step(at.x, 0.935);
-        float band = (1.0 - vLookZW.x) * vLookZW.y * step(0.82, at.x) * step(at.x, 0.95);
+        float band = (1.0 - vLookZW.x) * step(0.5, vLookZW.y) * step(vLookZW.y > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95);   // (2: a wide one, yours)
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
           kitH += 0.0005 * sin(at.x * 47.0 + vBind.y * 30.0 + sin(at.x * 23.0) * 2.0) * smoothstep(0.35, 0.5, at.x) * smoothstep(0.85, 0.7, at.x);
         }
-        if (band > 0.5) { c = uKit2; gWrap = 0.3; gSpec = 0.02; gShin = 6.0; gSSS = 0.0; kitH += 0.00008 * sin(at.x * 900.0) * (1.0 - smoothstep(0.001, 0.002, fw)); }
+        if (band > 0.5) { c = uKit2; gWrap = 0.3; gSpec = 0.02; gShin = 6.0; gSSS = 0.0; kitH += 0.00008 * sin(at.x * 900.0) * (1.0 - smoothstep(0.001, 0.002, fw));
+          c *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.006, min(at.x - (vLookZW.y > 1.5 ? 0.75 : 0.82), 0.95 - at.x) * 0.52)); }   // (its edges rolled in shadow)
+        // bare forearm skin, up close (inside ~1.5 m: fw): the outer side (the back of the hand's side) a
+        // shade darker and warmer, with fine hairs along the arm; a broad, soft mottle all over; the
+        // inner wrist a little paler. Faded by the pattern's own screen rate before it can alias.
+        else if (sl < 0.5 && vHeadW < 0.2 && at.x > 0.42 && fw < 0.004) {
+          bool lf = vBind.x > 0.0;
+          vec3 d = vBind - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
+          vec3 ax = a.xyz / a.w, rr = d - ax * dot(d, ax);
+          float out_ = dot(normalize(rr + 1e-5), lf ? uBackL : uBackR);
+          float near = 1.0 - smoothstep(0.0015, 0.004, fw);
+          float dors = smoothstep(-0.25, 0.75, out_);
+          c *= mix(vec3(1.0), vec3(0.9, 0.86, 0.84), dors * near);
+          c *= mix(vec3(1.0), vec3(1.05, 1.03, 1.02), smoothstep(-0.3, -0.85, out_) * smoothstep(0.7, 0.9, at.x) * near);
+          vec3 sd = normalize(cross(ax, lf ? uBackL : uBackR));
+          float an = atan(dot(rr, sd), dot(rr, lf ? uBackL : uBackR));
+          float hph = an * 140.0 + sin(at.x * 260.0 + an * 9.0) * 2.5;
+          float hairs = smoothstep(0.55, 1.0, sin(hph)) * smoothstep(0.55, 1.0, sin(at.x * 900.0 + an * 37.0)) * (1.0 - smoothstep(0.6, 1.3, fwidth(hph)));
+          c *= 1.0 - 0.22 * hairs * dors * near;
+          c *= 1.0 + 0.04 * near * sin(at.x * 160.0 + an * 3.0 + 1.7 * sin(an * 5.0 + at.x * 70.0)) * sin(an * 7.0 - at.x * 90.0);
+          kitH += 0.000012 * near * sin(at.x * 2300.0 + 2.0 * sin(an * 190.0)) * sin(an * 260.0 + 2.0 * sin(at.x * 1700.0));
+        }
       }
       // ---- the hair (headMesh.js: the scalp is skin): the haircut's cover in the hair's colour, its
       // strands faded out by their own screen rate before they can alias, a soft broad sheen
@@ -1634,7 +1657,14 @@ function kitMaterial(fig = null) {
       // a face from under 1.2 m (a man beside you, a replay's close-up): a softer terminator, so the light
       // turns round the cheeks and jaw instead of cutting the head mesh's planes into them
       if (gKind > 0.5 && gKind < 1.5 && vHeadW > 0.5) gWrap += 0.12 * (1.0 - smoothstep(0.8, 1.2, vd)); }
-  #endif`)
+  #endif
+  // a bare arm close up: a little darker where it turns away from you, so it reads as round flesh, not a
+  // flat-lit tube (near figures only: gFar is 0 inside 12 m, and through your own eyes)
+  if (vSlot > 4.5 && vSlot < 5.5 && vArmW > 0.5 && vHeadW < 0.2 && gFar < 0.01) {
+    float nv = abs(dot(normal, normalize(vViewPosition)));
+    vec3 nW = inverseTransformDirection(normal, viewMatrix);       // (and its upper side, open to the sky, lighter than its under side)
+    diffuseColor.rgb *= mix(0.7, 1.0, smoothstep(0.08, 0.6, nv)) * (0.84 + 0.26 * smoothstep(-0.7, 0.8, nW.y));
+  }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   #ifdef FP_BODY
     if (vHeadW > 1.5 || (vHeadW > 0.35 && (vSlot < 4.5 || vSlot > 5.5))) discard;     // (your neck's skin stays: it closes the collar)
@@ -1648,6 +1678,11 @@ function kitMaterial(fig = null) {
           reflectedLight.indirectDiffuse *= ao * mix(vec3(0.97, 0.99, 1.03), vec3(1.06, 0.97, 0.92), skinK);
           reflectedLight.directDiffuse *= mix(1.0, ao, 0.5);
           reflectedLight.directSpecular *= ao;
+          #ifdef FP_BODY
+            // (the lid at your belt, gear.js waistLid: in the shade of the chest you no longer see, evenly; not
+            // patched by that chest's shadow, which would draw shapes on it from nothing that is there)
+            if (vSlot > 3.5 && vSlot < 4.5 && abs(vBind.y - ${f4(WAIST_LID)}) < 0.0015) { reflectedLight.directDiffuse *= 0.0; reflectedLight.directSpecular *= 0.0; reflectedLight.indirectDiffuse *= 1.25; }
+          #endif
           float nv = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
           float fres = pow(1.0 - nv, 3.0);
           // cloth: a pale sheen at grazing angles; skin: a warm, then sky-cool edge; all: a readable rim
