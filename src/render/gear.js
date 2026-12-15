@@ -201,7 +201,7 @@ export function buildGear(RIG, part, o, lod = 0) {
   if (o.shades && RIG.face && !lod) shades(P, part, RIG, hc, S, lod);     // (far: painted on, kitMaterial)
   if (o.gloves) for (const s of ['L', 'R']) (o.keeper ? keeperGlove : battingGlove)(P, part, s, S, lod, o.playerGrip);
   if (o.pads) for (const s of ['L', 'R']) pad(P, part, s, !!o.keeper, S, lod);
-  if (!lod) { collarLid(P, part, RIG); waistLid(P, part, RIG); }
+  if (!lod) collarLid(P, part, RIG);
   return P;
 }
 
@@ -214,37 +214,6 @@ function collarLid(P, part, RIG) {
   for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; ring.push(B.v([Math.sin(a) * 0.096, y, zc + Math.cos(a) * 0.07], [0, y - 1, zc])); }
   for (let i = 0; i < n; i++) B.tri(c, ring[i], ring[(i + 1) % n]);
   part(P, B.geo(), 'chest', KIT.shirt, [0, 0, 0], null, null, { ao: 0.55 });
-}
-
-// A lid across the trunk at the belt (WAIST_LID), inside the trousers' top: never seen from outside. Your
-// own body through your eyes ends at your belt (kitMaterial FP_BODY: the trunk above dissolves away),
-// and looking down you see the top of a solid body there, not down inside your trousers. Its outline is
-// the trousers' own section at that height (a little inside it), so it never shows through them.
-export const WAIST_LID = 0.995;
-function waistLid(P, part, RIG) {
-  const tr = RIG.lods && RIG.lods[0].find((p) => p.name === 'Trousers');
-  if (!tr) return;
-  const T = tr.geo.attributes.position, y = WAIST_LID, n = 24, cz = 0.05, pts = [];
-  for (let i = 0; i < T.count; i++) if (Math.abs(T.getY(i) - y) <= 0.012) pts.push([Math.atan2(T.getX(i), T.getZ(i) - cz), Math.hypot(T.getX(i), T.getZ(i) - cz)]);
-  // (each direction: the nearest of the trousers' points within 0.3 rad of it, so it is inside them however sparse their rows)
-  const r = Array.from({ length: n }, (_, k) => {
-    const a = (k / n) * Math.PI * 2; let m = Infinity;
-    for (const [b, d] of pts) if (Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.3) m = Math.min(m, d);
-    return m;
-  });
-  if (r.some((x) => !Number.isFinite(x))) return;
-  const H = RIG.J.hips, B = new Builder(), yl = y - H.y, c = B.v([0, yl, cz - H.z], [0, yl - 1, cz - H.z]), ring = [];
-  for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2, rr = r[k] - 0.004; ring.push(B.v([Math.sin(a) * rr, yl, cz - H.z + Math.cos(a) * rr], [0, yl - 1, cz - H.z])); }
-  for (let k = 0; k < n; k++) B.tri(c, ring[k], ring[(k + 1) % n]);
-  // (flat, but shaded as a dome: its normals lean out toward the rim, so from above it reads as the
-  // rounded top of a body, not a cut)
-  const g = B.geo(), N = g.attributes.normal, Q = g.attributes.position;
-  for (let i = 0; i < Q.count; i++) {
-    const dx = Q.getX(i), dz = Q.getZ(i) - (cz - H.z), l = Math.hypot(dx, dz), t = i === 0 ? 0 : 0.9;
-    N.setXYZ(i, l ? (dx / l) * t : 0, 1, l ? (dz / l) * t : 0);
-  }
-  g.normalizeNormals();
-  part(P, g, 'hips', KIT.trousers, [0, 0, 0], null, null, { ao: (x, y, z) => (Math.hypot(x, z - (cz - H.z)) < 0.01 ? 0.85 : 0.62) });
 }
 
 function helmet(P, part, c, R, S, lod) {
