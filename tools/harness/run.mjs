@@ -98,7 +98,7 @@ if (XR) {
   await page.addInitScript(() => {
     const d = new window.IWER.XRDevice(window.IWER.metaQuest3);
     d.stereoEnabled = true;
-    d.installRuntime();
+    d.installRuntime({ forceInstall: true });   // (headless Chromium has a navigator.xr of its own, with no runtime)
     window.__xrDevice = d;
   });
 }
