@@ -64,8 +64,10 @@ test('through your eyes: no trunk, the legs whole from the thighs, the arms from
   assert.ok(gloves > 100 && glovesKept === gloves, `gloves ${glovesKept}/${gloves}`);
 });
 
-test('your arms are drawn from just above the elbow (FP_ELBOW along the arm)', { skip }, async () => {
+test('your arms end just above the elbow (FP_ELBOW), their rounded close on the upper arm, not over the bend', { skip }, async () => {
   const { humanoid, rig } = await load();
   const J = rig.J, a = J.handL.clone().sub(J.shoulderL), e = J.elbowL.clone().sub(J.shoulderL).dot(a) / a.lengthSq();
-  assert.ok(humanoid.FP_ELBOW < e && e - humanoid.FP_ELBOW < 0.08, `elbow at ${e.toFixed(3)} of the arm, cut at ${humanoid.FP_ELBOW}`);
+  const end = humanoid.FP_ELBOW + humanoid.FP_CAP;
+  assert.ok(humanoid.FP_ELBOW < e && end <= e && e - humanoid.FP_ELBOW < 0.15, `elbow at ${e.toFixed(3)} of the arm, the close ${humanoid.FP_ELBOW}..${end}`);
+  assert.ok(humanoid.FP_CAP * a.length() > 0.03, 'the close is long enough to be round, not a point');
 });
