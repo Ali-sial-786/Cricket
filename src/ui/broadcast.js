@@ -267,11 +267,11 @@ export function drawPromptCard(g, W, H, text, color, kind) {
   g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 6;
   for (let x = -H; x < W; x += 26) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke(); }
   // The tag block on the left.
-  const tw = 128;
+  const tw = 150;     // (the tag at 21 px: ~16 px cap in the headset at the strip's 1.5-1.6 m)
   slant(g, 8, 14, tw + k, H - 28, k); g.fillStyle = 'rgba(0,0,0,0.28)'; g.fill();
   g.restore();
-  drawIcon(g, st.icon, 8 + k * 0.5 + tw / 2, H / 2 - 14, 48, '#ffffff', { weight: 2.4 });
-  caps(g, st.tag, 8 + k * 0.5 + tw / 2, H / 2 + 36, 15, 'rgba(255,255,255,0.85)', { align: 'center', maxW: tw - 8 });
+  drawIcon(g, st.icon, 8 + k * 0.5 + tw / 2, H / 2 - 16, 48, '#ffffff', { weight: 2.4 });
+  caps(g, st.tag, 8 + k * 0.5 + tw / 2, H / 2 + 36, 21, 'rgba(255,255,255,0.92)', { align: 'center', maxW: tw - 8, track: 0.04 });
   // The call itself, leaning forward.
   const x0 = 8 + tw + k + 18, maxW = W - x0 - k - 22;
   const r = fitText(g, text, { maxW: maxW * 0.95, maxH: H - 50, size: 66, min: 26, weight: 900, wrap: text.length > 18, lineHeight: 1.05 });

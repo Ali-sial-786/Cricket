@@ -535,7 +535,7 @@ export class UI {
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
       mode(3, 'machine', 'Bowling machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
-      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} over${s.overs > 1 ? 's' : ''}`, 'target', () => g.actions.play('chase'));
+      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
       mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
       // Secondary.
