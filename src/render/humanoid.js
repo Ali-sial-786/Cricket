@@ -198,6 +198,9 @@ const FINGER_K = 0.85;
 // thumb turned in (rad), the wrist cocked back (rad).
 export const HAND = { rest: 0.3, r: 0.05, tight: 0.028, L: 0.065, y: 0.028, ballZ: 0.037, thumb: 1.1, cock: 0.55 };
 const f4 = (x) => x.toFixed(4);
+// m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
+export const FP_NEAR = [0.36, 0.5];
+export const FP_WAIST = [1.0, 1.035];   // bind m: through your own eyes your trunk is drawn up to the first, dissolving out by the second (kitMaterial FP_BODY)
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -1179,20 +1182,34 @@ function kitMaterial(fig = null) {
       .replace('#include <color_fragment>', `#include <color_fragment>
   #ifdef FP_BODY
   {
-    // Your own body is your whole figure but the head and neck, solid and shaded like everyone
-    // else's: looking down you see your shirt front and shoulders, the arms from the shoulders to
-    // the gloves, hips, thighs, pads and boots. What would get in the way steps aside, softly:
-    //  * anything within ~25 cm of the eye drawing it (cameraPosition is each eye's own in stereo),
-    //    so nothing of the collar or shoulders comes up against the lenses;
+    // Your own body through your eyes: solid and shaded like everyone else's, from the belt down
+    // (closed by a lid there, gear.js waistLid), and your arms from the elbows to the gloves: looking
+    // down you see your forearms, gloves, bat, hips, thighs, pads and boots (REVIEW13 #3: a chest,
+    // collar and shoulder filled the lower third of the view). What would get in the way steps aside, softly:
+    //  * the arms and gloves within ~20 cm of the eye drawing it (cameraPosition is each eye's own in
+    //    stereo), and the upper arms within FP_NEAR;
     //  * a hole along that eye's line of sight to the ball (a cone a little wider than the ball)
     //    and to the bat's blade while the ball is in play.
     // A few dot products and an ordered dither in one opaque draw; no extra pass.
     vec3 E = cameraPosition, d = vFpW - E;
     float dl = length(d);
     vec3 D = d / max(dl, 1e-4);
-    // (only the arms and gloves can come right up to your eyes, a bat brought to your face: they fade
-    // there. The trunk is never cut: it is a shell, and a hole in it would show its empty inside)
+    // (the arms and gloves can come right up to your eyes, a bat brought to your face: they fade there)
     float cut = (1.0 - smoothstep(0.12, 0.2, dl)) * clamp(vArmW + vHandW, 0.0, 1.0);
+    // Through your own eyes your trunk ends at your belt (dissolving out over FP_WAIST) and your upper arms
+    // are cut away close to your eyes (gone inside FP_NEAR.x, faded out to FP_NEAR.y): looking down you
+    // see your forearms, gloves, bat, pads and the crease, not a chest and shoulder under your chin
+    // (your eyes look round your own chest; the headset's cannot). The upper arms' back faces are not
+    // drawn (no inside shows through the cut); inside the open trunk the back faces are shaded dark, as
+    // the shadow inside your shirt, never the empty inside of a shell.
+    float trunkF = 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0);
+    {
+      vec2 atF = armAt(vBind);
+      float upper = step(0.5, vArmW) * (1.0 - smoothstep(0.44, 0.56, atF.x)) * (1.0 - clamp(vLegW + vHandW, 0.0, 1.0));
+      if (!gl_FrontFacing && upper > 0.5) discard;
+      cut = max(cut, upper * (1.0 - smoothstep(${f4(FP_NEAR[0])}, ${f4(FP_NEAR[1])}, dl)));
+      cut = max(cut, step(0.5, trunkF) * smoothstep(${f4(FP_WAIST[0])}, ${f4(FP_WAIST[1])}, vBind.y));
+    }
     if (uFpBall.w > 0.5) {
       vec3 b = uFpBall.xyz - E; float bl = length(b);
       float c = dot(D, b / bl), ang = sqrt(max(0.0, 1.0 - c * c)) / max(c, 1e-3);   // tan of the angle off the ball
@@ -1583,7 +1600,7 @@ function kitMaterial(fig = null) {
       // the shirt, shaded, so an opening at the collar never shows a dark hollow)
       if (!gl_FrontFacing) {
         bool lowS = (s > 3.5 && s < 4.5 && vBind.y < 0.9) || vSeg.y + vSeg.z > 0.5;
-        if (lowS) c *= 0.32; else { c = uKit1 * 0.5; gWrap = 0.6; }
+        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { c *= 0.55; gWrap = 0.6; } else { c = uKit1 * 0.5; gWrap = 0.6; }   // (an arm's cut end: its own skin in shade)
         gSpec = 0.0; gSSS = 0.0;
       }
       // (your neck's close, under the chin you do not have: the shadow inside your collar)
