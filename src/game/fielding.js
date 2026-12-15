@@ -1154,7 +1154,9 @@ export class Fielding {
     const tk = f.state === 'chase' && f.speed < UNDER_TURN_V && d < UNDER_TURN_D ? this.underTake(f) : null;
     if (aiming) f.face = Math.atan2(this.throw.to.x - f.pos.x, this.throw.to.z - f.pos.z);      // (picking up, turning to throw)
     else if (tk) f.face = tk.face;               // (pulling up under a catch: turning to face back up its line as he slows)
-    else if (f.speed > 0.7 && !(f.keeper && f.state === 'gather') && !(f.state === 'return' && d < BACKPEDAL) && !taking && f.state !== 'throwing') f.face = Math.atan2(f.vel.x, f.vel.z);
+    // (the keeper going across for a ball -- and in his take, leap or dive at the end of it -- stays square to
+    // the pitch: turned to his way across as he pulled up, his dive went along the pitch, head first, legs up)
+    else if (f.speed > 0.7 && !(f.keeper && (f.state === 'gather' || keeperAct(f))) && !(f.state === 'return' && d < BACKPEDAL) && !taking && f.state !== 'throwing') f.face = Math.atan2(f.vel.x, f.vel.z);
     // setting off for somewhere well away: he turns to face where he is going first (else, slow, he would stay facing in and only shuffle)
     else if (want > 0 && f.speed <= 0.7 && !f.action && (f.state === 'return' || f.state === 'walkin') && d >= BACKPEDAL) f.face = Math.atan2(ux, uz);
     else if (!f.action && f.state !== 'celebrate' && f.state !== 'throwing' && f.speed <= 0.7) {
@@ -1778,4 +1780,6 @@ export class Fielding {
 
 
 function airborne(ball) { return ball.batted && ball.bouncesSinceBat === 0; }
+// The keeper's take, or the ball that has beaten him (he went for it), still under way.
+function keeperAct(f) { const a = f.action; return !!a && (a.type === 'keep' || a.type === 'kmiss'); }
 

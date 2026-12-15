@@ -223,3 +223,21 @@ test('a delivery begun while the AI bowler is still out fielding the last ball p
   assert.equal(s.hidden, true, 'his fielding figure is hidden while his own runs in');
   assert.equal(b.action, null);
 });
+
+test('the keeper stays square to the pitch through a take on the move (his dive goes sideways, not head first down the pitch)', () => {
+  const world = new PhysicsWorld();
+  const L = new Fielding({ rng: makeRng(2) });
+  const k = L.fielders[0];
+  // a ball wide down the leg side: he goes across, then dives / takes it at the end of his run
+  world.launch({ pos: new Vec3(0, 1.0, -6), vel: new Vec3(-4.2, 0.6, 30) });
+  world.ball.bounces = 1;
+  let yawMax = 0, took = false;
+  for (let t = 1 / 72; t < 1.6; t += 1 / 72) {
+    world.advanceTo(t);
+    if (world.ball.active && !L.keeperHold && !L.keeperMissed) { L.keeperTrack(world.ball, t); if (L.keeperTry(world.ball, t) === 'take') { world.removeBall(); took = true; } }
+    L.update(1 / 72, t, null, world);
+    if (k.action) yawMax = Math.max(yawMax, Math.abs(Math.atan2(Math.sin(k.yaw - L.restFace(k)), Math.cos(k.yaw - L.restFace(k)))));
+  }
+  assert.ok(took || L.keeperMissed, 'he went for it');
+  assert.ok(yawMax < 0.2, `turned ${yawMax.toFixed(2)} rad off square in his take`);
+});
