@@ -58,7 +58,10 @@ const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter
 // pace across his range, a few degrees off the aim, and one of his deliveries at random.
 // profile: the batter (squad.js batProfile; null: the standard one). hold: how often you hold a chance
 // (null: the level's catchSkill, as the in-game harness takes them; a player new to it holds fewer).
-export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null, hold = null } = {}) {
+// expect: the batter's expectation of the full one pinned before every ball (aiBatter.js sawLength: 0 -- each
+// yorker a surprise, 1 -- he knows it is coming); null: he learns it from what you bowl, as in the game.
+// c.pre: the balls he set up for the full one before it was bowled ({ out, away }: aiBatter.js premeditate).
+export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null, hold = null, expect = null } = {}) {
   const rng = makeRng(seed * 9973 + 7);
   const world = new PhysicsWorld(CONFIG, seed);
   const ai = new AIBatter();
@@ -67,7 +70,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   const MIX = aim === 'mix';
   let A = MIX ? null : AIMS[aim][kind];
   const B = CONFIG.bowling;
-  const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {} };
+  const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {}, pre: { out: 0, away: 0 } };
   const ball = { res: '', edge: false, keeper: null };
   const krng = makeRng(seed * 7919 + 3);         // (the keeper's: his shy at the stumps, kept off the batting stream)
   let t = 0;
@@ -91,9 +94,11 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: d.seamDeg, seamRandomScale: 0.5 });
     ai.setProfile(difficulty, profile);
     ai.aggression = aggression;
+    if (expect != null) ai.expect = expect;
     const plan = ai.planDelivery(world.ball.clone(), t, rng, { charge: (CONFIG.ai.charge[difficulty] ?? 0.4) });
     // (down the pitch to it: the keeper, up to the spinner, can stump him if it beats him -- bowling.js keeperHold)
     ball.keeper = plan.adv ? new Fielding({ rng: krng, spinner: kind === 'spin', bowlerFields: false }) : null;
+    if (plan.pre) c.pre[plan.pre]++;
     playBall(world, ai, plan, t, rng, difficulty, ball);
     let res = ball.res;
     if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin', c, hold);        // he hit it: the field (from now: the hit)
@@ -107,7 +112,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     S.n++;
     const runs = res[0] === 'r' ? +res.slice(1) : 0;
     S.runs += runs;
-    if (process.env.AIBAL_LOG && key === process.env.AIBAL_LOG) console.log('LOG', key, (plan.ex && plan.ex.kind) || '-', plan.info.length.toFixed(1), plan.info.xb.toFixed(2), plan.shot.loft.toFixed(2), (ball.exit || 0).toFixed(1), (+ball.q || 0).toFixed(2), ball.vy.toFixed(1), ball.dir.toFixed(2), ball.edge ? 'E' : '.', res);
+    if (process.env.AIBAL_LOG && key === process.env.AIBAL_LOG) console.log('LOG', key, (plan.ex && plan.ex.kind) || '-', plan.info.length.toFixed(1), plan.info.xb.toFixed(2), plan.shot.loft.toFixed(2), (ball.exit || 0).toFixed(1), (+ball.q || 0).toFixed(2), ball.vy.toFixed(1), ball.dir.toFixed(2), ball.edge ? 'E' : '.', res, plan.pre || '-');
     const ck = MIX ? A.cls : aim;
     const K = c.byCls[ck] || (c.byCls[ck] = { n: 0, bowled: 0, lbw: 0, caught: 0, shout: 0, runs: 0, b4: 0, dot: 0 });
     K.n++; K.runs += runs; if (res === 'bowled' || res === 'lbw' || res === 'caught' || res === 'stumped') K[res] = (K[res] || 0) + 1; if (res === 'lbw' || res === 'padNotOut') K.shout++;

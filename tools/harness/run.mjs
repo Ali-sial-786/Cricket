@@ -13,10 +13,12 @@
 //   HEADFUL=1     show the browser (needs a display).
 //   KEEP_DOM=1    keep the page's hero card and help over the canvas (hidden by default; or export keepDom).
 //   ECHO=1        echo the page's console to stdout.
+//   ISOLATE=1     serve the page cross-origin isolated (COOP/COEP; or export isolate = true): a ~5 us clock.
 //
 // A scenario is an ES module:
 //   export const width = 2064, height = 2208;        // optional viewport
 //   export const xr = true;                           // optional: same as XR=1
+//   export const isolate = true;                      // optional: same as ISOLATE=1
 //   export default async function ({ page, shot, errors, outDir, log, step, cam }) { ... }
 //     shot(name)        screenshot the page to <outDir>/<name>.png (returns the path)
 //     errors            array of page errors and console.error lines so far (live)
@@ -26,7 +28,9 @@
 //
 // In the page: window.__game (set by src/main.js when loading is done), window.__step(n, hz),
 // window.__cam(x,y,z, lx,ly,lz, fov), window.__camOff() (give the camera back to the game),
-// window.__harnessErrors, window.__simT (ms of simulated time).
+// window.__harnessErrors, window.__simT (ms of simulated time), window.__seed(n) (async: reseed Math.random,
+// game.rng and the physics rng, and put the stepped clock on a fixed base: a repeatable passage).
+// In stepped mode no frame runs on the wall clock at all: manual mode starts as the game is set ready.
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -46,6 +50,8 @@ fs.mkdirSync(outDir, { recursive: true });
 const scenario = await import(pathToFileURL(scenarioPath).href);
 const XR = process.env.XR === '1' || scenario.xr === true;
 const MANUAL = !XR && process.env.MANUAL !== '0' && scenario.manual !== false;
+// Cross-origin isolated page (COOP/COEP): performance.now() to ~5 us instead of 100 us (cost measurements).
+const ISOLATE = process.env.ISOLATE === '1' || scenario.isolate === true;
 const width = +(process.env.WIDTH || scenario.width || 1280), height = +(process.env.HEIGHT || scenario.height || 720);
 const logFile = path.join(outDir, 'log.txt');
 fs.writeFileSync(logFile, '');
@@ -64,7 +70,8 @@ const server = http.createServer((req, res) => {
   if (!f.startsWith(root)) { res.writeHead(403); return res.end(); }
   fs.stat(f, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    const iso = ISOLATE ? { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } : {};
+    res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store', ...iso });
     fs.createReadStream(f).pipe(res);
   });
 });
@@ -88,7 +95,7 @@ await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, (rout
   const rel = route.request().url().replace(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[^/]+\//, '');
   const f = path.join(threeDir, rel);
   if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: 'missing ' + rel });
-  route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(f) });
+  route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(f), headers: { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } });
 });
 
 if (XR) {
@@ -96,7 +103,7 @@ if (XR) {
   await page.addInitScript(() => {
     const d = new window.IWER.XRDevice(window.IWER.metaQuest3);
     d.stereoEnabled = true;
-    d.installRuntime();
+    d.installRuntime({ forceInstall: true });   // (headless Chromium has a navigator.xr of its own, with no runtime)
     window.__xrDevice = d;
   });
 }
@@ -137,6 +144,22 @@ await page.addInitScript(({ manual }) => {
     camState = null;
   };
   window.__wantManual = manual;
+  // Stepped mode from the game's very first frame: main.js sets window.__game just before it starts its
+  // animation loop, so no frame runs on the wall clock (a busy machine would run a different number of them).
+  let gameRef;
+  Object.defineProperty(window, '__game', { configurable: true, get: () => gameRef, set: (v) => { gameRef = v; if (manual && v) window.__manual(true); } });
+  // Determinism (cost runs, digests): __seed(n) reseeds Math.random, game.rng and the physics world's rng
+  // (both seeded from Date.now at load) and puts the stepped clock on a fixed base, so the same build plays
+  // the same passage frame for frame. Call it before starting the session to be repeated.
+  window.__seed = async (n = 1) => {
+    const { makeRng } = await import('/src/physics/math.js');
+    const r = makeRng((n * 7919 + 13) >>> 0);
+    Math.random = () => r();
+    const g = window.__game;
+    if (g) { g.rng = makeRng(n >>> 0 || 1); if (g.world) g.world.rng = makeRng(((n + 6) >>> 0) || 7); }
+    if (isManual) window.__simT = 1e7;
+    return n;
+  };
 }, { manual: MANUAL });
 
 const t0 = Date.now();
@@ -146,7 +169,7 @@ await page.waitForFunction(() => window.__game && window.__game.ready, null, { t
 log(`harness: loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 if (MANUAL) await page.evaluate(() => window.__manual(true));
 // Pictures show the game only: the page's hero card and help (DOM over the canvas) are hidden unless KEEP_DOM=1.
-if (process.env.KEEP_DOM !== '1' && scenario.keepDom !== true) await page.addStyleTag({ content: 'body > *:not(#app) { display: none !important; }' });
+if (process.env.KEEP_DOM !== '1' && scenario.keepDom !== true) await page.addStyleTag({ content: 'body > *:not(#app):not(:has(canvas)) { display: none !important; }' });
 
 let shots = 0;
 const shot = async (name) => { const f = path.join(outDir, `${name || 'shot' + (++shots)}.png`); await page.screenshot({ path: f }); return f; };

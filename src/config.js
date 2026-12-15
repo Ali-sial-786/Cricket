@@ -148,6 +148,11 @@ export const CONFIG = {
     heldBallFade: [0.2, 0.34], // m from the eyes: the ball in your hand is hidden nearer than [0], fully drawn beyond [1]
     nonStriker: [-2.4, -19.4], // x, z where the non-striker stands while YOU bowl: wide and level with you, so
                                // backing up (1.6 m) keeps him ~58° to your right at the crease, out of the way
+    // With the aim marker on, the fullest lengths are not exact (bowlingInput.js yorkerMiss): the length's
+    // error (m, 1 sigma) aimed at `full` m or fuller, none from `from` m out, x `slow` at kmh[0] or slower
+    // rising to x1 at kmh[1]. At 135 km/h aimed at 1.0 m: about one in eight a low full toss, one in
+    // twelve over-pitched into a half-volley (REVIEW13: yorkers every ball were unplayable).
+    yorkerMiss: { sigma: 0.32, full: 1.2, from: 2.6, kmh: [80, 135], slow: 0.45 },
     pickedSpinFloor: 0.7,    // a picked delivery always gets this much of its spin / cut; wrist roll adds the rest (x 0.3)
 
     // Run-up (see src/game/runup.js). Hold right GRIP or left TRIGGER to run.
@@ -243,13 +248,21 @@ export const CONFIG = {
     // AI batter skill (when you bowl). Lower sigma = better timing. err: the chance (x how hard the
     // ball is, aiBatter.js misplay) that he plays it wrong: across the line, late, an edge, the gate.
     // intent: added to his aggression in choosing his shots (a better batter goes after the ball he can hit).
+    // errFull: err x this against the full straight ball and the yorker (a better batter's misplays come more at a good length).
     // line: of his misplays at a good length on the stumps, the share down the wrong line (bat outside it, the
     // pad in line: LBW) rather than an edge -- a better batter covers his edge and is beaten on the inside.
     // miscue: the chance (times 0.4 + his aggression, times his profile's sigma) that a lofted drive is skied --
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11 },
-    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.34, miscue: 0.45, flight: 0.08 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.08, intent: 0.15, catchSkill: 0.88, line: 0.26, miscue: 0.14, flight: 0.05 },
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.3 },
+    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.08, premed: 0.55 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.3, miscue: 0.08, flight: 0.05, premed: 0.6 },
+    // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
+    // the full one before it is bowled. fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
+    // shorter than `len` m moves his expectation `learn` of the way to 1, each longer one toward 0; he sets up
+    // once it is over `from` (fully at from + span), standing a stride out (outM m, `out` of the time) or backing
+    // away to leg (awayM m); expecting it, a yorker is (1 - ready x expect) as hard to dig out; set up for it and
+    // given another length, x `caught` as hard.
+    fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2 },
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
