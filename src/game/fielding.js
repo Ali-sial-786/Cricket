@@ -542,6 +542,9 @@ export class Fielding {
   walkIn() {
     this.dead = false;           // the delivery has begun
     for (const f of this.fielders) {
+      // (the AI bowler still out fielding the last ball -- the next one asked for at once, before he was
+      // back: he is in his own figure on his mark now, running in; his fielding figure is hidden, states())
+      if (f.bowler && this.bowlerFields && f.out) { f.out = false; f.state = 'set'; f.target = null; f.action = null; f.leap = null; f.speed = 0; f.vel.set(0, 0, 0); continue; }
       if (f.keeper || f.name === 'slip' || f.bowler || f.state !== 'set') continue;
       const dx = 0 - f.home.x, dz = -1.0 - f.home.z;
       const d = hyp(dx, dz);

@@ -245,6 +245,7 @@ class UmpireActor extends Actor {
   }
 }
 
+const UMP_WIDE = 1.75;      // m off the middle stump's line, on the side away from the bowler, when the AI bowls
 const ARMS = ['shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR'];
 // Standing about (clasp): slots of UMP_SLOT s, each with one of these for his hands (null: behind his back).
 const UMP_SLOT = 6.5, UMP_HANDS = [null, null, 'front', 'pockets', 'count', null, 'front'];
@@ -270,7 +271,9 @@ export class UmpireView {
   // they WALK to a new place (the bowler changing sides of the wicket).
   place(playerBowling, side = 1) {
     this.side = side;
-    const mx = (playerBowling ? -1.2 : -0.95) * side, mz = PITCH.bowlingStumpsZ - (playerBowling ? 2.0 : 1.9);
+    // (facing the AI bowler you see past him to the bowler: wide enough that from your eyes -- wherever you take
+    // guard, 35 cm either way -- the bowler never passes in front of or behind him, over or round the wicket)
+    const mx = (playerBowling ? -1.2 : -UMP_WIDE) * side, mz = PITCH.bowlingStumpsZ - (playerBowling ? 2.0 : 1.9);
     const set = (u, x, z, face) => {
       if (!u.mark) { u.mark = new THREE.Vector3(); u.off = new THREE.Vector3(); u.goal = { x, z }; }
       u.mark.set(x, 0, z); u.rest = face;

@@ -385,6 +385,7 @@ const BODY_GAP = 0.32;       // any joint of a lunging body to another's trunk a
 // should stand (after running, the bowler changing sides of the wicket, you
 // standing on his spot) he walks there, and the next ball waits for him.
 const NS_Z = -19.0;          // just behind the popping crease (bat grounded in his ground)
+const NS_X = 1.75;           // m out from the middle: outside the return crease on the side away from the bowler's arm (setSide), clear of your line to him
 const NS_BACKUP = 1.5;       // m he walks down the pitch as the ball is bowled
 // A batter pulled up near your head after a run (the run itself leaves him at the edge of
 // your space): he walks on, at a walk, out to your side -- the side he is on, lat m across
@@ -422,7 +423,7 @@ function stepAside(v, a, dt, lat, back) {
 export class NonStrikerView {
   constructor(scene) {
     this.actor = new BatterActor(scene, { team: 'home', seed: 23 });
-    this.home = new THREE.Vector3(-1.35, 0, NS_Z);
+    this.home = new THREE.Vector3(-NS_X, 0, NS_Z);
     this.actor.place(this.home.x, this.home.z, this.restFace());
     this.running = null;
     this.backing = 0;
