@@ -189,22 +189,64 @@ function stadiumAtlas() {
 }
 
 // The boards' and ribbons' LED face: invented brands, two sets (perimeter, ribbon).
+// Invented sponsors (no real brands), sixteen on the perimeter boards and sixteen on the ribbon
+// along the upper tier, mostly not cricket words (REVIEW13 #15: the same short cycle of cricket terms
+// came round and round the fascia and read as filler).
+// [name, background from, to, ink, mark, far word]
+export const AD_SETS = [
+  [['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps', 'CREASE VR'], ['MARBLEWOOD BANK', '#0f4d34', '#083322', '#ffffff', 'shield', 'MARBLEWOOD'],
+    ['QUILLBY COLA', '#c0181c', '#8e0f12', '#ffffff', 'bubble', 'QUILLBY'], ['VELLORA FIBRE', '#1c64d8', '#0f3f99', '#ffffff', 'dots', 'VELLORA'],
+    ['NIGHTWATCH INSURANCE', '#2b1650', '#170a33', '#f2c12e', 'moon', 'NIGHTWATCH'], ['COPPERVANE ENERGY', '#c8e62a', '#a6c81a', '#111111', 'bolt', 'COPPERVANE'],
+    ['QUINTRELL TRAVEL', '#0f7b7a', '#0a5554', '#ffffff', 'swoosh', 'QUINTRELL'], ['OSKELL COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble', 'OSKELL'],
+    ['BRISKWATER', '#18a0d8', '#0f74a0', '#ffffff', 'wave', 'BRISKWATER'], ['CORVELLE HOTELS', '#b3221c', '#7a1712', '#ffffff', 'diamond', 'CORVELLE'],
+    ['PIPERWICK FM 101.4', '#111111', '#2a2a2a', '#ffd34d', 'dots', 'PIPERWICK'], ['MERRIDEW DAIRY', '#f4f4f4', '#d8d8d8', '#14285a', 'leaf', 'MERRIDEW'],
+    ['WREXLEY MOTORS', '#5b2a6e', '#3d1a4b', '#ffffff', 'star', 'WREXLEY'], ['GULLY GRILL', '#e8661c', '#b84a0f', '#ffffff', 'flame', 'GULLY'],
+    ['FERNHOLLOW CIDER', '#2f6b2a', '#1d4a1a', '#f2e6a0', 'leaf', 'FERNHOLLOW'], ['BAYLOCK BUILDERS', '#f2c12e', '#d9a514', '#111111', 'shield', 'BAYLOCK']],
+  [['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble', 'THIRD MAN'], ['HEXFORD MOBILE', '#0d1f4a', '#13306e', '#ffffff', 'bolt', 'HEXFORD'],
+    ['TRILLIBY SWEETS', '#d63a7e', '#a8245d', '#ffffff', 'star', 'TRILLIBY'], ['GLENVARRA', '#14285a', '#0b1a3d', '#e8c872', 'diamond', 'GLENVARRA'],
+    ['DRAYBURN FREIGHT', '#e8661c', '#b84a0f', '#ffffff', 'swoosh', 'DRAYBURN'], ['ORCHARDLY JUICE', '#c8e62a', '#a6c81a', '#111111', 'leaf', 'ORCHARDLY'],
+    ['MOSSGATE HOMES', '#0f4d34', '#083322', '#ffffff', 'shield', 'MOSSGATE'], ['PELLINGTON OUTFITTERS', '#f4f4f4', '#d8d8d8', '#14285a', 'swoosh', 'PELLINGTON'],
+    ['TALLOW & FINCH', '#2b1650', '#170a33', '#f2c12e', 'moon', 'TALLOW'], ['CRUMBLEDON CRISPS', '#18a0d8', '#0f74a0', '#ffffff', 'wave', 'CRUMBLEDON'],
+    ['DUNMORROW BANK', '#111111', '#2a2a2a', '#ffd34d', 'shield', 'DUNMORROW'], ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps', 'CREASE VR'],
+    ['BRAMBLECOTE ALE', '#7a1712', '#4d0e0b', '#f2d7a0', 'bubble', 'BRAMBLECOTE'], ['LARKSPUR AIR', '#1c64d8', '#0f3f99', '#ffffff', 'star', 'LARKSPUR'],
+    ['GALEWORTH ENERGY', '#0f7b7a', '#0a5554', '#ffffff', 'bolt', 'GALEWORTH'], ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'diamond', 'HOWZAT']],
+];
+// Which ad each board shows, round a ring of n boards: never a fixed cycle (the same run of names
+// coming round again reads as filler), but each board an ad not shown on the last AD_GAP boards
+// (wrapping round the ring), picked at random among the rest with the longest-unseen most likely. So
+// a name comes back no sooner than AD_GAP + 1 boards on (wider than a stand seen from the crease)
+// and never in the same company twice running.
+export const AD_GAP = 11;
+export function adOrder(n, seed = 7) {
+  let out;
+  for (let tries = 0; tries < 500; tries++) {          // (the greedy pass can corner itself where the ring closes: try again)
+    const rnd = mulberry(seed + tries * 7919), last = new Array(16).fill(-1e9);
+    out = new Int8Array(n).fill(-1);
+    const recent = (a, k) => { for (let d = 1; d <= AD_GAP; d++) if ((k - d >= 0 && out[k - d] === a) || (k + d >= n && out[k + d - n] === a)) return true; return false; };
+    let ok = true;
+    for (let k = 0; k < n && ok; k++) {
+      let best = -1, bestW = -1;
+      for (let a = 0; a < 16; a++) {
+        if (recent(a, k)) continue;
+        const w = (k - last[a]) * (0.5 + rnd());
+        if (w > bestW) { bestW = w; best = a; }
+      }
+      if (best < 0) ok = false; else { out[k] = best; last[best] = k; }
+    }
+    if (ok) break;
+  }
+  return Array.from(out);
+}
+
 // The far ad design's prefilter, in full-size texels (4: about one texel of the mip it shows in).
 const FAR_SOFT = 4;
 function ledAtlas() {
-  // 2048 x 512: four rows of four ads (perimeter A, B; ribbon A, B), each 512 x 128.
-  const W = 2048, H = 512, c = document.createElement('canvas');
+  // 2048 x 1024: eight rows of four ads (perimeter rows 0-3, ribbon rows 4-7), each 512 x 128.
+  const W = 2048, H = 1024, c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  // [name, background from, to, ink, mark, far word]
-  const sets = [
-    [['CREASE', '#0d1f4a', '#13306e', '#ffffff', 'stumps', 'CREASE'], ['OVERARM ENERGY', '#c8e62a', '#a6c81a', '#111111', 'bolt', 'OVERARM'], ['SILLY POINT COLA', '#c0181c', '#8e0f12', '#ffffff', 'bubble', 'COLA'],
-      ['LONG ON TRAVEL', '#0f7b7a', '#0a5554', '#ffffff', 'swoosh', 'LONG ON'], ['NIGHTWATCH INSURANCE', '#2b1650', '#170a33', '#f2c12e', 'moon', 'NIGHTWATCH'], ['GULLY GRILL', '#e8661c', '#b84a0f', '#ffffff', 'flame', 'GULLY'],
-      ['FOLLOW-ON FIBRE', '#1c64d8', '#0f3f99', '#ffffff', 'dots', 'FIBRE'], ['DEEP COVER BANK', '#0f4d34', '#083322', '#ffffff', 'shield', 'DEEP COVER']],
-    [['NO BALL RADIO 101.4', '#111111', '#2a2a2a', '#ffd34d', 'dots', 'NO BALL'], ['GOOD LENGTH OUTFITTERS', '#f4f4f4', '#d8d8d8', '#14285a', 'swoosh', 'LENGTH'], ['MAIDEN OVER TEA', '#5b2a6e', '#3d1a4b', '#ffffff', 'bubble', 'MAIDEN'],
-      ['HOWZAT HOTELS', '#b3221c', '#7a1712', '#ffffff', 'shield', 'HOWZAT'], ['THIRD MAN COFFEE', '#3b2416', '#22140c', '#f2d7a0', 'bubble', 'THIRD MAN'], ['WICKET WATER', '#18a0d8', '#0f74a0', '#ffffff', 'bolt', 'WICKET'],
-      ['CREASE VR', '#0d1f4a', '#1f4fa8', '#ffffff', 'stumps', 'CREASE VR'], ['BOUNDARY BUILDERS', '#f2c12e', '#d9a514', '#111111', 'moon', 'BOUNDARY']],
-  ];
+  // [name, background from, to, ink, mark, far word]: the perimeter's sixteen, then the ribbon's.
+  const sets = AD_SETS;
   // One ad's ground and its mark at the left (s: the mark's scale, lw: its line width).
   const ground = (g, x, y, bg0, bg1, fg, icon, s, lw) => {
     const h = 128, gr = g.createLinearGradient(x, y, x + 512, y + h); gr.addColorStop(0, bg0); gr.addColorStop(1, bg1);
@@ -219,6 +261,10 @@ function ledAtlas() {
     if (icon === 'flame') { g.beginPath(); g.moveTo(0, -40); g.quadraticCurveTo(30, 0, 18, 30); g.quadraticCurveTo(0, 44, -18, 30); g.quadraticCurveTo(-30, 0, 0, -40); g.fill(); }
     if (icon === 'dots') for (let k = 0; k < 9; k++) { g.beginPath(); g.arc(((k % 3) - 1) * 22, (Math.floor(k / 3) - 1) * 22, 7, 0, Math.PI * 2); g.fill(); }
     if (icon === 'shield') { g.beginPath(); g.moveTo(-28, -32); g.lineTo(28, -32); g.lineTo(28, 4); g.quadraticCurveTo(0, 40, 0, 40); g.quadraticCurveTo(-28, 26, -28, 4); g.closePath(); g.fill(); }
+    if (icon === 'star') { g.beginPath(); for (let k = 0; k < 10; k++) { const a = (k * Math.PI) / 5 - Math.PI / 2, rr = k % 2 ? 15 : 38; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); }
+    if (icon === 'leaf') { g.beginPath(); g.moveTo(-30, 30); g.quadraticCurveTo(-30, -30, 32, -34); g.quadraticCurveTo(28, 28, -30, 30); g.fill(); }
+    if (icon === 'wave') for (const dy of [-16, 0, 16]) { g.beginPath(); g.moveTo(-36, dy); g.bezierCurveTo(-18, dy - 14, -6, dy + 14, 12, dy); g.bezierCurveTo(22, dy - 9, 30, dy - 9, 38, dy); g.stroke(); }
+    if (icon === 'diamond') { g.beginPath(); g.moveTo(0, -38); g.lineTo(30, 0); g.lineTo(0, 38); g.lineTo(-30, 0); g.closePath(); g.fill(); }
     g.restore();
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 510, y, 2, h);
   };
@@ -231,7 +277,7 @@ function ledAtlas() {
   b.width = W; b.height = H;
   const gb = b.getContext('2d');
   sets.forEach((set, si) => set.forEach(([txt, bg0, bg1, fg, icon, far], i) => {
-    const x = (i % 4) * 512, y = (si * 2 + Math.floor(i / 4)) * 128, h = 128;
+    const x = (i % 4) * 512, y = (si * 4 + Math.floor(i / 4)) * 128, h = 128;
     ground(g, x, y, bg0, bg1, fg, icon, 1, 7);
     g.fillStyle = fg; g.font = '800 58px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillText(txt, x + 120, y + h / 2 + 3, 372);
@@ -1201,7 +1247,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
   // A panel shows exactly one ad (u over a quarter of the texture), in a few
   // flat strips for the curve; the slide moves u on by a quarter, inside its row.
   const panel = (r, y0, y1, a0, a1, row, ad, which, bright) => {
-    const v1 = 1 - row / 4 - 0.002, v0 = 1 - (row + 1) / 4 + 0.002, n = 3;
+    const v1 = 1 - row / 8 - 0.001, v0 = 1 - (row + 1) / 8 + 0.001, n = 3;
     for (let k = 0; k < n; k++) {
       const s0 = a0 + ((a1 - a0) * k) / n, s1 = a0 + ((a1 - a0) * (k + 1)) / n, A0 = s0 * D, A1 = s1 * D, base = pos.length / 3;
       pos.push(Math.sin(A0) * r, y0, Math.cos(A0) * r, Math.sin(A1) * r, y0, Math.cos(A1) * r, Math.sin(A1) * r, y1, Math.cos(A1) * r, Math.sin(A0) * r, y1, Math.cos(A0) * r);
@@ -1213,14 +1259,15 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
   };
   const ring = (r, len, y0, y1, rowBase, keep, which, bright) => {
     const n = Math.round((2 * Math.PI * r) / len), w = 360 / n;
+    const order = adOrder(n, rowBase ? 23 : 7);
     for (let k = 0; k < n; k++) {
       const a0 = k * w, a1 = a0 + w, st = keep(a0 + w / 2, a0 + 0.1, a1 - 0.1);
       if (st === null) continue;
-      panel(r, y0, y1, a0, a1, rowBase + Math.floor((k % 8) / 4), k % 4, st ? which : 0, st ? bright : -1);
+      panel(r, y0, y1, a0, a1, rowBase + Math.floor(order[k] / 4), order[k] % 4, st ? which : 0, st ? bright : -1);
     }
   };
   ring(ledR, 5, 0.03, ledH - 0.02, 0, (a) => !!liveAt(a), 1, 1);
-  ring(BOWL.fasciaR - 0.1, 6, BOWL.boxTop + 0.35, BOWL.fasciaTop - 0.3, 2, (a, e0, e1) => (ribbonAt(a) && ribbonAt(e0) && ribbonAt(e1) ? true : null), 2, 0.9);
+  ring(BOWL.fasciaR - 0.1, 6, BOWL.boxTop + 0.35, BOWL.fasciaTop - 0.3, 4, (a, e0, e1) => (ribbonAt(a) && ribbonAt(e0) && ribbonAt(e1) ? true : null), 2, 0.9);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
