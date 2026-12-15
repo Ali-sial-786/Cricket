@@ -325,8 +325,10 @@ export const CONFIG = {
     ropeTurn: 0.6,           // rad you stand turned side-on there (the rope in the corner of your view)
     // Your hands: one hand catches within handRadius x oneHand, two together (within twoHandSpan of each
     // other) within handRadius x twoHand; just outside (fumbleZone more: the wrist, the forearm) it pops up.
-    oneHand: 0.92,
-    twoHand: 1.18,
+    // (medium and a match: 0.19 m one-handed -- 0.2 m off the hand is put down, REVIEW13 #12 -- and 0.27 m
+    // with both hands together: two hands stay the safer take; practice's levels scale both, catchPractice.js)
+    oneHand: 0.8,
+    twoHand: 1.12,
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m
     juggle: 0.75,            // s (game) to grab it again after a fumble...
