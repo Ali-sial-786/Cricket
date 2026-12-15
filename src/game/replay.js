@@ -455,7 +455,7 @@ export class Replay {
     ui.clearHints?.();
     ui.prompt('', 0);
     if ('boardSting' in ui) ui.boardSting = null;
-    this.labelSub = xr ? `off-hand (${this.skipHand().hand}) trigger: next ball` : 'Space skips · N: next ball';
+    this.labelSub = xr ? `${this.skipHand().hand} trigger: next ball` : 'Space skips · N: next ball';
     setLabel(this.label, (plan.takes && plan.takes[0] && plan.takes[0].name) || 'REPLAY', this.labelSub);
     this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0;
     this.slowTag.visible = false; this.slowTag.material.opacity = 0;
@@ -856,13 +856,14 @@ function buildVignette() {
 }
 
 
-// The small "REPLAY · off-hand trigger skips" tag.
+// The "REPLAY · take" tag with the skip control under it. Sized for the headset: 0.21 m at 0.6 m
+// (~20 degrees), a canvas px ~0.56 eye px, its text 40 px (a 16 px cap in the eye; REVIEW13 #13).
 function buildLabel() {
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 96;
+  c.width = 576; c.height = 120;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const w = 0.15, h = w * 96 / 512;
+  const w = 0.21, h = w * 120 / 576;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   m.userData = { canvas: c, tex, w, h };
   m.renderOrder = 22;
@@ -871,26 +872,29 @@ function buildLabel() {
   return m;
 }
 function setLabel(m, title, sub) {
-  // The broadcast replay tag: the word on a red slash, the skip control under it.
+  // The broadcast replay tag: the word on a red slash, the skip control under it, on a near-opaque back.
   const { canvas: c, tex } = m.userData, x = c.getContext('2d');
   const W = c.width, H = c.height;
   x.clearRect(0, 0, W, H);
-  x.fillStyle = 'rgba(8,14,26,0.66)';
-  rr(x, 0, 0, W, H, 18); x.fill();
-  let fs = 38;
+  x.fillStyle = 'rgba(8,14,26,0.9)';
+  rr(x, 0, 0, W, H, 20); x.fill();
+  let fs = 44;
   x.font = font(900, fs);
-  while (fs > 24 && x.measureText(title).width > W - 110) x.font = font(900, fs -= 2);   // (a long take name fits the tag)
-  const tw = x.measureText(title).width + 64;
-  x.save(); rr(x, 0, 0, W, H, 18); x.clip();
-  x.beginPath(); x.moveTo(0, 0); x.lineTo(tw + 14, 0); x.lineTo(tw, 52); x.lineTo(0, 52); x.closePath();
+  while (fs > 40 && x.measureText(title).width > W - 80) x.font = font(900, fs -= 2);   // (a long take name fits the tag)
+  const tw = Math.min(W - 14, x.measureText(title).width + 64);
+  x.save(); rr(x, 0, 0, W, H, 20); x.clip();
+  x.beginPath(); x.moveTo(0, 0); x.lineTo(tw + 14, 0); x.lineTo(tw, 62); x.lineTo(0, 62); x.closePath();
   const gr = x.createLinearGradient(0, 0, tw, 0); gr.addColorStop(0, '#a30f26'); gr.addColorStop(1, '#ef2b45');
   x.fillStyle = gr; x.fill();
   x.restore();
-  x.fillStyle = '#ffffff'; x.beginPath(); x.arc(24, 27, 7, 0, Math.PI * 2); x.fill();     // the "live" dot
+  x.fillStyle = '#ffffff'; x.beginPath(); x.arc(24, 32, 8, 0, Math.PI * 2); x.fill();     // the "live" dot
   x.textBaseline = 'middle'; x.textAlign = 'left';
-  x.fillText(title, 40, 28);
-  x.fillStyle = 'rgba(232,238,245,0.88)'; x.font = font(600, 28);
-  x.fillText(sub, 18, 74);
+  x.fillText(title, 42, 33);
+  let ss = 40;
+  x.font = font(600, ss);
+  while (ss > 36 && x.measureText(sub).width > W - 36) x.font = font(600, ss -= 2);
+  x.fillStyle = 'rgba(240,244,250,0.96)';
+  x.fillText(sub, 18, 92);
   tex.needsUpdate = true;
 }
 
@@ -898,15 +902,15 @@ function setLabel(m, title, sub) {
 // pill with two red bars and the word, shown while the replay is slowed.
 function buildSlowTag() {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 48;
+  c.width = 320; c.height = 60;
   const x = c.getContext('2d');
-  x.fillStyle = 'rgba(8,14,26,0.66)'; rr(x, 0, 0, 256, 48, 14); x.fill();
-  x.fillStyle = '#ef2b45'; x.fillRect(16, 13, 6, 22); x.fillRect(27, 13, 6, 22);
-  x.fillStyle = 'rgba(232,238,245,0.92)'; x.font = font(800, 24); x.textBaseline = 'middle'; x.textAlign = 'left';
-  x.fillText('SLOW MOTION', 46, 25);
+  x.fillStyle = 'rgba(8,14,26,0.9)'; rr(x, 0, 0, 320, 60, 16); x.fill();
+  x.fillStyle = '#ef2b45'; x.fillRect(18, 15, 8, 30); x.fillRect(32, 15, 8, 30);
+  x.fillStyle = 'rgba(240,244,250,0.96)'; x.font = font(800, 38); x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.fillText('SLOW MOTION', 54, 31);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const w = 0.075, h = w * 48 / 256;
+  const w = 0.13, h = w * 60 / 320;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
   m.userData = { w, h };
   m.renderOrder = 22;

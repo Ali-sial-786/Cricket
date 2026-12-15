@@ -21,7 +21,7 @@
 // The in-play beats are found by watching the innings (update(): a wicket,
 // an over done) and wait for the ball's replay, a review, a skip to finish.
 import * as THREE from 'three';
-import { CanvasPanel, fitText } from '../ui/panel.js';
+import { CanvasPanel, fitText, reportOverflow } from '../ui/panel.js';
 import { C, font, rr, slant, vgrad, hgrad, caps, chip, teamBlock, teamByName, ballDot, drawIcon } from '../ui/theme.js';
 import { GATE, STRIKER_SPOT, walkTask } from '../render/crew.js';
 import { noteCrowd, envelope } from '../render/gestures.js';
@@ -138,9 +138,9 @@ function pushOff(p, e, r) {
 const LINE_OFF = 3.0, LINE_N = 6, LINE_GAP = 1.6, PASS_IN = -0.1;   // the result's handshake line: m to your right, how many, m apart (PASS_IN: the batters' path past you, just inside it)
 const MEET = { x: 0.4, z: CZ };   // where the batters meet in the middle
 const _meetA = new THREE.Vector3(), _bw = { x: 0, z: 0 };
-const STRAP = 0.82;
+const STRAP = 1.1;                // the strap's scale (1.28 x 0.64 m panel at 2 m: the card ~35 degrees wide, text >= 16 px cap in the eye)
 export const TOSS_CARD = { yaw: -0.56, dist: 1.25, drop: 0.18 };     // the call card at the toss (0.64 x 0.42 m): rad to your left, m off, m below your standing eye height
-const STRAP_YAWS = [0, -0.26, 0.26, -0.5, 0.5, -0.72, 0.72];     // rad either side of where you look               // the strap's scale (1.12 x 0.38 m at 2 m: ~31 degrees wide)
+const STRAP_YAWS = [0, -0.26, 0.26, -0.5, 0.5, -0.72, 0.72];     // rad either side of where you look
 
 // ---------------------------------------------------------------- the beats
 // cue: fade {out|in: s} · vantage {spot} · clear (back where you play, the toss
@@ -354,7 +354,7 @@ export class Ceremony {
     this.page = null;           // a deferred bowler page (holdSession)
     this.view = null;           // the spot a beat has put you at
     this.rng = makeRng(4242);   // the coin's tumble (never game.rng: the game's dice must not change)
-    this.card = new CanvasPanel({ width: 1.36, height: 0.46, ppm: 760, name: 'beatCard', bg: null, interactive: false });
+    this.card = new CanvasPanel({ width: 1.16, height: 0.58, ppm: 760, name: 'beatCard', bg: null, interactive: false });
     const m = this.card.mesh;
     m.renderOrder = 45; m.material.depthTest = false; m.visible = false; m.material.opacity = 0;
     if (game.scene) game.scene.add(m);
@@ -1322,14 +1322,37 @@ export const BOARDS = {
 
 // ---------------------------------------------------------------- the card
 // A broadcast lower third: a dark glass card with the beat's colour down its
-// left edge, a slanted tag on top, the title big and leaning, a line under
-// it and a row of stat chips or the over's balls. Drawn once per beat.
+// left edge, a slanted tag on top (the two teams' blocks beside it when it
+// names both), the title big and leaning (two lines when it must), a line
+// under it and a row of stat chips or the over's balls. Drawn once per beat.
+// Sized for the headset: at the strap's 2 m and scale (STRAP) a canvas px is
+// ~0.58 eye px, so nothing is set below 38 px (a 16 px cap in the eye); the
+// card is as tall as what it says (no empty band).
+export const CARD_MIN = 38;
 export function drawBeatCard(g, W, H, s) {
   const N = 'beatCard', col = s.color || C.accent;
-  const x = 10, y = 44, w = W - 20, h = H - y - 14;
+  const x = 10, y = 50, w = W - 20;
+  const teams = s.teams && s.teams.length === 2 ? s.teams : null, coin = s.coin;
+  const tx0 = x + 46 + (coin ? 118 : 0), tx1 = x + w - 30;
+  // Lay out first (the card's height follows), then draw.
+  const tl = titleLines(g, s.title || '', tx1 - tx0, 84, 50);
+  let cy = y + 30;
+  const titleY = cy + tl.size * 0.5;
+  cy += tl.size + (tl.lines.length - 1) * tl.size * 1.04;
+  let sub = null;
+  if (s.sub) {
+    sub = fitText(g, s.sub, { maxW: tx1 - (x + 46), maxH: 40 + 46, size: 40, min: CARD_MIN, weight: 600, wrap: true, lineHeight: 1.15 });
+    cy += 14;
+    sub.y = cy + sub.size * 0.5;
+    cy += sub.size + (sub.lines.length - 1) * sub.lh;
+  }
+  const rows = cardRows(g, s, w - 64);
+  const rowY = cy + 18;
+  if (rows.length) cy += 18 + rows.length * 62 - 8;
+  const h = Math.min(H - y - 12, cy - y + 24);
   g.save();
   g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 18; g.shadowOffsetY = 6;
-  rr(g, x, y, w, h, 24); g.fillStyle = 'rgba(7,12,22,0.95)'; g.fill();
+  rr(g, x, y, w, h, 24); g.fillStyle = 'rgba(7,12,22,0.97)'; g.fill();
   g.restore();
   g.save(); rr(g, x, y, w, h, 24); g.clip();
   g.fillStyle = vgrad(g, y, y + h, 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)'); g.fillRect(x, y, w, h * 0.55);
@@ -1338,52 +1361,99 @@ export function drawBeatCard(g, W, H, s) {
   g.fillStyle = hexA(col, 0.9); g.fillRect(x + 14, y + h - 5, w - 14, 5);
   g.restore();
   // the tag
-  g.save();
-  g.font = font(900, 30);
-  const tag = s.tag || '', tw = Math.min(w - 120, g.measureText(tag).width + tag.length * 2.4 + 70);
-  slant(g, x + 34, y - 32, tw, 54, 16); g.fillStyle = col; g.fill();
+  const tag = s.tag || '';
+  g.save(); g.font = font(900, 40);
+  const tw = Math.min(w - (teams ? 330 : 120), g.measureText(tag).width + tag.length * 3.2 + 64);
+  slant(g, x + 30, y - 40, tw, 60, 16); g.fillStyle = col; g.fill();
   g.restore();
-  caps(g, s.tag || '', x + 34 + 30, y - 4, 30, inkOn(col), { weight: 900, track: 0.08, maxW: tw - 50 });
-  // the title (between the two teams' blocks when it names both)
-  const teams = s.teams && s.teams.length === 2 ? s.teams : null, coin = s.coin;
-  const tx0 = x + 48 + (teams ? 170 : 0) + (coin ? 120 : 0), tx1 = x + w - 36 - (teams ? 170 : 0);
-  if (teams) { teamBlock(g, teams[0], x + 40, y + 26, 150, 92, 50); teamBlock(g, teams[1], x + w - 190, y + 26, 150, 92, 50); }
-  if (coin) drawCoinIcon(g, x + 100, y + 76, 52, coin);
-  const r = fitText(g, s.title || '', { maxW: tx1 - tx0, size: 74, min: 34, weight: 900 });
-  g.save();
-  g.translate(teams ? (tx0 + tx1) / 2 : tx0, y + 78); g.transform(1, 0, -0.12, 1, 0, 0);
-  g.fillStyle = '#ffffff'; g.textAlign = teams ? 'center' : 'left'; g.textBaseline = 'middle';
-  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
-  g.fillText(s.title || '', 0, 0);
-  g.restore();
-  void r;
-  // the line under it
-  if (s.sub) {
-    const sx = teams ? x + 48 : tx0, sw = x + w - 36 - sx;
-    const rs = fitText(g, s.sub, { maxW: sw, size: 34, min: 20, weight: 600 });
-    g.fillStyle = C.text2; g.textAlign = teams ? 'center' : 'left'; g.textBaseline = 'middle';
-    g.fillText(s.sub, teams ? x + w / 2 : sx, y + 150);
-    void rs;
+  caps(g, tag, x + 30 + 28, y - 9, 40, inkOn(col), { weight: 900, track: 0.06, maxW: tw - 44 });
+  // the teams: two blocks on the card's top edge, right
+  if (teams) {
+    const bw = 104, bh = 60, bx = x + w - 24 - 2 * bw - 46, by = y - 40;
+    teamBlock(g, teams[0], bx, by, bw, bh, 40);
+    caps(g, 'V', bx + bw + 23, by + bh / 2 + 1, CARD_MIN, C.text2, { align: 'center', weight: 900, track: 0 });
+    teamBlock(g, teams[1], bx + bw + 46, by, bw, bh, 40);
   }
-  // a row: the over's balls, or stat chips
-  const ry = y + 196;
+  if (coin) drawCoinIcon(g, x + 90, titleY + (tl.lines.length - 1) * tl.size * 0.52, 50, coin);
+  // the title, leaning
+  g.save();
+  g.fillStyle = '#ffffff'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.font = font(900, tl.size);
+  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 10; g.shadowOffsetY = 3;
+  tl.lines.forEach((ln, i) => {
+    g.save(); g.translate(tx0, titleY + i * tl.size * 1.04); g.transform(1, 0, -0.12, 1, 0, 0);
+    g.fillText(ln, 0, 0); g.restore();
+  });
+  g.restore();
+  // the line under it
+  if (sub) {
+    g.fillStyle = C.text; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = font(600, sub.size);
+    sub.lines.forEach((ln, i) => g.fillText(ln, x + 46, sub.y + i * sub.lh));
+  }
+  // the rows: the over's balls, or stat chips
+  rows.forEach((row, ri) => {
+    const ry = rowY + ri * 62;
+    let cx = x + 46;
+    for (const it of row) { it.draw(cx, ry); cx += it.w + 26; }
+  });
+  void N;
+}
+// The title in one line, shrunk to fit (no smaller than min), else in two (broken where the
+// longer line is shortest: "HARBOUR KINGS" / "v SUMMIT STARS"). Leaves g.font set.
+const TITLE2 = [84, 78, 73, 68, 63, 59, 55, 51, 48, 45, 42, 40];     // (two-line title sizes: fitText's own steps, warmed at load: panel.js WARM_FONTS)
+function titleLines(g, text, maxW, size, min) {
+  const r = fitText(g, text, { maxW, size, min, weight: 900 });
+  if (r.fits) return { size: r.size, lines: [text] };
+  const words = String(text).split(/\s+/).filter(Boolean);
+  let best = null;
+  for (const s of TITLE2) {
+    if (s > size || best) continue;
+    g.font = font(900, s);
+    let pick = null;
+    for (let i = 1; i < words.length; i++) {
+      const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+      const m = Math.max(g.measureText(a).width, g.measureText(b).width);
+      if (m <= maxW && (!pick || m < pick.m - 1 || (Math.abs(m - pick.m) <= 1 && words[i] === 'v'))) pick = { m, lines: [a, b] };
+    }
+    if (pick) best = { size: s, lines: pick.lines };
+  }
+  if (!best) { best = { size: 40, lines: [text] }; reportOverflow('beatCard', text, g.measureText(text).width, maxW); }
+  g.font = font(900, best.size);
+  return best;
+}
+// The card's bottom rows: [{ w, draw(x, y) }] per row (chips that do not fit start a second row).
+function cardRows(g, s, maxW) {
+  const out = [];
   if (s.balls && s.balls.length) {
-    caps(g, 'THIS OVER', x + 48, ry + 24, 24, C.text3);
-    let bx = x + 210;
-    for (const b of s.balls) bx += ballDot(g, bx + 22, ry + 24, 22, b) + 12;
+    // (the over's balls, no label: the tag says END OF OVER; a long over's dots a little smaller)
+    const wOf = (b, r) => (String(b).length > 1 ? r * (2.2 + String(b).length * 0.84) : 2 * r);
+    let R = 32;
+    while (R > 27 && s.balls.reduce((t, b) => t + wOf(b, R) + 12, -12) > maxW) R--;
+    const row = [];
+    let used = 0;
+    for (const b of s.balls) {
+      const bw = wOf(b, R);
+      if (used + bw > maxW) break;
+      row.push({ w: bw - 14, draw: (x, y) => ballDot(g, x + bw / 2, y + 27, R, b) });
+      used += bw + 12;
+    }
+    out.push(row);
   } else if (s.chips && s.chips.length) {
-    let cx = x + 48;
+    let row = [], used = 0;
     for (const [k, v] of s.chips) {
       if (v == null || v === '') continue;
-      g.save(); g.font = font(800, 24);
-      const kw = g.measureText(k).width; g.restore();
-      const wv = chip(g, String(v), cx + kw + 26, ry + 4, 44, { bg: 'rgba(255,255,255,0.12)', fg: '#fff', px: 26 });
-      caps(g, k, cx, ry + 26, 24, C.text3, { weight: 800 });
-      cx += kw + 26 + wv + 28;
-      if (cx > x + w - 120) break;
+      g.save(); g.font = font(800, CARD_MIN); g.letterSpacing = '0px';
+      const kw = g.measureText(k).width; g.font = font(800, 40);
+      const vw = g.measureText(String(v)).width + 2 * 22; g.restore();
+      const iw = kw + 14 + vw;
+      if (row.length && used + iw > maxW) { out.push(row); row = []; used = 0; if (out.length === 2) break; }
+      row.push({ w: iw, draw: (x, y) => { caps(g, k, x, y + 28, CARD_MIN, C.text3, { weight: 800, track: 0 }); chip(g, String(v), x + kw + 14, y, 56, { bg: 'rgba(255,255,255,0.14)', fg: '#fff', px: 40, pad: 22 }); } });
+      used += iw + 26;
     }
+    if (row.length && out.length < 2) out.push(row);
   }
-  void N;
+  return out;
 }
 function drawCoinIcon(g, cx, cy, r, face) {
   g.save();
