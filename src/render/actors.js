@@ -423,8 +423,13 @@ export class FielderActor extends Actor {
       poseReady(h, this.keeper ? (this.kCrouch ?? 0.6) * (1 - sstep(0.3, 1.0, ta)) : 0, true);
       this.apply();
       this.plant(0.24, true);
-      if (act.target && ta < 0.4) this.reachBoth(act.target, 1);
-      else this.handsToChest();
+      // (the gloves give with it, back in toward his chest, rather than jumping there)
+      if (act.target && ta < 0.45) {
+        const give = sstep(0.04, 0.42, ta);
+        h.update();
+        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
+        this.reachBoth(_e.lerpVectors(act.target, _e, give), 1 - 0.4 * give);
+      } else this.handsToChest();
       gest = ta > 0.6;                                   // (ball in the gloves: he can appeal / celebrate with it)
     } else if (this.keeper && act && act.type === 'kmiss' && ta < 1.9 && this.speed < 0.7) {
       // It has beaten him: up out of the crouch, turning from the waist to watch it go, then hands on hips.
@@ -454,10 +459,22 @@ export class FielderActor extends Actor {
       this.kCrouch += clamp(want - this.kCrouch, -2.5 * dt, 2.5 * dt);
       poseIdle(h, t, 1);
       poseReady(h, this.kCrouch, true);
+      // (his weight goes across over the foot on the side it is coming, as he rises with it)
+      if (s.leap) {
+        const lx = clamp((s.leap.x - this.pos.x) * Math.cos(this.heading), -0.5, 0.5);
+        h.bones.hips.position.x += lx * 0.14 * sstep(-0.6, -0.2, lu) / h.root.scale.x;
+        h.addRot('spine', 0, 0, -lx * 0.25 * sstep(-0.6, -0.2, lu));
+      }
       this.apply();
       this.plant(0.26 + 0.05 * Math.sin(this.phase), true);
-      if (s.leap && t > s.leap.t - 0.22) this.reachBoth(_e.set(s.leap.x, clamp(s.leap.y, 0.15, 2.0), this.pos.z - 0.25), 1);
-      else this.glovesFront(clamp(this.kCrouch / 0.5, 0, 1));
+      // (the gloves low and together, then across to its line and up with it as it rises off the pitch -- at
+      // the ball's own height, never ahead of it -- to where it will reach him)
+      this.glovesFront(clamp(this.kCrouch / 0.5, 0, 1));
+      const gw = s.leap ? sstep(-0.5, -0.2, lu) : 0;
+      if (gw > 0.001) {
+        const ly = clamp(s.leap.y, 0.15, 2.0), y = ctx.ball && lu < 0 ? clamp(ctx.ball.y, 0.15, Math.max(0.15, ly)) : ly;
+        this.reachBlend(_e.set(s.leap.x, mix(y, ly, sstep(-0.12, -0.02, lu)), this.pos.z - 0.25), gw);
+      }
     } else if (clips && !this.keeper && !act && s.under >= 0 && s.under < UNDER_SHOW && this.speed <= 0.25) {
       // Under a catch he has judged, and still: weight even, knees soft, the upper back arched a little so
       // his eyes stay on it up in the sky; the hands come up together to where it will come down.
@@ -715,11 +732,15 @@ export class FielderActor extends Actor {
   // Both hands up to where a catch he is under will come down (s.ux, s.uy, s.uz), by w; not for one
   // coming down behind him (he takes that over his shoulder: the catch's own reach does it).
   handsUnder(s, w) {
-    const h = this.h, Q = this._gs.q, B = h.bones;
     this.forward(_fwd);
     if ((s.ux - this.pos.x) * _fwd.x + (s.uz - this.pos.z) * _fwd.z < 0.1) return;
+    this.reachBlend(_e.set(s.ux, s.uy, s.uz), w);
+  }
+  // Both hands to target, by w of the way from where the pose has them.
+  reachBlend(target, w) {
+    const B = this.h.bones, Q = this._gs.q;
     for (let i = 0; i < ARMS6.length; i++) Q[i].copy(B[ARMS6[i]].quaternion);
-    this.reachBoth(_e.set(s.ux, s.uy, s.uz), 1);
+    this.reachBoth(target, 1);
     if (w < 1) for (let i = 0; i < ARMS6.length; i++) { const b = B[ARMS6[i]].quaternion; _q.copy(b); b.copy(Q[i]).slerp(_q, w); }
   }
   handsToChest() {
