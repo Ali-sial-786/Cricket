@@ -84,12 +84,17 @@ function installCost() {
     return { W, H };
   };
   const render0 = r.render;
-  let stereo = false;
+  let stereo = false, timed = false, drawT = 0;
+  // (Drawing a frame again and keeping the fastest is no good: a repeat of the same frame uploads nothing --
+  // matrices, bones, dynamic textures are already there -- and takes a quarter of the time.)
   r.render = function (scene, cam) {
-    if (!stereo || cam !== g.camera) return render0.call(this, scene, cam);
-    const { W, H } = makeStereo(cam);
-    eyes[0].viewport.set(0, 0, W / 2, H); eyes[1].viewport.set(W / 2, 0, W / 2, H);
-    return render0.call(this, scene, arr);
+    if (cam !== g.camera) return render0.call(this, scene, cam);
+    let c = cam;
+    if (stereo) { const { W, H } = makeStereo(cam); eyes[0].viewport.set(0, 0, W / 2, H); eyes[1].viewport.set(W / 2, 0, W / 2, H); c = arr; }
+    if (!timed) return render0.call(this, scene, c);
+    const t0 = performance.now();
+    render0.call(this, scene, c);
+    drawT = performance.now() - t0;
   };
   let last = null;
   const sample0 = g.sampleFrame;
@@ -105,13 +110,14 @@ function installCost() {
       for (let k = 0; k < n; k++) {
         const ph = measure ? fi % 4 : 0, counted = measure && (ph === 1 || ph === 3);
         stereo = measure && ph >= 2;
+        timed = measure && !counted; drawT = NaN;
         if (fi % hz === 0) S.ask();
         S.batControl();
         if (counted) { zero(); instrument(true); }
         r.info.autoReset = true;
         window.__step(1, hz);
         if (counted) instrument(false);
-        stereo = false;
+        stereo = false; timed = false;
         const s = g.session, b = g.world.ball, inn = s && s.innings;
         const ev = `${s ? s.state : '-'}${s && s.hit ? '+hit' : ''}`;
         if (ev !== lastEv) { timeline.push(`${fi}:${ev}`); lastEv = ev; }
@@ -134,7 +140,7 @@ function installCost() {
           } else { rec.drawsS.push(draws); rec.glS.push(tot); }
         } else if (last) {
           rec.upd.push(last.upd);
-          if (ph === 0) rec.rend.push(last.rend); else rec.rendS.push(last.rend);
+          if (drawT === drawT) { if (ph === 0) rec.rend.push(drawT); else rec.rendS.push(drawT); }
         }
       }
       return fi;
@@ -145,7 +151,7 @@ function installCost() {
         const s = a.slice().sort((x, y) => x - y), q = (p) => s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))];
         const r4 = (x) => +x.toFixed(4);
         const lo = Math.floor(s.length * 0.1), hi = Math.max(lo + 1, s.length - lo), tr = s.slice(lo, hi);
-        return { n: a.length, med: r4(q(0.5)), mean: r4(a.reduce((x, y) => x + y, 0) / a.length), tmean: r4(tr.reduce((x, y) => x + y, 0) / tr.length), p25: r4(q(0.25)), p75: r4(q(0.75)), max: r4(s[s.length - 1]) };
+        return { n: a.length, med: r4(q(0.5)), mean: r4(a.reduce((x, y) => x + y, 0) / a.length), tmean: r4(tr.reduce((x, y) => x + y, 0) / tr.length), p10: r4(q(0.1)), p25: r4(q(0.25)), p75: r4(q(0.75)), max: r4(s[s.length - 1]) };
       };
       // the clock's resolution: the smallest non-zero step of performance.now()
       let res = Infinity, t = performance.now();
@@ -153,7 +159,8 @@ function installCost() {
       const m = {};
       for (const k of Object.keys(rec)) m[k] = st(rec[k]);
       const s = g.session, inn = s && s.innings;
-      return { m, digest: h.toString(16).padStart(8, '0'), clockRes: +res.toFixed(4), framesRun: fi, timeline: timeline.join(' '), isolated: !!window.crossOriginIsolated, end: { state: s ? s.state : null, score: inn ? `${inn.runs}/${inn.wickets} (${inn.legal})` : null, hits: s ? s.stats.middled + s.stats.edges : null }, level: g.perf.spec.name };
+      const r3 = (a) => a.map((x) => Math.round(x * 1000) / 1000);
+      return { m, per: { upd: r3(rec.upd), rend: r3(rec.rend), rendS: r3(rec.rendS) }, digest: h.toString(16).padStart(8, '0'), clockRes: +res.toFixed(4), framesRun: fi, timeline: timeline.join(' '), isolated: !!window.crossOriginIsolated, end: { state: s ? s.state : null, score: inn ? `${inn.runs}/${inn.wickets} (${inn.legal})` : null, middledOrEdged: s ? s.stats.middled + s.stats.edges : null }, level: g.perf.spec.name };
     },
   };
   window.__cost = C;
@@ -183,11 +190,21 @@ async function driver() {
     ['draws (GL draw calls, mono)', 'draws', 'med'], ['draws, stereo pair', 'drawsS', 'med'], ['three info.render.calls', 'calls', 'med'],
     ['program switches (useProgram)', 'programs', 'med'], ['texture binds', 'textures', 'med'], ['uniform uploads', 'uniforms', 'med'], ['buffer/VAO binds', 'buffers', 'med'],
     ['GL calls, mono', 'gl', 'med'], ['GL calls, stereo', 'glS', 'med'],
-    ['game.frame CPU ms (mean)', 'upd', 'mean'], ['game.frame CPU ms (trim mean)', 'upd', 'tmean'], ['game.frame CPU ms (median)', 'upd', 'med'],
-    ['draw CPU ms mono (mean)', 'rend', 'mean'], ['draw CPU ms mono (trim mean)', 'rend', 'tmean'], ['draw CPU ms mono (median)', 'rend', 'med'],
-    ['draw CPU ms stereo (mean)', 'rendS', 'mean'], ['draw CPU ms stereo (trim mean)', 'rendS', 'tmean'], ['draw CPU ms stereo (median)', 'rendS', 'med'],
+    ['game.frame CPU ms (mean)', 'upd', 'mean'], ['game.frame CPU ms (trim mean)', 'upd', 'tmean'], ['game.frame CPU ms (median)', 'upd', 'med'], ['game.frame CPU ms (p25)', 'upd', 'p25'],
+    ['draw CPU ms mono (mean)', 'rend', 'mean'], ['draw CPU ms mono (trim mean)', 'rend', 'tmean'], ['draw CPU ms mono (median)', 'rend', 'med'], ['draw CPU ms mono (p25)', 'rend', 'p25'],
+    ['draw CPU ms stereo (mean)', 'rendS', 'mean'], ['draw CPU ms stereo (trim mean)', 'rendS', 'tmean'], ['draw CPU ms stereo (median)', 'rendS', 'med'], ['draw CPU ms stereo (p25)', 'rendS', 'p25'],
   ];
   const agg = (list, k, f) => { const v = list.map((r) => r.m[k] && r.m[k][f]).filter((x) => x != null); if (!v.length) return null; return { avg: v.reduce((a, b) => a + b, 0) / v.length, spread: Math.max(...v) - Math.min(...v) }; };
+  // Frame by frame: the passage is the same in every run, so frame k of one run is frame k of another. The
+  // fastest of a side's runs, frame by frame, drops what the machine's other loads added to any one run.
+  const minRuns = (list, k) => {
+    const a = list.map((r) => r.per && r.per[k]).filter(Boolean);
+    if (!a.length) return null;
+    const n = Math.min(...a.map((x) => x.length)), out = [];
+    for (let i = 0; i < n; i++) out.push(Math.min(...a.map((x) => x[i])));
+    const s = out.slice().sort((x, y) => x - y);
+    return { mean: out.reduce((x, y) => x + y, 0) / n, med: s[Math.floor(n / 2)] };
+  };
   const fmt = (x, d = 3) => (x == null ? '-' : (+x).toFixed(d));
   const lines = [];
   const pad = (s, n) => String(s).padEnd(n);
@@ -198,6 +215,11 @@ async function driver() {
     if (base) lines.push(pad(label, 32) + pad(fmt(A && A.avg, d), 11) + pad(fmt(B && B.avg, d), 11) + pad(A && B ? (B.avg - A.avg >= 0 ? '+' : '') + fmt(B.avg - A.avg, d) : '-', 11) + pad(A && B && A.avg ? ((B.avg / A.avg - 1) * 100).toFixed(1) + '%' : '-', 9) + pad(`${fmt(A && A.spread, d)}/${fmt(B && B.spread, d)}`, 16));
     else lines.push(pad(label, 32) + pad(fmt(B && B.avg, d), 11) + pad(fmt(B && B.spread, d), 10));
   }
+  for (const [label, k] of [['game.frame CPU ms (min-of-runs)', 'upd'], ['draw CPU ms mono (min-of-runs)', 'rend'], ['draw CPU ms stereo (min-of-runs)', 'rendS']]) {
+    const B = minRuns(got.build, k), A = base ? minRuns(got.base, k) : null;
+    if (base) lines.push(pad(label, 32) + pad(fmt(A && A.mean), 11) + pad(fmt(B && B.mean), 11) + pad(A && B ? (B.mean - A.mean >= 0 ? '+' : '') + fmt(B.mean - A.mean) : '-', 11) + pad(A && B && A.mean ? ((B.mean / A.mean - 1) * 100).toFixed(1) + '%' : '-', 9) + pad('(mean of per-frame min)', 16));
+    else lines.push(pad(label, 32) + pad(fmt(B && B.mean), 11));
+  }
   const same = (list) => list.length ? (new Set(list.map((r) => r.digest)).size === 1 ? `same digest ${list[0].digest} x${list.length}` : `DIGESTS DIFFER ${list.map((r) => r.digest).join(',')}`) : 'no runs';
   lines.push(`deterministic: build ${same(got.build)}` + (base ? ` | base ${same(got.base)}` : ''));
   lines.push(`passage: ${(got.build[0] || got.base[0] || {}).frames || '?'} frames after ${(got.build[0] || got.base[0] || {}).warm || '?'} warm-up, quality ${(got.build[0] || {}).level || '?'}, end ${JSON.stringify((got.build[0] || {}).end || null)}; clock resolution ${(got.build[0] || {}).clockRes} ms`);
@@ -206,8 +228,11 @@ async function driver() {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'table.txt'), txt + '\n');
   if (base) {
-    const B = agg(got.build, 'draws', 'med'), A = agg(got.base, 'draws', 'med'), U = agg(got.build, 'upd', 'tmean'), Ua = agg(got.base, 'upd', 'tmean'), R = agg(got.build, 'rend', 'tmean'), Ra = agg(got.base, 'rend', 'tmean');
-    console.log(`COSTDELTA: draws ${A && B ? fmt(B.avg - A.avg, 1) : '?'} upd ${U && Ua ? fmt(U.avg - Ua.avg) : '?'} ms rend ${R && Ra ? fmt(R.avg - Ra.avg) : '?'} ms (trimmed means; spread upd ${U && Ua ? fmt(Math.max(U.spread, Ua.spread)) : '?'} ms)`);
+    const B = agg(got.build, 'draws', 'med'), A = agg(got.base, 'draws', 'med');
+    const U = minRuns(got.build, 'upd'), Ua = minRuns(got.base, 'upd'), R = minRuns(got.build, 'rend'), Ra = minRuns(got.base, 'rend'), S = minRuns(got.build, 'rendS'), Sa = minRuns(got.base, 'rendS');
+    const sp = agg(got.build, 'upd', 'tmean'), spa = agg(got.base, 'upd', 'tmean');
+    const d = (x, y) => (x && y ? (x.mean - y.mean >= 0 ? '+' : '') + fmt(x.mean - y.mean) : '?');
+    console.log(`COSTDELTA: draws ${A && B ? fmt(B.avg - A.avg, 1) : '?'} upd ${d(U, Ua)} ms rend ${d(R, Ra)} ms rendS ${d(S, Sa)} ms (min-of-runs means; run-to-run spread of upd trimmed means ${sp && spa ? fmt(Math.max(sp.spread, spa.spread)) : '?'} ms)`);
   }
 }
 
