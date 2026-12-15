@@ -1064,6 +1064,7 @@ export class Ceremony {
       const xr = !!this.g.input?.xr, d = xr ? 2.0 : 2.4;
       // (never over the people the beat is about: the first slot, 20-25 degrees down, clear of every
       // figure within 14 m; none clear: the big screen carries it, no strap)
+      this._cardH = drawBeatCard(P.ctx, P.W, P.H, spec, true);     // (how tall the card is: its box, not the panel's, is kept clear)
       const slot = this.strapSlot(e.p, _f, d, xr ? 0.38 : 0.28, cue);
       if (!slot) { this.cardOn = false; this.cardA = 0; P.mesh.visible = false; return; }
       const yaw = slot.yaw, el = slot.el;
@@ -1080,7 +1081,8 @@ export class Ceremony {
   // to head) within 14 m. Event-time only (a card coming up).
   strapSlot(eye, fwd, d, el0, cue) {
     if (cue.yaw != null || cue.el != null) return { yaw: cue.yaw ?? 0, el: cue.el ?? -el0 };
-    const hw = Math.atan(this.card.w * STRAP / 2 / d) + 0.03, hh = Math.atan(this.card.h * STRAP / 2 / d) + 0.02;
+    const ch = this.card.h * Math.min(1, (this._cardH || this.card.H) / this.card.H);
+    const hw = Math.atan(this.card.w * STRAP / 2 / d) + 0.03, hh = Math.atan(ch * STRAP / 2 / d) + 0.02;
     const fy = Math.atan2(fwd.x, -fwd.z);
     const figs = [];
     for (const h of Humanoid.all) {
@@ -1329,27 +1331,24 @@ export const BOARDS = {
 // ~0.58 eye px, so nothing is set below 38 px (a 16 px cap in the eye); the
 // card is as tall as what it says (no empty band).
 export const CARD_MIN = 38;
-export function drawBeatCard(g, W, H, s) {
+export function drawBeatCard(g, W, H, s, measure = false) {
   const N = 'beatCard', col = s.color || C.accent;
-  const x = 10, y = 50, w = W - 20;
+  const x = 10, w = W - 20;
   const teams = s.teams && s.teams.length === 2 ? s.teams : null, coin = s.coin;
   const tx0 = x + 46 + (coin ? 118 : 0), tx1 = x + w - 30;
-  // Lay out first (the card's height follows), then draw.
+  // Lay out first (the card's height follows; the card and its tag centred on the panel), then draw.
   const tl = titleLines(g, s.title || '', tx1 - tx0, 84, 50);
-  let cy = y + 30;
-  const titleY = cy + tl.size * 0.5;
-  cy += tl.size + (tl.lines.length - 1) * tl.size * 1.04;
-  let sub = null;
-  if (s.sub) {
-    sub = fitText(g, s.sub, { maxW: tx1 - (x + 46), maxH: 40 + 46, size: 40, min: CARD_MIN, weight: 600, wrap: true, lineHeight: 1.15 });
-    cy += 14;
-    sub.y = cy + sub.size * 0.5;
-    cy += sub.size + (sub.lines.length - 1) * sub.lh;
-  }
+  const sub = s.sub ? fitText(g, s.sub, { maxW: tx1 - (x + 46), maxH: 40 + 46, size: 40, min: CARD_MIN, weight: 600, wrap: true, lineHeight: 1.15 }) : null;
   const rows = cardRows(g, s, w - 64);
-  const rowY = cy + 18;
-  if (rows.length) cy += 18 + rows.length * 62 - 8;
-  const h = Math.min(H - y - 12, cy - y + 24);
+  const titleH = tl.size + (tl.lines.length - 1) * tl.size * 1.04;
+  const subH = sub ? 14 + sub.size + (sub.lines.length - 1) * sub.lh : 0;
+  const rowsH = rows.length ? 18 + rows.length * 62 - 8 : 0;
+  const h0 = 30 + titleH + subH + rowsH + 24;
+  if (measure) return h0 + 40;                       // (canvas px, the tag above the card included)
+  const y = Math.max(50, Math.round((H - h0 - 40) / 2) + 40), h = Math.min(H - y - 12, h0);
+  const titleY = y + 30 + tl.size * 0.5;
+  if (sub) sub.y = y + 30 + titleH + 14 + sub.size * 0.5;
+  const rowY = y + 30 + titleH + subH + 18;
   g.save();
   g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 18; g.shadowOffsetY = 6;
   rr(g, x, y, w, h, 24); g.fillStyle = 'rgba(7,12,22,0.97)'; g.fill();
