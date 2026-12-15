@@ -109,3 +109,12 @@ test('the forearm goes from the wrist toward your elbow, out of your line of sig
     assert.ok(end.distanceTo(sh) < wrist.distanceTo(sh), `${P.name}: the forearm's end is no nearer your shoulder than the wrist`);
   }
 });
+
+test('the sweatbands take your team\'s trim (setSkin), off-white without one', { skip }, async () => {
+  const { ch } = await load();
+  const skin = new THREE.Color(0.6, 0.4, 0.3), trim = new THREE.Color(0.95, 0.75, 0.15);
+  ch.setSkin(skin, trim);
+  assert.ok(ch.band.value.equals(trim) && ch.material.every((m) => m.color.equals(skin)));
+  ch.setSkin(skin);
+  assert.ok(ch.band.value.r > 0.85 && ch.band.value.g > 0.85 && ch.band.value.b > 0.8);
+});

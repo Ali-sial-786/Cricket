@@ -1165,7 +1165,7 @@ export class Game {
     const caughtIn = !!(run && run.held && bo && Math.abs(bo.pos.x - run.holdPos.x) + Math.abs(bo.pos.y - run.holdPos.y) + Math.abs(bo.pos.z - run.holdPos.z) < 1e-3);
     const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
     if ((catching || caughtIn) && !(this.replay && this.replay.active)) {
-      if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value);
+      if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value, this.playerBowler.h.u.uKit2.value);   // (your skin; your team's trim on the sweatbands)
       this.catchHands.update(paused ? 0 : dt, this.input, run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
     } else this.catchHands.hide();
     // Particles (point size needs the per-eye half height).
