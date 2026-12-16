@@ -1644,7 +1644,7 @@ function kitMaterial(fig = null) {
       // the shirt, shaded, so an opening at the collar never shows a dark hollow)
       if (!gl_FrontFacing) {
         bool lowS = vSeg.y + vSeg.z > 0.5;      // (below the thigh: the lining of a trouser leg, a pad, a boot)
-        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { c *= 0.55; gWrap = 0.6; }   // (an arm's cut end: its own skin in shade)
+        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { gWrap = 0.6; }   // (an arm's close, folded over itself at the elbow: its own skin, lit as the outside)
         else if (s > 3.5 && s < 4.5) { c = FIG(3).rgb * 0.8; gWrap = 0.5; }         // (a thigh's cut top: filled, in the trousers' colour)
         else { c = uKit1 * 0.5; gWrap = 0.6; }
         gSpec = 0.0; gSSS = 0.0;
@@ -1668,7 +1668,7 @@ function kitMaterial(fig = null) {
   #ifdef FP_BODY
     // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
     // of a solid body, never a hollow with its inner folds)
-    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5) && !(vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
   #else
     // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
     // in its own colour, so the silhouette, the arms across the body and the legs read against the
@@ -1701,6 +1701,15 @@ function kitMaterial(fig = null) {
           reflectedLight.indirectDiffuse *= ao * mix(vec3(0.97, 0.99, 1.03), vec3(1.06, 0.97, 0.92), skinK);
           reflectedLight.directDiffuse *= mix(1.0, ao, 0.5);
           reflectedLight.directSpecular *= ao;
+          #ifdef FP_BODY
+            // (your arm's rounded close above the elbow: the sun's light on it faded out toward its crown, the
+            // sky's up a little: the upper arm and shoulder you do not see still cast their shadows (the shadow
+            // pass draws your whole figure), and on the close they read as dark shards)
+            if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) {
+              float wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.03)}, armAt(vBind).x);
+              reflectedLight.directDiffuse *= wc; reflectedLight.directSpecular *= wc; reflectedLight.indirectDiffuse *= 1.0 + 0.6 * (1.0 - wc);
+            }
+          #endif
           float nv = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
           float fres = pow(1.0 - nv, 3.0);
           // cloth: a pale sheen at grazing angles; skin: a warm, then sky-cool edge; all: a readable rim
