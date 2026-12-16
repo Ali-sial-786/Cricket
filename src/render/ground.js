@@ -72,8 +72,9 @@ function blob(g, x, y, rx, ry, c, a, rot = 0) {
 }
 
 // ------------------------------------------------------------------ detail
-// One 512^2 tile, linear data: R = grass blades (mean 0.5), G = clay grain and
-// short branching cracks (mean ~0.5), B = whitewash coverage for the creases.
+// One 512^2 tile, linear data: R = grass blades (mean 0.5), G = clay grain (mean
+// ~0.5), B = whitewash coverage for the creases, A = cracks (0.5 none, below a
+// crack's dark core, above its lip; the pitch shader sets how many show where).
 // Only fine features (< ~1.5 cm), so the 0.8 m repeat never shows as a grid.
 // Splatted straight into typed arrays (a canvas would need every stroke drawn
 // nine times to wrap): ~20 ms.
@@ -107,33 +108,32 @@ function detailTexture() {
     const x = q() * N, y = q() * N, rr = 1 + q() * 2.5, v = 0.15 + q() * 0.25;
     for (let dy = -rr; dy <= rr; dy += 0.7) for (let dx = -rr; dx <= rr; dx += 0.7) if (dx * dx + dy * dy < rr * rr) splat(G, x + dx, y + dy, v * 0.4);
   }
-  // Fine cracks: the crazing of a drying pitch is a network of short straight cracks meeting at
-  // angles, so they are the edges of cells (a jittered 8 x 8 grid of seeds, ~10 cm a cell, wrapping):
-  // about half the edges cracked, each its own depth, a dark core one to two texels wide with a
-  // lighter crumbled lip both sides (REVIEW13 #14: long wandering one-texel strokes read as hairs).
-  {
-    const C = 8, cell = N / C, sx = new Float32Array(C * C), sy = new Float32Array(C * C);
-    for (let k = 0; k < C * C; k++) { sx[k] = ((k % C) + 0.15 + q() * 0.7) * cell; sy[k] = (Math.floor(k / C) + 0.15 + q() * 0.7) * cell; }
-    const pairHash = (a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b), v = Math.sin(lo * 127.1 + hi * 311.7) * 43758.5453; return v - Math.floor(v); };
-    const wrap = (d) => (d > N / 2 ? d - N : d < -N / 2 ? d + N : d);
-    const near = new Int32Array(C * C * 9);                          // each cell's 3 x 3 neighbours (wrapping)
-    for (let c = 0; c < C * C; c++) for (let n = 0; n < 9; n++) near[c * 9 + n] = (((c / C | 0) + (n / 3 | 0) - 1 + C) % C) * C + (((c % C) + (n % 3) - 1 + C) % C);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const c0 = (Math.floor(y / cell) * C + Math.floor(x / cell)) * 9;
-      let d1 = 1e9, d2 = 1e9, k1 = -1, k2 = -1, ax = 0, ay = 0, bx = 0, by = 0;
-      for (let n = 0; n < 9; n++) {
-        const k = near[c0 + n], dx = wrap(sx[k] - x - 0.5), dy = wrap(sy[k] - y - 0.5), d = dx * dx + dy * dy;
-        if (d < d1) { d2 = d1; k2 = k1; bx = ax; by = ay; d1 = d; k1 = k; ax = dx; ay = dy; } else if (d < d2) { d2 = d; k2 = k; bx = dx; by = dy; }
-      }
-      const h = pairHash(k1, k2);
-      if (h > 0.5) continue;                                         // this edge has not cracked
-      const e = (d2 - d1) / (2 * Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)));   // texels to the edge between the two cells
-      const w = 0.6 + h * 1.6, depth = 0.25 + h * 0.4;
-      const core = 1 - Math.min(1, Math.max(0, (e - w + 0.7) / 1.4));
-      const lip = Math.max(0, 1 - Math.abs(e - w - 1.4) / 1.2);
-      G[y * N + x] += -depth * core + 0.12 * lip * (1 - core);
+  // Cracks (alpha; 0.5 = none): irregular, jagged, branching lines of varying width and length, never
+  // closed cells (REVIEW14 #6: a cell network read as crazy paving). Each a random walk that turns a
+  // little every few texels and drifts in heading, widest at its start and tapering out, now and then
+  // sending off a thinner branch at a wide angle; a lighter crumbled lip along one side. How many show
+  // is the pitch shader's business (worn ends dense, the middle and the edges sparse).
+  const CK = new Float32Array(N * N);
+  const dot = (x, y, r, v) => {
+    for (let dy = -Math.ceil(r); dy <= Math.ceil(r); dy++) for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+      const d = Math.hypot(dx, dy), k = Math.max(0, Math.min(1, r + 0.5 - d));
+      if (k <= 0) continue;
+      const j = ((((y + dy) | 0) & M) * N) + (((x + dx) | 0) & M);
+      CK[j] = v < 0 ? Math.min(CK[j], v * k) : CK[j] < 0 ? CK[j] : Math.max(CK[j], v * k);
     }
-  }
+  };
+  const crack = (x, y, a, len, w, depth) => {
+    const lip = q() < 0.5 ? 1 : -1, drift = (q() - 0.5) * 0.05;
+    for (let t = 0; t < len; t += 0.7) {
+      if (t % 5 < 0.7) a += (q() - 0.5) * 0.42 + drift * 1.5;       // a small jag every few texels
+      const ww = w * (1 - 0.75 * t / len) * (0.8 + 0.4 * q());
+      dot(x - Math.sin(a) * (ww + 1.3) * lip, y + Math.cos(a) * (ww + 1.3) * lip, Math.max(0.5, ww * 0.6), 0.16);
+      dot(x, y, Math.max(0.35, ww), -0.32 - 0.13 * Math.min(1, ww));
+      if (depth < 1 && t > 6 && q() < 0.011) crack(x, y, a + (q() < 0.5 ? 1 : -1) * (0.6 + q() * 0.6), len * (0.2 + q() * 0.3), w * 0.6, depth + 1);
+      x += Math.cos(a) * 0.7; y += Math.sin(a) * 0.7;
+    }
+  };
+  for (let i = 0; i < 22; i++) { const big = q(); crack(q() * N, q() * N, q() * Math.PI * 2, 25 + big * big * 150, 0.55 + big * 1.2, 0); }
   // Whitewash: mostly solid, thin in soft patches, grainy.
   for (let i = 0; i < 160; i++) {
     const cx = q() * N, cy = q() * N, rr = 8 + q() * 26, v = 0.28 * q();
@@ -145,7 +145,7 @@ function detailTexture() {
   for (let i = 0; i < 9000; i++) splat(B, q() * N, q() * N, -0.35 * q());
   const out = new Uint8Array(N * N * 4);
   const u8 = (v) => (v < 0 ? 0 : v > 1 ? 255 : v * 255) | 0;
-  for (let i = 0; i < N * N; i++) { out[i * 4] = u8(0.5 + R[i]); out[i * 4 + 1] = u8(0.5 + G[i]); out[i * 4 + 2] = u8(B[i]); out[i * 4 + 3] = 255; }
+  for (let i = 0; i < N * N; i++) { out[i * 4] = u8(0.5 + R[i]); out[i * 4 + 1] = u8(0.5 + G[i]); out[i * 4 + 2] = u8(B[i]); out[i * 4 + 3] = u8(0.5 + CK[i]); }
   return dataTexture(out, N, N, { srgb: false, repeat: true, aniso: 4 });
 }
 
@@ -399,12 +399,12 @@ function pitchTexture() {
     g.fillRect(x, z, 0.006 + r() * 0.01, 0.01 + r() * 0.025);
     if (live) { g2.fillStyle = 'rgba(200,200,200,0.5)'; g2.fillRect(x, z, 0.012, 0.03); }
   }
-  // Cracks: short, angular, joining into loose polygons; more in the middle
-  // third where the pitch is driest; a lighter crumbled lip on one side.
+  // Cracks: short, angular, a branch now and then; more toward the worn ends
+  // (the batter's crease, a good length); a lighter crumbled lip on one side.
   g.lineCap = 'round'; g.lineJoin = 'miter';
   for (let i = 0; i < 420; i++) {
     let x = X0 + 0.25 + r() * (X1 - X0 - 0.5), z = Z0 + 1 + r() * (Z1 - Z0 - 2);
-    if (Math.abs(z - CZ) > 6 && r() < 0.55) continue;
+    if (Math.min(Math.abs(z - PITCH.battingStumpsZ), Math.abs(z - PITCH.bowlingStumpsZ)) > 8 && r() < 0.6) continue;     // (more at the worn ends)
     let a = r() * Math.PI * 2;
     // A crack: two or three nearly straight runs (turning at angles, not wandering), a branch off
     // it at a wide angle half the time; wide enough to be a crack at this map's 7.6 mm a texel, with
@@ -611,6 +611,11 @@ const PITCH_FRAG = /* glsl */`
     vec4 dt = uDetOn > 0.5 ? texture2D(uDetail, vDUv) : vec4(0.5);
     float d = mix(dt.g, dt.r, m.a) - 0.5;
     vec3 alb = m.rgb * (1.0 + d * mix(vec3(0.55, 0.58, 0.62), vec3(0.62, 0.52, 0.30), m.a));
+    // Cracks: densest where the pitch is worn (the batter's crease and a good length, within ~9 m of
+    // either set of stumps), few in the middle, fading out toward the strip's edges and under grass.
+    float ends = min(abs(vWorld.z - uCrease.x), abs(vWorld.z - uCrease.y));
+    float worn = (0.22 + 0.78 * smoothstep(10.5, 2.0, ends)) * (1.0 - smoothstep(0.75, 1.4, abs(vWorld.x))) * (1.0 - m.a);
+    alb *= 1.0 + (dt.a - 0.5) * 1.7 * worn;
     // Creases, in the end's own frame: s runs from the stumps toward the middle.
     vec2 p = vWorld.xz;
     bool bat = p.y > uCreaseX.w;
