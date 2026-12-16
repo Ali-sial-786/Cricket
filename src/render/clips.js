@@ -172,11 +172,56 @@ export function applyLocomotion(h, phase, speed, weight = 1, mask = MASK_ALL) {
     applyClip(h, GAITS[i], (cyc + c.phase0) * c.dur, w / acc, mask);
   }
   if (k < 1) h.blendFrom(R.snap, k);
+  // (the captured walk is wide-legged and bent-kneed: refined toward an everyday walk, by how much of it is walk)
+  // (up to an everyday pace: faster, where the jog comes in and nothing holds the feet, the capture as it is)
+  const rw = _w[0] * k * (1 - sstep(1.45, 1.75, speed));
+  if ((mask & LEG_BITS) === LEG_BITS && rw > 0.02) refineWalk(h, cyc, rw);
   // Each gait is grounded frame by frame (floorTable), but a blend of two at
   // different points of their cycles (or of the walk over the idle) is not:
   // land the blended pose's contact foot on the ground the same way.
   if (mask & 1) settle(h);
   return true;
+}
+
+// The walk, made an everyday one (the capture strides with knees well bent all through the step, the
+// feet a hip's width apart and landing flat): the knee nearly straight as the foot comes down and through
+// the stance, a lower knee lift in the swing, the feet closer to the line of travel, the heel first (toe up)
+// as each foot lands. Local rotations only (no matrices); the foot keeps its own pitch through the changes
+// above it (then the heel's). w: 0..1, how much of the pose is the walk; cyc: 0..1 (0 = left foot down).
+const WALK_IN = 0.045;        // rad: each leg turned in toward the line of travel (~4 cm at the ankle)
+const HEEL = 0.26;            // rad: toe up at the heel strike
+const LEG_BITS = (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 16);
+const _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _rq3 = new THREE.Quaternion(), _ax = new THREE.Vector3(), _xAxis = new THREE.Vector3(1, 0, 0);
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function refineWalk(h, cyc, w) {
+  const B = h.bones, hq = B.hips.quaternion;
+  // the figure's forward axis seen from the pelvis (the legs' parent)
+  _ax.set(0, 0, 1).applyQuaternion(_rq3.copy(hq).invert());
+  for (let n = 0; n < 2; n++) {
+    const hip = n ? B.hipR : B.hipL, knee = n ? B.kneeR : B.kneeL, ank = n ? B.ankleR : B.ankleL;
+    // what the foot does in the pelvis' frame now: hip * knee * ankle (kept, then the ankle re-solved to it)
+    _rq.copy(hip.quaternion).multiply(knee.quaternion).multiply(ank.quaternion);
+    // where this leg is in its own step: 0 its foot coming down, ~0.6 its toe leaving the turf
+    let u = cyc - (n ? 0.5 : 0); u -= Math.floor(u);
+    // knee: nearly straight from the heel strike through the stance (not into the push-off: a straighter leg there
+    // would put the toe into the turf), and a lower lift in the swing
+    const th = 2 * Math.acos(Math.min(1, Math.abs(knee.quaternion.w)));
+    if (th > 1e-3) {
+      const stance = Math.max(sstep(0.9, 1.0, u), 1 - sstep(0.4, 0.55, u)), swing = sstep(0.6, 0.7, u) * (1 - sstep(0.82, 0.92, u));
+      const to = th * (1 - 0.55 * stance) * (1 - 0.25 * swing);
+      _rq2.identity().slerp(knee.quaternion, 1 - w * (1 - to / th));
+      knee.quaternion.copy(_rq2);
+    }
+    // the leg turned in toward the line of travel (about the forward axis)
+    hip.quaternion.premultiply(_rq2.setFromAxisAngle(_ax, (n ? 1 : -1) * WALK_IN * w));
+    // the foot as it was in the pelvis' frame...
+    _rq2.copy(hip.quaternion).multiply(knee.quaternion).invert().multiply(_rq);
+    ank.quaternion.copy(_rq2);
+    // ...and toe up as it lands (left at cyc 0, right at 0.5): up just before, flat again a fifth of a step after
+    u -= Math.round(u);
+    const strike = u < -0.08 || u > 0.07 ? 0 : u < 0 ? 1 - (u / -0.08) * (u / -0.08) : 1 - u / 0.07;
+    if (strike > 0) ank.quaternion.multiply(_rq2.setFromAxisAngle(_xAxis, HEEL * strike * w));
+  }
 }
 
 // Move the hips so that a pose's contact point (its lowest point, if it is

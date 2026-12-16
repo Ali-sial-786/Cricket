@@ -210,3 +210,34 @@ test('stopTime: from standing, a short way is up and down; a long way is mostly 
   assert.ok(Math.abs(long - (6.5 / 7.5 + (40 - 6.5 * 6.5 / 15 - 6.5 * 6.5 / 13) / 6.5 + 1)) < 1e-9, long);
   assert.ok(stopTime(10, 6.5, 6.5, 7.5, 6.5) < long);
 });
+
+test('a delivery begun while the AI bowler is still out fielding the last ball puts him back in his own figure (no second bowler)', () => {
+  const L = new Fielding({ rng: makeRng(3) });
+  const b = L.fielders[L.fielders.length - 1];
+  b.out = true; b.state = 'return'; b.action = { type: 'throw', t0: 0 }; b.pos.set(-12, 0, -25);
+  assert.equal(L.states()[L.fielders.length - 1].hidden, false, 'out: his fielding figure is the one shown');
+  L.newBall();
+  L.walkIn();
+  const s = L.states()[L.fielders.length - 1];
+  assert.equal(b.out, false);
+  assert.equal(s.hidden, true, 'his fielding figure is hidden while his own runs in');
+  assert.equal(b.action, null);
+});
+
+test('the keeper stays square to the pitch through a take on the move (his dive goes sideways, not head first down the pitch)', () => {
+  const world = new PhysicsWorld();
+  const L = new Fielding({ rng: makeRng(2) });
+  const k = L.fielders[0];
+  // a ball wide down the leg side: he goes across, then dives / takes it at the end of his run
+  world.launch({ pos: new Vec3(0, 1.0, -6), vel: new Vec3(-4.2, 0.6, 30) });
+  world.ball.bounces = 1;
+  let yawMax = 0, took = false;
+  for (let t = 1 / 72; t < 1.6; t += 1 / 72) {
+    world.advanceTo(t);
+    if (world.ball.active && !L.keeperHold && !L.keeperMissed) { L.keeperTrack(world.ball, t); if (L.keeperTry(world.ball, t) === 'take') { world.removeBall(); took = true; } }
+    L.update(1 / 72, t, null, world);
+    if (k.action) yawMax = Math.max(yawMax, Math.abs(Math.atan2(Math.sin(k.yaw - L.restFace(k)), Math.cos(k.yaw - L.restFace(k)))));
+  }
+  assert.ok(took || L.keeperMissed, 'he went for it');
+  assert.ok(yawMax < 0.2, `turned ${yawMax.toFixed(2)} rad off square in his take`);
+});

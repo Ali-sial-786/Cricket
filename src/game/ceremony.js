@@ -120,7 +120,7 @@ export const SPOTS = {
   huddle: toward(37, CZ + 4, 0, CZ),
 };
 export const HUDDLE_AT = 4.2, HUDDLE_RING = 1.5;     // m in front of you the fielding side gathers before an innings, and the ring's radius
-const WALK = 1.7;                 // m/s: walking out
+const WALK = 1.35;                // m/s: walking out (an everyday walk: at 1.7 the captured stride went at a scurry, part jog)
 // The toss: who stands where (heading: Actor convention, atan2(dirX, dirZ)) and where the coin comes down.
 const TOSS = { captain: { x: 0.5, z: CZ + 1.2, face: -PI / 2 }, umpire: { x: 1.0, z: CZ + 2.5, face: Math.atan2(-1.05, -1.25) }, coin: { x: -0.05, z: CZ + 1.25 } };
 const CAPTAIN = 4;                // the fielder figure who is the other captain at the toss (mid-off: a cap, no pads)
@@ -875,7 +875,7 @@ export class Ceremony {
         // the two batters walk to each other in the middle
         // (both held there once they arrive -- hold: not sent back to the crease / their bats when the walk ends)
         const A = P.meet[0], B = P.meet[1];
-        if (bv && bv.shown) { const a = bv.actor; a.cut(); a.place(A.x0, A.z0, PI); a.task = walkTask(_meetA.set(A.x1, 0, A.z1), PI, { speed: 1.6, tol: 0.1 }); bv.wasBat = false; bv.blend = null; bv.hold = true; S.tasks.push(a); }
+        if (bv && bv.shown) { const a = bv.actor; a.cut(); a.place(A.x0, A.z0, PI); a.task = walkTask(_meetA.set(A.x1, 0, A.z1), PI, { speed: 1.45, tol: 0.1 }); bv.wasBat = false; bv.blend = null; bv.hold = true; S.tasks.push(a); }
         if (ns && ns.visible) { S.nsHome = ns.home.clone(); ns.home.set(B.x1, 0, B.z1); const a = ns.actor; a.task = null; a.cut(); a.place(B.x0, B.z0, 0); ns.hold = true; ns.holdFace = 0; }
         S.meet = true;
       }
@@ -909,8 +909,8 @@ export class Ceremony {
     } else if (how === 'walkPast') {
       // you won bowling (or tied it): the batters walk past you, hands out (the side is round you already)
       const A = P.walkPast[0], B = P.walkPast[1], face = Math.atan2(-_f.x, -_f.z);
-      if (bv && bv.shown) { const a = bv.actor; a.cut(); a.place(A.x0, A.z0, face); a.task = walkTask(_b.set(A.x1, 0, A.z1), null, { speed: 1.6, tol: 0.3 }); S.tasks.push(a); S.shakeA.push(a); bv.wasBat = false; bv.blend = null; }
-      if (ns && ns.visible) { S.nsHome = ns.home.clone(); ns.home.set(B.x1, 0, B.z1); const a = ns.actor; a.cut(); a.place(B.x0, B.z0, face); a.task = walkTask(ns.home, null, { speed: 1.6, tol: 0.3 }); S.tasks.push(a); S.shakeA.push(a); }     // (a walk, as the other: not a jog)
+      if (bv && bv.shown) { const a = bv.actor; a.cut(); a.place(A.x0, A.z0, face); a.task = walkTask(_b.set(A.x1, 0, A.z1), null, { speed: 1.45, tol: 0.3 }); S.tasks.push(a); S.shakeA.push(a); bv.wasBat = false; bv.blend = null; }
+      if (ns && ns.visible) { S.nsHome = ns.home.clone(); ns.home.set(B.x1, 0, B.z1); const a = ns.actor; a.cut(); a.place(B.x0, B.z0, face); a.task = walkTask(ns.home, null, { speed: 1.45, tol: 0.3 }); S.tasks.push(a); S.shakeA.push(a); }     // (a walk, as the other: not a jog)
     }
   }
   // Each frame of the result: hands out to whoever passes you (and gloves together in the middle).

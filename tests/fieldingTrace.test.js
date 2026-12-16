@@ -16,17 +16,21 @@
 // Every outcome is the same and the same man goes for every ball; seed 2 differs from the bowler's catch
 // (ball 3) on, seed 5 from mid-on's catch (ball 6, taken 10 frames later, at the chest) on, and its fine
 // leg's drop (ball 10) is over 138 frames sooner (he dropped it standing under it, not running past it).
+// All but seed 3 were re-recorded once more in round 16, when the keeper stopped turning to face the way he
+// was moving across as he pulled up in a take (or a ball that beat him): he stays square to the pitch, so a
+// dive at the end of it goes sideways, not head first down the pitch (actors.js poses it about his facing).
+// Same outcomes and frame counts; the passages differ from the first keeper take on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
-  [{ seed: 1, balls: 14 }, '5b821ac4', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, 'da8886db', 11799],
+  [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
+  [{ seed: 2, balls: 14, spinner: true }, '9e535e19', 11799],
   [{ seed: 3, balls: 14, bowlerFields: false }, 'aa95ef5f', 12050],
-  [{ seed: 4, balls: 14, greedy: 2 }, '29fce07d', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '43f8a434', 12484],
-  [{ seed: 6, balls: 14, greedy: 3 }, '44dfb8d0', 13155],
+  [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'bc9b736c', 12484],
+  [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],
 ];
 
 for (const [opts, digest, frames] of CASES) {
