@@ -210,6 +210,24 @@ test('the take: one hand within its radius, two hands a little further', () => {
   assert.ok(p[0] > 0.6 && p[0] <= 1 && p[1] > 50, JSON.stringify(p));
 });
 
+test('medium (and a match) reach: 0.2 m off one hand is put down; two hands together still take it further out', () => {
+  const r1 = C.handRadius * C.oneHand, r2 = C.handRadius * C.twoHand;
+  assert.ok(r1 < 0.2 && r1 > 0.17, `one hand ${r1.toFixed(3)} m`);
+  const off = play([0.2]);
+  assert.notEqual(off.r, 'caught');
+  assert.ok(off.run.fumbleT != null, 'off the fingers: popped up, not missed clean');
+  assert.equal(play([0.17]).r, 'caught');
+  // both hands together 0.22-0.23 m off (one hand there would put it down): caught, two-handed
+  assert.ok(r2 > 0.23 && r2 > r1 + 0.06);
+  const two = play([0.22, 0.23]);
+  assert.equal(two.r, 'caught'); assert.ok(two.run.two);
+  assert.notEqual(play([0.22]).r, 'caught');
+  // the practice levels scale it: easy > medium > hard, and easy's one hand still short of medium's two
+  const one = (lv) => r1 * LEVELS[lv].radius;
+  assert.ok(one('easy') > one('medium') && one('medium') > one('hard'));
+  assert.ok(one('easy') < r2 && one('hard') > 0.14);
+});
+
 test('off the wrist: a fumble pops it up; grab it again, or it is down', () => {
   const r1 = C.handRadius * C.oneHand, d = r1 + C.fumbleZone * 0.5;
   const miss = play([d]);

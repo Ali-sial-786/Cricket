@@ -164,7 +164,7 @@ export function practiceSet(seed, drill = 'mixed', level = 'medium', n = SET_BAL
   return drillKinds(drill, n, rng).map((k) => practiceBall(rng, k, level, eyeY));
 }
 
-const KIND_NAME = { ring: 'RING CATCH', deep: 'HIGH SKIER', steepler: 'STEEPLER', rope: 'ON THE ROPE' };
+export const KIND_NAME = { ring: 'RING CATCH', deep: 'HIGH SKIER', steepler: 'STEEPLER', rope: 'ON THE ROPE' };
 const BEST_KEY = 'crease.catchBest';
 function loadBest() { try { return JSON.parse(globalThis.localStorage?.getItem(BEST_KEY) || '{}') || {}; } catch { return {}; } }
 function saveBest(b) { try { globalThis.localStorage?.setItem(BEST_KEY, JSON.stringify(b)); } catch { /* private mode: this session only */ } }
@@ -325,7 +325,10 @@ export class CatchPractice {
     for (const l of this.log) { const k = by[l.kind] || (by[l.kind] = [0, 0]); k[1]++; if (l.ok) k[0]++; }
     const parts = Object.entries(by).map(([k, [a, n]]) => `${KIND_NAME[k].toLowerCase()} ${a}/${n}`);
     const two = this.log.filter((l) => l.ok && l.two).length;
+    // (the card's body: a tile per kind of ball, the stats, every ball in order -- ui.js drawCatchBody)
+    const kinds = Object.entries(by).map(([k, [a, n]]) => ({ kind: k, name: KIND_NAME[k], caught: a, n, balls: this.log.filter((l) => l.kind === k).map((l) => (l.ok ? (l.juggled ? 'j' : 'c') : 'd')) }));
     g.showResult({
+      catching: { kinds, log: this.log.map((l) => ({ kind: l.kind, ok: l.ok, two: l.two, juggled: l.juggled })), caught: this.caught, n: this.log.length, bestRun: this.bestRun, best, two, juggled: this.log.filter((l) => l.ok && l.juggled).length, level: this.level, drill: DRILLS[this.drill].name },
       title: `${this.caught} of ${SET_BALLS} caught`,
       color: this.caught >= 8 ? '#7dff8a' : this.caught >= 5 ? '#ffd34d' : '#ff9f43',
       lines: [`Catching · ${DRILLS[this.drill].name} · ${this.level}`, `Best streak ${this.bestRun} · your best ${best}`, `${parts.join(' · ')}${two ? ` · ${two} two-handed` : ''}`],

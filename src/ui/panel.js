@@ -24,16 +24,16 @@ export function reportOverflow(panel, text, width, box) {
 
 // The canvas fonts the HUD, the prompts, the hints, the cards and the big
 // screen use in a match (weight -> px; taken from a batting chase and a
-// bowling over, the replay tag and the ceremony cards included). The first time the browser meets a font it builds its
+// bowling over, the replay tag and the ceremony cards included; round 15's bigger HUD / card / tag sizes too). The first time the browser meets a font it builds its
 // metrics: 2-6 ms each on a desktop CPU (several times that on the headset),
 // and a prompt that shrinks to fit meets four or five at once -- a long
 // frame the first time it comes up. prewarmFonts() meets them all at load.
 const WARM_FONTS = {
-  500: [18, 19, 20, 21, 22, 23, 25, 27],
-  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 46],
+  500: [18, 19, 20, 21, 22, 23, 25, 27, 28],
+  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 40, 46],
   700: [6, 11, 19, 21, 23, 24, 25, 26, 27, 30, 32, 34, 37, 39, 40, 41, 42, 44, 45, 47, 48, 50, 52],
-  800: [7, 13, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30, 32, 35, 36, 38, 40, 41, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
-  900: [13, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 56, 58, 60, 62, 64, 66, 71, 74, 76, 80, 96, 106, 112, 140, 197, 210],
+  800: [7, 13, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 30, 32, 35, 36, 37, 38, 40, 41, 42, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
+  900: [13, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 58, 59, 60, 62, 63, 64, 66, 68, 71, 73, 74, 76, 78, 80, 82, 84, 96, 106, 112, 140, 197, 210],
 };
 // (every glyph the panels print, so each size's glyphs are met too, not just the font)
 const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•';

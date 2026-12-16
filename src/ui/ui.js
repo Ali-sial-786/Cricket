@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CanvasPanel, fitText, fillFit, reportOverflow, FONT } from './panel.js';
 import { C, font, rr, surface, caps, drawIcon, drawWordmark, vgrad, hgrad, slant, teamBlock, teamByName } from './theme.js';
-import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, drawResultBody, stingKind, shade } from './broadcast.js';
+import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, drawResultBody, stingKind, shade, HUD_MIN } from './broadcast.js';
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { PLAYER_BOWLERS, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
@@ -65,6 +65,9 @@ const MARK_YAW = 15, MARK_PITCH = 20, MARK_DIM = 0.28, MARK_RUN = 0.15, MARK_TAU
 const FOLLOW_CONE = 9, FOLLOW_IN = 3, CARD_CONE = 32;
 const GAZE_BELOW = 12, GAZE_DIST = 1.4;   // a catch's message: degrees under the middle of your view, m out
 const LIVE_SCALE = 0.82;       // the cards shrink a little while the ball is in play
+// The Vision page: the menu turned this far left (rad), the chart (m across) this far right of where the menu was, this far off.
+const VISION_YAW = 14 * Math.PI / 180, CHART_YAW = 31 * Math.PI / 180, CHART_W = 0.6, CHART_DIST = 1.25;
+const _UP = new THREE.Vector3(0, 1, 0);
 
 // Settings, by tab: [tab id, label, icon].
 const SET_TABS = [['gameplay', 'Gameplay'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
@@ -78,7 +81,7 @@ export class UI {
     CanvasPanel.renderer = game.renderer || null;     // (every panel from here on redraws in steps: panel.js)
     // Menus and result cards draw over everything else (world panels included).
     // 1.28 x 0.84 m at 1.1 m: ~60° x 42°, room for cards, tabs and a scorecard.
-    this.menu = new CanvasPanel({ width: 1.28, height: 0.84, ppm: 760, name: 'menu', bg: 'rgba(11,18,32,0.97)' });
+    this.menu = new CanvasPanel({ width: 1.28, height: 0.84, ppm: 760, name: 'menu', bg: 'rgb(11,18,32)' });     // (opaque: nothing ghosts through a card)
     this.menu.mesh.visible = false;
     this.menu.mesh.renderOrder = 30;
     this.menu.mesh.material.depthTest = false;
@@ -89,7 +92,7 @@ export class UI {
     this.setTab = 'gameplay';
 
     // HUD (world-locked, beside the pitch): the score bug.
-    this.hud = new CanvasPanel({ width: 1.3, height: 0.95, ppm: 600, name: 'hud', bg: 'rgba(9,15,27,0.88)', interactive: false });
+    this.hud = new CanvasPanel({ width: 1.3, height: 1.05, ppm: 600, name: 'hud', bg: 'rgba(9,15,27,0.95)', interactive: false });
     this.scene.add(this.hud.mesh);
     this.hudData = { title: 'Crease VR', score: '', sub: '', players: '', drs: '', last: '', big: '', bigColor: '#ffd34d', detail: '', footer: '' };
 
@@ -366,20 +369,22 @@ export class UI {
   // oz: the bowling run-up offset (the board comes with you to your mark).
   setHudPose(end, oz = 0) {
     const m = this.hud.mesh;
-    // Scaled up so ~30 px text subtends ~1° (readable on Quest 3S).
+    // Scaled up so the smallest text (HUD_MIN, 28 px) is a 16 px cap in the headset where the panel
+    // sits in your view (REVIEW13 #13); its bottom edge where it was, its near edge a little nearer
+    // the pitch (~5 degrees) so that all of it stays in view while you look down the pitch.
     if (end === 'bowling') {
       // ~32° right of the line to the batter, its bottom edge at eye level: beside the pitch, inside
       // the view, and its near edge ~20° out (clear of the batter and the aim marker).
-      m.scale.setScalar(1.9);
-      m.position.set(-2.37, 2.37, -14.6 + oz);
+      m.scale.setScalar(2.45);
+      m.position.set(-2.35, 2.75, -14.59 + oz);
       m.lookAt(0.75, 1.65, -19.6 + oz);
     } else if (end === 'mr') {
-      m.scale.setScalar(1.0);
-      m.position.set(1.6, 1.8, -4.0);
+      m.scale.setScalar(1.35);
+      m.position.set(1.85, 1.95, -4.15);
       m.lookAt(-0.4, 1.6, -1.0);
     } else {
-      m.scale.setScalar(1.8);
-      m.position.set(2.7, 2.75, -5.8);
+      m.scale.setScalar(2.3);
+      m.position.set(2.62, 3.1, -5.85);
       m.lookAt(-0.4, 1.6, -1.05);
     }
   }
@@ -420,6 +425,8 @@ export class UI {
       if (this.compact()) m.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(m.quaternion), -0.3);
     }
     m.scale.setScalar(this.compact() ? 0.5 : 1);
+    // (where it was put, and from where: the Vision page turns it aside for the chart, placeChart)
+    this._menuAt = { p: m.position.clone(), q: m.quaternion.clone(), eye: this.game.input.xr ? new THREE.Vector3().copy(this.game.input.headPose.p) : this.game.camera.getWorldPosition(new THREE.Vector3()), yaw: 0 };
   }
   compact() { return this.page === 'result' && !!(this.game.resultInfo && this.game.resultInfo.compact); }
 
@@ -455,7 +462,7 @@ export class UI {
       });
       if (back) btn('back', { x: PW - M - 160, y: 24, w: 160, h: 56 }, 'Back', back, { icon: 'back', size: 26 });
     };
-    const hint = (text) => label(PW / 2, PH - 24, text, { align: 'center', size: 19, color: C.text3 });
+    const hint = (text) => label(PW / 2, PH - 24, text, { align: 'center', size: 21, color: C.text3 });
 
     if (this.page === 'safety') {
       custom((c) => {
@@ -509,42 +516,44 @@ export class UI {
       custom((c) => {
         drawWordmark(c, M + 8, 50, 44);
         c.fillStyle = hgrad(c, M, PW - M, 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.02)'); c.fillRect(M, 94, CW, 2);
-        caps(c, 'PLAY', M + 4, 116, 19, C.text3);
-        caps(c, 'MORE', M + 4, 434, 19, C.text3);
+        caps(c, 'PLAY', M + 4, 116, 21, C.text3);
+        caps(c, 'MORE', M + 4, 434, 21, C.text3);
       });
-      btn('realign', { x: PW - M - 200, y: 22, w: 200, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
-      btn('recenter', { x: PW - M - 200 - 12 - 172, y: 22, w: 172, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
-      // Play modes: big cards -- the practice (four) over the games (three).
+      btn('realign', { x: PW - M - 224, y: 22, w: 224, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
+      btn('recenter', { x: PW - M - 224 - 12 - 180, y: 22, w: 180, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
+      // Play modes: big cards -- the practice (four) over the games (three) -- and the rows under them,
+      // all on one four-column grid (every edge shared: REVIEW13 #18); Match, the full game, two columns.
+      const G = 14, colW = (CW - 3 * G) / 4, colX = (c) => M + c * (colW + G), span = (c0, n) => ({ x: colX(c0), w: n * colW + (n - 1) * G });
       const chh = 136, cy0 = 130;
       const cardR = (i) => {
-        const top = i < 4, n = top ? 4 : 3, cw = (CW - (n - 1) * 14) / n, k = top ? i : i - 4;
-        return { x: M + k * (cw + 14), y: cy0 + (top ? 0 : chh + 14), w: cw, h: chh };
+        const top = i < 4, c0 = top ? i : [0, 1, 2][i - 4], n = !top && i === 6 ? 2 : 1;
+        return { ...span(c0, n), y: cy0 + (top ? 0 : chh + 14), h: chh };
       };
       const cur = playing ? g.session.kind : null;
       const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: i < 4 ? 26 : 30, subSize: i < 4 ? 20 : 23, tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
-      mode(0, 'nets', 'Nets: Batting', 'Face the bowling machine', 'bat', () => g.actions.play('nets'));
-      mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter, no score', 'ball', () => g.actions.play('bowlnets'));
-      mode(2, 'catching', 'Catching', 'Skiers, steeplers, the rope', 'catch', () => this.go('catching'));
-      mode(3, 'machine', 'Bowling machine', 'Pace, line, swing, spin', 'machine', () => this.go('machine'));
-      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} in ${s.overs} over${s.overs > 1 ? 's' : ''}`, 'target', () => g.actions.play('chase'));
-      mode(5, 'over', 'Bowl an Over', 'Defend a total in six balls', 'over', () => g.actions.play('over'));
+      mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
+      mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
+      mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
+      mode(3, 'machine', 'Bowling machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
+      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
+      mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
       mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
       // Secondary.
-      const sw = (CW - 2 * 14) / 3, sy = 450, sh = 60;
-      btn('howto', { x: M, y: sy, w: sw, h: sh }, !s.seenHowTo ? 'How to play · new' : 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
-      btn('settings', { x: M + sw + 14, y: sy, w: sw, h: sh }, `Settings · ${s.difficulty}`, () => this.go('settings'), { icon: 'gear', size: 25 });
-      btn('calib', { x: M + 2 * (sw + 14), y: sy, w: sw, h: sh }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
+      const sy = 450, sh = 60;
+      // (How to play is lit green until you have seen it)
+      btn('howto', { ...span(0, 1), y: sy, h: sh }, 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
+      btn('settings', { ...span(1, 2), y: sy, h: sh }, `Settings · ${s.difficulty}`, () => this.go('settings'), { icon: 'gear', size: 25 });
+      btn('calib', { ...span(3, 1), y: sy, h: sh }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
       // Primary row: back into the game, or mixed reality.
       const py = 526, ph = 70;
       if (playing && g.session.isBowling) {
-        const ok = g.session.canChangeBowler(), bw = (CW - 2 * 14) / 3;
-        btn('resume', { x: M, y: py, w: bw, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
-        btn('bowler', { x: M + bw + 14, y: py, w: bw, h: ph }, ok ? 'Change bowler' : 'Bowler: next over', () => this.go('bowler'), { disabled: !ok, icon: 'swap', size: 26 });
-        btn('quit', { x: M + 2 * (bw + 14), y: py, w: bw, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
+        const ok = g.session.canChangeBowler();
+        btn('resume', { ...span(0, 2), y: py, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
+        btn('bowler', { ...span(2, 1), y: py, h: ph }, ok ? 'Change bowler' : 'Bowler: next over', () => this.go('bowler'), { disabled: !ok, icon: 'swap', size: 26 });
+        btn('quit', { ...span(3, 1), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
       } else if (playing) {
-        const bw = (CW - 14) / 2;
-        btn('resume', { x: M, y: py, w: bw, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
-        btn('quit', { x: M + bw + 14, y: py, w: bw, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
+        btn('resume', { ...span(0, 2), y: py, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
+        btn('quit', { ...span(2, 2), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
       } else {
         btn('mr', { x: M, y: py, w: CW, h: ph }, g.mr ? 'Mixed reality: re-place the stumps' : (g.input.xr ? 'Switch to mixed reality nets' : 'Mixed reality nets (in headset)'), () => g.actions.mr(), { icon: 'mr', size: 27 });
       }
@@ -602,7 +611,7 @@ export class UI {
     } else if (this.page === 'catching') {
       // Catching practice: the drills, as cards; the level is the game's difficulty (Settings).
       header('Catching practice', 'catch', () => this.go('main'));
-      const lv = s.difficulty, rad = Math.round(CATCH_LEVELS[lv].radius * CONFIG.catching.handRadius * 100);
+      const lv = s.difficulty, rad = Math.round(CATCH_LEVELS[lv].radius * CONFIG.catching.handRadius * CONFIG.catching.oneHand * 100);     // (one hand's reach)
       const ch = 150, y0 = 118;
       const R = (i) => (i === 0 ? { x: M, y: y0, w: CW, h: 120 } : { x: M + ((i - 1) % 2) * ((CW - 14) / 2 + 14), y: y0 + 134 + Math.floor((i - 1) / 2) * (ch - 30 + 14), w: (CW - 14) / 2, h: ch - 30 });
       const cur = g.session && g.session.kind === 'catching' ? g.session.drill : null;
@@ -706,7 +715,7 @@ export class UI {
         label(PW - M, PH - 24, `v${g.version}`, { align: 'right', size: 16, color: C.text3 });
         hint('Y / Esc: back to the game');
       } else {
-        const v = s.vision, cw = (CW - 16) / 2, rh = 50, gap = 7;
+        const v = s.vision, cw = (CW - 16) / 2, rh = 47, gap = 6;     // (clear of the two lines under them)
         const R = (c, r) => ({ x: M + c * (cw + 16), y: y0 + r * (rh + gap), w: cw, h: rh });
         const dz = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
         const info = g.vision && g.vision.info;
@@ -772,7 +781,7 @@ export class UI {
         if (!prev) this.prevInnings = { session: ses, innings: inn };
       }
       const color = r.color || C.accent;
-      const sub = inn || prev ? lines[0] : null;
+      const sub = inn || prev || r.catching ? lines[0] : null;
       const cta = lines.filter((l) => /^Now /.test(l)).join(' ');
       // Result banner.
       custom((c) => {
@@ -795,7 +804,8 @@ export class UI {
       const foot = cta || r.potm ? 52 : 16;
       const body = { x: M + 4, y: bodyTop, w: CW - 8, h: btnY - bodyTop - foot };
       const bodyLines = inn || prev ? [] : lines;
-      if (r.toss && !inn && !prev) custom((c) => drawTossBody(c, body, r, lines));
+      if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
+      else if (r.toss && !inn && !prev) custom((c) => drawTossBody(c, body, r, lines));
       else custom((c) => drawResultBody(c, body, { inn, prev, lines: bodyLines }));
       if (cta) label(PW / 2, btnY - 28, cta, { align: 'center', size: 27, weight: 800, bold: true, color: C.accentHi, maxW: CW });
       else if (r.potm) custom((c) => {
@@ -854,17 +864,29 @@ export class UI {
 
   go(page) { this.page = page; this.buildPage(); }
 
-  // The test chart: on the Vision page, to the right of the menu and turned toward you.
+  // The test chart: on the Vision page, to the right of the menu and turned toward you. The menu turns
+  // VISION_YAW to the left round your head for that page (back again after), so the two of them fit in
+  // the view: the menu ~44 degrees left to ~16 right, the chart ~17 to ~45 right (REVIEW13 #18).
   placeChart() {
-    const on = this.menuOpen && this.page === 'vision';
+    const on = this.menuOpen && this.page === 'vision', A = this._menuAt, m = this.menu.mesh;
     this.chart.visible = on;
+    if (!A) return;
+    const yaw = on ? VISION_YAW : 0;
+    if (A.yaw !== yaw) {
+      const q = new THREE.Quaternion().setFromAxisAngle(_UP, yaw);
+      m.position.copy(A.p).sub(A.eye).applyQuaternion(q).add(A.eye);
+      m.quaternion.copy(q).multiply(A.q);
+      m.updateMatrixWorld(true);
+      A.yaw = yaw;
+    }
     if (!on) return;
-    const m = this.menu.mesh;
-    m.updateMatrixWorld(true);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(m.quaternion);
-    this.chart.position.copy(m.position).addScaledVector(right, this.menu.w / 2 + 0.46);
-    this.chart.position.y += 0.05;
-    this.chart.quaternion.copy(m.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.55));   // (turned toward you)
+    const f = new THREE.Vector3().copy(A.p).sub(A.eye); f.y = 0;
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    f.normalize().applyAxisAngle(_UP, -CHART_YAW);
+    const c = this.chart;
+    c.scale.setScalar(CHART_W / 0.9);
+    c.position.set(A.eye.x + f.x * CHART_DIST, A.p.y + 0.05, A.eye.z + f.z * CHART_DIST);
+    c.lookAt(A.eye.x, c.position.y, A.eye.z);
   }
 
   // Bowler page: show the tick on the pick for a moment, then take it.
@@ -1046,30 +1068,115 @@ function drawTossBody(c, rect, r, lines) {
   });
 }
 
-// The whole HUD panel: the bug, the result bar, then the lower lines.
+// The whole HUD panel: the bug, the result bar, then the lower lines (none below HUD_MIN:
+// a line that no longer fits above the footer is left out, never squeezed smaller).
 function drawHud(g, W, H, d, st) {
-  const N = 'hud', M = 26, tw = W - 2 * M;
+  const N = 'hud', M = 26, tw = W - 2 * M, F = HUD_MIN;
   let y = drawScoreBug(g, W, H, d, st);
   if (d.big) y = drawBigBar(g, W, y, d.big, d.bigColor || C.accent) + 12;
   // Lower lines flow down (each may wrap); the footer keeps to the bottom.
-  let floor = H - 18;
+  let floor = H - 16;
   if (d.footer) {
-    const r = fitText(g, d.footer, { maxW: tw, maxH: 22 + 22 * 1.25, size: 22, min: 18, weight: 500, wrap: true });
+    const r = fitText(g, d.footer, { maxW: tw, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 });
     if (!r.fits) reportOverflow(N, d.footer, r.width, tw);
-    const h = r.size + (r.lines.length - 1) * r.lh, top = H - 18 - h;
-    g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(M, top - 10, tw, 2);
-    g.fillStyle = C.text3; g.textAlign = 'left'; g.textBaseline = 'middle';
-    r.lines.forEach((ln, i) => g.fillText(ln, M, top + r.size / 2 + i * r.lh));
+    const lines = r.lines.slice(0, 2);
+    const h = r.size + (lines.length - 1) * r.lh, top = H - 16 - h;
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(M, top - 12, tw, 2);
+    g.fillStyle = C.text2; g.textAlign = 'left'; g.textBaseline = 'middle';
+    lines.forEach((ln, i) => g.fillText(ln, M, top + r.size / 2 + i * r.lh));
     floor = top - 18;
   }
-  for (const [text, size, color, weight] of [[d.last, 28, C.text, 600], [d.detail, 25, C.text2, 500]]) {
-    if (!text || y >= floor - 18) continue;
-    const r = fitText(g, text, { maxW: tw, maxH: Math.min(floor - y, size * 2.4), size, min: 18, weight, wrap: true });
-    if (!r.fits) reportOverflow(N, text, r.width, tw);
+  for (const [text, size, color, weight] of [[d.last, 30, C.text, 600], [d.detail, F, C.text2, 500]]) {
+    if (!text || y + F > floor) continue;
+    const r = fitText(g, text, { maxW: tw, maxH: Math.min(floor - y, size * 2.4), size, min: F, weight, wrap: true, lineHeight: 1.2 });
+    const n = Math.max(1, Math.min(r.lines.length, 1 + Math.floor((floor - y - r.size) / r.lh)));
+    if (!r.fits || n < r.lines.length) reportOverflow(N, text, r.width, tw);
     g.fillStyle = color; g.textAlign = 'left'; g.textBaseline = 'middle';
-    r.lines.forEach((ln, i) => g.fillText(ln, M, y + r.size / 2 + i * r.lh));
-    y += r.size + (r.lines.length - 1) * r.lh + 12;
+    r.lines.slice(0, n).forEach((ln, i) => g.fillText(ln, M, y + r.size / 2 + i * r.lh));
+    y += r.size + (n - 1) * r.lh + 12;
   }
+}
+
+// The catching practice card's body (REVIEW13 #12): a tile per kind of ball (its pictogram, the
+// tally, a dot per ball), then the set's numbers, then every ball in order. info: catchPractice.js
+// finishSet's `catching`. Every line >= 22 px (the menu panel: ~1.1 eye px a canvas px).
+function drawCatchBody(c, rect, info) {
+  const { x, y, w, h } = rect, kinds = info.kinds || [];
+  const n = Math.max(1, kinds.length), gap = 14, tw = (w - gap * (n - 1)) / n, th = Math.min(186, h * 0.5);
+  kinds.forEach((k, i) => {
+    const tx = x + i * (tw + gap), all = k.caught === k.n;
+    surface(c, tx, y, tw, th, 16, { top: '#1b2a46', bottom: '#132039', lift: false });
+    c.fillStyle = all ? C.primary : k.caught ? C.accent : C.wicket; c.fillRect(tx, y + 14, 5, th - 28);
+    drawKindIcon(c, k.kind, tx + 54, y + 52, 72, all ? C.primaryHi : C.accent);
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillStyle = all ? C.primaryHi : C.text;
+    fillFit(c, `${k.caught}/${k.n}`, tx + 102, y + 54, tw - 114, 900, 56, 34, 'menu');
+    caps(c, k.name, tx + 20, y + 112, 22, C.text2, { maxW: tw - 32, track: 0.03 });
+    // a dot per ball of this kind: caught (green), juggled and held (gold), put down (red ring)
+    const r = Math.min(14, (tw - 40) / (k.balls.length * 2.6)), dy = y + th - 30;
+    k.balls.forEach((b, j) => {
+      const cx = tx + 20 + r + j * r * 2.6;
+      c.beginPath(); c.arc(cx, dy, r, 0, Math.PI * 2);
+      if (b === 'd') { c.strokeStyle = C.wicket; c.lineWidth = 4; c.stroke(); }
+      else { c.fillStyle = b === 'j' ? C.accent : C.primary; c.fill(); }
+    });
+  });
+  // The numbers: best streak this set, your best (this drill, this level), two-handed, juggled.
+  const sy = y + th + 18, sh = 92;
+  const stats = [['BEST STREAK', String(info.bestRun), 'this set'], ['YOUR BEST', String(info.best), info.level], ['TWO HANDS', String(info.two), `of ${info.caught}`], ['JUGGLED', String(info.juggled), 'held']];
+  const sw = (w - gap * 3) / 4;
+  stats.forEach(([k, v, sub], i) => {
+    const sx = x + i * (sw + gap);
+    rr(c, sx, sy, sw, sh, 14); c.fillStyle = 'rgba(255,255,255,0.06)'; c.fill();
+    const best = i === 0 && info.bestRun && info.bestRun >= info.best;
+    caps(c, k, sx + 18, sy + 24, 22, best ? C.accent : C.text3, { maxW: sw - 36, track: 0.04 });
+    c.textAlign = 'left'; c.fillStyle = best ? C.accentHi : C.text;
+    fillFit(c, v, sx + 18, sy + 64, 70, 900, 44, 26, 'menu');
+    c.font = font(900, 44); const vw = Math.min(70, c.measureText(v).width);
+    c.fillStyle = C.text3; fillFit(c, sub, sx + 18 + vw + 12, sy + 66, sw - 48 - vw, 500, 22, 22, 'menu');
+  });
+  // Every ball in order: its number in a dot, green caught / gold juggled / red down.
+  const by = sy + sh + 20, log = info.log || [];
+  if (log.length && by + 40 <= y + h) {
+    const lw = caps(c, 'BALL BY BALL', x + 4, by + 22, 22, C.text3, { track: 0.04 });
+    const R = Math.min(21, (w - lw - 40) / (log.length * 2.35));
+    log.forEach((l, i) => {
+      const cx = x + lw + 28 + R + i * R * 2.35;
+      c.beginPath(); c.arc(cx, by + 22, R, 0, Math.PI * 2);
+      c.fillStyle = l.ok ? (l.juggled ? C.accent : C.primary) : 'rgba(255,77,94,0.22)'; c.fill();
+      if (!l.ok) { c.strokeStyle = C.wicket; c.lineWidth = 3; c.stroke(); }
+      c.fillStyle = l.ok ? '#08140f' : '#ffd6da'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = font(900, Math.round(R * 1.05)); c.fillText(String(i + 1), cx, by + 23);
+    });
+  }
+}
+// A small pictogram of a kind of catch, centred on (cx, cy), s across.
+function drawKindIcon(c, kind, cx, cy, s, col) {
+  const k = s / 74;
+  c.save(); c.translate(cx, cy); c.scale(k, k);
+  c.beginPath(); c.arc(0, 0, 37, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,0.06)'; c.fill();
+  c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 3.5; c.lineCap = 'round';
+  const ball = (bx, by) => { c.beginPath(); c.arc(bx, by, 6.5, 0, Math.PI * 2); c.fillStyle = '#f4f1ea'; c.fill(); c.fillStyle = col; };
+  if (kind === 'ring') {
+    c.setLineDash([6, 5]); c.beginPath(); c.ellipse(0, 12, 26, 11, 0, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.arc(0, 12, 3, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.moveTo(-30, -22); c.quadraticCurveTo(-10, -24, 0, 4); c.stroke();
+    ball(0, 4);
+  } else if (kind === 'deep') {
+    c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-30, 24); c.quadraticCurveTo(-4, -62, 22, 8); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(14, 24); c.lineTo(30, 24); c.stroke();
+    ball(22, 8);
+  } else if (kind === 'steepler') {
+    c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-8, 26); c.bezierCurveTo(-10, -44, 10, -44, 6, 14); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(-6, -20); c.lineTo(0, -28); c.lineTo(6, -20); c.stroke();
+    ball(6, 14);
+  } else {
+    // the rope: a thick line, the ball just inside it
+    c.lineWidth = 6; c.beginPath(); c.moveTo(-30, 24); c.quadraticCurveTo(0, 18, 30, 24); c.stroke();
+    c.lineWidth = 3.5; c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-28, -24); c.quadraticCurveTo(12, -40, 10, 8); c.stroke(); c.setLineDash([]);
+    ball(10, 8);
+  }
+  c.restore();
 }
 
 // How to play: one action -- the controller with its button lit (two for a

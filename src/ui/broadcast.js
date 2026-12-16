@@ -26,10 +26,13 @@ function fit(g, text, x, y, maxW, weight, size, min, color, align = 'left', N = 
 }
 
 // Runs of [text, weight, size, color] side by side, scaled together to fit maxW.
-function runs(g, parts, x, y, maxW, align = 'left', gap = 0.28) {
+// (never below minPx: the headset's smallest readable size, HUD_MIN; past that it is reported)
+function runs(g, parts, x, y, maxW, align = 'left', gap = 0.28, minPx = 0) {
   const width = (k) => parts.reduce((t, p, i) => { g.font = font(p[1], p[2] * k); return t + g.measureText(p[0]).width + (i ? p[2] * k * gap : 0); }, 0);
+  const kMin = minPx ? Math.min(1, minPx / Math.min(...parts.map((p) => p[2]))) : 0;
   let k = 1;
-  for (let i = 0; i < 12 && width(k) > maxW; i++) k *= 0.94;
+  for (let i = 0; i < 12 && width(k) > maxW && k * 0.94 >= kMin; i++) k *= 0.94;
+  if (width(k) > maxW + 0.5 && minPx) reportOverflow('hud', parts.map((p) => p[0]).join(' '), width(k), maxW);
   const w = width(k);
   let cx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
   g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -85,109 +88,112 @@ const speedOf = (...texts) => {
 // ------------------------------------------------------------- score bug
 // The HUD panel beside the pitch (between balls). d: the HUD text fields
 // (ui.hudData); st: matchState() or null. Returns the y where the message
-// area starts.
+// area starts. Sized for the headset: the panel's canvas px is ~0.8 eye px
+// where it sits in your view, so no text is set below HUD_MIN (a 16 px cap
+// in the eye; REVIEW13 #13).
+export const HUD_MIN = 28;
 export function drawScoreBug(g, W, H, d, st) {
-  const N = 'hud', M = 26;
-  // Title strip, review pips on the right.
+  const N = 'hud', M = 26, F = HUD_MIN;
+  // Title strip, review pips (DRS) on the right.
   let pipsW = 0;
   if (st && st.reviews) {
-    const n = st.reviews.per, r = 9;
+    const n = st.reviews.per, r = 11;
     for (let i = 0; i < n; i++) {
       const cx = W - M - r - i * (2 * r + 8);
-      g.beginPath(); g.arc(cx, 38, r, 0, Math.PI * 2);
-      g.fillStyle = i < st.reviews.left ? C.info : 'rgba(255,255,255,0.14)'; g.fill();
+      g.beginPath(); g.arc(cx, 34, r, 0, Math.PI * 2);
+      g.fillStyle = i < st.reviews.left ? C.info : 'rgba(255,255,255,0.18)'; g.fill();
     }
     pipsW = n * (2 * r + 8) + 8;
-    pipsW += caps(g, 'REVIEWS', W - M - pipsW, 38, 17, C.text3, { align: 'right', weight: 800 }) + 12;
+    pipsW += caps(g, 'DRS', W - M - pipsW, 34, F, C.text2, { align: 'right', weight: 800 }) + 14;
   }
-  caps(g, String(d.title || '').toUpperCase(), M, 38, 26, C.accent, { maxW: W - 2 * M - pipsW - 10, weight: 900, track: 0.06 });
+  caps(g, String(d.title || '').toUpperCase(), M, 34, 30, C.accent, { maxW: W - 2 * M - pipsW - 10, weight: 900, track: 0.05 });
 
   // Score band: team block, score, overs; the last ball's speed on the right.
   // (None in the menus / mixed-reality set-up: nothing to score yet.)
-  const by = 64, bh = st || d.score ? 88 : -12;
+  const by = 60, bh = st || d.score ? 92 : -12;
   const speed = bh > 0 ? speedOf(d.last, d.big) : null;
   let right = W - M;
   if (speed) {
-    caps(g, 'LAST BALL', right, by + 16, 16, C.text3, { align: 'right' });
-    g.font = font(500, 20); const kw = g.measureText('km/h').width;
-    g.fillStyle = C.text3; g.textAlign = 'right'; g.fillText('km/h', right, by + 62);
-    g.font = font(900, 48); g.fillStyle = C.text; g.fillText(speed, right - kw - 6, by + 58);
-    right -= kw + 6 + g.measureText(speed).width + 22;
-    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(right + 8, by + 8, 2, bh - 16);
+    const lw = caps(g, 'LAST BALL', right, by + 16, F, C.text2, { align: 'right' });
+    g.font = font(600, F); const kw = g.measureText('km/h').width;
+    g.fillStyle = C.text2; g.textAlign = 'right'; g.fillText('km/h', right, by + 64);
+    g.font = font(900, 52); g.fillStyle = C.text; g.fillText(speed, right - kw - 8, by + 62);
+    right -= Math.max(lw, kw + 8 + g.measureText(speed).width) + 22;
+    g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(right + 8, by + 8, 2, bh - 16);
   }
   const team = st ? st.team : TEAMS.NETS;
-  if (bh > 0) teamBlock(g, team, M, by + 2, 116, bh - 4, team.short.length > 2 ? 30 : 42);
-  const sx = M + 132;
+  if (bh > 0) teamBlock(g, team, M, by + 2, 112, bh - 4, team.short.length > 2 ? 32 : 44);
+  const sx = M + 128;
   if (st) {
     g.font = font(900, 80); g.textAlign = 'left'; g.textBaseline = 'middle';
     const score = `${st.runs}/${st.wkts}`;
-    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 150), 900, 80, 48, C.text, 'left', N);
+    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 80, 52, C.text, 'left', N);
     g.font = font(900, r.size);
-    const ox = sx + Math.min(r.width, right - sx - 150) + 22;
-    caps(g, 'OVERS', ox, by + 22, 16, C.text3);
-    runs(g, [[st.overs, 800, 40, C.text], [`/ ${st.oversLimit}`, 600, 24, C.text3, 3]], ox, by + 60, Math.max(60, right - ox - 6));
+    const ox = sx + Math.min(r.width, right - sx - 140) + 20;
+    caps(g, 'OVERS', ox, by + 18, F, C.text2);
+    runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 62, Math.max(60, right - ox - 6), 'left', 0.28, F);
   } else if (d.score) {
-    fit(g, String(d.score || ''), sx, by + bh / 2 + 2, Math.max(80, right - sx - 8), 800, 56, 30, C.text, 'left', N);
+    fit(g, String(d.score || ''), sx, by + bh / 2 + 2, Math.max(80, right - sx - 8), 800, 56, 32, C.text, 'left', N);
   }
 
   let y = by + bh + 12;
   // Status bar: the chase equation (or the session's line).
   const bar = (h, col) => {
-    rr(g, M, y, W - 2 * M, h, 10); g.fillStyle = 'rgba(255,255,255,0.07)'; g.fill();
+    rr(g, M, y, W - 2 * M, h, 10); g.fillStyle = 'rgba(255,255,255,0.08)'; g.fill();
     g.save(); rr(g, M, y, W - 2 * M, h, 10); g.clip(); g.fillStyle = col; g.fillRect(M, y, 6, h); g.restore();
   };
   if (st && st.target != null) {
-    bar(48, C.accent);
-    let rx = W - M - 16;
-    if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 9, 30, { bg: C.warn, fg: '#1a1205', px: 18, align: 'right' }) + 12;
-    if (st.rrr != null) { g.font = font(700, 24); rx -= runs(g, [['RRR', 800, 18, C.text3, 1], [st.rrr.toFixed(2), 800, 26, C.text]], rx, y + 25, 190, 'right') + 16; }
-    runs(g, [['NEED', 800, 20, C.text3, 1], [String(st.need), 900, 32, C.accentHi], ['OFF', 800, 20, C.text3, 1], [String(st.ballsLeft), 900, 32, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, 20, C.text3, 1]], M + 22, y + 25, rx - M - 34);
-    y += 58;
+    bar(54, C.accent);
+    let rx = W - M - 14;
+    if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 9, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;
+    if (st.rrr != null) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, 32, C.text]], rx, y + 28, 200, 'right', 0.28, F) + 16;
+    runs(g, [['NEED', 800, F, C.text2, 1], [String(st.need), 900, 36, C.accentHi], ['OFF', 800, F, C.text2, 1], [String(st.ballsLeft), 900, 36, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, F, C.text2, 1]], M + 20, y + 28, rx - M - 30, 'left', 0.28, F);
+    y += 64;
   } else if (d.sub) {
     // One line, or two when it must (machine settings).
-    const r = fitText(g, d.sub, { maxW: W - 2 * M - 40 - (st && st.freeHit ? 150 : 0), maxH: 30 + 30 * 1.2, size: 30, min: 20, weight: 600, wrap: true, lineHeight: 1.2 });
+    const r = fitText(g, d.sub, { maxW: W - 2 * M - 40 - (st && st.freeHit ? 170 : 0), maxH: 30 + 30 * 1.2, size: 30, min: F, weight: 600, wrap: true, lineHeight: 1.2 });
     if (!r.fits) reportOverflow(N, d.sub, r.width, W - 2 * M - 40);
-    const h = 18 + r.size + (r.lines.length - 1) * r.lh;
+    const lines = r.lines.slice(0, 2);
+    const h = 18 + r.size + (lines.length - 1) * r.lh;
     bar(h, st ? st.team.c2 : C.primary);
-    g.fillStyle = C.text2; g.textAlign = 'left';
-    r.lines.forEach((ln, i) => g.fillText(ln, M + 22, y + 9 + r.size / 2 + i * r.lh + 1));
-    if (st && st.freeHit) chip(g, 'FREE HIT', W - M - 14, y + h / 2 - 15, 30, { bg: C.warn, fg: '#1a1205', px: 18, align: 'right' });
+    g.fillStyle = C.text; g.textAlign = 'left';
+    lines.forEach((ln, i) => g.fillText(ln, M + 20, y + 9 + r.size / 2 + i * r.lh + 1));
+    if (st && st.freeHit) chip(g, 'FREE HIT', W - M - 14, y + h / 2 - 18, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' });
     y += h + 10;
   }
 
-  // Batters (striker lit), then the bowler and this over.
+  // Batters (striker lit), then the bowler, then this over.
   if (st && st.striker) {
     const half = (W - 2 * M) / 2;
     [[st.striker, true], [st.non, false]].forEach(([b, on], i) => {
       if (!b) return;
       const x = M + i * half;
-      if (on) { g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y + 10); g.lineTo(x + 16, y + 21); g.lineTo(x + 2, y + 32); g.fill(); }
-      runs(g, [[b.name, on ? 800 : 600, 28, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, 28, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, 22, C.text3, 1]], x + 24, y + 21, half - 34);
+      if (on) { g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y + 11); g.lineTo(x + 16, y + 22); g.lineTo(x + 2, y + 33); g.fill(); }
+      runs(g, [[b.name, on ? 800 : 600, 30, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, 30, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, F, C.text2, 1]], x + 22, y + 22, half - 30, 'left', 0.28, F);
     });
     y += 46;
   } else if (d.players || d.drs) {
     const t = [d.players, st ? '' : d.drs].filter(Boolean).join('   ·   ');
-    if (t) { fit(g, t, M, y + 18, W - 2 * M, 600, 26, 18, '#ffe9a8', 'left', N); y += 42; }
+    if (t) { fit(g, t, M, y + 19, W - 2 * M, 600, 30, F, '#ffe9a8', 'left', N); y += 44; }
   }
-  if (st && (st.bowler || st.over.length)) {
-    const half = (W - 2 * M) * 0.5;
-    if (st.bowler) {
-      const b = st.bowler;
-      drawIcon(g, 'ball', M + 12, y + 20, 24, C.text3);
-      runs(g, [[b.name, 700, 26, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, 26, C.text]], M + 32, y + 20, half - 40);
-    }
-    if (st.over.length) {
-      caps(g, st.overLabel, M + half + 4, y + 20, 15, C.text3);
-      g.font = font(800, 15);
-      const x0 = M + half + 4 + 100, avail = W - M - x0;
-      let r = 16, wsum;
-      for (;;) { wsum = st.over.reduce((t, s) => t + (String(s).length > 1 ? r * (2.2 + String(s).length * 0.84) : 2 * r) + 6, -6); if (wsum <= avail || r <= 10) break; r -= 1; }
-      let cx = x0;
-      for (const s of st.over) { const w = String(s).length > 1 ? r * (2.2 + String(s).length * 0.84) : 2 * r; ballDot(g, cx + w / 2, y + 20, r, s); cx += w + 6; }
-    }
+  if (st && st.bowler) {
+    const b = st.bowler;
+    drawIcon(g, 'ball', M + 13, y + 21, 26, C.text2);
+    runs(g, [[b.name, 700, 30, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, 30, C.text]], M + 36, y + 21, W - 2 * M - 40, 'left', 0.28, F);
     y += 44;
   }
-  g.fillStyle = 'rgba(255,255,255,0.1)'; g.fillRect(M, y + 2, W - 2 * M, 2);
+  if (st && st.over.length) {
+    // (its own row: the balls as big as the words, ~16 px a symbol in the eye)
+    const lw = caps(g, st.overLabel, M, y + 28, F, C.text2);
+    const x0 = M + lw + 18, avail = W - M - x0;
+    const wOf = (s, r) => (String(s).length > 1 ? r * (2.2 + String(s).length * 0.84) : 2 * r);
+    let r = 28, wsum;     // (r 28: a wide's "1nb" is set at r px, a single symbol at 1.18 r)
+    for (;;) { wsum = st.over.reduce((t, s) => t + wOf(s, r) + 6, -6); if (wsum <= avail || r <= 24) break; r -= 1; }
+    let cx = x0;
+    for (const s of st.over) { const w = wOf(s, r); if (cx + w > W - M + 1) break; ballDot(g, cx + w / 2, y + 28, r, s); cx += w + 6; }
+    y += 60;
+  }
+  g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(M, y + 2, W - 2 * M, 2);
   return y + 12;
 }
 
@@ -261,11 +267,11 @@ export function drawPromptCard(g, W, H, text, color, kind) {
   g.strokeStyle = 'rgba(255,255,255,0.07)'; g.lineWidth = 6;
   for (let x = -H; x < W; x += 26) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke(); }
   // The tag block on the left.
-  const tw = 128;
+  const tw = 150;     // (the tag at 21 px: ~16 px cap in the headset at the strip's 1.5-1.6 m)
   slant(g, 8, 14, tw + k, H - 28, k); g.fillStyle = 'rgba(0,0,0,0.28)'; g.fill();
   g.restore();
-  drawIcon(g, st.icon, 8 + k * 0.5 + tw / 2, H / 2 - 14, 48, '#ffffff', { weight: 2.4 });
-  caps(g, st.tag, 8 + k * 0.5 + tw / 2, H / 2 + 36, 15, 'rgba(255,255,255,0.85)', { align: 'center', maxW: tw - 8 });
+  drawIcon(g, st.icon, 8 + k * 0.5 + tw / 2, H / 2 - 16, 48, '#ffffff', { weight: 2.4 });
+  caps(g, st.tag, 8 + k * 0.5 + tw / 2, H / 2 + 36, 21, 'rgba(255,255,255,0.92)', { align: 'center', maxW: tw - 8, track: 0.04 });
   // The call itself, leaning forward.
   const x0 = 8 + tw + k + 18, maxW = W - x0 - k - 22;
   const r = fitText(g, text, { maxW: maxW * 0.95, maxH: H - 50, size: 66, min: 26, weight: 900, wrap: text.length > 18, lineHeight: 1.05 });

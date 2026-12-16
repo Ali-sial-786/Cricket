@@ -221,6 +221,7 @@ export class BowlingSession {
     g.machine.setCue(0);
     g.aiBatter.setDifficulty(g.settings.difficulty);
     g.aiBatter.reset();
+    g.aiBatter.forget();          // (a new innings: he has not seen your yorkers yet -- his expectation starts again)
     g.aiBat.enabled = true;
     g.setTeams(false);
     g.batterView.runnerOnly = false;
@@ -445,7 +446,8 @@ export class BowlingSession {
     g.aiBatter.setProfile(diff, prof);
     g.aiBatter.aggression = clamp(this.aggressionNow() + (prof ? prof.aggr : 0) + (this.freeHit ? 0.4 : 0), 0.05, 1);
     const plan = g.aiBatter.planDelivery(g.world.ball.clone(), g.world.time, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1) });
-    if (plan.adv) { g.say('charge'); g.ui.prompt('He comes down the pitch!', 1.2, '#ffd34d'); }
+    const sp = setUpCall(plan);
+    if (sp) { if (sp.say) g.say(sp.say); g.ui.prompt(sp.text, 1.2, '#ffd34d'); }
     if (this.field) { if (!this.field.delivering) this.field.beginDelivery(); this.field.released(); }
     g.aimMarker.visible = false;
     const run = this.run.enabled ? ` · run-up ${this.run.best.toFixed(1)} m/s (pace ×${this.run.paceFactor.toFixed(2)})` : '';
@@ -912,6 +914,16 @@ export class BowlingSession {
   backingUp() { return (this.state === 'ready' && this.runStarted()) || (this.state === 'live' && !this.game.world.ball.batted); }
 
   updateViews() { /* batters are updated by the game */ }
+}
+
+// What you are told when the batter shows his hand at release (aiBatter.js planDelivery): set up for the
+// yorker a stride out of his crease ('out'), backed away to leg ('away'), or down the pitch to the spinner.
+export function setUpCall(plan) {
+  if (!plan) return null;
+  if (plan.pre === 'out') return { text: 'Out of his crease!', say: 'charge' };
+  if (plan.pre === 'away') return { text: 'Backing away!', say: null };
+  if (plan.adv) return { text: 'He comes down the pitch!', say: 'charge' };
+  return null;
 }
 
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
