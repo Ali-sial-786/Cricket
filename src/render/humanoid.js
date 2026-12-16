@@ -2308,6 +2308,14 @@ export class Humanoid {
     out.copy(G.o).addScaledVector(G.a, 0.06).lerp(RIG.gripBall, g);
     return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
+  // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
+  // than life (game.js's visibility boost) is moved out along it, so it sits in the fingers, not over them.
+  gripOut(out) {
+    this.update();
+    const G = RIG.grip;
+    if (!RIG.gripOutB) { this.gripBall(_v); const d = RIG.gripBall.clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
+    return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+  }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
   // index and middle (its axis across the hand), into q.
   gripSeam(q) {
