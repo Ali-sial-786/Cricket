@@ -429,7 +429,18 @@ export class UI {
     }
     m.scale.setScalar(this.compact() ? 0.5 : 1);
     // (where it was put, and from where: the Vision page turns it aside for the chart, placeChart)
-    this._menuAt = { p: m.position.clone(), q: m.quaternion.clone(), eye: this.game.input.xr ? new THREE.Vector3().copy(this.game.input.headPose.p) : this.game.camera.getWorldPosition(new THREE.Vector3()), yaw: 0 };
+    const rig = this.game.rig;
+    this._menuAt = { p: m.position.clone(), q: m.quaternion.clone(), eye: this.game.input.xr ? new THREE.Vector3().copy(this.game.input.headPose.p) : this.game.camera.getWorldPosition(new THREE.Vector3()), yaw: 0,
+      rig: rig ? [rig.position.x, rig.position.z, rig.rotation.y] : null };
+    if (this.page === 'vision') this.placeChart();
+  }
+  // In VR, whenever the world has moved under you while a menu is open (a recentre, Face this way, a session
+  // starting or ending, a scene's vantage, a stick turn), it is put in front of you again: centred on your
+  // head as it is now, never left where the old world had it (REVIEW15 #2). A compare of three numbers a frame.
+  keepMenuInFront() {
+    const A = this._menuAt, rig = this.game.rig;
+    if (!A || !A.rig || !rig || !this.game.input.xr || this.compact() || (this.game.replay && this.game.replay.active)) return;     // (a replay's moving camera: not chased)
+    if (rig.position.x !== A.rig[0] || rig.position.z !== A.rig[1] || rig.rotation.y !== A.rig[2]) this.placeMenu();
   }
   compact() { return this.page === 'result' && !!(this.game.resultInfo && this.game.resultInfo.compact); }
 
@@ -1019,6 +1030,7 @@ export class UI {
   update() {
     this.updatePrompt(this.game.realDt || 0.016);
     if (this.menu.pressed && this.clock >= this.pressUntil) this.menu.release();
+    if (this.menuOpen) this.keepMenuInFront();
     this.menu.update();
     // The HUD panel: between balls only (not while a delivery is on, not in a replay).
     const g = this.game, replay = !!(g.replay && g.replay.active);
