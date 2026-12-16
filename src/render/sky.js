@@ -48,8 +48,10 @@ function cloudTexture() {
     if (depth === 0 || rad < 3) return;
     const n = 4 + Math.floor(r() * 4), a0 = r() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
-      // children of very different sizes and spacings (no run of equal puffs)
-      const ang = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 1.1, d = rad * (0.6 + r() * 0.4), k = r() < 0.15 ? 0.6 + r() * 0.15 : 0.3 + r() * 0.3;
+      // Children of very different sizes (mostly small, now and then a big one) and spacings: the
+      // outline is lumps of every size, not a ring of equal bumps (REVIEW15: the edges read as foam).
+      const ang = a0 + (i / n) * Math.PI * 2 + (r() - 0.5) * 1.1, d = rad * (0.6 + r() * 0.4), big = r() < 0.15, u = r();
+      const k = big ? 0.6 + u * 0.15 : 0.16 + u * u * 0.56;
       bud(x + Math.cos(ang) * d, y + Math.sin(ang) * d, rad * k, a * (0.78 + r() * 0.22), depth - 1, rot);
     }
   };
