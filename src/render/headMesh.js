@@ -29,6 +29,7 @@ function cone(px, py, pz, a, b, ra, rb) {
   const ux = qx - bx * h, uy = qy - by * h, uz = qz - bz * h;
   return Math.sqrt(ux * ux + uy * uy + uz * uz) - mix(ra, rb, h);
 }
+const NECK_DOWN = 0.3;        // m below the eye line: the neck's (unseen) bottom, inside the chest below the collar's V
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const smax = (a, b, k) => -smin(-a, -b, k);
 // a pair of shapes mirrored across the midline, joined smoothly there (s(x) with |x| would leave a crease
@@ -74,6 +75,10 @@ export function headField(H, eyes = true) {
     const nx = ax / nrx, nz = (z - czN) / nrz;
     let n = Math.sqrt(nx * nx + nz * nz) * nrx - nrx;
     n = smax(n, y - (E - 0.01), 0.03);
+    // (and closed below, inside the chest under the collar: open, the rays cast straight down ran on inside
+    // it to the waist, and a long tube of neck skin, carried by the chest, poked out through the back of
+    // the shirt and trousers when the spine bent -- the oval of skin at the small of every fielder's back)
+    n = smax(n, (E - NECK_DOWN) - y, 0.03);
     d = smin(d, n, 0.03);
     d = smin(d, pair((sx) => cone(sx, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008), x, 0.012), 0.03);   // (the sternomastoids: soft relief, not cords)
     if (z < zE - 0.045 || y > brow + 0.03 || y < C - 0.01) return d;   // (the features below are all on the face)
