@@ -1394,8 +1394,19 @@ function kitMaterial(fig = null) {
       if (vArmW > 0.5 && at.x < 0.97) {
         float sl = vLookZW.x * step(0.08, at.x) * step(at.x, 0.935);
         float band = (1.0 - vLookZW.x) * step(0.5, vLookZW.y) * step(vLookZW.y > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95);   // (2: a wide one, yours)
+        #ifdef FP_BODY
+          // (your arm's close above the elbow is the end of a short sleeve: the shirt, then its trim at the hem)
+          float hemSk = smoothstep(${f4(FP_ELBOW + FP_CAP + 0.024)}, ${f4(FP_ELBOW + FP_CAP + 0.034)}, at.x);   // (0 sleeve .. 1 skin, soft over 5 mm)
+          if (hemSk < 0.999) { sl = 1.0; }
+        #endif
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
+          #ifdef FP_BODY
+            if (at.x < 0.6) {
+              c = mix(uKit1, uKit2, smoothstep(${f4(FP_ELBOW + FP_CAP + 0.006)}, ${f4(FP_ELBOW + FP_CAP + 0.014)}, at.x));
+              c = mix(c, FIG(4).rgb, hemSk); gSSS = hemSk; gWrap = mix(0.25, 0.45, hemSk);
+            }
+          #endif
           kitH += 0.0005 * sin(at.x * 47.0 + vBind.y * 30.0 + sin(at.x * 23.0) * 2.0) * smoothstep(0.35, 0.5, at.x) * smoothstep(0.85, 0.7, at.x);
         }
         if (band > 0.5) { c = uKit2; gWrap = 0.3; gSpec = 0.02; gShin = 6.0; gSSS = 0.0; kitH += 0.00008 * sin(at.x * 900.0) * (1.0 - smoothstep(0.001, 0.002, fw));

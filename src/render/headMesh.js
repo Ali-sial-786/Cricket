@@ -87,7 +87,7 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0.047, E - 0.024, zE - 0.017], [0.022, 0.014, 0.017]), 0.026);
     // (soft tissue filling the valleys between the shapes: beside the nose's wings down toward the mouth,
     // and under the cheekbone; a valley's far side in the sun's shade read as a dark patch or dent, REVIEW15)
-    d = smin(d, ell(ax, y, z, [0.025, (nose + mouth) / 2 + 0.003, zF - 0.0135], [0.012, 0.013, 0.0085]), 0.012);
+    d = smin(d, ell(ax, y, z, [0.025, (nose + mouth) / 2 + 0.007, zF - 0.0135], [0.012, 0.011, 0.0085]), 0.01);
     d = smin(d, ell(ax, y, z, [0.043, (E - 0.024 + mouth + 0.014) / 2, zE - 0.026], [0.016, 0.019, 0.015]), 0.014);
     // nose: nasion to tip, the base, the wings
     const nm = [0, (E + nose) / 2 + 0.004, zF + 0.0035];
