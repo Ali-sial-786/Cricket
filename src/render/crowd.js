@@ -21,7 +21,7 @@
 import * as THREE from 'three';
 import { SUN_BLOCKERS } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
 
-const CW = 64, CH = 128, COLS = 16, ROWS = 8;
+const CW = 64, CH = 128, COLS = 16, ROWS = 12;
 const PPM = CH / 1.7;                         // cell = 0.85 m x 1.7 m (75 px/m)
 export const CARD = { w: 0.85, h: 1.7, stand: 0.4 };   // a standing card starts 0.4 m up (shins hidden by the row in front)
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -46,8 +46,9 @@ const PEOPLE = [
   { sw: 0.23, hair: 'short', sleeve: 'long', hood: true },
 ];
 export const NPEOPLE = PEOPLE.length;
-// Poses (rows). 0-4 seated, 5-7 standing.
-const P = { SIT: 0, SIT2: 1, CLAPA: 2, CLAPB: 3, HEAD: 4, STAND: 5, UP: 6, CLAPS: 7 };
+// Poses (rows). 0-4 seated, 5-7 standing, 8-11 seated (the idle life between balls: turned to talk to
+// the next seat, head down over a phone, looking up and round at the big screen, arms folded).
+const P = { SIT: 0, SIT2: 1, CLAPA: 2, CLAPB: 3, HEAD: 4, STAND: 5, UP: 6, CLAPS: 7, TALK: 8, PHONE: 9, LOOK: 10, FOLD: 11 };
 // Specials (column 15), by row.
 const SPECIAL = { FLAG_A: 0, FLAG_B: 1, PHOTO: 2, STEWARD: 3, POLE_A: 4, POLE_B: 5, PHONE: 6, BANNER: 7 };
 export const KIND = { FAN: 0, FLAG: 1, POLEFLAG: 2, PHOTO: 3, STEWARD: 4 };
@@ -65,15 +66,19 @@ function crowdAtlasData() {
   const g = c.getContext('2d');
   let ox = 0, oy = 0, base = 0, outline = false;
   const X = (x) => ox + CW / 2 + x * PPM, Y = (y) => oy + CH - (y + base) * PPM;
-  const col = (slot, s) => (outline ? 'rgb(38,0,0)' : `rgb(${Math.round(clamp01(s) * 255)},${SLOT[slot][0]},${SLOT[slot][1]})`);
-  // Light from the upper left: a diagonal gradient across a part.
+  // (the outline: a soft dark edge of the hair-and-trousers colour, not a black cartoon line)
+  const col = (slot, s) => (outline ? 'rgb(74,0,0)' : `rgb(${Math.round(clamp01(s) * 255)},${SLOT[slot][0]},${SLOT[slot][1]})`);
+  // A part is round: shaded across it as a cylinder lit from the left (the shader mirrors a fan whose
+  // sun is on his right), the highlight a third of the way in, the far edge in its own shade, the near
+  // edge rolling off a little; plus the old fall from the top-left corner (s0 to s1) along the part.
   const shade = (slot, x0, y0, x1, y1, s0 = 1, s1 = 0.66) => {
     if (outline) return col(slot, 0);
-    const gr = g.createLinearGradient(X(x0), Y(y0), X(x1), Y(y1));
-    gr.addColorStop(0, col(slot, s0)); gr.addColorStop(1, col(slot, s1));
+    const xa = Math.min(x0, x1), xb = Math.max(x0, x1), w = Math.max(xb - xa, 0.06), xm = (xa + xb) / 2;
+    const gr = g.createLinearGradient(X(xm - w / 2), 0, X(xm + w / 2), 0), mid = (s0 + s1) / 2;
+    gr.addColorStop(0, col(slot, mid * 0.86)); gr.addColorStop(0.32, col(slot, s0)); gr.addColorStop(0.7, col(slot, mid * 0.9)); gr.addColorStop(1, col(slot, s1 * 0.74));
     return gr;
   };
-  const OL = 2.2;                          // outline width (px)
+  const OL = 1.5;                          // outline width (px)
   const fillPath = (style) => { g.fillStyle = style; g.fill(); if (outline) { g.lineWidth = OL; g.strokeStyle = style; g.stroke(); } };
   const ellipse = (x, y, rx, ry, style, a0 = 0, a1 = Math.PI * 2) => { g.beginPath(); g.ellipse(X(x), Y(y), rx * PPM, ry * PPM, 0, a0, a1); fillPath(style); };
   const poly = (pts, style) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); fillPath(style); };
@@ -87,15 +92,19 @@ function crowdAtlasData() {
   };
 
   function person(sp, pose, variant) {
-    const k = sp.child ? 0.7 : 1, standing = pose >= P.STAND;
+    const k = sp.child ? 0.7 : 1, standing = pose >= P.STAND && pose <= P.CLAPS;
     base = standing ? -CARD.stand : 0;
     const lean = pose === P.SIT2 && variant % 3 === 1;
     const drink = pose === P.SIT2 && variant % 3 === 2;
+    // The head: turned to the side (+1: to the fan's left as you see him, toward the next seat), down
+    // over a phone, or up and round at the screen; the face's features move with it, the back of the
+    // head's hair shows on the far side.
+    const turn = pose === P.TALK ? 1 : pose === P.LOOK ? -0.75 : 0, down = pose === P.PHONE ? 1 : 0, up = pose === P.LOOK ? 1 : 0;
     const hipY = standing ? 0.93 * k : 0.5;
     let shY = hipY + 0.52 * k;
     if (lean) shY -= 0.09;
     const sw = sp.sw * (sp.child ? 0.74 : 1), waist = sw * 0.8 + (sp.belly || 0);
-    const headR = 0.102 * (sp.child ? 0.9 : 1), headY = shY + 0.075 * k + headR + (lean ? -0.02 : 0);
+    const headR = 0.102 * (sp.child ? 0.9 : 1), headY = shY + 0.075 * k + headR + (lean ? -0.02 : 0) - down * 0.035 + up * 0.01;
     const legSlot = sp.shorts ? 'skin' : 'dark';
     // Long hair behind the shoulders, the hood behind the neck.
     if (sp.hair === 'long') rrect(-headR * 1.05, shY - 0.12, headR * 1.05, headY, 0.05, shade('dark', -0.1, headY, 0.1, shY - 0.1, 0.8, 0.5));
@@ -136,6 +145,10 @@ function crowdAtlasData() {
       [P.STAND]: variant % 2 ? [[0.035, -0.29], [0.015, -0.55]] : [[0.05, -0.27], [-0.02, -0.46]],
       [P.UP]: [[0.12, 0.24], [0.19, 0.5]],
       [P.CLAPS]: [[0.13, -0.18], [-sw + 0.01, -0.06]],
+      [P.TALK]: [[0.03, -0.28], [-0.08 - sw * 0.2, -0.46]],
+      [P.PHONE]: [[0.04, -0.27], [-sw + 0.05, -0.33]],
+      [P.LOOK]: [[0.03, -0.28], [-0.06 - sw * 0.25, -0.45]],
+      [P.FOLD]: [[0.05, -0.22], [-sw * 1.75, -0.16]],
     }[pose];
     const forearm = sp.sleeve === 'long' ? 'shirt' : 'skin';
     const drawArm = (sx, el, ha, cup) => {
@@ -147,15 +160,22 @@ function crowdAtlasData() {
       if (cup) rrect(hx - 0.03, hy - 0.02, hx + 0.035, hy + 0.09, 0.01, shade('accent', hx - 0.03, hy, hx + 0.03, hy, 1, 0.7));
     };
     if (drink) { drawArm(-1, [0.03, -0.28], [-0.08 - sw * 0.2, -0.46]); drawArm(1, [0.06, -0.25], [-0.1, 0.02], true); }
+    else if (pose === P.TALK) { drawArm(1, arms[0], arms[1]); drawArm(-1, [0.11, -0.2], [0.03, -0.02]); }     // a hand up, making a point
+    else if (pose === P.FOLD) { drawArm(-1, arms[0], arms[1]); drawArm(1, [0.05, -0.2], [-sw * 1.75, -0.12]); }
     else for (const sx of [-1, 1]) drawArm(sx, arms[0], arms[1]);
+    if (pose === P.PHONE) rrect(-0.045, shY - 0.36, 0.045, shY - 0.26, 0.01, col('dark', outline ? 0 : 0.14));     // the phone, held in the lap
+    // The shade under the chin on the shirt.
+    if (!outline) ellipse(0, shY - 0.005, 0.075 * k, 0.035, col('shirt', 0.42));
     // Neck, head, face.
     rrect(-0.045 * k, shY - 0.01, 0.045 * k, shY + 0.09 * k, 0.02, col('skin', 0.72));
     if (sp.hair === 'afro') ellipse(0, headY + headR * 0.25, headR * 1.38, headR * 1.25, shade('dark', -0.1, headY + 0.1, 0.1, headY - 0.05, 0.85, 0.5));
     if (sp.hair === 'pigtails') for (const sx of [-1, 1]) ellipse(sx * headR * 1.25, headY - headR * 0.1, headR * 0.38, headR * 0.5, col('dark', 0.7));
-    ellipse(0, headY, headR * 0.86, headR, shade('skin', -headR, headY + headR, headR, headY - headR, 1, 0.66));
+    ellipse(0, headY, headR * 0.86, headR, shade('skin', -headR, headY + headR, headR, headY - headR, 1, 0.62));
+    const fx = -turn * headR * 0.36, fy = (up * 0.18 - down * 0.3) * headR, fw = 1 - 0.4 * Math.abs(turn);
     if (!outline) {
-      ellipse(0, headY - headR * 0.05, headR * 0.6, headR * 0.12, col('skin', sp.glasses ? 0.18 : 0.62));      // eyes / sunglasses
-      ellipse(0, headY - headR * 0.55, headR * 0.28, headR * 0.06, col('skin', 0.55));                          // mouth
+      ellipse(fx, headY - headR * 0.25 + fy, headR * 0.16, headR * 0.3, col('skin', 0.74));                       // the nose's shade
+      if (!down || sp.glasses) ellipse(fx, headY - headR * 0.05 + fy, headR * 0.58 * fw, headR * 0.11, col('skin', sp.glasses ? 0.18 : 0.7));   // eyes / sunglasses
+      ellipse(fx, headY - headR * 0.58 + fy * 0.6, headR * 0.26 * fw, headR * 0.055, col('skin', 0.6));         // mouth
     }
     // Hair.
     const hairS = shade('dark', -headR, headY + headR, headR, headY, 0.95, 0.55);
@@ -165,6 +185,8 @@ function crowdAtlasData() {
       if (sp.hair === 'bun') ellipse(0, headY + headR * 1.05, headR * 0.42, headR * 0.34, hairS);
     }
     if (sp.hair === 'afro') ellipse(0, headY + headR * 0.55, headR * 1.15, headR * 0.6, hairS, Math.PI, Math.PI * 2);
+    if (sp.hair !== 'bald' && turn) ellipse(turn * headR * 0.5, headY + headR * 0.12, headR * 0.5, headR * 0.82, hairS);     // the back of the head
+    if (sp.hair !== 'bald' && down) ellipse(0, headY + headR * 0.3, headR * 0.9, headR * 0.62, hairS);                        // the crown, seen from above
     if (sp.hair === 'bald' && !outline) ellipse(-headR * 0.25, headY + headR * 0.55, headR * 0.35, headR * 0.2, col('skin', 1));
     // Headwear (accent).
     const hatS = shade('accent', -headR, headY + headR, headR, headY, 1, 0.65);
@@ -319,11 +341,15 @@ const VERT = /* glsl */`
   uniform vec2 uHeat;     // how worked up the ground is: level at a time (react() raises it), decaying
   uniform vec2 uWind;     // flag direction (xz, unit)
   uniform vec4 uMeanW[16];   // per atlas column: the mean share x shading of each colour slot
+  uniform vec3 uSunDir;   // toward the sun (world)
   attribute vec4 aFace;   // facing (xz, toward the pitch), card scale, angle round the ground
   attribute vec4 aInfo;   // body type, team, kind, rnd           (bytes)
   attribute vec4 aLight;  // baked light (rgb / 1.6), rnd2        (bytes)
-  attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + idle data in alpha
+  attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + in alpha: sun seen, idle, phase, -
   varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying vec3 vMean;
+  varying vec4 vSide;     // the sun across the card (right, facing, up); w: card x
+  varying vec3 vSun;      // the sun's light on this fan (its colour x how much of it reaches the seat)
+  uniform vec3 uSunCol;
   float h1(float n) { return fract(sin(n) * 43758.5453); }
   void main() {
     int corner = gl_VertexID & 3;
@@ -335,7 +361,7 @@ const VERT = /* glsl */`
     float t = uTime;
     // Not in today: a fan (and his flag, which shares his rnd) is dropped; stewards, photographers and
     // pole flags stay. (On top of the governor's density, which draws whole quarters.)
-    if (kind < 1.5 && rnd >= uOcc) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vUv = vec2(0.0); vC0 = vec3(0.0); vC1 = vC0; vC2 = vC0; vC3 = vC0; vLight = vC0; vMean = vC0; vCy = 1.0; return; }
+    if (kind < 1.5 && rnd >= uOcc) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vUv = vec2(0.0); vC0 = vec3(0.0); vC1 = vC0; vC2 = vC0; vC3 = vC0; vLight = vC0; vMean = vC0; vCy = 1.0; vSide = vec4(0.0); return; }
     float quiet = step(0.5, uOcc);    // a sparse crowd neither rises with the ball nor does the wave
 
     // ---- what this fan is doing
@@ -349,13 +375,19 @@ const VERT = /* glsl */`
     if (pose < 4.5 && h3 < heat * 0.3) pose = 5.0;
     if (h3 > 1.0 - heat * 0.4) fwd = 1.0;
     if (uAnim > 0.5) {
+    // Between balls, a seated fan's slower life (own period, 40-100 s): for a while turned to talk to
+    // the next seat, head down over a phone, looking round at the big screen, or arms folded.
+    if (pose < 1.5) {
+      float per2 = 40.0 + rnd2 * 60.0, cyc2 = t / per2 + rnd * 7.0, a2 = h1(floor(cyc2) * 7.31 + rnd2 * 19.7);
+      if (fract(cyc2) < 0.6) pose = a2 < 0.24 ? 9.0 : a2 < 0.34 ? 10.0 : a2 < 0.42 ? 11.0 : a2 < 0.55 ? 12.0 : pose;
+    }
     // Idle life: now and then (own period) stand up, clap, change position, wave.
     float per = 15.0 + rnd * 28.0, cyc = t / per + rnd2 * 9.0, ci = floor(cyc);
     float act = h1(ci * 12.9898 + rnd * 78.233);
     if (fract(cyc) < 0.06 + 0.07 * act) {
       if (act < 0.2) pose = 5.0;
-      else if (act < 0.45) pose = pose > 4.5 ? 7.0 - 2.0 * clap : 2.0 + clap;
-      else if (act < 0.72) pose = pose > 4.5 ? 5.0 : 1.0 - idlePose;
+      else if (act < 0.45) pose = pose > 4.5 && pose < 8.5 ? 7.0 - 2.0 * clap : 2.0 + clap;
+      else if (act < 0.72) pose = pose > 4.5 && pose < 8.5 ? 5.0 : 1.0 - idlePose;
       else if (act < 0.8) { pose = 6.0; flagUp = 1.0; }
       else if (act < 0.86) flagUp = 1.0;
       else if (act < 0.89 && rnd2 < 0.35) pose = 8.0;          // a photo of the ground
@@ -372,7 +404,7 @@ const VERT = /* glsl */`
     float on = step(0.0, te) * step(te, uEvt.w * (0.55 + 0.45 * rnd)) * step(rnd, share);
     if (on > 0.5) {
       float jf = fract(te * (1.35 + 0.8 * h3) + ph);     // his own jumping rhythm, from when he got up
-      if (mode == 1.0) pose = pose > 4.5 ? 7.0 - 2.0 * clap : 2.0 + clap;
+      if (mode == 1.0) pose = pose > 4.5 && pose < 8.5 ? 7.0 - 2.0 * clap : 2.0 + clap;
       else if (mode == 2.0) {
         // A few jumps (more for some), then on their feet: arms up, or clapping.
         float jumps = 1.0 - smoothstep(1.0 + 2.2 * rnd, 1.6 + 3.0 * rnd, te);
@@ -390,7 +422,7 @@ const VERT = /* glsl */`
     float dw = mod(ang - uWave + PI, PI2) - PI;
     float wave = uWaveOn * quiet * exp(-dw * dw * 30.0);
     if (wave > 0.3) { pose = 6.0; lift = wave * 0.28; flagUp = 1.0; }
-    float standing = step(4.5, pose);
+    float standing = step(4.5, pose) * step(pose, 8.5);
 
     // ---- the card: faces the pitch, turned part of the way toward the eye
     vec4 seat = modelMatrix * vec4(position, 1.0);
@@ -400,7 +432,15 @@ const VERT = /* glsl */`
     vec2 n2 = normalize(n + toEye * max(dot(n, toEye), 0.0) * 0.8);
     vec3 right = vec3(n2.y, 0.0, -n2.x);
     float col = body, row = pose;
-    if (pose > 7.5) { col = 15.0; row = 6.0; }               // the phone held up (a standing card of its own)
+    if (pose > 7.5 && pose < 8.5) { col = 15.0; row = 6.0; }               // the phone held up (a standing card of its own)
+    if (pose > 8.5) row = pose - 1.0;                                    // (the seated idle rows, 8-11)
+    // The atlas is drawn lit from the upper left (the card's -right): a fan with the sun on his right
+    // is drawn mirrored (by his seat's facing, so it never flips as you move), so his own shading
+    // agrees with the sun; talkers turn to the seat beside them,
+    // neighbours alternately, so pairs face each other.
+    float sR = dot(right.xz, uSunDir.xz), sF = dot(n2, uSunDir.xz);
+    float mir = kind < 0.5 ? (dot(vec2(n.y, -n.x), uSunDir.xz) > 0.0 ? -1.0 : 1.0) * (pose == 9.0 && mod(floor(ang * 180.0), 2.0) > 0.5 ? -1.0 : 1.0) : 1.0;
+    vSide = vec4(sR, sF, uSunDir.y, kind < 0.5 ? cx : 0.0);
     // (standing, a fan rises out of the row in front's shade: the lap band slides down off the card, so
     // a section on its feet turns visibly lighter and more colourful from across the ground)
     vCy = kind < 0.5 ? cy + standing * 0.3 : 1.0;
@@ -442,9 +482,10 @@ const VERT = /* glsl */`
       p += right * cx * 0.425 * scale;
       p.y += (cy * 1.7 + (kind > 3.5 ? 0.4 : 0.0)) * scale;
     }
-    vUv = vec2((col + 0.5 + cx * 0.492) / 16.0, (row + 1.0 - cy * 0.996 - 0.002) / 8.0);
+    vUv = vec2((col + 0.5 + cx * mir * 0.492) / 16.0, (row + 1.0 - cy * 0.996 - 0.002) / ${ROWS}.0);
     vC0 = pow(aC0.rgb, vec3(2.2)); vC1 = pow(aC1.rgb, vec3(2.2)); vC2 = pow(aC2.rgb, vec3(2.2)); vC3 = pow(aC3.rgb, vec3(2.2));
     vLight = aLight.rgb * 1.6;
+    vSun = kind < 0.5 ? uSunCol * aC0.a : vec3(0.0);
     // The figure's mean colour (each slot's usual share of a figure, the form shading's mean): far off
     // the texels fade toward it (uFarContrast), the fan's own colour kept, the strokes inside him gone.
     vec4 mw = uMeanW[int(col)];     // (dark, shirt, skin, accent) shares x shading, the cell's column
@@ -459,11 +500,22 @@ const FRAG = /* glsl */`
   uniform sampler2D map;
   uniform float uFarContrast;   // the contrast left inside a far figure (1: all of it)
   varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying vec3 vMean;
+  varying vec4 vSide; varying vec3 vSun;
   void main() {
     vec4 tx = texture2D(map, vUv);
     vec3 m = tx.rgb / max(tx.a, 0.004);
-    vec3 c = mix(mix(vC0, vC2, m.b), mix(vC1, vC3, m.b), m.g) * (m.r * vLight);
     float texels = max(fwidth(vUv.x) * 1024.0, fwidth(vUv.y) * 1024.0);
+    // A fan is round, not a sheet: across the card the sun's share follows a cylinder's normal (the
+    // figure ~0.27 m either side of its middle), so the side toward the sun is lit and the far side in
+    // its own shade, against the flat card's share baked in vLight. Only where a fan is big enough to
+    // show it (a few pixels wide, it would be detail the eye buffer cannot hold steady).
+    float u = clamp(vSide.w * 1.6, -1.0, 1.0);
+    float ln = max(0.78 * (u * vSide.x + sqrt(1.0 - u * u) * vSide.y) + 0.62 * vSide.z, 0.0);
+    float lf = max(0.78 * vSide.y + 0.62 * vSide.z, 0.0);
+    float nearK = 1.0 - smoothstep(2.0, 5.0, texels);
+    vec3 lit = max(vLight + vSun * (ln - lf) * nearK, vLight * 0.4);
+    lit *= 1.0 - 0.2 * nearK * (1.0 - sqrt(1.0 - u * u));          // (the sky's light, too, falls off round the sides)
+    vec3 c = mix(mix(vC0, vC2, m.b), mix(vC1, vC3, m.b), m.g) * (m.r * lit);
     // Far off (a figure a few pixels wide) the detail inside it is below what the eye buffer can hold
     // steady: it fades toward the figure's mean, which keeps the silhouette and the fan's colours.
     c = mix(vMean, c, mix(1.0, uFarContrast, smoothstep(2.0, 5.0, texels)));
@@ -537,6 +589,9 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 }, uHeat: { value: new THREE.Vector2(0, 0) },
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
+    // the key light (the sun), as the baked light has it: its colour x intensity / pi, and its direction
+    uSunCol: { value: new THREE.Vector3(lights.dirs[0].color.r, lights.dirs[0].color.g, lights.dirs[0].color.b).multiplyScalar(1 / Math.PI) },
+    uSunDir: { value: lights.dirs[0].dir.clone() },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, fog: true, alphaToCoverage: true });
   const light = makeLighting(lights.dirs, lights.hemi);
@@ -662,7 +717,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         info[v * 4] = body; info[v * 4 + 1] = team; info[v * 4 + 2] = kind; info[v * 4 + 3] = Math.round(rnd * 255);
         lit[v * 4] = Math.round(clamp01(L[0] / 1.6) * 255); lit[v * 4 + 1] = Math.round(clamp01(L[1] / 1.6) * 255); lit[v * 4 + 2] = Math.round(clamp01(L[2] / 1.6) * 255); lit[v * 4 + 3] = Math.round(rnd2 * 255);
         for (let k = 0; k < 4; k++) { cA[k][v * 4] = cols[k][0]; cA[k][v * 4 + 1] = cols[k][1]; cA[k][v * 4 + 2] = cols[k][2]; }
-        cA[0][v * 4 + 3] = 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = 0;
+        cA[0][v * 4 + 3] = kind === KIND.FAN ? Math.round(clamp01(s.sun ?? 1) * 255) : 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = 0;
       }
       const i6 = slot[quarter[ci]]++ * 6, i4 = ci * 4;
       index[i6] = i4; index[i6 + 1] = i4 + 1; index[i6 + 2] = i4 + 2; index[i6 + 3] = i4 + 2; index[i6 + 4] = i4 + 1; index[i6 + 5] = i4 + 3;
