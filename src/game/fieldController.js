@@ -240,6 +240,11 @@ export class FieldController {
   // ------------------------------------------------------------- the hit
   onHit(ball, t, pred, opts = undefined) {
     const g = this.game, L = this.logic;
+    // (the ball already dead -- bowled, and your bat comes through onto it as it rebounds off the stumps: no
+    // play, no runs. Runs begun after the batters were sorted out for the next ball (crew.resolve) left them
+    // active with nobody to resolve them: the non-striker stood frozen in his run until the next run-up began,
+    // then walked across your line to the bowler during it)
+    if (L.dead) return;
     // The bowler fields as himself: from where his follow-through has taken him, at the pace he is going.
     if (L.bowlerFields) {
       const A = g.figures.bowler.actor, f = L.fielders[L.fielders.length - 1];

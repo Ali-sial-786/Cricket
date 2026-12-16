@@ -56,9 +56,9 @@ function cloudTexture() {
   // Three kinds, so not every cloud is the same cauliflower: heaped cumulus (most), long flat-based
   // streets (domes in a straight line on a low flat base) and ragged, broken ones (low domes the noise below
   // eats into: torn edges and holes).
-  for (let c = 0; c < 21; c++) {
+  for (let c = 0; c < 15; c++) {
     const big = r(), kind = r(), street = kind < 0.22, ragged = kind > 0.72;
-    const size = 26 + big * big * 110, rot = r() * Math.PI;
+    const size = 24 + big * big * 150, rot = r() * Math.PI;           // (mostly small, a few large)
     // The base domes on an irregular walk along the cloud's long axis, each its own size.
     let x = r() * N, y = r() * N;
     const n = 2 + Math.floor(size / 30 + r() * 2) + (street ? 2 : 0);
@@ -66,11 +66,11 @@ function cloudTexture() {
       const rad = size * (0.15 + r() * 0.26);
       if (street) dome(x, y, rad * 1.1, 0.5 + r() * 0.12, 1.25 + r() * 0.25, rot);     // (a low flat base: the domes on it make the outline)
       bud(x, y, rad * (street ? 0.85 : 1), ragged ? 0.56 + r() * 0.12 : 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
-      const step = rad * (street ? 1.1 + r() * 0.5 : 0.6 + r() * 0.7), turn = rot + (r() - 0.5) * (street ? 0.3 : 1.4);
+      const step = rad * (street ? 0.7 + r() * 0.3 : 0.35 + r() * 0.4), turn = rot + (r() - 0.5) * (street ? 0.3 : 1.4);     // (overlapping: one mass, not a chain of puffs)
       x += Math.cos(turn) * step; y += Math.sin(turn) * step;
     }
   }
-  for (let i = 0; i < 22; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);   // fragments: small lobed tufts
+  for (let i = 0; i < 8; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);    // fragments: a few small tufts
   cu.globalCompositeOperation = 'lighter';
   // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), in blue on the same
   // canvas ('lighter' adds per channel).
@@ -204,7 +204,9 @@ export function buildSky(parent, centreZ) {
         if (uSkyDetail > 0.5) {
           vec2 q = vec2(0.42 * cp.x + 0.91 * cp.y, -0.91 * cp.x + 0.42 * cp.y);
           vec4 c2 = texture2D(uClouds, q * 0.072 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
-          c1 = c1.r >= c2.r ? c1 : c2;       // (the union: each texel the denser of the two, whole)
+          // (the union: each texel the denser of the two, whole; fading either by height made ghosts,
+          // eroding it made bubbles, so the overhead count is the texture's own: fewer, varied clouds)
+          c1 = c1.r >= c2.r ? c1 : c2;
         }
         float fade = smoothstep(0.015, 0.16, h);
         // Fair-weather cumulus bank toward the horizon; a clearer, deeper sky overhead, with crisper,

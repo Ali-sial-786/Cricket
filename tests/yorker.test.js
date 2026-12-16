@@ -8,9 +8,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRng, Vec3 } from '../src/physics/math.js';
 import { PhysicsWorld } from '../src/physics/world.js';
-import { mapRelease, yorkerMiss } from '../src/game/bowlingInput.js';
+import { mapRelease, playerDelivery, yorkerMiss } from '../src/game/bowlingInput.js';
 import { playerBowler } from '../src/game/bowlerTypes.js';
-import { AIBatter, STANCE_FEET } from '../src/game/aiBatter.js';
+import { AIBatter, STANCE_FEET, AI_HOME } from '../src/game/aiBatter.js';
 import { PITCH } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 
@@ -45,11 +45,11 @@ test('a good length, and anything without an rng (the marker tests), still pitch
 });
 
 // A yorker on middle and leg at 140 km/h, read by the batter at release.
-function yorker(ai, rng) {
+function yorker(ai, rng, type = 'fast') {
   const world = new PhysicsWorld(CONFIG, 1), aim = { x: -0.05, z: PITCH.battingStumpsZ - 1.0 };
-  const d = mapRelease({ releasePos: rel, handVel: toward(aim, 14), handAngVel: new Vec3(), aim, assist: true, bowler: playerBowler('fast'), choice: 'stock' });
+  const d = playerDelivery({ releasePos: rel, handVel: toward(aim, type === 'fast' ? 14 : 9), handAngVel: new Vec3(), aim, assist: true, bowler: playerBowler(type), choice: type === 'fast' ? 'stock' : 'offbreak' });
   world.time = 1;
-  world.launch({ pos: d.releasePos, vel: toward({ x: d.target.x, z: d.target.z }, d.speed), spin: d.spin, swing: 0, seamDeg: 0, seamRandomScale: 0 });
+  world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: 0, seamRandomScale: 0 });
   return ai.planDelivery(world.ball.clone(), 1, rng);
 }
 
@@ -85,7 +85,7 @@ test('expecting the yorker, he sets up for it before it is bowled -- a stride ou
     if (p.pre === 'away' && p.shot.type !== 'leave') {
       // (backed away: his body and front pad to leg of where he stands, the ball outside them)
       assert.ok(ai.bodyAt(p.Tc).x < -0.6, `body at ${ai.bodyAt(p.Tc).x.toFixed(2)}`);
-      if (p.feet) assert.ok(p.feet.L[0] < STANCE_FEET.L[0] - 0.1 && p.feet.L[0] < p.C.x - 0.3, `front foot ${p.feet.L[0].toFixed(2)}, bat at ${p.C.x.toFixed(2)}`);
+      if (p.feet) assert.ok(p.feet.L[0] < STANCE_FEET.L[0] - 0.1 && p.feet.L[0] < p.Cp.x - 0.3, `front foot ${p.feet.L[0].toFixed(2)}, the ball read at ${p.Cp.x.toFixed(2)}`);
       const pad = ai.padAt(p.Tc, { x: 0, z: 0, halfX: 0, front: 0, back: 0 });
       assert.ok(pad.x + pad.halfX < -0.12, `pad to ${(pad.x + pad.halfX).toFixed(2)}: clear of the stumps' line`);
     }
@@ -93,4 +93,20 @@ test('expecting the yorker, he sets up for it before it is bowled -- a stride ou
   const say = JSON.stringify(seen);
   assert.ok(seen.out > 30 && seen.away > 30, say);
   assert.ok(seen.none > 30, `not every time: ${say}`);
+});
+
+test('to the off-spinner (REVIEW14) the set-ups are his own: down the pitch to drive it, or shuffled across to off to work it to leg -- never backing away or a stride out as to the quick', () => {
+  const ai = new AIBatter();
+  ai.setDifficulty('medium'); ai.aggression = 0.5;
+  const rng = makeRng(13), seen = { charge: 0, across: 0, none: 0 };
+  for (let i = 0; i < 200; i++) {
+    ai.reset(); ai.expect = 1;
+    const p = yorker(ai, rng, 'offspin');
+    assert.ok(p.pre !== 'out' && p.pre !== 'away', p.pre);
+    seen[p.pre || 'none']++;
+    if (p.pre === 'charge' && p.shot.type !== 'leave') assert.ok(p.shot.type === 'drive' && p.shot.charge && ai.advanceAt(p.Tc) > 0.8, 'down the pitch, driving');
+    if (p.pre === 'across' && p.shot.type !== 'leave') assert.ok(p.shot.type === 'flick' && ai.bodyAt(p.Tc).x > AI_HOME.x + 0.15, `across to off: body at ${ai.bodyAt(p.Tc).x.toFixed(2)}, ${p.shot.type}`);
+  }
+  const say = JSON.stringify(seen);
+  assert.ok(seen.charge > 30 && seen.across > 20 && seen.none > 30, say);
 });
