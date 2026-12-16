@@ -44,7 +44,7 @@ function cloudTexture() {
     cu.fillStyle = gr; cu.beginPath(); cu.arc(0, 0, rad, 0, Math.PI * 2); cu.fill(); cu.restore();
   });
   const bud = (x, y, rad, a, depth, rot) => {
-    dome(x, y, rad, a, 1 + r() * 0.6, rot + (r() - 0.5) * 0.8);
+    dome(x, y, rad, a, 1 + r() * 0.35, rot + (r() - 0.5) * 0.8);
     if (depth === 0 || rad < 3) return;
     const n = 4 + Math.floor(r() * 4), a0 = r() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
@@ -54,7 +54,7 @@ function cloudTexture() {
     }
   };
   // Three kinds, so not every cloud is the same cauliflower: heaped cumulus (most), long flat-based
-  // streets (stretched domes in a straight line) and ragged, broken ones (low domes the noise below
+  // streets (domes in a straight line on a low flat base) and ragged, broken ones (low domes the noise below
   // eats into: torn edges and holes).
   for (let c = 0; c < 21; c++) {
     const big = r(), kind = r(), street = kind < 0.22, ragged = kind > 0.72;
@@ -64,8 +64,8 @@ function cloudTexture() {
     const n = 2 + Math.floor(size / 30 + r() * 2) + (street ? 2 : 0);
     for (let i = 0; i < n; i++) {
       const rad = size * (0.15 + r() * 0.26);
-      if (street) dome(x, y, rad * 1.1, 0.75 + r() * 0.2, 1.8 + r() * 0.8, rot);
-      bud(x, y, rad * (street ? 0.7 : 1), ragged ? 0.56 + r() * 0.12 : 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
+      if (street) dome(x, y, rad * 1.1, 0.5 + r() * 0.12, 1.25 + r() * 0.25, rot);     // (a low flat base: the domes on it make the outline)
+      bud(x, y, rad * (street ? 0.85 : 1), ragged ? 0.56 + r() * 0.12 : 0.7 + r() * 0.3, size > 60 ? 3 : 2, rot);
       const step = rad * (street ? 1.1 + r() * 0.5 : 0.6 + r() * 0.7), turn = rot + (r() - 0.5) * (street ? 0.3 : 1.4);
       x += Math.cos(turn) * step; y += Math.sin(turn) * step;
     }
