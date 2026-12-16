@@ -1062,8 +1062,13 @@ export class BowlerActor extends Actor {
   plantSteps(u) {
     const h = this.h, r = this.run;
     for (const [side, land, lift, fx, fz, yaw, bin] of this.style.feet) {
-      const off = 1 - sstep(lift, lift + 0.08, u);
-      const w = sstep(land - (bin || 0.06), land, u) * off;      // (bin: how long the swinging foot is taken to its spot)
+      // (a step after the release -- the follow-through, the body still going at a run -- is put down from above
+      // and picked up straight off the turf: the leg reaches its spot while the foot is still in the air, then the
+      // foot drops onto it; at the lift it rises before the leg swings on. Blended in and out as the others, it
+      // skimmed the turf 7-14 cm into and out of the plant)
+      const ft = land > 0 && bin > 0;
+      const off = ft ? 1 - sstep(lift + 0.05, lift + 0.13, u) : 1 - sstep(lift, lift + 0.08, u);
+      const w = (ft ? sstep(land - bin, land - 0.4 * bin, u) : sstep(land - (bin || 0.06), land, u)) * off;      // (bin: how long the swinging foot is taken to its spot)
       // (the foot turns to its planted angle in the air, before it lands -- a
       // back foot landing side-on is turned through the bound, not on the
       // turf -- and back again after it lifts, over a stride, not a frame)
@@ -1075,7 +1080,8 @@ export class BowlerActor extends Actor {
       const fkA = h.bones[nm('ankle', side)].getWorldQuaternion(this._fkA || (this._fkA = new THREE.Quaternion()));
       _pl.set(r.rootX + fx + this.wideOff(land), h.ankleHeight * h.root.scale.y, this.zAt(land) + fz);
       // (a foot carried a long way to its spot comes in over the turf, not skimming it)
-      if (bin) _pl.y += 0.5 * bin * (1 - w * w * w);
+      if (ft) _pl.y += 0.5 * bin * (1 - sstep(land - 0.4 * bin, land, u)) + 0.07 * sstep(lift, lift + 0.06, u);
+      else if (bin) _pl.y += 0.5 * bin * (1 - w * w * w);
       // (the knee over the toes: a pole from the planted foot's direction, not
       // from the FK knee, which crosses the hip-foot line as the leg straightens)
       const pole = h.worldPos(nm('hip', side), _c).lerp(_pl, 0.5).add(_d.set(Math.sin(yaw * 0.7) * 0.8, 0.1, Math.cos(yaw * 0.7) * 0.8));
