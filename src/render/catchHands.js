@@ -151,10 +151,10 @@ export function nestle(geo, c, out) {
 // the hand behind it)
 // arm: { value: Matrix3 } the forearm's turn at the wrist (hand frame), shared by a hand's two passes.
 // ball: { value: Vector4 } the ball (world xyz, w 1 when it counts): the faded pass is never drawn over it.
-function handMaterial(curl, arm, fade, ball) {
+function handMaterial(curl, arm, fade, ball, band) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xc89a7a, vertexColors: true, transparent: fade, depthWrite: !fade });
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uCurl = curl; sh.uniforms.uArm = arm; sh.uniforms.uBallW = ball;
+    sh.uniforms.uCurl = curl; sh.uniforms.uArm = arm; sh.uniforms.uBallW = ball; sh.uniforms.uBand = band;
     const K = KNUCKLE.toFixed(4), f = (x) => x.toFixed(4);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         uniform float uCurl; uniform mat3 uArm; attribute float kind;
@@ -182,7 +182,7 @@ function handMaterial(curl, arm, fade, ball) {
           transformed.y = ${f(THUMB.y)} + dy_ * pc + dz_ * ps; transformed.z = ${f(THUMB.z)} - dy_ * ps + dz_ * pc; }
         vWorldP = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vHandP; varying vec3 vHandN; varying float vKind; varying vec3 vWorldP; uniform vec4 uBallW;
+        varying vec3 vHandP; varying vec3 vHandN; varying float vKind; varying vec3 vWorldP; uniform vec4 uBallW; uniform vec3 uBand;
         float gSSS = 1.0, gSpec = 0.05;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if (diffuseColor.a ${fade ? '>=' : '<'} 0.995) discard;
@@ -209,11 +209,11 @@ function handMaterial(curl, arm, fade, ball) {
           gSpec = mix(0.05, 0.3, nail);
           sk *= 1.0 + 0.035 * sin(vHandP.x * 210.0 + 1.3 * sin(vHandP.z * 170.0)) * sin(vHandP.z * 190.0 - vHandP.y * 120.0);
           diffuseColor.rgb = sk;
-          // the sweatband: off-white towelling in ribs round the wrist, its rolled edges in shade
+          // the sweatband: towelling in your team's trim, in ribs round the wrist, its rolled edges in shade
           if (vKind > 0.5) {
             float rib = 0.93 + 0.07 * sin(atan(vHandP.z, vHandP.y) * 44.0);
             float edge = smoothstep(0.0, 0.006, min(vHandP.x - ${f(BAND[0])}, ${f(BAND[1])} - vHandP.x));
-            diffuseColor.rgb = vec3(0.9, 0.89, 0.86) * rib * (0.78 + 0.22 * edge);
+            diffuseColor.rgb = uBand * rib * (0.78 + 0.22 * edge);
             gSSS = 0.0; gSpec = 0.0;
           }
         }`)
@@ -235,7 +235,7 @@ function handMaterial(curl, arm, fade, ball) {
         #define RE_Direct RE_Direct_Hand
         #define RE_IndirectDiffuse RE_IndirectDiffuse_Hand`);
   };
-  mat.customProgramCacheKey = () => 'catchHand4' + (fade ? 'f' : 'o');
+  mat.customProgramCacheKey = () => 'catchHand5' + (fade ? 'f' : 'o');
   return mat;
 }
 
@@ -254,9 +254,10 @@ export class CatchHands {
     // The hand placed so the ball held in it is at HOLD.
     const off = this.b1.clone().applyQuaternion(toGrip).multiplyScalar(-1).add(new THREE.Vector3(HOLD.x, HOLD.y, HOLD.z));
     this.ballW = { value: new THREE.Vector4() };                   // (the ball, world: see handMaterial)
+    this.band = { value: new THREE.Color(0.9, 0.89, 0.86) };      // (the sweatbands' colour: your team's trim, setSkin)
     this.hands = [0, 1].map((i) => {
       const curl = { value: CURL.open }, arm = { value: new THREE.Matrix3().setFromMatrix4(_m.makeRotationY(-ARM_BEND)) };
-      const mesh = new THREE.Mesh(geo, handMaterial(curl, arm, false, this.ballW)), fade = new THREE.Mesh(geo, handMaterial(curl, arm, true, this.ballW));
+      const mesh = new THREE.Mesh(geo, handMaterial(curl, arm, false, this.ballW, this.band)), fade = new THREE.Mesh(geo, handMaterial(curl, arm, true, this.ballW, this.band));
       for (const m of [mesh, fade]) { m.position.copy(off); m.quaternion.copy(toGrip); m.frustumCulled = false; }
       mesh.name = i ? 'catchHandR' : 'catchHandL'; fade.name = mesh.name + 'Fade';
       const grip = new THREE.Group();                             // at the controller's grip
@@ -273,7 +274,11 @@ export class CatchHands {
     this.visible = false;
   }
 
-  setSkin(color) { for (const m of this.material) m.color.copy(color); }
+  // Your skin, and your team's trim for the sweatbands (off-white without one).
+  setSkin(color, trim = null) {
+    for (const m of this.material) m.color.copy(color);
+    if (trim) this.band.value.copy(trim); else this.band.value.setRGB(0.9, 0.89, 0.86);
+  }
 
   hide() {
     if (!this.visible) return;

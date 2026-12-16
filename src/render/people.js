@@ -246,6 +246,7 @@ const _ro = { upright: 0, shadow: 0, shadowW: 0, twirl: 0 };
 const LOOKS = [[0.5, 1.5, -26], [-22, 1.2, -1], [20, 1.2, -6], [-0.2, 0, -2.2]];
 
 // AI bowler wrapper (keeps the session API).
+const RELEASE_ROLL = 0.06, _roll = new THREE.Vector3();     // (BowlerView.handPos)
 export class BowlerView {
   constructor(scene) {
     this.actor = new BowlerActor(scene, { team: 'away', seed: 5, headgear: 'bare', kind: 'pace' });
@@ -265,6 +266,7 @@ export class BowlerView {
   placeAtMark() { this.actor.placeAtMark(); }
   update(dt, t) {
     if (!this.actor.visible) return false;
+    this._t = t;
     const r = this.actor.update(dt, t);
     // his fingers round the ball from the top of his run-up; at the release they open and the wrist comes through (0.1 s)
     const g = this.grip = this.actor.holdingBall() ? Math.min(1, this.grip + dt / 0.3) : Math.max(0, this.grip - dt / 0.1);
@@ -273,7 +275,16 @@ export class BowlerView {
   }
   holdingBall() { return this.actor.visible && this.actor.holdingBall(); }
   // (where the ball is drawn while he holds it: in his fingers -- Actor.handPos is the release solver's point)
-  handPos(out) { this._ballOut = out; return this.actor.h.gripBall(out); }
+  // Over the last RELEASE_ROLL s before the release it rolls out of his fingers onto the point the ball
+  // leaves from (Actor.handPos, the release solver's), so the drawn ball does not jump there (~10 cm) on the
+  // release frame.
+  handPos(out) {
+    this._ballOut = out;
+    this.actor.h.gripBall(out);
+    const r = this.actor.run;
+    if (r && !r.released && this._t != null) { const k = sstep(-RELEASE_ROLL, 0, this._t - r.tr); if (k > 0) out.lerp(this.actor.handPos(_roll), k); }
+    return out;
+  }
   // (and its seam along his fingers: Humanoid.gripSeam)
   seam(q) { return this.actor.h.gripSeam(q); }
 }

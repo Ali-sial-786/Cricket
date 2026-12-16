@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { nm, hyp, hyp3 } from './anim.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildGear, WAIST_LID } from './gear.js';
+import { buildGear } from './gear.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
 import { buildTrousers } from './trousers.js';
 import { replaceHead } from './headMesh.js';
@@ -199,8 +199,9 @@ const FINGER_K = 0.85;
 export const HAND = { rest: 0.3, r: 0.05, tight: 0.028, L: 0.065, y: 0.028, ballZ: 0.037, thumb: 1.1, cock: 0.55 };
 const f4 = (x) => x.toFixed(4);
 // m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
-export const FP_NEAR = [0.36, 0.5];
-export const FP_WAIST = [1.0, 1.035];   // bind m: through your own eyes your trunk is drawn up to the first, dissolving out by the second (kitMaterial FP_BODY)
+// Through your own eyes (kitMaterial FP_BODY) your arms are drawn from FP_ELBOW along them (0 shoulder .. 1
+// wrist; the elbow is at 0.54), and no trunk
+export const FP_ELBOW = 0.42, FP_CAP = 0.1;   // (... closing over FP_CAP of the arm's length: 5 cm, on the upper arm, above the elbow's bend)
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -1032,6 +1033,17 @@ function kitMaterial(fig = null) {
         #endif
         vSlot = k; vMat = mt;`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        #ifdef FP_BODY
+          // (your arm's rounded close above the elbow, below in begin_vertex: its normals turn up the arm
+          // toward the cap's crown, so it is shaded as a round end)
+          if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
+            bool lf = position.x > 0.0;
+            vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
+            float u = clamp((dot(d, a.xyz) / (a.w * a.w) - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
+            vec3 ah = a.xyz / a.w, nr = objectNormal - ah * dot(objectNormal, ah);
+            objectNormal = normalize(normalize(nr + 1e-5) * sqrt(1.0 - (1.0 - u) * (1.0 - u)) - ah * (1.0 - u));
+          }
+        #endif
         if (gripS != 0.0) {
           vec3 nm = vec3(objectNormal.x * gripS, objectNormal.yz);
           float nn = dot(nm, uGripN), nz = dot(nm, gZ), c = cos(gripT), sn = sin(gripT);
@@ -1062,6 +1074,16 @@ function kitMaterial(fig = null) {
           // from the collar), so looking down they are the tops of your arms, not a dome under your chin
           float fpSh = smoothstep(1.28, 1.42, position.y) * smoothstep(0.08, 0.16, abs(position.x)) * (1.0 - clamp(foreW + vHandW, 0.0, 1.0));
           transformed.y -= 0.03 * fpSh; transformed.x -= sign(position.x) * 0.028 * fpSh;
+          // your arm ends just above the elbow (FP_ELBOW; the fragments above are not drawn) in a rounded
+          // close: over its last 3 cm the arm draws in to its own centre line, so the end is a smooth cap,
+          // not a cut tube with an inside and a ragged rim
+          if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
+            bool lf = position.x > 0.0;
+            vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
+            float t = dot(d, a.xyz) / (a.w * a.w), u = clamp((t - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
+            vec3 ax = (lf ? uShoulderL : uShoulderR) + a.xyz * max(t, ${f4(FP_ELBOW)});
+            transformed = ax + (transformed - ax) * sqrt(1.0 - (1.0 - u) * (1.0 - u));
+          }
         #endif
         // each man's own face (FIG(17): nose, brow, jaw), on the face's skin only: a longer or flatter
         // nose, a heavier or flatter brow ridge, a squarer or narrower jaw
@@ -1184,12 +1206,12 @@ function kitMaterial(fig = null) {
       .replace('#include <color_fragment>', `#include <color_fragment>
   #ifdef FP_BODY
   {
-    // Your own body through your eyes: solid and shaded like everyone else's, from the belt down
-    // (closed by a lid there, gear.js waistLid), and your arms from the elbows to the gloves: looking
-    // down you see your forearms, gloves, bat, hips, thighs, pads and boots (REVIEW13 #3: a chest,
-    // collar and shoulder filled the lower third of the view). What would get in the way steps aside, softly:
+    // Your own body through your eyes: solid and shaded like everyone else's, your legs from the tops
+    // of the thighs and your arms from the elbows to the gloves: looking down you see your thighs, pads,
+    // boots, forearms, gloves and bat (REVIEW13 #3: a chest, collar and shoulder filled the lower third
+    // of the view; round 16: a lid at the belt hid the legs). What would get in the way steps aside, softly:
     //  * the arms and gloves within ~20 cm of the eye drawing it (cameraPosition is each eye's own in
-    //    stereo), and the upper arms within FP_NEAR;
+    //    stereo);
     //  * a hole along that eye's line of sight to the ball (a cone a little wider than the ball)
     //    and to the bat's blade while the ball is in play.
     // A few dot products and an ordered dither in one opaque draw; no extra pass.
@@ -1198,19 +1220,18 @@ function kitMaterial(fig = null) {
     vec3 D = d / max(dl, 1e-4);
     // (the arms and gloves can come right up to your eyes, a bat brought to your face: they fade there)
     float cut = (1.0 - smoothstep(0.12, 0.2, dl)) * clamp(vArmW + vHandW, 0.0, 1.0);
-    // Through your own eyes your trunk ends at your belt (dissolving out over FP_WAIST) and your upper arms
-    // are cut away close to your eyes (gone inside FP_NEAR.x, faded out to FP_NEAR.y): looking down you
-    // see your forearms, gloves, bat, pads and the crease, not a chest and shoulder under your chin
-    // (your eyes look round your own chest; the headset's cannot). The upper arms' back faces are not
-    // drawn (no inside shows through the cut); inside the open trunk the back faces are shaded dark, as
-    // the shadow inside your shirt, never the empty inside of a shell.
+    // Through your own eyes you have no trunk: your legs from the tops of your thighs and your arms from just
+    // above the elbows (FP_ELBOW). Looking down in your stance you see your thighs, pads, boots, forearms,
+    // gloves and bat and the crease, not a chest and shoulder under your chin (your eyes look round your own
+    // chest; the headset's cannot) nor anything of the hips that would hide your legs from above. Clean
+    // cuts, not dithered fades (a dither on a tube seen edge-on reads as loose strands); a cut end shows its
+    // inside filled and lit from above (the back faces: a thigh's top in the trousers' colour, an arm's end
+    // its own skin in shade), never a hollow.
     float trunkF = 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0);
     {
       vec2 atF = armAt(vBind);
-      float upper = step(0.5, vArmW) * (1.0 - smoothstep(0.44, 0.56, atF.x)) * (1.0 - clamp(vLegW + vHandW, 0.0, 1.0));
-      if (!gl_FrontFacing && upper > 0.5) discard;
-      cut = max(cut, upper * (1.0 - smoothstep(${f4(FP_NEAR[0])}, ${f4(FP_NEAR[1])}, dl)));
-      cut = max(cut, step(0.5, trunkF) * smoothstep(${f4(FP_WAIST[0])}, ${f4(FP_WAIST[1])}, vBind.y));
+      if (step(0.5, vArmW) * step(atF.x, ${f4(FP_ELBOW - 0.01)}) * (1.0 - clamp(vLegW + vHandW, 0.0, 1.0)) > 0.5) discard;
+      if (trunkF > 0.5 || vSeg.x > 0.5) discard;
     }
     if (uFpBall.w > 0.5) {
       vec3 b = uFpBall.xyz - E; float bl = length(b);
@@ -1622,8 +1643,10 @@ function kitMaterial(fig = null) {
       // (seen from inside: a trouser leg or a pad is dark lining; the shirt and anything above it is
       // the shirt, shaded, so an opening at the collar never shows a dark hollow)
       if (!gl_FrontFacing) {
-        bool lowS = (s > 3.5 && s < 4.5 && vBind.y < 0.9) || vSeg.y + vSeg.z > 0.5;
-        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { c *= 0.55; gWrap = 0.6; } else { c = uKit1 * 0.5; gWrap = 0.6; }   // (an arm's cut end: its own skin in shade)
+        bool lowS = vSeg.y + vSeg.z > 0.5;      // (below the thigh: the lining of a trouser leg, a pad, a boot)
+        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { c *= 0.55; gWrap = 0.6; }   // (an arm's cut end: its own skin in shade)
+        else if (s > 3.5 && s < 4.5) { c = FIG(3).rgb * 0.8; gWrap = 0.5; }         // (a thigh's cut top: filled, in the trousers' colour)
+        else { c = uKit1 * 0.5; gWrap = 0.6; }
         gSpec = 0.0; gSSS = 0.0;
       }
       // (your neck's close, under the chin you do not have: the shadow inside your collar)
@@ -1645,7 +1668,7 @@ function kitMaterial(fig = null) {
   #ifdef FP_BODY
     // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
     // of a solid body, never a hollow with its inner folds)
-    if ((!gl_FrontFacing && !((vSlot > 3.5 && vSlot < 4.5 && vBind.y < 0.9) || vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
   #else
     // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
     // in its own colour, so the silhouette, the arms across the body and the legs read against the
@@ -1678,11 +1701,6 @@ function kitMaterial(fig = null) {
           reflectedLight.indirectDiffuse *= ao * mix(vec3(0.97, 0.99, 1.03), vec3(1.06, 0.97, 0.92), skinK);
           reflectedLight.directDiffuse *= mix(1.0, ao, 0.5);
           reflectedLight.directSpecular *= ao;
-          #ifdef FP_BODY
-            // (the lid at your belt, gear.js waistLid: in the shade of the chest you no longer see, evenly; not
-            // patched by that chest's shadow, which would draw shapes on it from nothing that is there)
-            if (vSlot > 3.5 && vSlot < 4.5 && abs(vBind.y - ${f4(WAIST_LID)}) < 0.0015) { reflectedLight.directDiffuse *= 0.0; reflectedLight.directSpecular *= 0.0; reflectedLight.indirectDiffuse *= 1.25; }
-          #endif
           float nv = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
           float fres = pow(1.0 - nv, 3.0);
           // cloth: a pale sheen at grazing angles; skin: a warm, then sky-cool edge; all: a readable rim
