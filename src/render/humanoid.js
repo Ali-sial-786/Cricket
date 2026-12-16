@@ -201,7 +201,7 @@ const f4 = (x) => x.toFixed(4);
 // m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
 // Through your own eyes (kitMaterial FP_BODY) your arms are drawn from FP_ELBOW along them (0 shoulder .. 1
 // wrist; the elbow is at 0.54), and no trunk
-export const FP_ELBOW = 0.42, FP_CAP = 0.1;   // (... closing over FP_CAP of the arm's length: 5 cm, on the upper arm, above the elbow's bend)
+export const FP_ELBOW = 0.44, FP_CAP = 0.08;   // (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the elbow's bend)
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -1373,7 +1373,7 @@ function kitMaterial(fig = null) {
         // bare forearm skin, up close (inside ~1.5 m: fw): the outer side (the back of the hand's side) a
         // shade darker and warmer, with fine hairs along the arm; a broad, soft mottle all over; the
         // inner wrist a little paler. Faded by the pattern's own screen rate before it can alias.
-        else if (sl < 0.5 && vHeadW < 0.2 && at.x > 0.42 && fw < 0.004) {
+        else if (sl < 0.5 && vHeadW < 0.2 && at.x > 0.56 && fw < 0.004) {      // (from the elbow down: not on your own arm's rounded close above it, FP_ELBOW)
           bool lf = vBind.x > 0.0;
           vec3 d = vBind - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
           vec3 ax = a.xyz / a.w, rr = d - ax * dot(d, ax);
