@@ -22,7 +22,7 @@ import { athleteRig, KNUCKLE } from './humanoid.js';
 // the thumb +y. The hand's own frame (built below): x along the hand (wrist to fingertips), y out of the
 // palm, z = x cross y (to the thumb).
 export const HOLD = { x: 0, y: 0.02, z: -0.06 };    // catching.js CatchRun.hold(): the ball in one hand (grip space)
-export const CURL = { open: 0.12, rest: 0.3, one: 1, two: 0.5 };
+export const CURL = { open: 0.36, rest: 0.3, one: 1, two: 0.5 };   // (open: ready, the fingers a little curled -- a catcher's hands, not flat blades, REVIEW14 #10)
 const RB = 0.036;                                   // the ball's radius (CONFIG.ball.radius)
 const BEND_K = 1 / (RB + 0.015), BEND_L = 0.065, BEND_Y = 0.028;   // the fingers' bend at curl 1 (1/m), how far it runs, its centre-line
 const THUMB = { y: 0.01, z: 0.04, k: 1.0 };          // the thumb's turn across the palm: its axis (along the hand) and rad at curl 1
@@ -241,7 +241,8 @@ function handMaterial(curl, arm, fade, ball, band) {
 
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3();
 const _m = new THREE.Matrix4(), _s = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _qa = new THREE.Quaternion();
-const _x = new THREE.Vector3(-1, 0, 0);
+const _x = new THREE.Vector3(-1, 0, 0), _zAx = new THREE.Vector3(0, 0, 1);
+const TURN_MAX = 0.9;                                 // rad: how far a palm turns toward the ball at the ready
 
 export class CatchHands {
   constructor(scene) {
@@ -263,10 +264,11 @@ export class CatchHands {
       const grip = new THREE.Group();                             // at the controller's grip
       const mirror = new THREE.Group();                           // (the left hand: the right one mirrored across the grip's x)
       if (i === 0) mirror.scale.x = -1;
-      mirror.add(mesh, fade); grip.add(mirror);
+      const turn = new THREE.Group();                             // (the palm turned toward the ball as it comes: about the hand's long axis)
+      mirror.add(mesh, fade); turn.add(mirror); grip.add(turn);
       grip.visible = false;
       scene.add(grip);
-      return { grip, mirror, mesh, fade, curl, arm, target: CURL.open };
+      return { grip, turn, mirror, mesh, fade, curl, arm, target: CURL.open, tw: 0 };
     });
     this.material = this.hands.flatMap((h) => [h.mesh.material, h.fade.material]);
     // (the desktop's one hand: raised in front of you, palm to the ball, fingers up)
@@ -311,6 +313,7 @@ export class CatchHands {
         g.quaternion.copy(_q.set(headQ.x, headQ.y, headQ.z, headQ.w)).multiply(this.deskQ);
         g.position.set(desk.x, desk.y, desk.z).sub(_v.set(HOLD.x, HOLD.y, HOLD.z).applyQuaternion(g.quaternion));
       }
+      if (input.xr) this.turnToBall(h, i, held ? null : run && run.g && run.g.world && run.g.world.ball && run.g.world.ball.active ? run.g.world.ball.pos : null, dt);
       if (input.xr) this.aimForearm(h, i ? 1 : -1, input.headPose);
       // Cupped in two: each hand drawn in toward the ball until its palm meets it.
       if (two && input.xr) {
@@ -327,6 +330,28 @@ export class CatchHands {
         g.position.add(_v);
       }
     }
+  }
+
+  // At the ready, each palm turned toward the ball as it comes (REVIEW14 #10): about the hand's long axis
+  // (the controller's), at most TURN_MAX, eased; back square (palms facing each other, the cup) once it
+  // is held. The hand stays where the controller is; only its roll is drawn. i: 0 left, 1 right.
+  turnToBall(h, i, ball, dt) {
+    let want = 0;
+    if (ball) {
+      const g = h.grip;
+      g.updateMatrixWorld(true);
+      _w.set(ball.x, ball.y, ball.z); g.worldToLocal(_w);
+      _w.x -= HOLD.x; _w.y -= HOLD.y; _w.z -= HOLD.z;
+      const lxy = Math.hypot(_w.x, _w.y), l = _w.length();
+      if (l > 1e-3 && lxy > 1e-3) {
+        // (the palm's way in grip space: the right hand's -x, the left's +x; the ball's way square to the hand)
+        const ap = i ? Math.PI : 0, ad = Math.atan2(_w.y, _w.x);
+        let th = ad - ap; th = Math.atan2(Math.sin(th), Math.cos(th));
+        want = Math.max(-TURN_MAX, Math.min(TURN_MAX, th)) * Math.min(1, (lxy / l) * 2.5);
+      }
+    }
+    h.tw += (want - h.tw) * Math.min(1, dt * 8);
+    h.turn.quaternion.setFromAxisAngle(_zAx, h.tw);
   }
 
   // The forearm turned at the wrist toward where your elbow is (a guess): your shoulder from your eyes
