@@ -47,3 +47,9 @@ test('lips stand off the face: the lips forward of the skin beside the mouth, th
   assert.ok(mid - side > 0.008, `lips ${((mid - side) * 1000).toFixed(1)} mm proud`);
   assert.ok(lipEdge - corner > 0.0015, `corner tucked ${((lipEdge - corner) * 1000).toFixed(1)} mm`);
 });
+
+test('the neck ends inside the chest, under the collar: no tube of skin running down inside the trunk', () => {
+  // (open below, the head's downward rays ran ~0.7 m down it; posed, that skin came out at the small of the back)
+  assert.ok(f(0, H.E - 0.25, H.zE - 0.1) < 0, 'neck at the collar');
+  for (const y of [H.E - 0.36, 1.2, 1.0]) assert.ok(f(0, y, H.zE - 0.1) > 0, `no neck at y ${y.toFixed(2)}`);
+});

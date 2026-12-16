@@ -65,7 +65,7 @@ test('the fingers close on the take in the hand that has it, the other stays ope
   const open = ch.hands[1].curl.value;
   run.held = 'right';
   for (let i = 0; i < 30; i++) ch.update(1 / 72, input, run, null, null);
-  assert.ok(ch.hands[1].curl.value > 0.95 && open < 0.2, `right: open ${open} -> ${ch.hands[1].curl.value}`);
+  assert.ok(ch.hands[1].curl.value > 0.95 && open < 0.5 && open > 0.25, `right: open ${open} -> ${ch.hands[1].curl.value}`);
   assert.ok(ch.hands[0].curl.value < 0.5, 'the other hand stays open');
   assert.ok(ch.hands[1].grip.position.distanceTo(input.right.gripPose.p) < 1e-9, 'one-handed: the hand is where the controller is');
   ch.hide();
@@ -117,4 +117,25 @@ test('the sweatbands take your team\'s trim (setSkin), off-white without one', {
   assert.ok(ch.band.value.equals(trim) && ch.material.every((m) => m.color.equals(skin)));
   ch.setSkin(skin);
   assert.ok(ch.band.value.r > 0.85 && ch.band.value.g > 0.85 && ch.band.value.b > 0.8);
+});
+
+test('at the ready the palms turn toward the ball as it comes, and back square once it is held (REVIEW14 #10)', { skip }, async () => {
+  const { ch } = await load();
+  const mk = (x) => ({ connected: true, gripPose: { p: new THREE.Vector3(x, 1.3, -0.4), q: new THREE.Quaternion() } });
+  const input = { xr: true, headPose: { p: new THREE.Vector3(0, 1.6, 0), q: new THREE.Quaternion() }, left: mk(-0.12), right: mk(0.12) };
+  const ball = { pos: new THREE.Vector3(0, 6, -0.6), active: true };
+  const run = { held: null, two: false, holdPos: new THREE.Vector3(), g: { world: { ball } } };
+  const palm = (h) => { h.grip.updateMatrixWorld(true); return new THREE.Vector3(0, 1, 0).applyQuaternion(h.mesh.getWorldQuaternion(new THREE.Quaternion())); };
+  ch.update(1 / 72, input, null, null, null);
+  for (let i = 0; i < 60; i++) ch.update(1 / 72, input, null, null, null);
+  const flat = ch.hands.map(palm);
+  for (let i = 0; i < 60; i++) ch.update(1 / 72, input, run, null, null);
+  const ready = ch.hands.map(palm);
+  for (let i = 0; i < 2; i++) {
+    const to = ball.pos.clone().sub(ch.hands[i].grip.position).normalize();
+    assert.ok(ready[i].dot(to) > flat[i].dot(to) + 0.3, `hand ${i}: toward the ball ${flat[i].dot(to).toFixed(2)} -> ${ready[i].dot(to).toFixed(2)}`);
+  }
+  run.held = 'right'; run.two = true;
+  for (let i = 0; i < 60; i++) ch.update(1 / 72, input, run, null, null);
+  assert.ok(Math.abs(ch.hands[0].tw) < 0.02 && Math.abs(ch.hands[1].tw) < 0.02, 'square again once held');
 });

@@ -201,7 +201,9 @@ const f4 = (x) => x.toFixed(4);
 // m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
 // Through your own eyes (kitMaterial FP_BODY) your arms are drawn from FP_ELBOW along them (0 shoulder .. 1
 // wrist; the elbow is at 0.54), and no trunk
-export const FP_ELBOW = 0.44, FP_CAP = 0.08;   // (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the elbow's bend)
+// (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the
+// elbow's bend); your thighs from FP_THIGH[0] of the way down from the hip to the knee, closing over FP_THIGH[1] (7 cm)
+export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.5, 0.17];
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -802,7 +804,7 @@ const KIT_GLSL_COMMON = /* glsl */`
 // (float32 values printed so they come back as the same float32)
 const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uSkull', 'uGripO', 'uGripA', 'uGripN',
   'uCrestAt', 'uSponsorAt', 'uMakerAt', 'uNumberAt', 'uCapAt', 'uGlyph', 'uMakerUV',
-  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck', 'uBackL', 'uBackR'];
+  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck', 'uBackL', 'uBackR', 'uHipL'];
 let CONST_GLSL = null;
 function constGlsl(u) {
   if (CONST_GLSL) return CONST_GLSL;
@@ -862,6 +864,7 @@ function constValues() {
     uFpNeck: { value: new THREE.Vector3(0.03, RIG.J.neck.y - 0.02, RIG.J.neck.z + 0.008) },   // your neck's close: height of its dome, the collar height, its z (bind)
     // (bind space: the way the back of each hand faces, gear.js's sx; the forearm's outer side)
     uBackL: { value: new THREE.Vector3(1, 0, 0).applyQuaternion(RIG.bindQ.handL) }, uBackR: { value: new THREE.Vector3(-1, 0, 0).applyQuaternion(RIG.bindQ.handR) },
+    uHipL: { value: RIG.J.hipL.clone() },
     uLegIdx: { value: new THREE.Vector3(RIG.index.hipL, RIG.index.kneeL, RIG.index.ankleL) },
     uLegIdxR: { value: new THREE.Vector3(RIG.index.hipR, RIG.index.kneeR, RIG.index.ankleR) },
   };
@@ -881,10 +884,10 @@ function kitMaterial(fig = null) {
         attribute vec2 kit;
         uniform vec2 uHeadBones; uniform vec2 uLegBones; uniform vec2 uHandBones;
         uniform vec4 uTrunkBones; uniform vec2 uArmBones;
-        uniform vec3 uLegIdx; uniform vec3 uLegIdxR;
+        uniform vec3 uLegIdx; uniform vec3 uLegIdxR; uniform vec3 uHipL; uniform vec3 uKneeL;
         varying float vHeadW; varying float vLegW; varying vec3 vSeg; varying float vHandW; varying vec2 vKA; varying float vHairE;
         #ifdef FP_BODY
-          varying vec3 vFpW; varying float vUpW; uniform vec3 uFpNeck; uniform vec3 uFpShift;
+          varying vec3 vFpW; varying float vUpW; uniform vec3 uFpNeck; uniform vec3 uFpShift; varying float vFpGone;
         #endif
         ${KIT_GLSL_COMMON}`)
       .replace('#include <project_vertex>', `
@@ -895,6 +898,38 @@ function kitMaterial(fig = null) {
           // of your face, not the inside of your collar.
           float fpUp = smoothstep(0.95, 1.3, position.y) * (1.0 - clamp(foreW + vHandW + vSeg.y + vSeg.z, 0.0, 1.0));
           transformed += uFpShift * fpUp;
+          vFpGone = 0.0;
+          // Your arm ends above the elbow (FP_ELBOW) and your thigh above the pad (FP_THIGH) in a rounded
+          // close: over its last few centimetres the limb draws in to its centre line, AFTER skinning, round
+          // the point on that line carried by the limb's own bone alone (the upper arm's, the thigh's), so
+          // every vertex of the close meets at one point however its own skin weights are mixed: a clean
+          // round end from any angle, not spikes (a close made before skinning spread its tip, REVIEW14 #3).
+          #ifdef USE_SKINNING
+          {
+            vec3 axB = vec3(0.0); float u = 1.0, bone = -1.0;
+            if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
+              bool lf = position.x > 0.0;
+              vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
+              float t = dot(d, a.xyz) / (a.w * a.w);
+              u = clamp((t - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
+              axB = (lf ? uShoulderL : uShoulderR) + a.xyz * max(t, ${f4(FP_ELBOW)}); bone = lf ? uTrunkBones.z : uTrunkBones.w;
+            } else if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
+              bool lf = position.x > 0.0;
+              vec3 h = vec3(lf ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(lf ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
+              float t = dot(position - h, a) / dot(a, a);
+              u = clamp((t - ${f4(FP_THIGH[0])}) / ${f4(FP_THIGH[1])}, 0.0, 1.0);
+              axB = h + a * max(t, ${f4(FP_THIGH[0])}); bone = lf ? uLegIdx.x : uLegIdxR.x;
+            }
+            // (gone: drawn in to the close's point, or the trunk; a triangle all of whose corners are gone is
+            // not drawn -- so none is stretched from your shoulder or hip to the point -- while the close's own
+            // crown, one corner at the point, is)
+            vFpGone = u <= 0.0 || 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0) > 0.5 || (bone >= 0.0 && vArmW > 0.5 && k > 0.5 && k < 2.5) ? 1.0 : 0.0;   // (... or the sleeve: the close is on the bare arm below it)
+            if (u < 1.0) {
+              vec3 axP = (bindMatrixInverse * getBoneMatrix(bone) * bindMatrix * vec4(axB, 1.0)).xyz + uFpShift * fpUp;
+              transformed = axP + (transformed - axP) * sqrt(1.0 - (1.0 - u) * (1.0 - u));
+            }
+          }
+          #endif
           // Your neck ends just above the collar in a rounded close of skin (the head above it is
           // not drawn): looking down you never see through the collar into the shirt.
           if (k > 4.5 && k < 5.5 && position.y > uFpNeck.y) {
@@ -1034,13 +1069,19 @@ function kitMaterial(fig = null) {
         vSlot = k; vMat = mt;`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         #ifdef FP_BODY
-          // (your arm's rounded close above the elbow, below in begin_vertex: its normals turn up the arm
+          // (your arm's and thighs' rounded closes, made in project_vertex: their normals turn up the limb
           // toward the cap's crown, so it is shaded as a round end)
           if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
             bool lf = position.x > 0.0;
             vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
             float u = clamp((dot(d, a.xyz) / (a.w * a.w) - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
             vec3 ah = a.xyz / a.w, nr = objectNormal - ah * dot(objectNormal, ah);
+            objectNormal = normalize(normalize(nr + 1e-5) * sqrt(1.0 - (1.0 - u) * (1.0 - u)) - ah * (1.0 - u));
+          } else if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
+            bool lf = position.x > 0.0;
+            vec3 h = vec3(lf ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(lf ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h, ah = normalize(a);
+            float u = clamp((dot(position - h, a) / dot(a, a) - ${f4(FP_THIGH[0])}) / ${f4(FP_THIGH[1])}, 0.0, 1.0);
+            vec3 nr = objectNormal - ah * dot(objectNormal, ah);
             objectNormal = normalize(normalize(nr + 1e-5) * sqrt(1.0 - (1.0 - u) * (1.0 - u)) - ah * (1.0 - u));
           }
         #endif
@@ -1074,16 +1115,6 @@ function kitMaterial(fig = null) {
           // from the collar), so looking down they are the tops of your arms, not a dome under your chin
           float fpSh = smoothstep(1.28, 1.42, position.y) * smoothstep(0.08, 0.16, abs(position.x)) * (1.0 - clamp(foreW + vHandW, 0.0, 1.0));
           transformed.y -= 0.03 * fpSh; transformed.x -= sign(position.x) * 0.028 * fpSh;
-          // your arm ends just above the elbow (FP_ELBOW; the fragments above are not drawn) in a rounded
-          // close: over its last 3 cm the arm draws in to its own centre line, so the end is a smooth cap,
-          // not a cut tube with an inside and a ragged rim
-          if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
-            bool lf = position.x > 0.0;
-            vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
-            float t = dot(d, a.xyz) / (a.w * a.w), u = clamp((t - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
-            vec3 ax = (lf ? uShoulderL : uShoulderR) + a.xyz * max(t, ${f4(FP_ELBOW)});
-            transformed = ax + (transformed - ax) * sqrt(1.0 - (1.0 - u) * (1.0 - u));
-          }
         #endif
         // each man's own face (FIG(17): nose, brow, jaw), on the face's skin only: a longer or flatter
         // nose, a heavier or flatter brow ridge, a squarer or narrower jaw
@@ -1110,7 +1141,7 @@ function kitMaterial(fig = null) {
             transformed += objectNormal * 0.0012 * L5.w * lipM;
             float nw = fract(sin(L3.y * 91.7 + 0.3) * 437.5) * 2.0 - 1.0, nbr = fract(sin(L3.y * 53.1 + 1.7) * 251.3) * 2.0 - 1.0;
             float wing = exp(-pow((position.y - uFaceMisc.y + 0.002) / 0.008, 2.0)) * smoothstep(0.024, 0.008, ax) * smoothstep(0.13, 0.145, position.z);
-            transformed.x += position.x * 0.13 * nw * wing;
+            transformed.x += position.x * 0.08 * nw * wing;
             float bridge = smoothstep(0.009, 0.0, ax) * smoothstep(uEye.y + 0.006, uEye.y - 0.004, position.y) * smoothstep(uFaceMisc.y + 0.004, uFaceMisc.y + 0.016, position.y) * smoothstep(0.135, 0.15, position.z);
             transformed.z += 0.0016 * nbr * bridge;
             float js = fract(sin(L3.w * 77.3 + 2.1) * 311.7) * 2.0 - 1.0;
@@ -1148,11 +1179,11 @@ function kitMaterial(fig = null) {
         #define uKit1 vK1
         #define uKit2 vK2
         #ifdef FP_BODY
-          uniform vec4 uFpBall; uniform vec4 uFpB0; uniform vec3 uFpB1; varying vec3 vFpW; varying float vUpW;
+          uniform vec4 uFpBall; uniform vec4 uFpB0; uniform vec3 uFpB1; varying vec3 vFpW; varying float vUpW; varying float vFpGone;
         #endif
         varying float vHeadW; varying float vLegW; varying vec3 vSeg; varying float vHandW; varying vec2 vKA; varying float vHairE;
         uniform sampler2D uFaceMap; uniform sampler2D uDecal;
-        uniform vec4 uFaceRect; uniform vec4 uFaceMisc; uniform vec4 uEye; uniform vec3 uKneeL; uniform vec3 uAnkleL; uniform vec4 uLegAxis;
+        uniform vec4 uFaceRect; uniform vec4 uFaceMisc; uniform vec4 uEye; uniform vec3 uKneeL; uniform vec3 uAnkleL; uniform vec4 uLegAxis; uniform vec3 uHipL;
         uniform vec4 uCrestAt; uniform vec4 uSponsorAt; uniform vec4 uMakerAt; uniform vec4 uNumberAt; uniform vec4 uCapAt;
         uniform vec4 uMakerUV; uniform vec4 uGlyph; uniform vec3 uBackL; uniform vec3 uBackR;
         uniform float uDetail;
@@ -1230,8 +1261,7 @@ function kitMaterial(fig = null) {
     float trunkF = 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0);
     {
       vec2 atF = armAt(vBind);
-      if (step(0.5, vArmW) * step(atF.x, ${f4(FP_ELBOW - 0.01)}) * (1.0 - clamp(vLegW + vHandW, 0.0, 1.0)) > 0.5) discard;
-      if (trunkF > 0.5 || vSeg.x > 0.5) discard;
+      if (trunkF > 0.5 || vFpGone > 0.999) discard;       // (the arms above the elbow and the thighs above the pads are drawn in to a point: project_vertex)
     }
     if (uFpBall.w > 0.5) {
       vec3 b = uFpBall.xyz - E; float bl = length(b);
@@ -1441,6 +1471,20 @@ function kitMaterial(fig = null) {
         float pf = 1.0 - smoothstep(0.0004, 0.0009, fw);
         float pore = sin(vBind.x * 2600.0 + 2.2 * sin(vBind.y * 1700.0)) * sin(vBind.y * 2400.0 + 2.0 * sin(vBind.x * 1900.0));   // (warped harder: no rows)
         kitH += pf * 0.000015 * pore;
+        // skin texture that still reads at arm's length (REVIEW14 #9: smooth, plasticky at 0.8 m, where a
+        // pixel is ~1 mm and the pores are gone): two warped octaves of fine relief and colour, 4-8 mm
+        // across, each faded by its own screen rate before it can alias; the warm/cool and light/dark
+        // blotches of real skin; and a sheen broken up by them, so the highlights are patchy, not a coat
+        { vec2 sp = vBind.xy * vec2(1.0, 1.07) + vBind.z * 0.6;
+          float o1 = sin(sp.x * 820.0 + 2.3 * sin(sp.y * 610.0 + 1.7)) * sin(sp.y * 760.0 + 2.1 * sin(sp.x * 540.0 + 0.4));
+          float o2 = sin(sp.x * 1430.0 - 1.9 * sin(sp.y * 1170.0)) * sin(sp.y * 1310.0 + 2.4 * sin(sp.x * 990.0 + 2.2));
+          float f1 = 1.0 - smoothstep(0.0012, 0.0024, fw), f2 = 1.0 - smoothstep(0.0007, 0.0014, fw);
+          float rough = 0.65 * o1 * f1 + 0.35 * o2 * f2;
+          kitH += 0.00003 * rough;
+          float bl = sin(sp.x * 310.0 + 1.8 * sin(sp.y * 270.0 + 0.9)) * sin(sp.y * 290.0 - 1.6 * sin(sp.x * 230.0 + 2.6));
+          float fb = 1.0 - smoothstep(0.003, 0.006, fw);
+          c *= mix(vec3(1.0), vec3(1.04, 0.97, 0.95), max(bl, 0.0) * 0.8 * fb) * (1.0 - 0.035 * rough - 0.03 * max(-bl, 0.0) * fb);
+          gSpec *= 0.7 + 0.45 * (0.5 + 0.5 * o1 * f1); }
         // (a broad mottling, warped: the product of two straight waves at 1.3 cm read as a grid at 3x, REVIEW12 #12)
         c *= 1.0 + 0.035 * sin(vBind.x * 190.0 + vBind.y * 70.0 + 1.6 * sin(vBind.y * 130.0)) * sin(vBind.y * 230.0 - vBind.x * 60.0 + 1.4 * sin(vBind.x * 150.0 + 1.0));
         // the eye sockets and under the cheekbones in shadow, the cheekbones and jaw edge lit; and age
@@ -1453,7 +1497,7 @@ function kitMaterial(fig = null) {
         float cbone = exp(-pow(length(vec2(ax - 0.048, yy - uEye.y + 0.022) / vec2(0.018, 0.008)), 2.0));
         float old = smoothstep(0.5, 1.0, age);      // (age 0.5 is about 35: nothing of it before)
         c *= (1.0 - (0.05 * sock + 0.04 * hollow) * shk) * (1.0 + 0.05 * cbone);
-        c *= mix(1.0, 0.3 + 1.4 * f.r, (0.12 + 0.6 * old) * shk);
+        c *= mix(1.0, 0.3 + 1.4 * f.r, (0.12 + 0.32 * old) * shk);       // (less for age than it was: an older man's creases read as dents, REVIEW14 #9)
         float fine = 1.0 - smoothstep(0.0005, 0.0011, fw);
         float fh = smoothstep(uEye.y + 0.03, uEye.y + 0.045, yy) * smoothstep(uEye.y + 0.08, uEye.y + 0.06, yy) * smoothstep(0.06, 0.03, ax);
         c *= 1.0 - old * 0.32 * fh * smoothstep(0.4, 1.0, sin(yy * 820.0 + sin(vBind.x * 40.0) * 1.5)) * fine;
@@ -1705,8 +1749,13 @@ function kitMaterial(fig = null) {
             // (your arm's rounded close above the elbow: the sun's light on it faded out toward its crown, the
             // sky's up a little: the upper arm and shoulder you do not see still cast their shadows (the shadow
             // pass draws your whole figure), and on the close they read as dark shards)
-            if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) {
-              float wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.03)}, armAt(vBind).x);
+            float wc = 1.0;
+            if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.1)}, armAt(vBind).x);
+            else if (vSlot > 3.5 && vSlot < 4.5 && vSeg.x > 0.3) {
+              vec3 h = vec3(vBind.x > 0.0 ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(vBind.x > 0.0 ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
+              wc = smoothstep(${f4(FP_THIGH[0])}, ${f4(FP_THIGH[0] + FP_THIGH[1] + 0.05)}, dot(vBind - h, a) / dot(a, a));
+            }
+            {
               reflectedLight.directDiffuse *= wc; reflectedLight.directSpecular *= wc; reflectedLight.indirectDiffuse *= 1.0 + 0.6 * (1.0 - wc);
             }
           #endif
