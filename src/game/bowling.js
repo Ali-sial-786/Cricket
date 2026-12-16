@@ -917,11 +917,13 @@ export class BowlingSession {
 }
 
 // What you are told when the batter shows his hand at release (aiBatter.js planDelivery): set up for the
-// yorker a stride out of his crease ('out'), backed away to leg ('away'), or down the pitch to the spinner.
+// yorker a stride out of his crease ('out'), backed away to leg ('away'); to the spinner, down the pitch
+// (plan.adv: 'charge', or the old charge at a flighted ball) or shuffled across to off ('across').
 export function setUpCall(plan) {
   if (!plan) return null;
   if (plan.pre === 'out') return { text: 'Out of his crease!', say: 'charge' };
   if (plan.pre === 'away') return { text: 'Backing away!', say: null };
+  if (plan.pre === 'across') return { text: 'Shuffles across!', say: null };      // (to the spinner: across to off, to work it to leg)
   if (plan.adv) return { text: 'He comes down the pitch!', say: 'charge' };
   return null;
 }
