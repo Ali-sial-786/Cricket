@@ -223,7 +223,7 @@ const BRAKE = 13;            // m/s^2 pulling up
 const TAKE_Y = 1.4;          // m: the ball taken at about the chest / chin by a man standing under it
 const STAND_BACK = 0.35;     // m: he stands this far on along its line from that point (his hands in front of him)
 const UNDER_DEC = 7.5;       // m/s^2: pulling up under it (a judged slow-down over a few strides, not BRAKE's sudden stop)
-const UNDER_NEAR = 0.35;      // m: this close, slow, he is there (his hands make up the rest)
+const UNDER_NEAR = 0.12;      // m: this close, slow, he is there (his hands make up the rest)
 const UNDER_SPARE = 0.9;     // s: still, under it, this long before it comes down, when he has the time
 const UNDER_HANG = 1.2;      // s: a ball in the air this long before he could be there is judged; less, he just goes for it
 const TURN_STILL = 6.5;      // rad/s: how fast a man standing (busy with the ball) turns (driveOne)
@@ -1762,6 +1762,12 @@ export class Fielding {
       const tk = f.state === 'chase' ? this.underTake(f) : null;
       s.under = tk ? Math.max(0, (this.planT0 ?? this.nowT) + tk.t - this.nowT) : -1;
       if (tk) { s.ux = tk.x; s.uy = tk.y; s.uz = tk.z; }
+      // (the keeper going for a catch -- an edge -- that he has no time to judge: when and where it reaches him,
+      // for his gloves; the figure rises with it out of his crouch as for a ball he gathers)
+      else if (f.keeper && f.state === 'chase' && this.plan && this.plan.airborne && this.plan.fi === i && !this.fielded && !this.dropped) {
+        const p = this.plan;
+        s.under = Math.max(0, (this.planT0 ?? this.nowT) + p.t - this.nowT); s.ux = p.x; s.uy = p.y; s.uz = p.z;
+      }
       // the wicket huddle: 1 in the ring, 2 come in from the deep, 3 the man in the middle
       s.huddle = f.state === 'huddle' ? (f.huddleMood === 'dejected' ? 4 : f.huddleInner ? 1 : 2) : f.huddleCenter && f.huddleUntil != null ? 3 : 0;
     }
