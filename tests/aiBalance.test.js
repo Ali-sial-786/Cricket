@@ -177,3 +177,15 @@ test('hard, a sensible mix (REVIEW13): a wicket every 18-25 balls and 8-9.5 an o
   assert.ok(h7.bpw < h3.bpw, say);
   assert.ok(m3.bpw < h3.bpw && e3.bpw < m3.bpw && e3.rpo < m3.rpo && m3.rpo < h3.rpo, say);
 });
+
+// (REVIEW14: the off-spinner's yorker every ball still held him to 0.7 an over, 87% dots)
+test('off-spin yorkers every ball at medium (REVIEW14): 5 or more an over and under 60% dots -- he comes down the pitch to drive them or shuffles across to work them to leg -- and no more wickets than a sensible spin mix; the spinner\'s yorker he does not expect stays tight', () => {
+  const N = 3000, sp = { kind: 'spin' };
+  const y = arm('yorker', 'medium', N, 81, 0.3, sp), m = arm('mix', 'medium', N, 81, 0.3, sp), s = arm('yorker', 'medium', N, 81, 0.3, { ...sp, expect: 0 });
+  const say = `spin yorkers: ${f1(y.rpo)} an over, dots ${(100 * y.dots).toFixed(0)}%, a wicket every ${f1(y.bpw)} (b/lbw/c/st ${y.c.bowled}/${y.c.lbw}/${y.c.caught}/${y.c.stumped}), down the pitch / across ${y.c.pre.charge}/${y.c.pre.across}; the spin mix ${f1(m.rpo)}, every ${f1(m.bpw)}, set up ${m.c.pre.charge + m.c.pre.across}; a surprise: ${f1(s.rpo)}, dots ${(100 * s.dots).toFixed(0)}%`;
+  assert.ok(y.rpo >= 5 && y.rpo <= 8.5 && y.dots < 0.6, say);
+  assert.ok(y.bpw >= 0.85 * m.bpw, say);
+  assert.ok(y.c.pre.charge > 0.15 * N && y.c.pre.across > 0.1 * N && y.c.pre.out + y.c.pre.away === 0, say);
+  assert.ok(m.c.pre.charge + m.c.pre.across < 0.05 * N, say);
+  assert.ok(s.rpo < 2.5 && s.dots > 0.6 && s.bpw > y.bpw, say);
+});

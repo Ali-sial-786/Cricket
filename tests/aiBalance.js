@@ -70,7 +70,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   const MIX = aim === 'mix';
   let A = MIX ? null : AIMS[aim][kind];
   const B = CONFIG.bowling;
-  const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {}, pre: { out: 0, away: 0 } };
+  const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {}, pre: { out: 0, away: 0, charge: 0, across: 0 } };
   const ball = { res: '', edge: false, keeper: null };
   const krng = makeRng(seed * 7919 + 3);         // (the keeper's: his shy at the stumps, kept off the batting stream)
   let t = 0;
