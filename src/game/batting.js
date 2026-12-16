@@ -742,6 +742,9 @@ export class BattingSession {
     const g = this.game;
     if (this.state !== 'live' && this.state !== 'settle') return;
     if (e.type === 'bounce' && !e.batted && !this.firstBounce) this.firstBounce = e.pos.clone();
+    // (a touch of the bat once the ball is dead -- back off broken stumps, a dead ball you tap away -- is
+    // nothing: no read-out, no "MIDDLED", no shot, no stats)
+    if (e.type === 'bat' && this.state !== 'live') return;
     if (e.type === 'bat' && e.batId === 'player' && !this.hit) {
       const b = g.world.ball;
       if (this.sweepHeld()) this.applySweep(e);

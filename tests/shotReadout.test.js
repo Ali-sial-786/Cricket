@@ -56,3 +56,21 @@ test('read-out: struck a second time, the read-out is of the ball as it finally 
   assert.ok(s.hit.launch > 80, `launch ${s.hit.launch}`);
   assert.match(s.shotDetail(), /straight up/);
 });
+
+test('a touch of the bat after the ball is dead (back off the broken stumps) shows nothing', () => {
+  const ball = new BallState();
+  ball.active = true; ball.pos.set(0, 0.4, -0.3); ball.vel.set(0.5, 1, -3);
+  let hud = null;
+  const g = {
+    world: { ball }, input: { right: { buttons: { squeeze: { pressed: false } } } },
+    ui: { setHud(p) { hud = p; }, prompt() {} }, say() {}, cheer() {}, crowdReact() {}, settings: {}, rng: () => 0.5,
+  };
+  const s = new BattingSession(g, { kind: 'nets' });
+  s.state = 'settle'; s.shotName = '';
+  s.onEvent({ type: 'bat', batId: 'player', t: 7, quality: 0.95, isEdge: false, batSpeed: 3, face: 'front' });
+  assert.ok(!s.hit);
+  assert.equal(hud, null, 'no read-out');
+  s.state = 'live';
+  s.onEvent({ type: 'bat', batId: 'player', t: 8, quality: 0.95, isEdge: false, batSpeed: 20, face: 'front' });
+  assert.ok(s.hit && /MIDDLED/.test(hud.big));
+});

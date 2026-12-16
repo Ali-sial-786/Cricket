@@ -91,7 +91,7 @@ const speedOf = (...texts) => {
 // area starts. Sized for the headset: the panel's canvas px is ~0.8 eye px
 // where it sits in your view, so no text is set below HUD_MIN (a 16 px cap
 // in the eye; REVIEW13 #13).
-export const HUD_MIN = 28;
+export const HUD_MIN = 30;
 export function drawScoreBug(g, W, H, d, st) {
   const N = 'hud', M = 26, F = HUD_MIN;
   // Title strip, review pips (DRS) on the right.

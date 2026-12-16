@@ -369,14 +369,14 @@ export class UI {
   // oz: the bowling run-up offset (the board comes with you to your mark).
   setHudPose(end, oz = 0) {
     const m = this.hud.mesh;
-    // Scaled up so the smallest text (HUD_MIN, 28 px) is a 16 px cap in the headset where the panel
-    // sits in your view (REVIEW13 #13); its bottom edge where it was, its near edge a little nearer
-    // the pitch (~5 degrees) so that all of it stays in view while you look down the pitch.
+    // Scaled up so the smallest text (HUD_MIN, 30 px) is a 16 px cap in the headset where the panel
+    // sits in your view (REVIEW13 #13); its bottom edge where it was. Its centre ~23-24 degrees off the
+    // line you look down (was ~32): with a straight-ahead gaze all of it sits inside both eyes' views
+    // with a margin (REVIEW14 #4), its near edge still ~8 degrees clear of the bowler / the batter.
     if (end === 'bowling') {
-      // ~32° right of the line to the batter, its bottom edge at eye level: beside the pitch, inside
-      // the view, and its near edge ~20° out (clear of the batter and the aim marker).
+      // right of the line to the batter, its bottom edge at eye level: beside the pitch, inside the view
       m.scale.setScalar(2.45);
-      m.position.set(-2.35, 2.75, -14.59 + oz);
+      m.position.set(-1.62, 2.75, -14.21 + oz);
       m.lookAt(0.75, 1.65, -19.6 + oz);
     } else if (end === 'mr') {
       m.scale.setScalar(1.35);
@@ -384,7 +384,7 @@ export class UI {
       m.lookAt(-0.4, 1.6, -1.0);
     } else {
       m.scale.setScalar(2.3);
-      m.position.set(2.62, 3.1, -5.85);
+      m.position.set(1.83, 3.1, -6.26);
       m.lookAt(-0.4, 1.6, -1.05);
     }
   }
@@ -410,7 +410,10 @@ export class UI {
       // Centred just below eye level: the whole card (its buttons too) sits
       // above the helmet grille's top bar, which is hidden while a menu is open.
       m.position.set(head.p.x + fwd.x * 1.1, Math.max(1.0, head.p.y - 0.04), head.p.z + fwd.z * 1.1);
-      m.lookAt(head.p.x, m.position.y, head.p.z);
+      // Square to your gaze (its yaw and pitch, the pitch within 11 degrees; no roll), not just upright: the
+      // card is parallel to your view, so its rows' edges line up to the pixel (REVIEW14 #8).
+      const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      m.rotation.set(Math.max(-0.2, Math.min(0.2, e.x)), e.y, 0, 'YXZ');
       // A compact card (the toss in the middle): smaller and low, below the captain's face, tipped toward you.
       // (the toss in the middle: small, at waist height and nearer, under the captain -- never over him)
       if (this.compact()) { m.position.set(head.p.x + fwd.x * 0.8, Math.max(0.65, head.p.y - 0.66), head.p.z + fwd.z * 0.8); m.lookAt(head.p.x, head.p.y, head.p.z); }
@@ -530,11 +533,12 @@ export class UI {
         return { ...span(c0, n), y: cy0 + (top ? 0 : chh + 14), h: chh };
       };
       const cur = playing ? g.session.kind : null;
-      const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: i < 4 ? 26 : 30, subSize: i < 4 ? 20 : 23, tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
+      const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 26, subSize: i < 4 ? 20 : 22,     // (one title size for every tile: REVIEW14 #8)
+        tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
       mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
-      mode(3, 'machine', 'Bowling machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
+      mode(3, 'machine', 'Ball machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
       mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
       mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
@@ -703,16 +707,25 @@ export class UI {
           vol('volCommentary', 'volV', 'Commentary', 'The two commentators');
           add('step', 'hap', 'Haptics', 'Controller buzz on contact and catches', { value: `${Math.round(s.hapticsScale * 100)}%`, dec: () => g.actions.setting('hapticsScale', -0.25, 0, 1), inc: () => g.actions.setting('hapticsScale', 0.25, 0, 1) });
         }
-        const avail = PH - 74 - y0, rh = Math.min(74, (avail - (rows.length - 1) * 10) / rows.length);
+        // (each row its label and control, >= 22 px; what it does in one help line under them, for the row
+        // the laser is on: REVIEW14 #8 -- a line of 13-16 px under every label was ~9-13 px in the headset)
+        const gap = rows.length > 6 ? 6 : 10, avail = PH - 104 - y0, rh = Math.min(74, (avail - (rows.length - 1) * gap) / rows.length);
+        const fs = Math.max(22, Math.min(28, Math.round(rh * 0.42))), help = {};
         rows.forEach((r, i) => {
-          const rect = { x: M, y: y0 + i * (rh + 10), w: CW, h: rh };
-          const desc = { sub: r.desc };
-          if (r.kind === 'step') step(r.id, rect, r.label, r.value, r.dec, r.inc, { vw: r.vw || 250, ...desc });
-          else if (r.kind === 'tog') tog(r.id, rect, r.label, r.on, r.fn, desc);
-          else btn(r.id, rect, r.label, r.fn, { value: r.value, label: r.label, ...desc });
+          const rect = { x: M, y: y0 + i * (rh + gap), w: CW, h: rh };
+          const sz = { labelSize: fs, size: fs, stateSize: fs - 1 };
+          help[r.id] = r.desc;
+          if (r.kind === 'step') step(r.id, rect, r.label, r.value, r.dec, r.inc, { vw: r.vw || 250, ...sz });
+          else if (r.kind === 'tog') tog(r.id, rect, r.label, r.on, r.fn, sz);
+          else btn(r.id, rect, r.label, r.fn, { value: r.value, label: r.label, ...sz });
+        });
+        custom((c) => {
+          const id = P.hover ? P.hover.split(':')[0] : null, d = id && help[id];
+          c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = d ? C.text : C.text3;
+          fillFit(c, d || 'Point at a setting: what it does shows here', PW / 2, PH - 62, CW - 20, d ? 600 : 500, 24, 21, 'menu');
         });
         // (the frame rate and the controllers' velocity source are on the performance panel)
-        label(PW - M, PH - 24, `v${g.version}`, { align: 'right', size: 16, color: C.text3 });
+        label(PW - M, PH - 24, `v${g.version}`, { align: 'right', size: 20, color: C.text3 });
         hint('Y / Esc: back to the game');
       } else {
         const v = s.vision, cw = (CW - 16) / 2, rh = 47, gap = 6;     // (clear of the two lines under them)
@@ -722,18 +735,18 @@ export class UI {
         const blur = info && info.eyes && info.eyes.length === 2 ? `left ${info.eyes[0] ? info.eyes[0].radius.toFixed(1) : 0} px · right ${info.eyes[1] ? info.eyes[1].radius.toFixed(1) : 0} px` : '–';
         for (const [col, eye, name] of [[0, 'L', 'Left'], [1, 'R', 'Right']]) {
           const rx = v[eye];
-          step(`sph${eye}`, R(col, 0), `${name} sphere`, dz(rx.sph), () => g.actions.vision('sph', -0.25, -10, 6, eye), () => g.actions.vision('sph', 0.25, -10, 6, eye), { vw: 120 });
-          step(`cyl${eye}`, R(col, 1), `${name} cylinder`, dz(rx.cyl), () => g.actions.vision('cyl', -0.25, -6, 6, eye), () => g.actions.vision('cyl', 0.25, -6, 6, eye), { vw: 120 });
-          step(`axis${eye}`, R(col, 2), `${name} axis`, `${Math.round(rx.axis)}°`, () => g.actions.vision('axis', -5, -5, 185, eye), () => g.actions.vision('axis', 5, -5, 185, eye), { vw: 120 });
+          step(`sph${eye}`, R(col, 0), `${name} sphere`, dz(rx.sph), () => g.actions.vision('sph', -0.25, -10, 6, eye), () => g.actions.vision('sph', 0.25, -10, 6, eye), { vw: 120, labelSize: 21, size: 21 });
+          step(`cyl${eye}`, R(col, 1), `${name} cylinder`, dz(rx.cyl), () => g.actions.vision('cyl', -0.25, -6, 6, eye), () => g.actions.vision('cyl', 0.25, -6, 6, eye), { vw: 120, labelSize: 21, size: 21 });
+          step(`axis${eye}`, R(col, 2), `${name} axis`, `${Math.round(rx.axis)}°`, () => g.actions.vision('axis', -5, -5, 185, eye), () => g.actions.vision('axis', 5, -5, 185, eye), { vw: 120, labelSize: 21, size: 21 });
         }
-        step('tune', R(0, 3), 'Fine tune', `${dz(v.tune)} D`, () => g.actions.vision('tune', -0.25, -2, 2), () => g.actions.vision('tune', 0.25, -2, 2), { vw: 130 });
-        step('pupil', R(1, 3), 'Pupil', `${v.pupil.toFixed(1)} mm`, () => g.actions.vision('pupil', -0.5, 2, 7), () => g.actions.vision('pupil', 0.5, 2, 7), { vw: 130 });
-        step('strength', R(0, 4), 'Strength', `${Math.round(v.strength * 100)}%`, () => g.actions.vision('strength', -0.25, 0.25, 1), () => g.actions.vision('strength', 0.25, 0.25, 1), { vw: 130 });
-        step('steps', R(1, 4), 'Quality (GPU)', `${v.steps} step${v.steps > 1 ? 's' : ''}/frame`, () => g.actions.vision('steps', -1, 1, 6), () => g.actions.vision('steps', 1, 1, 6), { vw: 160 });
-        step('region', R(0, 5), 'Area', `${Math.round(v.region * 100)}%`, () => g.actions.vision('region', -0.05, 0.3, 0.9), () => g.actions.vision('region', 0.05, 0.3, 0.9), { vw: 130 });
-        step('dist', R(1, 5), 'Headset focus', `${v.imageDist.toFixed(1)} m`, () => g.actions.vision('imageDist', -0.1, 0.8, 3), () => g.actions.vision('imageDist', 0.1, 0.8, 3), { vw: 130 });
+        step('tune', R(0, 3), 'Fine tune', `${dz(v.tune)} D`, () => g.actions.vision('tune', -0.25, -2, 2), () => g.actions.vision('tune', 0.25, -2, 2), { vw: 130, labelSize: 21, size: 21 });
+        step('pupil', R(1, 3), 'Pupil', `${v.pupil.toFixed(1)} mm`, () => g.actions.vision('pupil', -0.5, 2, 7), () => g.actions.vision('pupil', 0.5, 2, 7), { vw: 130, labelSize: 21, size: 21 });
+        step('strength', R(0, 4), 'Strength', `${Math.round(v.strength * 100)}%`, () => g.actions.vision('strength', -0.25, 0.25, 1), () => g.actions.vision('strength', 0.25, 0.25, 1), { vw: 130, labelSize: 21, size: 21 });
+        step('steps', R(1, 4), 'Quality (GPU)', `${v.steps} step${v.steps > 1 ? 's' : ''}/frame`, () => g.actions.vision('steps', -1, 1, 6), () => g.actions.vision('steps', 1, 1, 6), { vw: 160, labelSize: 21, size: 21 });
+        step('region', R(0, 5), 'Area', `${Math.round(v.region * 100)}%`, () => g.actions.vision('region', -0.05, 0.3, 0.9), () => g.actions.vision('region', 0.05, 0.3, 0.9), { vw: 130, labelSize: 21, size: 21 });
+        step('dist', R(1, 5), 'Headset focus', `${v.imageDist.toFixed(1)} m`, () => g.actions.vision('imageDist', -0.1, 0.8, 3), () => g.actions.vision('imageDist', 0.1, 0.8, 3), { vw: 130, labelSize: 21, size: 21 });
         const by = y0 + 6 * (rh + gap) + 2, bw = (CW - 2 * 12) / 3;
-        tog('von', { x: M, y: by, w: bw, h: 54 }, 'Correction', v.on, () => g.actions.visionToggle());
+        tog('von', { x: M, y: by, w: bw, h: 54 }, 'Correction', v.on, () => g.actions.visionToggle(), { stateSize: 21 });
         btn('vab', { x: M + bw + 12, y: by, w: bw, h: 54 }, g.vision && !g.vision.show ? 'Showing: without' : 'Showing: with', () => { g.actions.visionCompare(); this.refresh(); }, { size: 24, icon: 'swap' });
         btn('vcopy', { x: M + 2 * (bw + 12), y: by, w: bw, h: 54 }, 'Left eye = right eye', () => g.actions.visionCopyEye(), { size: 24 });
         label(PW / 2, PH - 52, `Your glasses' prescription. A help, not glasses. Blur: ${blur} · ${Math.round(g.stats.fps)} fps`, { align: 'center', size: 20, color: C.text2 });

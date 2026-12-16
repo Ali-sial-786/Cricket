@@ -29,7 +29,7 @@ export function reportOverflow(panel, text, width, box) {
 // and a prompt that shrinks to fit meets four or five at once -- a long
 // frame the first time it comes up. prewarmFonts() meets them all at load.
 const WARM_FONTS = {
-  500: [18, 19, 20, 21, 22, 23, 25, 27, 28],
+  500: [18, 19, 20, 21, 22, 23, 25, 27, 28, 30],
   600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 40, 46],
   700: [6, 11, 19, 21, 23, 24, 25, 26, 27, 30, 32, 34, 37, 39, 40, 41, 42, 44, 45, 47, 48, 50, 52],
   800: [7, 13, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 30, 32, 35, 36, 37, 38, 40, 41, 42, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
@@ -323,7 +323,7 @@ export class CanvasPanel {
         g.beginPath(); g.arc(on ? sx + sw - sh / 2 : sx + sh / 2, cy, sh / 2 - 4, 0, Math.PI * 2);
         g.fillStyle = '#ffffff'; g.fill();
         g.fillStyle = on ? (lit ? '#fff' : C.primaryHi) : fg2; g.textAlign = 'right';
-        fillFit(g, on ? 'ON' : 'OFF', sx - 14, cy + 1, 70, 800, Math.round(h * 0.36), 16, N);
+        fillFit(g, on ? 'ON' : 'OFF', sx - 14, cy + 1, 80, 800, w.stateSize || Math.round(h * 0.36), 16, N);
         right = sx - 14 - g.measureText(on ? 'ON' : 'OFF').width - 18;
       } else {
         drawIcon(g, 'next', right - 10, cy, 22, lit ? '#fff' : C.text3);
