@@ -137,7 +137,13 @@ function stadiumAtlas() {
   {
     const [y0, y1] = BAND.UNDER;
     band('UNDER', '#c2c5ca');
-    for (let x = 0; x < TEX; x += 16) { g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(x, y0, 4, y1 - y0); g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(x + 5, y0, 2, y1 - y0); }
+    // (each rib a smooth shade-to-light ramp, not hard bars: the bars' sharp edges were harmonics finer
+    // than the mips filter at a glancing angle, and the underside shimmered as the head moved)
+    for (let x = 0; x < TEX; x += 16) {
+      const gr = g.createLinearGradient(x, 0, x + 16, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0.13)'); gr.addColorStop(0.3, 'rgba(0,0,0,0.02)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.1)'); gr.addColorStop(0.75, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.13)');
+      g.fillStyle = gr; g.fillRect(x, y0, 16, y1 - y0);
+    }
     for (const f of [0.2, 0.5, 0.8]) { g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(0, y0 + f * 64 - 2, TEX, 4); }
     noise(y0, y1, 1500, 0.06);
   }

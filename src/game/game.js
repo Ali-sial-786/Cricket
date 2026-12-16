@@ -1152,6 +1152,18 @@ export class Game {
       k = Math.max(1, Math.min(2.2, want / CONFIG.ball.radius));
     }
     this.ballView.mesh.scale.setScalar(k);
+    // (in the AI bowler's fingers, a ball drawn larger than life is moved out of his palm by what it grew,
+    // so its near side stays in his fingers; less as it rolls out onto the release point, none there:
+    // the drawn ball still meets the ball in flight with no jump. The flight itself is not touched.)
+    if (k > 1 && this.ballOverride) {
+      const bw = this.figures.bowler;
+      if (bw._ballOut === this.ballOverride.pos && bw.holdingBall()) {
+        const m = this.ballView.mesh.position, h = bw.actor.h;
+        const gp = h.gripBall(_bbG), rp = bw.actor.handPos(_bbR), span = gp.distanceTo(rp);
+        const rolled = span > 1e-4 ? Math.min(1, m.distanceTo(gp) / span) : 0;
+        m.addScaledVector(h.gripOut(_bbO), (k - 1) * CONFIG.ball.radius * (1 - rolled));
+      }
+    }
     if (!paused) {
       this.stumps.batting.update(dt);
       this.stumps.bowling.update(dt);
@@ -1348,6 +1360,7 @@ const GHOST_LEGS = 0.72;          // opacity of your see-through pads when you l
 const _bd = new Vec3();
 const _eq = new THREE.Quaternion();
 const _render = new Vec3();
+const _bbG = new THREE.Vector3(), _bbR = new THREE.Vector3(), _bbO = new THREE.Vector3();   // (updateViews: the boosted ball in the bowler's fingers)
 const _look = new THREE.Vector3();
 const _dbs = new THREE.Vector2();
 const _ro = new THREE.Vector3(), _rd = new THREE.Vector3();

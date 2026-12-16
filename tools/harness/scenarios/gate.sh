@@ -26,7 +26,7 @@ if [ "${SKIP_TESTS:-0}" != "1" ]; then
 else tests_line="tests: skipped"; fi
 
 stamp "smoke"
-node tools/harness/run.mjs tools/harness/scenarios/smoke.mjs "$out/smoke" > "$out/smoke.txt" 2>&1
+SEED="${SMOKE_SEED:-1}" node tools/harness/run.mjs tools/harness/scenarios/smoke.mjs "$out/smoke" > "$out/smoke.txt" 2>&1   # seeded: the same balls every gate (SMOKE_SEED=<n> to vary)
 smoke_line="$(grep -E '^SMOKE:' "$out/smoke.txt" || echo 'SMOKE: no result')"
 echo "$smoke_line" | grep -q 'errlines=0 ok=3/3' || status=1
 
