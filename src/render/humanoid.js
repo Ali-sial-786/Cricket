@@ -1394,8 +1394,19 @@ function kitMaterial(fig = null) {
       if (vArmW > 0.5 && at.x < 0.97) {
         float sl = vLookZW.x * step(0.08, at.x) * step(at.x, 0.935);
         float band = (1.0 - vLookZW.x) * step(0.5, vLookZW.y) * step(vLookZW.y > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95);   // (2: a wide one, yours)
+        #ifdef FP_BODY
+          // (your arm's close above the elbow is the end of a short sleeve: the shirt, then its trim at the hem)
+          float hemSk = smoothstep(${f4(FP_ELBOW + FP_CAP + 0.024)}, ${f4(FP_ELBOW + FP_CAP + 0.034)}, at.x);   // (0 sleeve .. 1 skin, soft over 5 mm)
+          if (hemSk < 0.999) { sl = 1.0; }
+        #endif
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
+          #ifdef FP_BODY
+            if (at.x < 0.6) {
+              c = mix(uKit1, uKit2, smoothstep(${f4(FP_ELBOW + FP_CAP + 0.006)}, ${f4(FP_ELBOW + FP_CAP + 0.014)}, at.x));
+              c = mix(c, FIG(4).rgb, hemSk); gSSS = hemSk; gWrap = mix(0.25, 0.45, hemSk);
+            }
+          #endif
           kitH += 0.0005 * sin(at.x * 47.0 + vBind.y * 30.0 + sin(at.x * 23.0) * 2.0) * smoothstep(0.35, 0.5, at.x) * smoothstep(0.85, 0.7, at.x);
         }
         if (band > 0.5) { c = uKit2; gWrap = 0.3; gSpec = 0.02; gShin = 6.0; gSSS = 0.0; kitH += 0.00008 * sin(at.x * 900.0) * (1.0 - smoothstep(0.001, 0.002, fw));
@@ -1480,10 +1491,10 @@ function kitMaterial(fig = null) {
           float o2 = sin(sp.x * 1430.0 - 1.9 * sin(sp.y * 1170.0)) * sin(sp.y * 1310.0 + 2.4 * sin(sp.x * 990.0 + 2.2));
           float f1 = 1.0 - smoothstep(0.0012, 0.0024, fw), f2 = 1.0 - smoothstep(0.0007, 0.0014, fw);
           float rough = 0.65 * o1 * f1 + 0.35 * o2 * f2;
-          kitH += 0.00003 * rough;
+          kitH += 0.00005 * rough;
           float bl = sin(sp.x * 310.0 + 1.8 * sin(sp.y * 270.0 + 0.9)) * sin(sp.y * 290.0 - 1.6 * sin(sp.x * 230.0 + 2.6));
           float fb = 1.0 - smoothstep(0.003, 0.006, fw);
-          c *= mix(vec3(1.0), vec3(1.04, 0.97, 0.95), max(bl, 0.0) * 0.8 * fb) * (1.0 - 0.035 * rough - 0.03 * max(-bl, 0.0) * fb);
+          c *= mix(vec3(1.0), vec3(1.06, 0.96, 0.94), max(bl, 0.0) * fb) * (1.0 - 0.06 * rough - 0.045 * max(-bl, 0.0) * fb);
           gSpec *= 0.7 + 0.45 * (0.5 + 0.5 * o1 * f1); }
         // (a broad mottling, warped: the product of two straight waves at 1.3 cm read as a grid at 3x, REVIEW12 #12)
         c *= 1.0 + 0.035 * sin(vBind.x * 190.0 + vBind.y * 70.0 + 1.6 * sin(vBind.y * 130.0)) * sin(vBind.y * 230.0 - vBind.x * 60.0 + 1.4 * sin(vBind.x * 150.0 + 1.0));

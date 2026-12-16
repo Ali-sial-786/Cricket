@@ -39,12 +39,12 @@ test('an adult jaw: 11-13 cm across its angles (skin), its lower border standing
   assert.ok(chinZ - throatZ > 0.04, `chin ${chinZ.toFixed(3)} throat ${throatZ.toFixed(3)}`);
 });
 
-test('lips stand off the face: the lips forward of the skin beside the mouth, the corners tucked in', () => {
+test('lips stand off the face: the lips forward of the skin beside the mouth (filled out beside the nose since REVIEW15), the corners tucked in', () => {
   const mid = surf([0, H.mouth + 0.004, 0.05], [0, 0, 1]);
   const side = surf([0.03, H.mouth + 0.004, 0.05], [0, 0, 1]);
   const corner = surf([0.0205, H.mouth, 0.05], [0, 0, 1]);
   const lipEdge = surf([0.013, H.mouth + 0.004, 0.05], [0, 0, 1]);
-  assert.ok(mid - side > 0.008, `lips ${((mid - side) * 1000).toFixed(1)} mm proud`);
+  assert.ok(mid - side > 0.007, `lips ${((mid - side) * 1000).toFixed(1)} mm proud`);
   assert.ok(lipEdge - corner > 0.0015, `corner tucked ${((lipEdge - corner) * 1000).toFixed(1)} mm`);
 });
 
