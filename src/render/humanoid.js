@@ -201,7 +201,7 @@ const f4 = (x) => x.toFixed(4);
 // m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
 // Through your own eyes (kitMaterial FP_BODY) your arms are drawn from FP_ELBOW along them (0 shoulder .. 1
 // wrist; the elbow is at 0.54), and no trunk
-export const FP_ELBOW = 0.42, FP_CAP = 0.1;   // (... closing over FP_CAP of the arm's length: 5 cm, on the upper arm, above the elbow's bend)
+export const FP_ELBOW = 0.44, FP_CAP = 0.08;   // (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the elbow's bend)
 function longerFingers(lods, J, meta) {
   const B = meta.bones, R = 0.012;
   const sides = ['L', 'R'].map((s) => ({ b: B.indexOf('hand' + s), o: J['hand' + s], a: J['hand' + s].clone().sub(J['elbow' + s]).normalize() }));
@@ -1373,7 +1373,7 @@ function kitMaterial(fig = null) {
         // bare forearm skin, up close (inside ~1.5 m: fw): the outer side (the back of the hand's side) a
         // shade darker and warmer, with fine hairs along the arm; a broad, soft mottle all over; the
         // inner wrist a little paler. Faded by the pattern's own screen rate before it can alias.
-        else if (sl < 0.5 && vHeadW < 0.2 && at.x > 0.42 && fw < 0.004) {
+        else if (sl < 0.5 && vHeadW < 0.2 && at.x > 0.56 && fw < 0.004) {      // (from the elbow down: not on your own arm's rounded close above it, FP_ELBOW)
           bool lf = vBind.x > 0.0;
           vec3 d = vBind - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
           vec3 ax = a.xyz / a.w, rr = d - ax * dot(d, ax);
@@ -1644,7 +1644,7 @@ function kitMaterial(fig = null) {
       // the shirt, shaded, so an opening at the collar never shows a dark hollow)
       if (!gl_FrontFacing) {
         bool lowS = vSeg.y + vSeg.z > 0.5;      // (below the thigh: the lining of a trouser leg, a pad, a boot)
-        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { c *= 0.55; gWrap = 0.6; }   // (an arm's cut end: its own skin in shade)
+        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { gWrap = 0.6; }   // (an arm's close, folded over itself at the elbow: its own skin, lit as the outside)
         else if (s > 3.5 && s < 4.5) { c = FIG(3).rgb * 0.8; gWrap = 0.5; }         // (a thigh's cut top: filled, in the trousers' colour)
         else { c = uKit1 * 0.5; gWrap = 0.6; }
         gSpec = 0.0; gSSS = 0.0;
@@ -1668,7 +1668,7 @@ function kitMaterial(fig = null) {
   #ifdef FP_BODY
     // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
     // of a solid body, never a hollow with its inner folds)
-    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5) && !(vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
   #else
     // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
     // in its own colour, so the silhouette, the arms across the body and the legs read against the
@@ -1701,6 +1701,15 @@ function kitMaterial(fig = null) {
           reflectedLight.indirectDiffuse *= ao * mix(vec3(0.97, 0.99, 1.03), vec3(1.06, 0.97, 0.92), skinK);
           reflectedLight.directDiffuse *= mix(1.0, ao, 0.5);
           reflectedLight.directSpecular *= ao;
+          #ifdef FP_BODY
+            // (your arm's rounded close above the elbow: the sun's light on it faded out toward its crown, the
+            // sky's up a little: the upper arm and shoulder you do not see still cast their shadows (the shadow
+            // pass draws your whole figure), and on the close they read as dark shards)
+            if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) {
+              float wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.03)}, armAt(vBind).x);
+              reflectedLight.directDiffuse *= wc; reflectedLight.directSpecular *= wc; reflectedLight.indirectDiffuse *= 1.0 + 0.6 * (1.0 - wc);
+            }
+          #endif
           float nv = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
           float fres = pow(1.0 - nv, 3.0);
           // cloth: a pale sheen at grazing angles; skin: a warm, then sky-cool edge; all: a readable rim
@@ -2307,6 +2316,14 @@ export class Humanoid {
     }
     out.copy(G.o).addScaledVector(G.a, 0.06).lerp(RIG.gripBall, g);
     return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+  }
+  // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
+  // than life (game.js's visibility boost) is moved out along it, so it sits in the fingers, not over them.
+  gripOut(out) {
+    this.update();
+    const G = RIG.grip;
+    if (!RIG.gripOutB) { this.gripBall(_v); const d = RIG.gripBall.clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
+    return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
   // index and middle (its axis across the hand), into q.
