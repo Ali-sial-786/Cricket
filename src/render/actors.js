@@ -283,6 +283,7 @@ export class FielderActor extends Actor {
     this.foldArms = this.keeper ? 0 : 0.25;
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
     this._rdv = 0;                     // (set by move())
+    this._kl = null;                   // (the keeper's read of an edge coming to him: keeper gather pose)
     this._lk = { L: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, any: false };     // (lockFeet)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
@@ -303,7 +304,7 @@ export class FielderActor extends Actor {
     const ta = act ? t - act.t0 : 0;
     const clips = clipsReady();
     this.poseKey = act ? act.type : s.state;
-    if (!(this.keeper && (s.state === 'gather' || (act && (act.type === 'keep' || act.type === 'kmiss'))))) this.kCrouch = null;
+    if (!(this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0) || (act && (act.type === 'keep' || act.type === 'kmiss' || act.type === 'catch'))))) this.kCrouch = null;
     // The keeper going for a ball that is high or wide: timed so that he is
     // at full stretch as it reaches him (whether or not he gets there).
     const lp = this.keeper && s.leap && s.leap.how !== 'take' ? s.leap : null;
@@ -365,7 +366,7 @@ export class FielderActor extends Actor {
       }
       this.apply();
       locked = true;
-    } else if (s.state === 'celebrate' || (act && act.type === 'catch' && act.success && ta > 0.45)) {
+    } else if ((s.state === 'celebrate' && !(act && act.type === 'catch' && !act.dive && ta <= 0.45)) || (act && act.type === 'catch' && act.success && ta > 0.45)) {
       const k = sstep(0.3, 0.7, act ? ta : 1);
       if (clips) {
         // Both arms up and pumping, over whatever the legs are doing (so the
@@ -385,14 +386,24 @@ export class FielderActor extends Actor {
       applyClip(h, 'sad', ta - 0.7, sstep(0.7, 1.1, ta) * (1 - sstep(2.7, 3.2, ta)), MASK_ALL & ~MASK_LEGS);
       this.apply();
     } else if (act && act.type === 'catch' && ta < 0.6) {
-      if (this.speed > 0.3) this.locomote(t); else this.idle(t);
-      this.apply();
+      if (this.keeper) {
+        // (the keeper's catch: up out of his crouch from as low as he was, as for a ball he gathers)
+        poseIdle(h, t, 1);
+        poseReady(h, (this.kCrouch ?? 0.4) * (1 - sstep(0.15, 0.6, ta)), true);
+        this.apply();
+        this.plant(0.24, true);
+      } else {
+        if (this.speed > 0.3) this.locomote(t); else this.idle(t);
+        this.apply();
+      }
       if (act.target && act.success && !act.dive) {
-        // (taken: the hands give with it, in toward the chest)
+        // (taken: the hands round it where it met them, then in toward the chest with it)
         h.update();
+        this.inFront(_e2v.copy(act.target), 0.2);
         h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
-        this.reachBoth(_e.lerpVectors(act.target, _e, sstep(0.03, 0.3, ta)), 1);
-      } else if (act.target) this.reachBoth(act.target, 1);
+        this.reachBoth(_e.lerpVectors(_e2v, _e, sstep(0.05, 0.35, ta)), 1);
+      } else if (act.target && !act.dive) this.reachBoth(this.inFront(_e2v.copy(act.target), 0.2), 1);
+      else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
     } else if (act && act.type === 'break') {
       // Stumping: lunge in and sweep the gloves (ball in the right) into the bails.
@@ -448,20 +459,22 @@ export class FielderActor extends Actor {
         this.reachBoth(act.target, 1);
         if (rw < 1) ARMS6.forEach((n, i) => { _q.copy(B[n].quaternion); B[n].quaternion.copy(Q[i]).slerp(_q, rw); });
       } else { this.forward(_fwd); poseArms(h, _fwd, 'hips', sstep(0.6, 1.0, ta) * (1 - sstep(1.5, 1.9, ta)), t, this._gs); }
-    } else if (this.keeper && s.state === 'gather') {
+    } else if (this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0 && !act))) {
       // Moving across with the line of the ball: low, on his toes, gloves
       // ready; as it arrives he comes up to its height (a ball at the chest is
-      // not taken from a squat).
-      const lu = s.leap ? t - s.leap.t : -9;
-      const y = s.leap ? s.leap.y : 0.3;
+      // not taken from a squat). (An edge he goes for as a catch: the same, to where it will reach him.)
+      let L = s.leap;
+      if (!L && s.under >= 0) { L = this._kl || (this._kl = { t: 0, x: 0, y: 0, how: 'take' }); L.t = t + s.under; L.x = s.ux; L.y = ctx.ball ? mix(s.uy, ctx.ball.y, sstep(0.3, 0.08, s.under)) : s.uy; }      // (to the ball itself as it gets to him)
+      const lu = L ? t - L.t : -9;
+      const y = L ? L.y : 0.3;
       const want = mix(KEEP_LOW, clamp(KEEP_LOW - (y - 0.35) * 0.62, 0.12, KEEP_LOW), sstep(-0.5, -0.12, lu));
       if (this.kCrouch == null) this.kCrouch = this.ready > 0.05 ? clamp(this.ready, 0.12, 1) : want;     // (from his set stance)
       this.kCrouch += clamp(want - this.kCrouch, -2.5 * dt, 2.5 * dt);
       poseIdle(h, t, 1);
       poseReady(h, this.kCrouch, true);
       // (his weight goes across over the foot on the side it is coming, as he rises with it)
-      if (s.leap) {
-        const lx = clamp((s.leap.x - this.pos.x) * Math.cos(this.heading), -0.5, 0.5);
+      if (L) {
+        const lx = clamp((L.x - this.pos.x) * Math.cos(this.heading), -0.5, 0.5);
         h.bones.hips.position.x += lx * 0.14 * sstep(-0.6, -0.2, lu) / h.root.scale.x;
         h.addRot('spine', 0, 0, -lx * 0.25 * sstep(-0.6, -0.2, lu));
       }
@@ -470,10 +483,10 @@ export class FielderActor extends Actor {
       // (the gloves low and together, then across to its line and up with it as it rises off the pitch -- at
       // the ball's own height, never ahead of it -- to where it will reach him)
       this.glovesFront(clamp(this.kCrouch / 0.5, 0, 1));
-      const gw = s.leap ? sstep(-0.5, -0.2, lu) : 0;
+      const gw = L ? sstep(-0.5, -0.2, lu) : 0;
       if (gw > 0.001) {
-        const ly = clamp(s.leap.y, 0.15, 2.0), y = ctx.ball && lu < 0 ? clamp(ctx.ball.y, 0.15, Math.max(0.15, ly)) : ly;
-        this.reachBlend(_e.set(s.leap.x, mix(y, ly, sstep(-0.12, -0.02, lu)), this.pos.z - 0.25), gw);
+        const ly = clamp(L.y, 0.15, 2.0), y = ctx.ball && lu < 0 ? clamp(ctx.ball.y, 0.15, Math.max(0.15, ly)) : ly;
+        this.reachBlend(_e.set(L.x, mix(y, ly, sstep(-0.12, -0.02, lu)), this.pos.z - 0.25), gw);
       }
     } else if (clips && !this.keeper && !act && s.under >= 0 && s.under < UNDER_SHOW && this.speed <= 0.25) {
       // Under a catch he has judged, and still: weight even, knees soft, the upper back arched a little so
@@ -487,7 +500,7 @@ export class FielderActor extends Actor {
         h.addRot('spine', -0.06 * up, 0, 0); h.addRot('chest', -0.2 * up, 0, 0);
       }
       this.apply();
-      if (w > 0.001) this.handsUnder(s, w);
+      if (w > 0.001) this.handsUnder(s, w, ctx.ball);
       locked = !this.far;
     } else if (this.speed > 0.25) {
       this.poseKey = 'move';
@@ -501,7 +514,7 @@ export class FielderActor extends Actor {
         h.addRot('spine', -0.05, 0, 0); h.addRot('neck', -0.04, 0, 0);
       }
       this.apply();
-      if (!act && !this.keeper && s.under >= 0 && s.under < UNDER_LATE) this.handsUnder(s, sstep(UNDER_LATE, 0.1, s.under));      // (taking it on the move)
+      if (!act && !this.keeper && s.under >= 0 && s.under < UNDER_LATE) this.handsUnder(s, sstep(UNDER_LATE, 0.25, s.under), ctx.ball);      // (taking it on the move)
       gest = !act && !s.ceremony;
       // (setting off, pulling up, walking: the planted foot stays planted while the body goes over it; at a run
       // the stride already matches the ground covered)
@@ -731,10 +744,30 @@ export class FielderActor extends Actor {
   }
   // Both hands up to where a catch he is under will come down (s.ux, s.uy, s.uz), by w; not for one
   // coming down behind him (he takes that over his shoulder: the catch's own reach does it).
-  handsUnder(s, w) {
+  // (where the ball will come down can be right over his feet -- he stood where it lands: the hands go out
+  // in front of the face / chest on its line, where a catcher's are, not into his own body; one coming down
+  // well behind him is left to the turn or the over-the-shoulder take)
+  handsUnder(s, w, ball = null) {
     this.forward(_fwd);
-    if ((s.ux - this.pos.x) * _fwd.x + (s.uz - this.pos.z) * _fwd.z < 0.1) return;
-    this.reachBlend(_e.set(s.ux, s.uy, s.uz), w);
+    if ((s.ux - this.pos.x) * _fwd.x + (s.uz - this.pos.z) * _fwd.z < -0.5) {
+      // coming down behind him: standing, he is turning to it (his hands wait); on the run, he takes it over his
+      // shoulder -- both hands out in front, a basket at chest height, his head turned back to the ball
+      if (this.speed < 1.5) return;
+      _e.set(this.pos.x + _fwd.x * 0.45, 1.25 * this.h.root.scale.y, this.pos.z + _fwd.z * 0.45);
+    } else this.inFront(_e.set(s.ux, s.uy, s.uz), 0.32);
+    // (over its last moments the hands go to meet the ball itself -- where it really is, a little off the
+    // predicted line -- and close round it, into the chest if that is where it is coming)
+    const k = ball && s.under < 0.2 ? sstep(0.2, 0.04, s.under) : 0;
+    if (k > 0) { this.inFront(_e2v.set(ball.x, Math.max(0.9, Math.min(ball.y, s.uy + 0.25)), ball.z), 0.2); _e.lerp(_e2v, k); }
+    this.reachBlend(_e, w);
+  }
+  // A point for both hands near p: at least `ahead` m in front of him (and within 0.4 m to either side).
+  inFront(p, ahead) {
+    this.forward(_fwd);
+    const dx = p.x - this.pos.x, dz = p.z - this.pos.z, f = dx * _fwd.x + dz * _fwd.z, l = clamp(dx * _fwd.z - dz * _fwd.x, -0.4, 0.4);
+    const fa = Math.max(ahead, f);
+    p.x = this.pos.x + _fwd.x * fa + _fwd.z * l; p.z = this.pos.z + _fwd.z * fa - _fwd.x * l;
+    return p;
   }
   // Both hands to target, by w of the way from where the pose has them.
   reachBlend(target, w) {
@@ -767,7 +800,7 @@ const WRIST_MIN = 0.1;               // wrist above the turf when a hand reaches
 const THROW_LEAD = 0.47;            // the logic starts the throw this long before the ball leaves the hand
 const THROW_FOLLOW = 1.3;           // follow-through playback rate
 const UNDER_SHOW = 1.6, UNDER_HANDS = 0.45;   // s before a judged catch comes down: he starts to get set / his hands are up
-const UNDER_LATE = 0.35;            // s: arriving on the move, his hands come up this late
+const UNDER_LATE = 0.5;             // s: arriving on the move, his hands come up from this late (up by 0.25 s)
 // Over the clip's low, wide legs: leaning in, eyes up, hands out in front
 // ready to move either way (local x / z rotations, slerped in).
 const READY_TOP = [['spine', 0.36, 0], ['chest', 0.12, 0], ['neck', -0.22, 0], ['head', -0.18, 0],
@@ -2703,7 +2736,7 @@ export class BatterActor extends Actor {
     h.syncShadow();
   }
 }
-const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new THREE.Vector3();
+const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new THREE.Vector3(), _e2v = new THREE.Vector3();
 const _kpL = new THREE.Vector3(), _kpR = new THREE.Vector3();
 const _bottomGrip = new THREE.Vector3(), _gripPole = new THREE.Vector3();
 const _H = new THREE.Vector3(), _iL = new THREE.Vector3(), _iR = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _top = new THREE.Vector3();
