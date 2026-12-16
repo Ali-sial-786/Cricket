@@ -262,7 +262,8 @@ export const CONFIG = {
     // once it is over `from` (fully at from + span), standing a stride out (outM m, `out` of the time) or backing
     // away to leg (awayM m); expecting it, a yorker is (1 - ready x expect) as hard to dig out; set up for it and
     // given another length, x `caught` as hard.
-    fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2 },
+    fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2,
+      spinOut: 0.6, spinOutM: [0.9, 1.5], acrossM: [0.25, 0.4] },   // (to the spinner: down the pitch spinOut of the time, else across to off)
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
