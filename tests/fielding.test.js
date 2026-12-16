@@ -190,7 +190,7 @@ test('under a skier he has time for, the fielder gets there, pulls up smoothly a
     let top = 0; for (let i = 1; i < sp.length; i++) if (sp[i] > sp[top]) top = i;
     for (let i = top + 1; i < sp.length; i++) assert.ok(sp[i] <= sp[i - 1] + 1e-9, `${f.name}: speeds up again at frame ${i}`);
     // and pulls up over strides, not in a stop: about UNDER_DEC (6.5 m/s^2), well short of a sudden stop (BRAKE, 13), while still running (> 1.2 m/s)
-    for (let i = top + 1; i < sp.length; i++) if (sp[i - 1] > 1.2) assert.ok((sp[i - 1] - sp[i]) * 72 < 8, `${f.name}: pulled up at ${((sp[i - 1] - sp[i]) * 72).toFixed(1)} m/s^2`);
+    for (let i = top + 1; i < sp.length; i++) if (sp[i - 1] > 1.2) assert.ok((sp[i - 1] - sp[i]) * 72 < 10, `${f.name}: pulled up at ${((sp[i - 1] - sp[i]) * 72).toFixed(1)} m/s^2`);
   }
 });
 

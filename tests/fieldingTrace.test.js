@@ -22,16 +22,19 @@
 // Same outcomes and frame counts; the passages differ from the first keeper take on.
 // Seed 5 once more in round 17: a man under a judged catch now stops within 0.12 m of his spot (was 0.35), so
 // the ball comes down in front of him where his hands are, not onto his chest. Same outcomes and frame count.
+// Seeds 2 and 5 once more in round 18: under a judged catch his spot is read again off the ball itself in its
+// last 1.5 s and he stands 0.5 m on along its line (was 0.35), the take as it reaches his palms (TAKE_HANDS),
+// so the ball comes down into his hands, not onto his forearms. Same outcomes; seed 2 is one frame longer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
   [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, '9e535e19', 11799],
+  [{ seed: 2, balls: 14, spinner: true }, '62634636', 11800],
   [{ seed: 3, balls: 14, bowlerFields: false }, 'aa95ef5f', 12050],
   [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '445fb919', 12484],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '2d3e29cd', 12484],
   [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],
 ];
 

@@ -221,7 +221,8 @@ const BRAKE = 13;            // m/s^2 pulling up
 // Under a catch (planChase's take, moveOne, update): a man with the time runs to where the ball will come
 // down to his hands, pulls up smoothly, gets still and waits for it; one without it runs through it as before.
 const TAKE_Y = 1.4;          // m: the ball taken at about the chest / chin by a man standing under it
-const STAND_BACK = 0.35;     // m: he stands this far on along its line from that point (his hands in front of him)
+const TAKE_HANDS = 0.12;     // m: his palms are this much above TAKE_Y (the figure's): the take is as the ball reaches them
+const STAND_BACK = 0.5;      // m: he stands this far on along its line from that point (where his palms are, out in front of him)
 const UNDER_DEC = 7.5;       // m/s^2: pulling up under it (a judged slow-down over a few strides, not BRAKE's sudden stop)
 const UNDER_NEAR = 0.12;      // m: this close, slow, he is there (his hands make up the rest)
 const UNDER_SPARE = 0.9;     // s: still, under it, this long before it comes down, when he has the time
@@ -722,6 +723,25 @@ export class Fielding {
     return Math.min(lo, brake);
   }
 
+  // The judged catch's spot, read again off the ball itself as it comes down (its last 1.5 s): the predicted
+  // path is a little off the real one (a ball meant for his hands came down on his chest); he shuffles to it.
+  refineTake(ball, t, dt) {
+    const p = this.plan, tk = p && p.take;
+    if (!tk || this.fielded || this.dropped || !airborne(ball) || ball.vel.y >= 0 || ball.pos.y <= TAKE_Y) return;
+    const g = this.cfg.physics.gravity, vy = ball.vel.y, h = ball.pos.y - TAKE_Y;
+    const tau = (vy + Math.sqrt(vy * vy + 2 * g * h)) / g;
+    if (tau > 1.5) return;
+    const hv = hyp(ball.vel.x, ball.vel.z);
+    tk.x = ball.pos.x + ball.vel.x * tau; tk.z = ball.pos.z + ball.vel.z * tau; tk.y = TAKE_Y;
+    tk.t = t + tau - (this.planT0 ?? t);
+    // (his spot moves to it at a shuffle's pace -- 0.5 m/s -- not at once: he is already pulling up)
+    const nx = hv > 0.5 ? tk.x + ball.vel.x / hv * STAND_BACK : tk.x, nz = hv > 0.5 ? tk.z + ball.vel.z / hv * STAND_BACK : tk.z;
+    const ex = nx - tk.sx, ez = nz - tk.sz, e = hyp(ex, ez), st = 0.5 * dt;
+    if (e > st) { tk.sx += ex / e * st; tk.sz += ez / e * st; } else { tk.sx = nx; tk.sz = nz; }
+    const f = this.fielders[p.fi];
+    if (f.state === 'chase' && f.target) f.target.set(tk.sx, 0, tk.sz);
+  }
+
   // Still under the catch he has judged (UNDER_AT of his spot, nearly stopped).
   isUnder(f) {
     const tk = this.underTake(f);
@@ -1181,6 +1201,7 @@ export class Fielding {
     if (this.hurry > 0) this.hurry = Math.max(0, this.hurry - dt);
     if (this.dead && this.started) this.goHome(dt, t);
     const watch = ball ? ball.pos : this.ballOverride ? this.ballOverride.pos : null;
+    if (ball) this.refineTake(ball, t, dt);
     const FF = this.fielders;
     this.nStatic = -1;
     _step[0] = dt; _step[1] = t;
@@ -1216,7 +1237,7 @@ export class Fielding {
         f.prevDist = dxz;
         let arriving = dxz < F.reach || (dxz < reach && dxz > prev);
         // (a man still under it waits for it to come down to his hands, unless it is going past him)
-        if (arriving && dxz <= prev && ball.pos.y > TAKE_Y && this.isUnder(f)) arriving = false;
+        if (arriving && dxz <= prev && ball.pos.y > TAKE_Y + TAKE_HANDS && this.isUnder(f)) arriving = false;
         if (arriving && ball.pos.y < F.catchHeightMax && ball.pos.y > 0.05) {
           const success = this.tryCatch(f, ball, dxz, p, t);
           f.action = this.catchAction(f, ball, dxz, t, success);

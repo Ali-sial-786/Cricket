@@ -399,10 +399,10 @@ export class FielderActor extends Actor {
       if (act.target && act.success && !act.dive) {
         // (taken: the hands round it where it met them, then in toward the chest with it)
         h.update();
-        this.inFront(_e2v.copy(act.target), 0.2);
+        this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD));
         h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
         this.reachBoth(_e.lerpVectors(_e2v, _e, sstep(0.05, 0.35, ta)), 1);
-      } else if (act.target && !act.dive) this.reachBoth(this.inFront(_e2v.copy(act.target), 0.2), 1);
+      } else if (act.target && !act.dive) this.reachBoth(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), 1);
       else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
     } else if (act && act.type === 'break') {
@@ -758,8 +758,17 @@ export class FielderActor extends Actor {
     // (over its last moments the hands go to meet the ball itself -- where it really is, a little off the
     // predicted line -- and close round it, into the chest if that is where it is coming)
     const k = ball && s.under < 0.2 ? sstep(0.2, 0.04, s.under) : 0;
-    if (k > 0) { this.inFront(_e2v.set(ball.x, Math.max(0.9, Math.min(ball.y, s.uy + 0.25)), ball.z), 0.2); _e.lerp(_e2v, k); }
+    if (k > 0) { this.palmsAt(this.inFront(_e2v.set(ball.x, Math.max(0.9, Math.min(ball.y, s.uy + 0.25)), ball.z), PALM_AHEAD)); _e.lerp(_e2v, k); }
     this.reachBlend(_e, w);
+  }
+  // The wrists for the palms to be at p (the ball): a hand's length back from it toward the chest.
+  palmsAt(p) {
+    const h = this.h;
+    h.update();
+    h.worldPos('chest', _d);
+    const dx = p.x - _d.x, dy = p.y - _d.y, dz = p.z - _d.z, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, k = PALM_IN * h.root.scale.y / l;
+    p.x -= dx * k; p.y -= dy * k; p.z -= dz * k;
+    return p;
   }
   // A point for both hands near p: at least `ahead` m in front of him (and within 0.4 m to either side).
   inFront(p, ahead) {
@@ -800,6 +809,8 @@ const WRIST_MIN = 0.1;               // wrist above the turf when a hand reaches
 const THROW_LEAD = 0.47;            // the logic starts the throw this long before the ball leaves the hand
 const THROW_FOLLOW = 1.3;           // follow-through playback rate
 const UNDER_SHOW = 1.6, UNDER_HANDS = 0.45;   // s before a judged catch comes down: he starts to get set / his hands are up
+const PALM_AHEAD = 0.14;            // m: the ball taken no nearer his chest than this (one coming onto it is cradled there)
+const PALM_IN = 0.08;               // m: wrist to the middle of the palm, for the ball to land in the palms (palmsAt)
 const UNDER_LATE = 0.5;             // s: arriving on the move, his hands come up from this late (up by 0.25 s)
 // Over the clip's low, wide legs: leaning in, eyes up, hands out in front
 // ready to move either way (local x / z rotations, slerped in).
