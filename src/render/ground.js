@@ -122,18 +122,23 @@ function detailTexture() {
       CK[j] = v < 0 ? Math.min(CK[j], v * k) : CK[j] < 0 ? CK[j] : Math.max(CK[j], v * k);
     }
   };
+  // A fissure, not a line on the surface: a real width (both ends narrowing), a soft-edged dark
+  // groove with a darker bottom, and a lighter crumbled rim along both sides; a branch only rarely
+  // (REVIEW15: thin dark tapering lines with side-branches read as twigs lying on the pitch).
   const crack = (x, y, a, len, w, depth) => {
-    const lip = q() < 0.5 ? 1 : -1, drift = (q() - 0.5) * 0.05;
+    const drift = (q() - 0.5) * 0.05;
     for (let t = 0; t < len; t += 0.7) {
       if (t % 5 < 0.7) a += (q() - 0.5) * 0.42 + drift * 1.5;       // a small jag every few texels
-      const ww = w * (1 - 0.75 * t / len) * (0.8 + 0.4 * q());
-      dot(x - Math.sin(a) * (ww + 1.3) * lip, y + Math.cos(a) * (ww + 1.3) * lip, Math.max(0.5, ww * 0.6), 0.16);
-      dot(x, y, Math.max(0.35, ww), -0.32 - 0.13 * Math.min(1, ww));
-      if (depth < 1 && t > 6 && q() < 0.011) crack(x, y, a + (q() < 0.5 ? 1 : -1) * (0.6 + q() * 0.6), len * (0.2 + q() * 0.3), w * 0.6, depth + 1);
+      const ww = w * Math.sqrt(Math.sin(Math.PI * Math.min(1, (t + 1) / (len + 2)))) * (0.85 + 0.3 * q());
+      const nx = -Math.sin(a), ny = Math.cos(a);
+      for (const sd of [-1, 1]) dot(x + nx * (ww + 1.1) * sd, y + ny * (ww + 1.1) * sd, 0.9, 0.11);
+      dot(x, y, Math.max(0.5, ww), -0.17);
+      dot(x, y, Math.max(0.35, ww * 0.45), -0.3);
+      if (depth < 1 && t > 10 && q() < 0.004) crack(x, y, a + (q() < 0.5 ? 1 : -1) * (0.6 + q() * 0.6), len * (0.2 + q() * 0.25), w * 0.7, depth + 1);
       x += Math.cos(a) * 0.7; y += Math.sin(a) * 0.7;
     }
   };
-  for (let i = 0; i < 22; i++) { const big = q(); crack(q() * N, q() * N, q() * Math.PI * 2, 25 + big * big * 150, 0.55 + big * 1.2, 0); }
+  for (let i = 0; i < 20; i++) { const big = q(); crack(q() * N, q() * N, q() * Math.PI * 2, 25 + big * big * 140, 1.0 + big * 1.4, 0); }
   // Whitewash: mostly solid, thin in soft patches, grainy.
   for (let i = 0; i < 160; i++) {
     const cx = q() * N, cy = q() * N, rr = 8 + q() * 26, v = 0.28 * q();
@@ -412,7 +417,7 @@ function pitchTexture() {
     const pts = [[x, z]], n = 2 + Math.floor(r() * 2), lip = r() < 0.5 ? 1 : -1;
     for (let s = 0; s < n; s++) { a += (r() - 0.5) * 0.7; const l = 0.04 + r() * 0.05; x += Math.cos(a) * l; z += Math.sin(a) * l; pts.push([x, z]); }
     const lines = [pts];
-    if (r() < 0.5) {
+    if (r() < 0.2) {
       const k = 1 + Math.floor(r() * (pts.length - 1)), p0 = pts[k - 1], p1 = pts[k], t = 0.3 + r() * 0.4;
       const bx = p0[0] + (p1[0] - p0[0]) * t, bz = p0[1] + (p1[1] - p0[1]) * t, ba = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) + (r() < 0.5 ? 1 : -1) * (0.7 + r() * 0.5), bl = 0.025 + r() * 0.035;
       lines.push([[bx, bz], [bx + Math.cos(ba) * bl, bz + Math.sin(ba) * bl]]);
@@ -421,7 +426,7 @@ function pitchTexture() {
     const path = (P, dx, dz) => { g.beginPath(); g.moveTo(P[0][0] + dx, P[0][1] + dz); for (const p of P) g.lineTo(p[0] + dx, p[1] + dz); };
     g.strokeStyle = rgb([232, 218, 182], 0.4); g.lineWidth = w * 0.9;
     for (const P of lines) { path(P, nx, nz); g.stroke(); }
-    const dark = 0.35 + r() * 0.25;
+    const dark = 0.26 + r() * 0.17;
     lines.forEach((P, k) => { g.strokeStyle = rgb([92, 70, 46], dark * (k ? 0.85 : 1)); g.lineWidth = w * (k ? 0.75 : 1); path(P, 0, 0); g.stroke(); });
   }
   // Ball marks on a good length at both ends, mostly in the off-stump channel.
@@ -615,7 +620,7 @@ const PITCH_FRAG = /* glsl */`
     // either set of stumps), few in the middle, fading out toward the strip's edges and under grass.
     float ends = min(abs(vWorld.z - uCrease.x), abs(vWorld.z - uCrease.y));
     float worn = (0.22 + 0.78 * smoothstep(10.5, 2.0, ends)) * (1.0 - smoothstep(0.75, 1.4, abs(vWorld.x))) * (1.0 - m.a);
-    alb *= 1.0 + (dt.a - 0.5) * 1.7 * worn;
+    alb *= 1.0 + (dt.a - 0.5) * 1.2 * worn;
     // Creases, in the end's own frame: s runs from the stumps toward the middle.
     vec2 p = vWorld.xz;
     bool bat = p.y > uCreaseX.w;
