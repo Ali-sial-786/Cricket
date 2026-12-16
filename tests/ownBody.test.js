@@ -64,10 +64,19 @@ test('through your eyes: no trunk, the legs whole from the thighs, the arms from
   assert.ok(gloves > 100 && glovesKept === gloves, `gloves ${glovesKept}/${gloves}`);
 });
 
-test('your arms end just above the elbow (FP_ELBOW), their rounded close on the upper arm, not over the bend', { skip }, async () => {
+test('your arms end on the bare upper arm, between the sleeve and the elbow; the thighs above the pads', { skip }, async () => {
   const { humanoid, rig } = await load();
   const J = rig.J, a = J.handL.clone().sub(J.shoulderL), e = J.elbowL.clone().sub(J.shoulderL).dot(a) / a.lengthSq();
   const end = humanoid.FP_ELBOW + humanoid.FP_CAP;
-  assert.ok(humanoid.FP_ELBOW < e && end <= e && e - humanoid.FP_ELBOW < 0.15, `elbow at ${e.toFixed(3)} of the arm, the close ${humanoid.FP_ELBOW}..${end}`);
+  // (the sleeve's hem: the furthest shirt vertex down the arm)
+  const h = new humanoid.Humanoid({ team: 'home', headgear: 'helmet', pads: true, gloves: true, playerGrip: true });
+  const g = h.mesh.geometry, P = g.attributes.position, K = g.attributes.kit, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
+  const onArm = (i) => { let w = 0; for (let k = 0; k < 4; k++) { const b = SI.getComponent(i, k); if (b === rig.index.shoulderL || b === rig.index.elbowL) w += SW.getComponent(i, k); } return w > 0.5; };
+  let hem = 0;
+  for (let i = 0; i < P.count; i++) if (K.getX(i) === 1 && P.getX(i) > 0.15 && onArm(i)) hem = Math.max(hem, new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)).sub(J.shoulderL).dot(a) / a.lengthSq());
+  assert.ok(hem < humanoid.FP_ELBOW && end < e, `sleeve to ${hem.toFixed(3)}, the close ${humanoid.FP_ELBOW}..${end.toFixed(2)}, the elbow at ${e.toFixed(3)}`);
   assert.ok(humanoid.FP_CAP * a.length() > 0.03, 'the close is long enough to be round, not a point');
+  // the thigh's close ends above the knee, so the pad's top has a leg in it
+  const [t0, tc] = humanoid.FP_THIGH;
+  assert.ok(t0 + tc < 0.8 && tc * J.hipL.distanceTo(J.kneeL) > 0.05, `thigh close ${t0}..${t0 + tc}`);
 });
