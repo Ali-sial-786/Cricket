@@ -1141,7 +1141,7 @@ function kitMaterial(fig = null) {
             transformed += objectNormal * 0.0012 * L5.w * lipM;
             float nw = fract(sin(L3.y * 91.7 + 0.3) * 437.5) * 2.0 - 1.0, nbr = fract(sin(L3.y * 53.1 + 1.7) * 251.3) * 2.0 - 1.0;
             float wing = exp(-pow((position.y - uFaceMisc.y + 0.002) / 0.008, 2.0)) * smoothstep(0.024, 0.008, ax) * smoothstep(0.13, 0.145, position.z);
-            transformed.x += position.x * 0.13 * nw * wing;
+            transformed.x += position.x * 0.08 * nw * wing;
             float bridge = smoothstep(0.009, 0.0, ax) * smoothstep(uEye.y + 0.006, uEye.y - 0.004, position.y) * smoothstep(uFaceMisc.y + 0.004, uFaceMisc.y + 0.016, position.y) * smoothstep(0.135, 0.15, position.z);
             transformed.z += 0.0016 * nbr * bridge;
             float js = fract(sin(L3.w * 77.3 + 2.1) * 311.7) * 2.0 - 1.0;
@@ -1471,6 +1471,20 @@ function kitMaterial(fig = null) {
         float pf = 1.0 - smoothstep(0.0004, 0.0009, fw);
         float pore = sin(vBind.x * 2600.0 + 2.2 * sin(vBind.y * 1700.0)) * sin(vBind.y * 2400.0 + 2.0 * sin(vBind.x * 1900.0));   // (warped harder: no rows)
         kitH += pf * 0.000015 * pore;
+        // skin texture that still reads at arm's length (REVIEW14 #9: smooth, plasticky at 0.8 m, where a
+        // pixel is ~1 mm and the pores are gone): two warped octaves of fine relief and colour, 4-8 mm
+        // across, each faded by its own screen rate before it can alias; the warm/cool and light/dark
+        // blotches of real skin; and a sheen broken up by them, so the highlights are patchy, not a coat
+        { vec2 sp = vBind.xy * vec2(1.0, 1.07) + vBind.z * 0.6;
+          float o1 = sin(sp.x * 820.0 + 2.3 * sin(sp.y * 610.0 + 1.7)) * sin(sp.y * 760.0 + 2.1 * sin(sp.x * 540.0 + 0.4));
+          float o2 = sin(sp.x * 1430.0 - 1.9 * sin(sp.y * 1170.0)) * sin(sp.y * 1310.0 + 2.4 * sin(sp.x * 990.0 + 2.2));
+          float f1 = 1.0 - smoothstep(0.0012, 0.0024, fw), f2 = 1.0 - smoothstep(0.0007, 0.0014, fw);
+          float rough = 0.65 * o1 * f1 + 0.35 * o2 * f2;
+          kitH += 0.00003 * rough;
+          float bl = sin(sp.x * 310.0 + 1.8 * sin(sp.y * 270.0 + 0.9)) * sin(sp.y * 290.0 - 1.6 * sin(sp.x * 230.0 + 2.6));
+          float fb = 1.0 - smoothstep(0.003, 0.006, fw);
+          c *= mix(vec3(1.0), vec3(1.04, 0.97, 0.95), max(bl, 0.0) * 0.8 * fb) * (1.0 - 0.035 * rough - 0.03 * max(-bl, 0.0) * fb);
+          gSpec *= 0.7 + 0.45 * (0.5 + 0.5 * o1 * f1); }
         // (a broad mottling, warped: the product of two straight waves at 1.3 cm read as a grid at 3x, REVIEW12 #12)
         c *= 1.0 + 0.035 * sin(vBind.x * 190.0 + vBind.y * 70.0 + 1.6 * sin(vBind.y * 130.0)) * sin(vBind.y * 230.0 - vBind.x * 60.0 + 1.4 * sin(vBind.x * 150.0 + 1.0));
         // the eye sockets and under the cheekbones in shadow, the cheekbones and jaw edge lit; and age
@@ -1483,7 +1497,7 @@ function kitMaterial(fig = null) {
         float cbone = exp(-pow(length(vec2(ax - 0.048, yy - uEye.y + 0.022) / vec2(0.018, 0.008)), 2.0));
         float old = smoothstep(0.5, 1.0, age);      // (age 0.5 is about 35: nothing of it before)
         c *= (1.0 - (0.05 * sock + 0.04 * hollow) * shk) * (1.0 + 0.05 * cbone);
-        c *= mix(1.0, 0.3 + 1.4 * f.r, (0.12 + 0.6 * old) * shk);
+        c *= mix(1.0, 0.3 + 1.4 * f.r, (0.12 + 0.32 * old) * shk);       // (less for age than it was: an older man's creases read as dents, REVIEW14 #9)
         float fine = 1.0 - smoothstep(0.0005, 0.0011, fw);
         float fh = smoothstep(uEye.y + 0.03, uEye.y + 0.045, yy) * smoothstep(uEye.y + 0.08, uEye.y + 0.06, yy) * smoothstep(0.06, 0.03, ax);
         c *= 1.0 - old * 0.32 * fh * smoothstep(0.4, 1.0, sin(yy * 820.0 + sin(vBind.x * 40.0) * 1.5)) * fine;

@@ -88,13 +88,12 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0, nose + 0.0045, zF + 0.0065], [0.0088, 0.0064, 0.0085]), 0.01);
     d = smin(d, ell(ax, y, z, [0.0115, nose + 0.0045, zF + 0.001], [0.0078, 0.0072, 0.008]), 0.011);
     // lips, the line between them: the upper with a bow at its middle and a fuller edge; the philtrum's
-    // two ridges from the nose to the bow; the mouth's corners tucked in
+    // two ridges from the nose to the bow (no carved corners: they read as dents, REVIEW14 #9)
     d = smin(d, ell(ax, y, z, [0, mouth + 0.0055, zF - 0.0075], [0.0195, 0.0056, 0.0078]), 0.008);
     d = smin(d, ell(ax, y, z, [0.0045, mouth + 0.0066, zF - 0.0062], [0.0062, 0.0032, 0.0052]), 0.004);
     d = smin(d, ell(ax, y, z, [0, mouth - 0.006, zF - 0.0085], [0.0175, 0.0064, 0.0078]), 0.008);
     d = smin(d, pair((sx) => cone(sx, y, z, [0.0052, mouth + 0.011, zF - 0.0055], [0.0042, nose - 0.006, zF - 0.002], 0.0022, 0.0018), x, 0.004), 0.005);
     d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.021, 0.0011, 0.0085]), 0.0025);
-    d = smax(d, -ell(ax, y, z, [0.0208, mouth - 0.0003, zF - 0.0135], [0.003, 0.0032, 0.0042]), 0.004);
     if (eyes) {
       // sockets carved in front of each eyeball, lids over it with an almond opening
       d = smax(d, -ell(ax, y, z, [ex, E + 0.001, zE + 0.01], [0.017, 0.0115, 0.009]), 0.008);
