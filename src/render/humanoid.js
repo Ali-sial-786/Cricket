@@ -1480,10 +1480,10 @@ function kitMaterial(fig = null) {
           float o2 = sin(sp.x * 1430.0 - 1.9 * sin(sp.y * 1170.0)) * sin(sp.y * 1310.0 + 2.4 * sin(sp.x * 990.0 + 2.2));
           float f1 = 1.0 - smoothstep(0.0012, 0.0024, fw), f2 = 1.0 - smoothstep(0.0007, 0.0014, fw);
           float rough = 0.65 * o1 * f1 + 0.35 * o2 * f2;
-          kitH += 0.00003 * rough;
+          kitH += 0.00005 * rough;
           float bl = sin(sp.x * 310.0 + 1.8 * sin(sp.y * 270.0 + 0.9)) * sin(sp.y * 290.0 - 1.6 * sin(sp.x * 230.0 + 2.6));
           float fb = 1.0 - smoothstep(0.003, 0.006, fw);
-          c *= mix(vec3(1.0), vec3(1.04, 0.97, 0.95), max(bl, 0.0) * 0.8 * fb) * (1.0 - 0.035 * rough - 0.03 * max(-bl, 0.0) * fb);
+          c *= mix(vec3(1.0), vec3(1.06, 0.96, 0.94), max(bl, 0.0) * fb) * (1.0 - 0.06 * rough - 0.045 * max(-bl, 0.0) * fb);
           gSpec *= 0.7 + 0.45 * (0.5 + 0.5 * o1 * f1); }
         // (a broad mottling, warped: the product of two straight waves at 1.3 cm read as a grid at 3x, REVIEW12 #12)
         c *= 1.0 + 0.035 * sin(vBind.x * 190.0 + vBind.y * 70.0 + 1.6 * sin(vBind.y * 130.0)) * sin(vBind.y * 230.0 - vBind.x * 60.0 + 1.4 * sin(vBind.x * 150.0 + 1.0));
