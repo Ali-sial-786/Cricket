@@ -71,10 +71,10 @@ export const DIRECTOR = {
   fourChase: 15,                                 // m: a four's second take needs a fielder this near where it crosses
   arm: { back: 3.0, y: 2.5, side: 2.0, yawLim: 25 * D2R, yawWide: 70 * D2R, wideFor: 1.2 },   // m behind the bowler's stumps, m up, m to the bowling arm's side; it turns no more than this off the pitch (a boundary: up to yawWide, following the ball wideFor s past contact)
   // In the headset (no lens: ~100 deg) take 1 is cut in two (REVIEW16 D1): the release from behind the arm until
-  // `cut` s after it, then CLOSE IN, `d` m in front of the striker's crease, `side` m to one side, `y` up: 5.9 m
-  // from him, the striker in his stance ~225 px of the headset's 2208 (measured: 183 px at 6.6 m; ~70 px from
+  // `cut` s after it, then CLOSE IN, `d` m in front of the striker's crease, `side` m to one side, `y` up: 5.6 m
+  // from him, the striker in his stance ~230 px of the headset's 2208 (measured: 183 px at 6.6 m, 217 at 5.9; ~70 px from
   // behind the arm); the ball passes it 2.5 m off or more.
-  near: { cut: 0.12, d: 5.2, side: 2.8, y: 2.1 },
+  near: { cut: 0.12, d: 4.8, side: 2.8, y: 2.1 },
   line: { z: -5.5, y: 1.2, gap: 2.9, back: 3.2 },  // on the stumps' line, z (4.3 m in front of the batter); 1.2 m up (pad and stumps fill it); joins once the ball is this far past it
   crease: { d: 8.5, y: 1.4 },  // m square of the popping crease, m up
   cone: 20 * D2R,              // the middle of the view the ball is kept inside
