@@ -69,7 +69,12 @@ export const DIRECTOR = {
   freq: { foursFull: 1, closePerOver: 1 },
   findBall: { px: 5, trailPx: 4, maxScale: 10 },  // a far take's ball and trail drawn at least this many headset pixels (replay.js)
   fourChase: 15,                                 // m: a four's second take needs a fielder this near where it crosses
-  arm: { back: 3.0, y: 2.5, side: 2.0, yawLim: 25 * D2R, yawWide: 70 * D2R, wideFor: 1.2 },   // (a boundary: it turns up to yawWide, following the ball wideFor s past contact)  // m behind the bowler's stumps, m up, m to the bowling arm's side; it turns no more than this off the pitch
+  arm: { back: 3.0, y: 2.5, side: 2.0, yawLim: 25 * D2R, yawWide: 70 * D2R, wideFor: 1.2 },   // m behind the bowler's stumps, m up, m to the bowling arm's side; it turns no more than this off the pitch (a boundary: up to yawWide, following the ball wideFor s past contact)
+  // In the headset (no lens: ~100 deg) take 1 is cut in two (REVIEW16 D1): the release from behind the arm until
+  // `cut` s after it, then CLOSE IN, `d` m in front of the striker's crease, `side` m to one side, `y` up: 5.9 m
+  // from him, the striker in his stance ~225 px of the headset's 2208 (measured: 183 px at 6.6 m; ~70 px from
+  // behind the arm); the ball passes it 2.5 m off or more.
+  near: { cut: 0.12, d: 5.2, side: 2.8, y: 2.1 },
   line: { z: -5.5, y: 1.2, gap: 2.9, back: 3.2 },  // on the stumps' line, z (4.3 m in front of the batter); 1.2 m up (pad and stumps fill it); joins once the ball is this far past it
   crease: { d: 8.5, y: 1.4 },  // m square of the popping crease, m up
   cone: 20 * D2R,              // the middle of the view the ball is kept inside
@@ -77,7 +82,7 @@ export const DIRECTOR = {
   share: 0.4,                  // of a turn too quick to make, the part made before the ball gets there
   rim: 60,                     // m from the middle: no camera further out (inside the rope, clear of the boards)
   // turn limits: headset gentle, monitor brisker
-  xr: { wMax: 60 * D2R, wAcc: 150 * D2R },
+  xr: { wMax: 25 * D2R, wAcc: 60 * D2R },          // (REVIEW16 D2: a pan of 40-60 deg/s in the headset is a comfort risk)
   desk: { wMax: 110 * D2R, wAcc: 360 * D2R },
   // the monitor's lens per angle (vertical fov, degrees)
   fov: { arm: 27, line: 42, crease: 36, track: 40, wide: 48 },
@@ -98,7 +103,7 @@ export const DIRECTOR = {
 // The broadcast positions a later take's camera comes from (DIRECTOR / takeOK): fixed ones round the
 // ground, and the ones placed from the moment itself (CANON's descriptions).
 export const CANON = {
-  arm: 'behind the bowler\'s arm (take 1)', line: 'on the line of the stumps in front of the batter', square: 'side-on at the popping crease, either side',
+  arm: 'behind the bowler\'s arm (take 1)', armNear: 'take 1 in the headset, after the release: in front of the striker, to the arm\'s side (CLOSE IN)', line: 'on the line of the stumps in front of the batter', square: 'side-on at the popping crease, either side',
   stroke: 'side-on to the striker, in front of square, 4.5-6.5 m, chest high (the shot itself)',
   catch: 'three-quarter on from the fielder\'s front, 5-8 m, chest high', rope: 'inside the rope by where a four goes over', crowd: 'in front of the seats where a six comes down',
   highEnd: 'high behind an end, looking down the ground', highSide: 'high on the side of the ground a six goes to, inside the rope', keeperHigh: 'high behind the keeper', cover: 'cover, inside the rope', midwicket: 'mid-wicket, inside the rope', longOff: 'long-off, high', longOn: 'long-on, high',
@@ -176,11 +181,14 @@ export function missBy(pass) {
 // Returns the plan: { story, tier, n, du, len, T, X, Y, Z, W (yaw), P (pitch, monitor), S (shot), R (rate),
 //   shots, segs, cuts (sample indices), start, end (tape s) } or null.
 export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes = 0 }) {
-  const R = recipe(story, tier, m, tape);
+  const R = recipe(story, tier, m, tape, false, xr);
   if (!R || !R.segs.length) return null;
   R.takes = R.takes.filter((tk, j, A) => tk.seg < (j + 1 < A.length ? A[j + 1].seg : R.segs.length));   // (a take with nothing in it is none)
-  if (maxTakes > 0 && R.takes.length > maxTakes) { R.segs.length = R.takes[maxTakes].seg; R.takes.length = maxTakes; }   // (replayTakes: take 1 only)
+  // (replayTakes: take 1 only; take 1's CLOSE IN half (near) is part of it)
+  if (maxTakes > 0) { let n = 0; const j = R.takes.findIndex((t) => !t.near && ++n > maxTakes); if (j > 0) { R.segs.length = R.takes[j].seg; R.takes.length = j; } }
   const lim = xr ? DIRECTOR.xr : DIRECTOR.desk;
+  // (the plan's take j in the recipe's list, where take 1's CLOSE IN half is an entry of its own)
+  const rIdx = (j) => { let n = -1; for (let k = 0; k < R.takes.length; k++) if (!R.takes[k].near && ++n === j) return k; return -1; };
   let p = layout(R, tape, lim, xr);
   // A later take whose camera does not pass the checks is left out (take 1 always plays): no take rather
   // than a weird one. (Laid out again without it: once more at most.)
@@ -190,30 +198,32 @@ export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes
   for (let round = 0; check && round < 10; round++) {
     let again = false;
     for (let j = 1; j < p.takes.length; j++) {
+      if (p.takes[j].near) continue;                      // (take 1's own close half: no broadcast checks)
       const sh = p.shots[p.takes[j].shot], r = takeOK(p, j, tape);
       if (r.ok) continue;
       tried.push(`${sh.canon}: ${r.why}`);
       if (sh.cands && sh.cands.length > 1) { const c = sh.pos; sh.cands = sh.cands.filter((q) => hypot2(q.x - c.x, q.z - c.z) > 1.2); again = true; }
-      else if (sh.alt) { const a = sh.alt; for (const k of Object.keys(sh)) if (k !== 'i0' && k !== 'i1') delete sh[k]; Object.assign(sh, a); if (a.title) R.takes[j].name = a.title; again = true; }
+      else if (sh.alt) { const a = sh.alt; for (const k of Object.keys(sh)) if (k !== 'i0' && k !== 'i1') delete sh[k]; Object.assign(sh, a); if (a.title) R.takes[rIdx(j)].name = a.title; again = true; }
     }
     if (!again) break;
     p = layout(R, tape, lim, xr);
   }
   const drop = [], why = [];
-  for (let j = 1; check && j < p.takes.length; j++) { const r = takeOK(p, j, tape); if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
+  for (let j = 1; check && j < p.takes.length; j++) { if (p.takes[j].near) continue; const r = takeOK(p, j, tape); if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
   if (drop.length) {
     const keep = [], takes = [];
-    for (let j = 0; j < R.takes.length; j++) {
+    for (let j = 0, rj = -1; j < R.takes.length; j++) {
       const a = R.takes[j].seg, b = j + 1 < R.takes.length ? R.takes[j + 1].seg : R.segs.length;
-      if (drop.includes(j)) continue;
+      if (!R.takes[j].near) rj++;
+      if (drop.includes(rj)) continue;
       takes.push({ ...R.takes[j], seg: keep.length });
       for (let q = a; q < b; q++) keep.push(R.segs[q]);
     }
     R.segs = keep; R.takes = takes;
     p = layout(R, tape, lim, xr);
     // (a boundary whose own take 2 failed everywhere: THE SHOT, side-on to the batter, if it passes)
-    if ((story === 'four' || story === 'six') && m.hit != null && R.takes.length === 1 && maxTakes !== 1) {
-      const S2 = recipe(story, tier, m, tape, true);
+    if ((story === 'four' || story === 'six') && m.hit != null && p.takes.length === 1 && maxTakes !== 1) {
+      const S2 = recipe(story, tier, m, tape, true, xr);
       if (S2 && S2.takes.length > 1) {
         const q = layout(S2, tape, lim, xr), r = takeOK(q, 1, tape);
         if (r.ok) p = q; else why.push(`THE SHOT: ${r.why}`);
@@ -335,7 +345,7 @@ export function replayTakes(mode, story, tier, review, over) {
 // Real seconds a list of segments takes.
 export function segsLength(segs) { let s = 0; for (const g of segs) s += g.rate > 0 ? (g.b - g.a) / g.rate : g.dur; return s; }
 
-function recipe(story, tier, m, tape, stroke = false) {
+function recipe(story, tier, m, tape, stroke = false, xr = false) {
   const first = tape.first, last = tape.last, rel = m.release;
   if (rel == null || rel < first) return null;
   const S = DIRECTOR.slow, TK = DIRECTOR.takes;
@@ -351,6 +361,10 @@ function recipe(story, tier, m, tape, stroke = false) {
   const fit = (i0, B, cuts) => { for (const c of cuts) { if (lenFrom(i0) <= B + 1e-6) return; c(); } };
   const armPos = armSpot(tape, rel);
   const arm = (yawLim = DIRECTOR.arm.yawLim) => shot({ kind: 'arm', canon: 'arm', pos: { ...armPos }, face: { x: 0, y: 0.9, z: Z_BAT - POP }, follow: arr, yawLim });
+  // (CLOSE IN on the side the hit ball does not go to: it leaves away from you, never at you; no hit: the arm's side)
+  const NR = DIRECTOR.near, hb = hit != null ? ballAt(tape, hit + 0.3) : null, hs = hb && Math.abs(hb.x) > 0.6 ? -Math.sign(hb.x) : Math.sign(armPos.x) || 1;
+  const nearPos = { x: hs * NR.side, y: NR.y, z: Z_BAT - POP - NR.d };
+  const armNear = (yawLim) => shot({ kind: 'arm', canon: 'armNear', near: true, pos: { ...nearPos }, face: { x: 0, y: 0.9, z: Z_BAT - POP }, follow: arr, yawLim });
   const line = () => shot({ kind: 'line', canon: 'line', pos: { x: 0, y: DIRECTOR.line.y, z: DIRECTOR.line.z }, face: { x: 0, y: 0.6, z: Z_BAT - 0.6 }, follow: arr });
   // the line camera joins once the ball is past it (it is never whipped past your head)
   // (crossing that point on its way down: before the release the tape may hold the ball anywhere)
@@ -367,16 +381,26 @@ function recipe(story, tier, m, tape, stroke = false) {
   // (wide: a boundary's take 1 follows the ball away for DIRECTOR.arm.wideFor s, turning up to yawWide and
   // holding there if the ball goes further round or behind it: it never whips)
   const takeOne = (key, post = T1.post, wide = false) => {
-    k0 = arm(wide ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim);
+    const yl = wide ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim;
+    k0 = arm(yl);
+    const kn = xr ? armNear(yl) : k0, from = xr ? nearPos : armPos;
     const i0 = begin("REPLAY · BOWLER'S END", key), B = tier === 'routine' ? BUDGET.routine : wide ? TK.firstWide : TK.first, routine = tier === 'routine';
     const s0 = key - half, s1 = key + half;
-    const gone = hit != null && !wide ? leavesArm(tape, armPos, hit, s1 + post) : null;
+    const gone = hit != null && !wide ? leavesArm(tape, from, hit, s1 + post, xr ? 4 : 8) : null;   // (CLOSE IN: a ball hit back past it ends the take within 4 m)
     let end = Math.min(last, dead + 0.6, s1 + post, gone != null ? Math.max(s1 + 0.1, gone + 0.3) : Infinity);
     end = Math.max(end, Math.min(last, s1 + 0.1));
     let pre = T1.pre;
     // (never more than 1.1 s of build-up before the slow moment, whatever the marks say)
     const a0 = () => Math.max(rel - pre, s0 - 1.1);
-    const build = () => { segs.length = i0; if (routine) seg(a0(), end, 1, k0); else { seg(a0(), s0, 1, k0); seg(s0, s1, S, k0); seg(s1, end, 1, k0); } };
+    // (the headset: the release from behind the arm, then a cut to CLOSE IN for the rest; one take in the plan's
+    // count (takes[].near), so a replay keeps its one later take)
+    const build = () => {
+      segs.length = i0; takes.length = takes.findIndex((t) => t.seg === i0) + 1;
+      let a = a0();
+      if (xr) { const c = Math.min(s0 - 0.02, rel + DIRECTOR.near.cut); if (c > a + 0.05) { seg(a, c, 1, k0); takes.push({ seg: segs.length, name: 'CLOSE IN', key, near: true }); a = c; } }
+      const k = xr && takes[takes.length - 1].near ? kn : k0;
+      if (routine) seg(a, end, 1, k); else { seg(a, s0, 1, k); seg(Math.max(a, s0), s1, S, k); seg(s1, end, 1, k); }
+    };
     build();
     fit(i0, B, [() => { end = Math.max(s1 + 0.1, end - (lenFrom(i0) - B)); build(); }, () => { pre = 0.15; build(); }]);
     return end;
@@ -453,7 +477,8 @@ function recipe(story, tier, m, tape, stroke = false) {
     const stands = sas.map((sa) => ({ t: key + 0.1, x: Math.sin(sa) * sr, y: Math.max(subj.y, 2) + 3, z: CZ + Math.cos(sa) * sr }));
     const arc = { kind: 'track', canon: 'fixed', arc: true, findBall: true, title: 'THE ARC', cands: FIXED.filter((c) => /^long|keeperHigh/.test(c.name)), stand: { ...stands[0], t: key - 0.7 }, stands: stands.map((a) => ({ ...a, t: key - 0.7 })), lookMax: 50, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
     const behind = Math.abs(subj.x) < SCREEN.half + 2.5 && Math.abs(subj.z - CZ) > SCREEN.dist - 2;
-    const k2 = shot(behind ? arc : { kind: 'track', canon: 'crowd', rope: true, seats: true, stand: stands[0], stands, fov: DIRECTOR.fov.track, subj, dists: [10, 12.5, 15], heights: [2.5], endDist: [10, 15], rimMax: Math.max(63.5, Math.min(re + (screened ? 5 : 2), 82)), kMax: screened ? 18 : 8, alt: arc });
+    // (in the headset the middle 40 deg is under half the view: people half of it is the seats across the view)
+    const k2 = shot(behind ? arc : { kind: 'track', canon: 'crowd', rope: true, seats: true, stand: stands[0], stands, crowdMin: xr ? 0.45 : undefined, fov: DIRECTOR.fov.track, subj, dists: [10, 12.5, 15], heights: [2.5], endDist: [10, 15], rimMax: Math.max(63.5, Math.min(re + (screened ? 5 : 2), 82)), kMax: screened ? 18 : 8, alt: arc });
     takeTwo(k2, behind ? 'THE ARC' : 'IN THE CROWD', key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + 0.9));
     return { story, tier, shots, segs, takes, key: hit, focus: key };
   }
@@ -497,7 +522,7 @@ function recipe(story, tier, m, tape, stroke = false) {
     seg(a, b, 1, k2);
     return { story, tier, shots, segs, takes, key: hit };
   }
-  return recipe('routine', tier, m, tape);
+  return recipe('routine', tier, m, tape, false, xr);
 }
 
 // Take 1's spot: DIRECTOR.arm.back m behind the bowler's stumps, to the side the ball was let go from (the
@@ -511,13 +536,13 @@ function armSpot(tape, rel) {
 // The first moment after t0 (up to t1) the ball is out of the bowler's-end camera's gentle reach: more than
 // its turn limit off straight down the pitch, within 8 m of it (a straight hit back over it) or more than 35°
 // above it. null: it stays in view.
-function leavesArm(tape, A, t0, t1) {
+function leavesArm(tape, A, t0, t1, backR = 8) {
   const lim = DIRECTOR.arm.yawLim + DIRECTOR.cone, b0 = Math.atan2(-A.x, Z_BAT - POP - A.z);
   let back = false;
   return firstWhen(tape, t0 + 0.05, t1, (p) => {
     const dx = p.x - A.x, dz = p.z - A.z, h = hypot2(dx, dz);
     if (p.z < -1) back = true;                       // (coming back down the pitch)
-    return Math.abs(wrap(Math.atan2(dx, dz) - b0)) > lim || (back && h < 8) || Math.atan2(p.y - A.y, Math.max(0.5, h)) > 35 * D2R;
+    return Math.abs(wrap(Math.atan2(dx, dz) - b0)) > lim || (back && h < backR) || Math.atan2(p.y - A.y, Math.max(0.5, h)) > 35 * D2R;
   });
 }
 
@@ -789,11 +814,14 @@ function layout(R, tape, lim, xr) {
   for (let i = 0; i < n; i++) {
     const u = Math.min(len, i * du);
     while (si < segs.length - 1 && u > u0 + segLen(segs[si]) + 1e-9) { u0 += segLen(segs[si]); si++; }
-    while (takes.length < RK.length && RK[takes.length].seg <= si) { const tk = RK[takes.length]; takes.push({ i, name: tk.name, key: tk.key, shot: segs[tk.seg].shot }); }
+    while (takes.length < RK.length && RK[takes.length].seg <= si) { const tk = RK[takes.length]; takes.push({ i, name: tk.name, key: tk.key, shot: segs[tk.seg].shot, near: !!tk.near }); }
     const g = segs[si];
     T[i] = g.rate > 0 ? Math.min(g.b, g.a + (u - u0) * g.rate) : g.a;
     S[i] = g.shot; RT[i] = g.rate;
   }
+  // (take 1's CLOSE IN half is part of take 1: one take, its cut kept in `split`)
+  const split = takes.filter((t) => t.near).map((t) => t.i);
+  for (let j = takes.length - 1; j > 0; j--) if (takes[j].near) takes.splice(j, 1);
   // where each shot stands (a track spot is picked from the ball over its samples)
   const o = { x: 0, y: 0, z: 0 }, o2 = { x: 0, y: 0, z: 0 };
   for (let k = 0; k < R.shots.length; k++) {
@@ -833,6 +861,13 @@ function layout(R, tape, lim, xr) {
         hx = o.x; hy = o.y; hz = o.z; seen = true;
         if (tape.figure && tape.figure(sh.pair, T[i], o2)) { hx += (o2.x - hx) * 0.65; hz += (o2.z - hz) * 0.65; }   // (nearer him: he is the subject)
       }
+      else if (xr && sh.stand && sh.seats) {
+        // (half way between the ball coming in and where it comes down, then between the landing and the seats,
+        // then on to the seats over 0.6 s once it is in: a slow drift, the turn capped as all of them are)
+        const u = clamp((T[i] - sh.stand.t) / 0.6, 0, 1) * 0.5 + 0.5;
+        hx = sh.subj.x + (sh.look.x - sh.subj.x) * u; hy = sh.look.y; hz = sh.subj.z + (sh.look.z - sh.subj.z) * u;
+        if (T[i] < sh.stand.t && tape.ball(T[i], o)) { hx = (hx + o.x) / 2; hz = (hz + o.z) / 2; }
+      }   // (the headset: on the seats it comes down in all through, the ball flying in across a 100 deg view; no pan, REVIEW16 D1/D2)
       else if (sh.stand && T[i] >= sh.stand.t) { const u = clamp((T[i] - sh.stand.t) / 0.5, 0, 1); hx += (sh.look.x - hx) * u; hy += (sh.look.y - hy) * u; hz += (sh.look.z - hz) * u; }   // (a six: on to the stand going up)
       else if (follow && tape.ball(T[i], o)) {
         // (the bowler's-end take holds its last direction once the ball is beyond its turn limit, within 12 m of it
@@ -850,7 +885,7 @@ function layout(R, tape, lim, xr) {
   for (let i = 1; i < n; i++) if (S[i] !== S[i - 1]) cuts.push(i);
   let start = Infinity, end = -Infinity;
   for (const g of segs) { start = Math.min(start, g.a); end = Math.max(end, g.b); }
-  return { story: R.story, tier: R.tier, n, du, len, T, X, Y, Z, W, P, S, R: RT, shots: R.shots, segs, cuts, takes, start, end, key: R.key ?? null, focus: R.focus ?? null };
+  return { story: R.story, tier: R.tier, n, du, len, T, X, Y, Z, W, P, S, R: RT, shots: R.shots, segs, cuts, takes, split, start, end, key: R.key ?? null, focus: R.focus ?? null };
 }
 function segLen(g) { return g.rate > 0 ? (g.b - g.a) / g.rate : g.dur; }
 function firstVisible(tape, T, i, i1, o) { for (let j = i; j <= i1; j += 3) if (tape.ball(T[j], o)) return true; return false; }

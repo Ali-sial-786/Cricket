@@ -369,7 +369,7 @@ export class UI {
   // oz: the bowling run-up offset (the board comes with you to your mark).
   setHudPose(end, oz = 0) {
     const m = this.hud.mesh;
-    // Scaled up so the smallest text (HUD_MIN, 30 px) is a 16 px cap in the headset where the panel
+    // Scaled up so the smallest text (HUD_MIN, 38 px) is a 16 px cap in the headset where the panel
     // sits in your view (REVIEW13 #13); its bottom edge where it was. Its centre ~23-24 degrees off the
     // line you look down (was ~32): with a straight-ahead gaze all of it sits inside both eyes' views
     // with a margin (REVIEW14 #4), its near edge still ~8 degrees clear of the bowler / the batter.
@@ -1119,7 +1119,7 @@ function drawHud(g, W, H, d, st) {
     if (!r.fits || n < r.lines.length) reportOverflow(N, text, r.width, tw);
     g.fillStyle = color; g.textAlign = 'left'; g.textBaseline = 'middle';
     r.lines.slice(0, n).forEach((ln, i) => g.fillText(ln, M, y + r.size / 2 + i * r.lh));
-    y += r.size + (n - 1) * r.lh + 12;
+    y += r.size + (n - 1) * r.lh + 9;
   }
 }
 

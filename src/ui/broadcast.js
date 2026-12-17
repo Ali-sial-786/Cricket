@@ -92,7 +92,7 @@ const speedOf = (...texts) => {
 // area starts. Sized for the headset: the panel's canvas px is ~0.8 eye px
 // where it sits in your view, so no text is set below HUD_MIN (a 16 px cap
 // in the eye; REVIEW13 #13).
-export const HUD_MIN = 35;
+export const HUD_MIN = 38;
 export function drawScoreBug(g, W, H, d, st) {
   const N = 'hud', M = 26, F = HUD_MIN;
   // Title strip, review pips (DRS) on the right.
@@ -111,14 +111,14 @@ export function drawScoreBug(g, W, H, d, st) {
 
   // Score band: team block, score, overs; the last ball's speed on the right.
   // (None in the menus / mixed-reality set-up: nothing to score yet.)
-  const by = 58, bh = st || d.score ? 82 : -12;
+  const by = 58, bh = st || d.score ? 76 : -12;
   const speed = bh > 0 ? speedOf(d.last, d.big) : null;
   let right = W - M;
   if (speed) {
     const lw = caps(g, 'LAST BALL', right, by + 16, F, C.text2, { align: 'right' });
     g.font = font(600, F); const kw = g.measureText('km/h').width;
-    g.fillStyle = C.text2; g.textAlign = 'right'; g.fillText('km/h', right, by + 64);
-    g.font = font(900, 52); g.fillStyle = C.text; g.fillText(speed, right - kw - 8, by + 62);
+    g.fillStyle = C.text2; g.textAlign = 'right'; g.fillText('km/h', right, by + 60);
+    g.font = font(900, 50); g.fillStyle = C.text; g.fillText(speed, right - kw - 8, by + 58);
     right -= Math.max(lw, kw + 8 + g.measureText(speed).width) + 22;
     g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(right + 8, by + 8, 2, bh - 16);
   }
@@ -126,13 +126,13 @@ export function drawScoreBug(g, W, H, d, st) {
   if (bh > 0) teamBlock(g, team, M, by + 2, 112, bh - 4, team.short.length > 2 ? 32 : 44);
   const sx = M + 128;
   if (st) {
-    g.font = font(900, 74); g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = font(900, 70); g.textAlign = 'left'; g.textBaseline = 'middle';
     const score = `${st.runs}/${st.wkts}`;
-    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 74, 52, C.text, 'left', N);
+    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 70, 50, C.text, 'left', N);
     g.font = font(900, r.size);
     const ox = sx + Math.min(r.width, right - sx - 140) + 20;
     caps(g, 'OVERS', ox, by + 18, F, C.text2);
-    runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 62, Math.max(60, right - ox - 6), 'left', 0.28, F);
+    runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 58, Math.max(60, right - ox - 6), 'left', 0.28, F);
   } else if (d.score) {
     fit(g, String(d.score || ''), sx, by + bh / 2 + 2, Math.max(80, right - sx - 8), 800, 56, 32, C.text, 'left', N);
   }
@@ -172,27 +172,39 @@ export function drawScoreBug(g, W, H, d, st) {
       if (on) { g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y + 11); g.lineTo(x + 16, y + 22); g.lineTo(x + 2, y + 33); g.fill(); }
       runs(g, [[b.name, on ? 800 : 600, F, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, F, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, F, C.text2, 1]], x + 22, y + 22, half - 30, 'left', 0.28, F);
     });
-    y += 46;
+    y += 48;
   } else if (d.players || d.drs) {
     const t = [d.players, st ? '' : d.drs].filter(Boolean).join('   ·   ');
     if (t) { fit(g, t, M, y + 21, W - 2 * M, 600, F, F, '#ffe9a8', 'left', N); y += F + 14; }
   }
+  // The bowler, and this over's balls on his row when they fit beside him (right-aligned: the over row
+  // cost 54 px the result lines needed at the 38 px minimum); else their own row under him.
+  const wOf = (s, r) => (String(s).length > 1 ? r * (2.2 + String(s).length * 0.84) : 2 * r);
+  const dots = (x0, x1, cy, rMax) => {
+    let r = rMax, wsum;     // (a wide's "1nb" is set at r px, a single symbol at 1.18 r)
+    for (;;) { wsum = st.over.reduce((t, s) => t + wOf(s, r) + 6, -6); if (wsum <= x1 - x0 || r <= 22) break; r -= 1; }
+    return { r, wsum, draw: (cx) => { for (const s of st.over) { const w = wOf(s, r); if (cx + w > x1 + 1) break; ballDot(g, cx + w / 2, cy, r, s); cx += w + 6; } } };
+  };
+  let overDone = !(st && st.over.length);
   if (st && st.bowler) {
     const b = st.bowler;
     drawIcon(g, 'ball', M + 14, y + 21, 28, C.text2);
-    runs(g, [[b.name, 700, F, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, F, C.text]], M + 38, y + 21, W - 2 * M - 42, 'left', 0.28, F);
-    y += 44;
+    const bw = runs(g, [[b.name, 700, F, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, F, C.text]], M + 38, y + 21, W - 2 * M - 42, 'left', 0.28, F);
+    if (!overDone) {
+      const x0 = M + 38 + bw + 26, D = dots(x0, W - M, y + 21, 23);
+      if (D.wsum <= W - M - x0) {
+        g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(x0 - 14, y + 4, 2, 34);
+        D.draw(W - M - D.wsum); overDone = true;
+      }
+    }
+    y += 46;
   }
-  if (st && st.over.length) {
+  if (!overDone) {
     // (its own row: the balls as big as the words, ~16 px a symbol in the eye)
-    const lw = caps(g, st.overLabel, M, y + 28, F, C.text2);
-    const x0 = M + lw + 18, avail = W - M - x0;
-    const wOf = (s, r) => (String(s).length > 1 ? r * (2.2 + String(s).length * 0.84) : 2 * r);
-    let r = 28, wsum;     // (r 28: a wide's "1nb" is set at r px, a single symbol at 1.18 r)
-    for (;;) { wsum = st.over.reduce((t, s) => t + wOf(s, r) + 6, -6); if (wsum <= avail || r <= 24) break; r -= 1; }
-    let cx = x0;
-    for (const s of st.over) { const w = wOf(s, r); if (cx + w > W - M + 1) break; ballDot(g, cx + w / 2, y + 28, r, s); cx += w + 6; }
-    y += 58;
+    const lw = caps(g, st.overLabel, M, y + 26, F, C.text2);
+    const x0 = M + lw + 18;
+    dots(x0, W - M, y + 26, 26).draw(x0);
+    y += 54;
   }
   g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(M, y + 2, W - 2 * M, 2);
   return y + 9;
@@ -205,7 +217,7 @@ export function drawBigBar(g, W, y, text, color) {
   rr(g, M, y, W - 2 * M, h, 14);
   g.fillStyle = hgrad(g, M, W - M, hexA(color, 0.26), hexA(color, 0.08)); g.fill();
   g.save(); rr(g, M, y, W - 2 * M, h, 14); g.clip(); g.fillStyle = color; g.fillRect(M, y, 8, h); g.restore();
-  fit(g, text, W / 2 + 4, y + h / 2 + 2, W - 2 * M - 40, 900, 54, 35, color, 'center', 'hud');
+  fit(g, text, W / 2 + 4, y + h / 2 + 2, W - 2 * M - 40, 900, 54, HUD_MIN, color, 'center', 'hud');
   g.restore();
   return y + h;
 }
@@ -525,7 +537,10 @@ function drawWheelBlock(g, x, y, w, h, shots, stacked = false) {
   drawWheel(g, cx, cy, R, shots);
   const n = (f) => shots.filter(f).length;
   const sixes = n((s) => s.boundary === 6), fours = n((s) => s.boundary === 4), rest = shots.length - sixes - fours;
-  const items = [[C.four, `${fours} × 4`], [C.six, `${sixes} × 6`], ['#e9eef5', `${rest} × 1-3`]];
+  // (only the kinds there were: a '0 × 6' row read as a fault, REVIEW16 D4; none at all says so)
+  const items = [[C.four, fours, `${fours} × 4`], [C.six, sixes, `${sixes} × 6`], ['#e9eef5', rest, `${rest} × 1-3`]]
+    .filter((it) => it[1] > 0).map(([col, , t]) => [col, t]);
+  if (!items.length) items.push(['rgba(233,238,245,0.35)', 'no scoring shots']);
   if (stacked) {
     let kx = x + 4; const ky = cy + R + 18;
     for (const [col, t] of items) { g.fillStyle = col; g.fillRect(kx, ky - 5, 12, 10); kx += 18; g.fillStyle = C.text2; g.font = font(600, 17); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, kx, ky); kx += g.measureText(t).width + 14; }

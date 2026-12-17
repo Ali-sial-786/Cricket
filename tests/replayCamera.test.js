@@ -191,7 +191,8 @@ test('every replay is a sequence of whole takes: take 1 at most 5 s (a routine b
     assert.ok(p.len <= BUDGET[tier] + 1e-6, `${story} (${tier}): ${p.len.toFixed(2)} s`);
     assert.ok(p.len > 1.5, `${story}: ${p.len.toFixed(2)} s is too short to show anything`);
     assert.ok(p.takes.length >= 1 && p.takes.length <= (tier === 'wicket' ? 3 : 2), `${story}: ${p.takes.length} takes`);
-    assert.equal(p.cuts.length, p.takes.length - 1, `${story}: a cut only between takes`);
+    assert.equal(p.cuts.length, p.takes.length - 1 + p.split.length, `${story}: a cut only between takes (and take 1's own, in the headset)`);
+    assert.equal(p.split.length, 1, `${story}: in the headset take 1 is cut to CLOSE IN`);
     assert.equal(Math.abs(segsLength(p.segs) - p.len) < 1e-9, true);
     for (let j = 0; j < p.takes.length; j++) {
       const i0 = p.takes[j].i, i1 = j + 1 < p.takes.length ? p.takes[j + 1].i : p.n, secs = (i1 - i0) * p.du;
@@ -232,14 +233,23 @@ test('take 1, always: from the bowler\'s end, one continuous shot from the last 
     const t1 = p.takes[0], sh = p.shots[t1.shot], i1 = p.takes.length > 1 ? p.takes[1].i : p.n;
     assert.equal(sh.kind, 'arm', at);
     assert.equal(t1.i, 0, at);
-    for (let i = 0; i < i1; i++) assert.equal(p.S[i], t1.shot, `${at}: a cut inside take 1`);
+    // (in the headset take 1 is the release from behind the arm, then CLOSE IN: one cut inside it, soon after the release)
+    const iN = xr ? p.split[0] : i1, shN = p.shots[p.S[iN]];
+    assert.ok(!xr || (p.split.length === 1 && p.T[iN] <= T0 + DIRECTOR.near.cut + 0.02 && shN.canon === 'armNear'), `${at}: no CLOSE IN after the release`);
+    for (let i = 0; i < i1; i++) assert.equal(p.S[i], i < iN ? t1.shot : p.S[iN], `${at}: a cut inside take 1`);
+    if (xr) {
+      // CLOSE IN: 5.4-6.8 m from the striker, to one side, and the ball never within 2.4 m of it
+      const dn = Math.hypot(shN.pos.x - 0, shN.pos.z - (-1.22));
+      assert.ok(dn >= 5.4 && dn <= 6.8 && Math.abs(shN.pos.x) >= 2.4, `${at}: CLOSE IN at ${shN.pos.x.toFixed(1)}, ${shN.pos.z.toFixed(1)}`);
+      for (const f of walk(p, tape)) if (f.shot === p.S[iN] && f.t > T0 - 0.05) assert.ok(Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z) >= 2.4, `${at}: the ball ${Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z).toFixed(1)} m from CLOSE IN`);
+    }
     assert.ok(p.T[0] <= T0 - 0.2, `${at}: take 1 starts ${(T0 - p.T[0]).toFixed(2)} s before the release (the last strides)`);
     assert.ok(p.T[i1 - 1] >= T0 + 0.6 + 0.3, `${at}: take 1 ends before what happened at the bat`);
     const b0 = Math.atan2(sh.face.x - sh.pos.x, sh.face.z - sh.pos.z);
-    for (let i = 0; i < i1; i++) assert.ok(Math.abs(wrap(p.W[i] - b0)) <= sh.yawLim + 1e-6 && sh.yawLim <= (tier === 'boundary' ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim), `${at}: take 1 turned ${(wrap(p.W[i] - b0) / D2R).toFixed(0)}° off the batter`);
+    for (let i = 0; i < iN; i++) assert.ok(Math.abs(wrap(p.W[i] - b0)) <= sh.yawLim + 1e-6 && sh.yawLim <= (tier === 'boundary' ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim), `${at}: take 1 turned ${(wrap(p.W[i] - b0) / D2R).toFixed(0)}° off the batter`);
     // nearer the bowler's stumps, to the bowling arm's side (the umpire out of the corner), clear of everybody
     assert.ok(sh.pos.z >= -24 && Math.abs(sh.pos.x) >= 1.5, `${at}: take 1 at ${sh.pos.x.toFixed(1)}, ${sh.pos.z.toFixed(1)}`);
-    if (tier !== 'routine') assert.ok(p.segs.some((g) => g.shot === t1.shot && g.rate < 0.6), `${at}: take 1 not slowed anywhere`);
+    if (tier !== 'routine') assert.ok(p.segs.some((g) => (g.shot === t1.shot || g.shot === p.S[iN]) && g.rate < 0.6), `${at}: take 1 not slowed anywhere`);
     else assert.ok(p.segs.every((g) => g.rate === 1), `${at}: a routine ball at real speed`);
   }
 });
@@ -290,7 +300,7 @@ test('the angles: fixed spots (no flying), level, turning within the comfort lim
         assert.ok(Math.abs(wrap(b.yaw - a.yaw)) / du <= lim.wMax * 1.02, `${at}: turn ${(Math.abs(wrap(b.yaw - a.yaw)) / du / D2R).toFixed(0)}°/s`);
       }
       assert.equal(cuts, p.cuts.length, at);
-      assert.ok(p.cuts.length <= 2 && p.cuts.length === p.takes.length - 1, `${at}: ${p.cuts.length} cuts (one dip between takes)`);
+      assert.ok(p.cuts.length <= 3 && p.cuts.length === p.takes.length - 1 + p.split.length, `${at}: ${p.cuts.length} cuts (one dip between takes, and take 1's own in the headset)`);
       for (const sh of p.shots) if (sh.i0 >= 0) {
         assert.ok(Math.hypot(sh.pos.x, sh.pos.z - CZ) <= (sh.seats ? 82 : DIRECTOR.rim + (sh.rope ? 3.7 : 0)) + 1e-6, `${at}: ${sh.kind} outside the rim (or, a six coming down behind the boards, the apron in front of the seats)`);
         assert.ok(sh.pos.y >= 1.2 - 1e-6 && sh.pos.y <= 6.5 + 1e-6, `${at}: ${sh.kind} at ${sh.pos.y} m`);

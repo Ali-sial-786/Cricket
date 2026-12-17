@@ -296,11 +296,12 @@ export class BowlingSession {
     g.aimMarker.position.set(this.aim.x, 0, this.aim.z);
   }
   // The marker is there while you can aim: not with the ball in play or a decision pending, not once the
-  // innings is over, not through a ceremony or a replay (it sat beside the batters all through the result).
+  // innings is over, not through a ceremony or a replay (it sat beside the batters all through the result),
+  // and not with a card or menu up (it drew over the result card from the desktop camera, REVIEW16 D4).
   aimShown() {
     const g = this.game;
     return !!g.settings.aimMarker && !this.done && this.state !== 'live' && this.state !== 'review'
-      && !(g.ceremony && g.ceremony.active) && !(g.replay && g.replay.active);
+      && !(g.ceremony && g.ceremony.active) && !(g.replay && g.replay.active) && !(g.ui && g.ui.menuOpen);
   }
 
   // ------------------------------------------------------------- input

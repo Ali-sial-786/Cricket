@@ -1256,6 +1256,7 @@ export class Game {
     // Nobody (and no bat) is ever drawn inside your head.
     this.nearCull.update(this.eye.p, Humanoid.all);
     this.updateBallFinder(paused ? 0 : dt);
+    if (this.ui.menuOpen || !this.session || !this.session.isBowling) this.aimMarker.visible = false;   // (the session stops updating under a card)
   }
 
   // The non-striker backs up as the ball is bowled, not all through the
