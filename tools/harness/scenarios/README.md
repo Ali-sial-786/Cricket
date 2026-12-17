@@ -118,3 +118,26 @@ eyes in its stance, a chase), `batter_view` (the bowler's view of the AI batter 
 ## probe.mjs
 
 A minimal example: start a chase, 20 s of frames, two pictures.
+
+## replays.mjs
+
+    XR=1 node tools/harness/run.mjs tools/harness/scenarios/replays.mjs <out>
+    KINDS=six,bowled XR=1 node tools/harness/run.mjs tools/harness/scenarios/replays.mjs <out>
+
+Every kind of replay forced in a headset chase (ceremonies off, replays on highlights): `six` (straight),
+`six2` (over mid-wicket), `four`, `skier` (to mid-off: caught or dropped), `bowled` (a full toss into middle stump,
+your bat out of play), `skip` (a four's replay skipped with the off-hand trigger after ~1 s). The ball's velocity
+is set off the bat as it reaches you (a `bat` event as the physics sends it) or at release; the rest is the
+game's own. Logs each plan (takes, the cameras' spots), a line per picture (take, replay clock, rig) and ends
+`REPLAYS: six=2 six2=2 four=2 skier=2 bowled=2 skip=2` (`=NONE`: no replay came; `skip=FAILED`: still on 3 s after
+the press). Pictures `<kind>_00_result`, `<kind>_NN` every 0.5 s, `<kind>_99_back`. Both eyes at half the headset's
+pixels by default (`W`, `H`, `FOV`). ~2 min.
+
+## audio.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/audio.mjs <out>
+
+The synthesised sounds (sfx.js) rendered offline through the game's mix (groups, limiter, soft clip), one
+OfflineAudioContext each, and a pile-up (bat, stumps, two cheers, a sting, gloves at once): peak, loudest 50 ms
+RMS, the largest sample step, whether it ends silent. `AUDIO: peak -8.2 dBFS (pile-up -8.3), sounds ending
+unsilenced: none` (round 19). The recorded clips are levelled by `tools/audio_levels.py` (tests/audioMix.test.js).
