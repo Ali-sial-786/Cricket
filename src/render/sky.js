@@ -220,7 +220,13 @@ export function buildSky(parent, centreZ) {
         // derivatives): where it thickens upward we are at its base - flatter, firmer and greyer, seen
         // from below; where it thins upward, the billowed top catching the light.
         float gx = dFdx(c1.r), gy = dFdy(c1.r);
-        float gdir = uSkyDetail > 0.5 ? gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
+        // Only where the texture is magnified (a texel over two pixels or more): there the derivatives,
+        // one per 2 x 2 pixel quad, change smoothly from quad to quad. Where it is near a texel a pixel
+        // (the bank low over the stands) they jump from one quad to the next, the shading followed in
+        // 2 x 2 blocks, and the blocks crawled along the roofline as the head turned.
+        vec2 fwc = fwidth(cp) * 153.6;     // texels a pixel (0.15 x 1024)
+        float magn = 1.0 - smoothstep(0.25, 0.7, max(fwc.x, fwc.y));
+        float gdir = uSkyDetail > 0.5 ? magn * gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
         float base = smoothstep(0.15, 0.8, gdir) * (1.0 - up), top = smoothstep(0.15, 0.8, -gdir);
         cr = mix(cr, smoothstep(0.28, 0.55, c1.r), base * 0.55);
         float dens = cr * fade * (1.0 - 0.3 * up);      // (overhead too: the catch puts your eyes there)
