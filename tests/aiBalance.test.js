@@ -189,3 +189,16 @@ test('off-spin yorkers every ball at medium (REVIEW14): 5 or more an over and un
   assert.ok(m.c.pre.charge + m.c.pre.across < 0.05 * N, say);
   assert.ok(s.rpo < 2.5 && s.dots > 0.6 && s.bpw > y.bpw, say);
 });
+
+// (round 19: at easy the batter set up for the full one half as often as at medium -- premed 0.3 -- and the
+// off-spinner's yorker every ball held him to 3.5 an over, 69% dots, against 5.4 for a sensible spin mix: the
+// same cheat REVIEW14 closed at medium, one level down. Y5: premed 0.55 at easy too)
+test('easy, yorkers every ball (Y5): the off-spinner\'s go for 4.5 or more an over with under 65% dots and no more wickets than his sensible mix; the fast bowler\'s 4.5 or more', () => {
+  const N = 3000, sp = { kind: 'spin' };
+  const y = arm('yorker', 'easy', N, 81, 0.3, sp), m = arm('mix', 'easy', N, 81, 0.3, sp), f = arm('yorker', 'easy', N, 81, 0.3);
+  const say = `easy spin yorkers: ${f1(y.rpo)} an over, dots ${(100 * y.dots).toFixed(0)}%, a wicket every ${f1(y.bpw)}, down the pitch / across ${y.c.pre.charge}/${y.c.pre.across}; the spin mix ${f1(m.rpo)}, every ${f1(m.bpw)}; fast yorkers ${f1(f.rpo)}, every ${f1(f.bpw)}`;
+  assert.ok(y.rpo >= 4.5 && y.dots < 0.65, say);
+  assert.ok(y.bpw >= 0.9 * m.bpw, say);
+  assert.ok(y.c.pre.charge + y.c.pre.across > 0.3 * N, say);
+  assert.ok(f.rpo >= 4.5, say);
+});

@@ -4,6 +4,7 @@
 // panel's data changes (see ui.js); nothing here runs per frame.
 import { C, TEAMS, font, rr, slant, vgrad, hgrad, caps, chip, teamBlock, ballDot, drawIcon, drawWordmark, teamByName, shadow } from './theme.js';
 import { fitText, reportOverflow } from './panel.js';
+import { wagonShots } from '../game/scoring.js';
 
 const oversOf = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
@@ -461,6 +462,12 @@ export function drawResultBody(g, rect, { inn = null, prev = null, lines = [] } 
   yy += rh;
   g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(x, yy + 2, lw, 2);
   runs(g, [['TOTAL', 900, 20, C.text3, 1], [`${inn.runs}/${inn.wickets}`, 900, fs + 4, C.text], [`(${inn.overs} ov)`, 600, Math.round(fs * 0.8), C.text3, 1]], x + 10, yy + rh / 2 + 6, lw - 20);
+  // The wagon wheel, under the total where the batting card leaves room (a short innings); else in the
+  // right column under the balls, below.
+  const shots = wagonShots(inn.log);
+  let wheelDone = !shots.length;
+  const wTop = yy + rh + 12, wFree = y + h - wTop;
+  if (!wheelDone && wFree >= WHEEL_MIN) { drawWheelBlock(g, x + 6, wTop, lw - 12, wFree, shots); wheelDone = true; }
   // Bowling figures.
   let ry = y;
   caps(g, 'BOWLING', rx, ry + 17, 20, C.accent);
@@ -500,7 +507,69 @@ export function drawResultBody(g, rect, { inn = null, prev = null, lines = [] } 
       if (cx + wd > rx + rw) { cx = rx + 4; ry += 2 * rD + 8; if (ry > y + h - rD) break; }
       ballDot(g, cx + wd / 2, ry, rD, s); cx += wd + 6;
     }
+    ry += rD + 14;
   }
+  if (!wheelDone && y + h - ry >= WHEEL_MIN_STACKED) drawWheelBlock(g, rx, ry, rw, y + h - ry, shots, true);
+}
+
+// ---------------------------------------------------------------- the wagon wheel
+const WHEEL_MIN = 112;           // px of card height it needs beside its key (a wheel under 50 px across is not worth reading)
+const WHEEL_MIN_STACKED = 142;   // (in the narrow column, its key under it)
+// A wheel and its key in a box (x, y, w, h): the ground from above, the bowler's end at the top, a line from the
+// striker's end to where each scoring shot went (to the rope for a boundary; 1-3 runs part of the way, longer for
+// more), coloured as the ball dots are. stacked: the key under the wheel (a narrow column), else beside it.
+function drawWheelBlock(g, x, y, w, h, shots, stacked = false) {
+  const keyH = stacked ? 30 : 0;
+  const R = Math.max(50, Math.min(stacked ? (w - 8) / 2 : 118, (h - keyH - 8) / 2));
+  const cx = stacked ? x + w / 2 : x + R + 4, cy = y + R + 2;
+  drawWheel(g, cx, cy, R, shots);
+  const n = (f) => shots.filter(f).length;
+  const sixes = n((s) => s.boundary === 6), fours = n((s) => s.boundary === 4), rest = shots.length - sixes - fours;
+  const items = [[C.four, `${fours} × 4`], [C.six, `${sixes} × 6`], ['#e9eef5', `${rest} × 1-3`]];
+  if (stacked) {
+    let kx = x + 4; const ky = cy + R + 18;
+    for (const [col, t] of items) { g.fillStyle = col; g.fillRect(kx, ky - 5, 12, 10); kx += 18; g.fillStyle = C.text2; g.font = font(600, 17); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, kx, ky); kx += g.measureText(t).width + 14; }
+    return;
+  }
+  // (beside it: the title, then the key spread over the wheel's height; the runs line only if there is room)
+  const kx = cx + R + 26, top = cy - R, more = 2 * R >= 150, rows = more ? 4 : 3;
+  const step = Math.min(30, (2 * R - 30) / rows), fsz = Math.round(Math.max(16, Math.min(21, step * 0.75)));
+  caps(g, 'WAGON WHEEL', kx, top + 10, 18, C.accent);
+  items.forEach(([col, t], i) => {
+    const ky = top + 30 + step * (i + 0.5);
+    g.fillStyle = col; g.fillRect(kx, ky - 5, 20, 10);
+    g.fillStyle = C.text2; g.font = font(600, fsz); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, kx + 30, ky);
+  });
+  if (more) {
+    const runsAll = shots.reduce((a, q) => a + q.runs, 0);
+    g.fillStyle = C.text3; g.font = font(500, 18); g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(`${runsAll} off the bat · bowler's end at the top`, kx, top + 30 + step * 3.5);
+  }
+}
+
+export function drawWheel(g, cx, cy, R, shots) {
+  g.save();
+  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(70,150,90,0.22)'; g.fill();
+  g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,0.35)'; g.stroke();
+  g.setLineDash([4, 5]); g.beginPath(); g.arc(cx, cy, R * 0.45, 0, Math.PI * 2); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.stroke(); g.setLineDash([]);
+  const pl = R * 0.3, pw = Math.max(4, R * 0.07);
+  g.fillStyle = 'rgba(214,190,140,0.55)'; g.fillRect(cx - pw / 2, cy - pl / 2, pw, pl);
+  const sx = cx, sy = cy + pl / 2 - 2;                     // (the striker's end)
+  // (fours and sixes over the rest)
+  const order = shots.slice().sort((a, b) => (a.boundary || 0) - (b.boundary || 0));
+  for (const s of order) {
+    const dx = Math.sin(s.a), dy = -Math.cos(s.a);
+    // (to the rope along this bearing from the striker's end: |S + t D| = R)
+    const ox = sx - cx, oy = sy - cy, b = ox * dx + oy * dy, t = -b + Math.sqrt(Math.max(0, b * b - (ox * ox + oy * oy - R * R)));
+    const f = s.boundary ? 1 : Math.min(0.85, 0.3 + 0.16 * s.runs);
+    const ex = sx + dx * t * f, ey = sy + dy * t * f;
+    const col = s.boundary === 6 ? C.six : s.boundary === 4 ? C.four : 'rgba(233,238,245,0.85)';
+    g.strokeStyle = col; g.lineWidth = s.boundary ? 3 : 2; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke();
+    g.fillStyle = col; g.beginPath(); g.arc(ex, ey, s.boundary ? 4 : 3, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
 }
 
 // A match: both innings side by side (score, top batters, best bowling).
