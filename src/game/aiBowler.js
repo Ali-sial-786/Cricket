@@ -69,9 +69,30 @@ const NAMES = {
 // One bowler per over; a five-over innings sees every type.
 const ROTATION = ['swing', 'fast', 'offspin', 'seam', 'legspin'];
 
+// How each level bowls (round 20; kept here, not in config.js). stock / vary: weights on his first two
+// (stock) deliveries and on the rest (the variations); loose: the chance of a bad ball (a half-volley or
+// one short and wide: something to hit, named so on the HUD); adapt: after you hit him for four or six,
+// the chance the next ball is a different length (a bowler who thinks); death: the yorker / slower-ball
+// weight in the last over.
+export const LEVEL = {
+  easy: { stock: 1.6, vary: 0.5, loose: 0.12, adapt: 0.25, death: 1.5 },
+  medium: { stock: 1, vary: 1, loose: 0.05, adapt: 0.55, death: 3 },
+  hard: { stock: 0.85, vary: 1.3, loose: 0.015, adapt: 0.85, death: 4 },
+};
+const LOOSE = [
+  { name: 'half-volley', weight: 1, length: 2.9, line: 0.18 },
+  { name: 'short and wide', weight: 1, length: 8.4, line: 0.5 },
+];
+const SPIN_LOOSE = [
+  { name: 'half-volley', weight: 1, length: 2.4, line: 0.16, spinType: 'off', spinAmount: 0.3 },
+  { name: 'long hop', weight: 1, length: 8.0, line: 0.3, spinType: 'off', spinAmount: 0.3 },
+];
+
 export class AIBowler {
   constructor(difficulty = 'medium', rng = Math.random) {
     this.q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+    this.L = LEVEL[difficulty] || LEVEL.medium;
+    this.lastLength = null;
     this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale;
     this.difficulty = difficulty;
     this.rng = rng;
@@ -103,17 +124,25 @@ export class AIBowler {
     const legal = innings ? innings.legal : 0;
     const newBowler = this.startOver(Math.floor(legal / 6));
     const b = this.current;
-    const death = innings && innings.ballsLeft <= 6 && !b.spinner;
-    let list = b.deliveries;
-    if (death) list = list.map((d) => ({ ...d, weight: d.weight * (d.name.includes('yorker') ? 3 : d.name.includes('slower') ? 2 : 1) }));
+    const death = innings && innings.ballsLeft <= 6 && !b.spinner, L = this.L;
+    let list = b.deliveries.map((d, i) => ({ ...d, weight: d.weight * (i < 2 ? L.stock : L.vary) }));
+    if (death) list = list.map((d) => ({ ...d, weight: d.weight * (d.name.includes('yorker') ? L.death : d.name.includes('slower') ? (1 + L.death) / 2 : 1) }));
+    // Hit for four or six last ball: he changes his length (if he thinks: L.adapt), well away from that one.
+    const last = innings && innings.log && innings.log[innings.log.length - 1];
+    if (last && last.boundary >= 4 && !last.byes && this.lastLength != null && this.rng() < L.adapt) {
+      const away = list.filter((d) => Math.abs(d.length - this.lastLength) > (b.spinner ? 1.2 : 2.2));   // (a spinner: flighted or quicker and flatter)
+      if (away.length) list = away;
+    }
     // Had his bouncer this over: no more of them (another would be a no-ball).
     const over = Math.floor(legal / 6);
     if (this.bouncers.over !== over) this.bouncers = { over, n: 0 };
     if (this.bouncers.n >= CONFIG.match.bouncersPerOver) list = list.filter((d) => d.name !== 'bouncer');
     let d = this.pick(list);
     if (d.name === this.lastName && this.rng() < 0.6) d = this.pick(list);   // avoid obvious repeats
+    // (now and then a bad ball, more often the easier the level: not at the death)
+    if (!death && this.rng() < L.loose) d = this.pick(b.spinner ? SPIN_LOOSE : LOOSE);
     if (d.name === 'bouncer') this.bouncers.n++;
-    this.lastName = d.name;
+    this.lastName = d.name; this.lastLength = d.length;
     const acc = this.q.accuracy;
     const noise = (s) => (this.rng() - 0.5) * 2 * s * (1.45 - acc);
     const [lo, hi] = b.pace;
