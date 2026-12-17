@@ -67,8 +67,6 @@ export const DIRECTOR = {
   // how many takes a ball gets in highlights (replayTakes): a four's second take only for the first four of
   // an over; one close-call replay an over (take 1 only), a review aside
   freq: { foursFull: 1, closePerOver: 1 },
-  highY: 11, highBack: 55,                       // m: the high camera behind an end (a four nobody chases, a six's last choice): up, from the middle
-  highSide: { y: 10, r: [42], spread: 12 },  // a six's high camera on its side of the ground: m up, m from the middle, ° either side of its line
   findBall: { px: 5, trailPx: 4, maxScale: 10 },  // a far take's ball and trail drawn at least this many headset pixels (replay.js)
   fourChase: 15,                                 // m: a four's second take needs a fielder this near where it crosses
   arm: { back: 3.0, y: 2.5, side: 2.0, yawLim: 25 * D2R, yawWide: 70 * D2R, wideFor: 1.2 },   // (a boundary: it turns up to yawWide, following the ball wideFor s past contact)  // m behind the bowler's stumps, m up, m to the bowling arm's side; it turns no more than this off the pitch
@@ -101,6 +99,7 @@ export const DIRECTOR = {
 // ground, and the ones placed from the moment itself (CANON's descriptions).
 export const CANON = {
   arm: 'behind the bowler\'s arm (take 1)', line: 'on the line of the stumps in front of the batter', square: 'side-on at the popping crease, either side',
+  stroke: 'side-on to the striker, in front of square, 4.5-6.5 m, chest high (the shot itself)',
   catch: 'three-quarter on from the fielder\'s front, 5-8 m, chest high', rope: 'inside the rope by where a four goes over', crowd: 'in front of the seats where a six comes down',
   highEnd: 'high behind an end, looking down the ground', highSide: 'high on the side of the ground a six goes to, inside the rope', keeperHigh: 'high behind the keeper', cover: 'cover, inside the rope', midwicket: 'mid-wicket, inside the rope', longOff: 'long-off, high', longOn: 'long-on, high',
   squareOffHigh: 'square on the off side, high', squareLegHigh: 'square on the leg side, high', screenSide: 'beside a sightscreen, inside the rope',
@@ -212,6 +211,14 @@ export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes
     }
     R.segs = keep; R.takes = takes;
     p = layout(R, tape, lim, xr);
+    // (a boundary whose own take 2 failed everywhere: THE SHOT, side-on to the batter, if it passes)
+    if ((story === 'four' || story === 'six') && m.hit != null && R.takes.length === 1 && maxTakes !== 1) {
+      const S2 = recipe(story, tier, m, tape, true);
+      if (S2 && S2.takes.length > 1) {
+        const q = layout(S2, tape, lim, xr), r = takeOK(q, 1, tape);
+        if (r.ok) p = q; else why.push(`THE SHOT: ${r.why}`);
+      }
+    }
   }
   p.leftOut = why; p.tried = tried;   // (the takes left out and why, the positions tried: for the harness and the tests)
   return p;
@@ -328,7 +335,7 @@ export function replayTakes(mode, story, tier, review, over) {
 // Real seconds a list of segments takes.
 export function segsLength(segs) { let s = 0; for (const g of segs) s += g.rate > 0 ? (g.b - g.a) / g.rate : g.dur; return s; }
 
-function recipe(story, tier, m, tape) {
+function recipe(story, tier, m, tape, stroke = false) {
   const first = tape.first, last = tape.last, rel = m.release;
   if (rel == null || rel < first) return null;
   const S = DIRECTOR.slow, TK = DIRECTOR.takes;
@@ -417,17 +424,19 @@ function recipe(story, tier, m, tape) {
     const land = six ? Math.min(last, m.land ?? landingAfter(tape, cross, last)) : cross;
     const key = six ? land : cross;
     takeOne(hit, Math.max(T1.post, DIRECTOR.arm.wideFor - half), true);
+    // THE SHOT (side-on to the batter, the stroke slowed): a four nobody chases, or the fallback when the
+    // boundary's own take 2 passes nowhere (direct). (Was FROM HIGH: from 11 m up and 55 m off the ball is a
+    // speck and the batter is not in it.)
+    const stroke1 = () => {
+      const cs = strokeShot(tape, hit);
+      if (cs) takeTwo(shot(cs), 'THE SHOT', hit, hit - 0.7, Math.min(last, hit + 0.7));
+      return { story, tier, shots, segs, takes, key: hit, focus: hit };
+    };
+    if (stroke) return stroke1();
     const subj = ballAt(tape, key), re = hypot2(subj.x, subj.z - CZ) || 1;
-    // (high behind an end, the far one from where it goes first: the field, the fielders and the ball's line)
-    const hz = subj.z < CZ ? CZ + DIRECTOR.highBack : CZ - DIRECTOR.highBack;
-    const high = { kind: 'track', canon: 'highEnd', high: true, findBall: true, title: 'FROM HIGH', cands: [{ name: 'highEnd', x: 0, y: DIRECTOR.highY, z: hz }, { name: 'highEnd', x: 0, y: DIRECTOR.highY, z: 2 * CZ - hz }], far: 150, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [0, 200] };
     if (!six) {
       const fielder = nearestFigure(tape, key, subj, DIRECTOR.fourChase);
-      if (!fielder) {
-        const kh = shot(high);
-        takeTwo(kh, 'FROM HIGH', key, Math.max(hit + 0.2, key - 2.0), Math.min(last, key + 0.4));
-        return { story, tier, shots, segs, takes, key: hit, focus: key };
-      }
+      if (!fielder) return stroke1();
       const k2 = shot({ kind: 'track', canon: 'rope', rope: true, fov: DIRECTOR.fov.track, subj, fielder, pair: fielder.k, dists: [8, 10, 12], heights: [1.8], endDist: [5, 18], rimMax: 60 });
       takeTwo(k2, 'THE CHASE', key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + 0.3));
       return { story, tier, shots, segs, takes, key: hit, focus: key };
@@ -442,12 +451,7 @@ function recipe(story, tier, m, tape) {
     }
     const sr = Math.max(re, SEATS) + 4;
     const stands = sas.map((sa) => ({ t: key + 0.1, x: Math.sin(sa) * sr, y: Math.max(subj.y, 2) + 3, z: CZ + Math.cos(sa) * sr }));
-    // (a six's high camera on its own side of the ground, inside the rope, down the ball's line: the ball all
-    // the way down into the stand, the view ending on the people where it lands)
-    const sa0 = Math.atan2(subj.x, subj.z - CZ), HS = DIRECTOR.highSide, sideC = [];
-    for (const r of HS.r) for (const da of [0, -HS.spread, HS.spread]) { const a = sa0 + da * D2R; sideC.push({ name: 'highSide', x: Math.sin(a) * r, y: HS.y, z: CZ + Math.cos(a) * r }); }
-    const highSide = { kind: 'track', canon: 'highSide', crowdMin: 0.45, arc: true, findBall: true, title: 'FROM HIGH', alt: high, cands: sideC, stand: { ...stands[0], t: key - 0.4 }, stands: stands.map((a) => ({ ...a, t: key - 0.4 })), lookMax: 40, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
-    const arc = { kind: 'track', canon: 'fixed', arc: true, findBall: true, title: 'THE ARC', alt: highSide, cands: FIXED.filter((c) => /^long|keeperHigh/.test(c.name)), stand: { ...stands[0], t: key - 0.7 }, stands: stands.map((a) => ({ ...a, t: key - 0.7 })), lookMax: 50, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
+    const arc = { kind: 'track', canon: 'fixed', arc: true, findBall: true, title: 'THE ARC', cands: FIXED.filter((c) => /^long|keeperHigh/.test(c.name)), stand: { ...stands[0], t: key - 0.7 }, stands: stands.map((a) => ({ ...a, t: key - 0.7 })), lookMax: 50, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
     const behind = Math.abs(subj.x) < SCREEN.half + 2.5 && Math.abs(subj.z - CZ) > SCREEN.dist - 2;
     const k2 = shot(behind ? arc : { kind: 'track', canon: 'crowd', rope: true, seats: true, stand: stands[0], stands, fov: DIRECTOR.fov.track, subj, dists: [10, 12.5, 15], heights: [2.5], endDist: [10, 15], rimMax: Math.max(63.5, Math.min(re + (screened ? 5 : 2), 82)), kMax: screened ? 18 : 8, alt: arc });
     takeTwo(k2, behind ? 'THE ARC' : 'IN THE CROWD', key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + 0.9));
@@ -543,6 +547,31 @@ function creaseShot(tape, cz, sz, kb) {
   return { kind: 'crease', canon: 'square', fov: DIRECTOR.fov.crease, pos: best.pos, face: at, fixed: true };
 }
 
+// THE SHOT: side-on to the striker, in front of square, 4.5-6.5 m from him at 1.4 m up, the view held on him:
+// the stroke itself, slowed through bat on ball. (From the bowler's end he is 22 m off, ~5% of the headset's
+// view high; here ~20%.) On the side the ball does not go to, so it leaves away from the camera; clear of
+// everybody over the take, the ball never within 2.5 m, nobody between, not on the pitch. null: no batter.
+function strokeShot(tape, hit) {
+  const bat = nearestFigure(tape, hit, { x: 0, z: Z_BAT - POP }, 2.5);
+  if (!bat) return null;
+  const P = { x: bat.x, y: 1.0, z: bat.z }, q = ballAt(tape, hit + 0.3), away = q.x - P.x < 0 ? -1 : 1;
+  const path = [], bodies = [];
+  for (let t = hit - 0.7; t <= hit + 0.8; t += 0.04) { const o = { x: 0, y: 0, z: 0 }; if (tape.ball(t, o)) path.push(o); }
+  for (const t of [hit - 0.7, hit, hit + 0.6]) for (const b of tape.bodies(t)) bodies.push(b);
+  const atHit = tape.bodies(hit);
+  let best = null, n = 0;
+  for (const side of [-away, away]) for (const d of [5.0, 4.5, 5.5, 6.5]) for (const a of [55, 68, 42]) {
+    const pos = { x: P.x + side * Math.sin(a * D2R) * d, y: 1.4, z: P.z - Math.cos(a * D2R) * d };
+    let bad = (n++) * 0.01 + (side === away ? 2 : 0);
+    if (Math.abs(pos.x) < 1.8 && pos.z > -21 && pos.z < 1.9) bad += 4;               // (not on the pitch)
+    for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < 2.5) { bad += 5 + (2.5 - e); break; } }
+    for (const b of bodies) { const g = nearestOnBody(pos, b); if (hypot3(pos.x - g.x, pos.y - g.y, pos.z - g.z) < DIRECTOR.checks.clear + 0.05) { bad += 3; break; } }
+    for (const b of atHit) if (b.k !== bat.k && blocksSight(pos, P, b)) bad += 1;
+    if (!best || bad < best.bad) best = { bad, pos };
+  }
+  return { kind: 'crease', canon: 'stroke', fov: DIRECTOR.fov.line, pos: best.pos, face: P, fixed: true };
+}
+
 // The figure standing nearest p (on the ground) at tape time t, within `r` m: { k, x, z } or null.
 function nearestFigure(tape, t, p, r) {
   let best = null, bd = r;
@@ -567,7 +596,7 @@ function catchShot(tape, ct, from, r = 4) {
   for (const t of [Math.max(from, ct - 1.6), ct - 0.8, ct, ct + 0.6]) for (const b of tape.bodies(t)) bodies.push(b);
   const atCt = tape.bodies(ct);
   let best = null, n = 0;
-  for (const d of [6.5, 5.5, 7.5]) for (const a of [40, -40, 52, -52, 28, -28]) {
+  for (const d of [5.5, 5.0, 6.5, 7.5]) for (const a of [40, -40, 52, -52, 28, -28]) {   // (nearest first: in the headset a man at 6.5 m is ~16° tall, at 5.5 m ~19°)
     const c = Math.cos(a * D2R), sn = Math.sin(a * D2R), dx = wx * c - wz * sn, dz = wx * sn + wz * c;
     const pos = { x: P.x + dx * d, y: 1.3, z: P.z + dz * d };
     if (hypot2(pos.x, pos.z - CZ) > DIRECTOR.rim + 2.5) continue;

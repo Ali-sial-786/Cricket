@@ -258,9 +258,9 @@ test('every later take comes from the broadcast positions (CANON) and passes the
     }
     // what each story's second take is
     // (a four nobody chases, a catch with no catcher, a misfield far away: no take 2; a six: the crowd or the arc)
-    const want = { bowled: 'line', lbw: 'line', four: people ? 'rope' : 'highEnd', six: /^(crowd|long|keeperHigh|highEnd|highSide)/, caught: people ? 'catch' : null, dropped: 'catch', dive: 'catch', runout: 'square', stumped: 'square' }[story];
+    const want = { bowled: 'line', lbw: 'line', four: people ? 'rope' : 'stroke', six: /^(crowd|long|keeperHigh|stroke)/, caught: people ? 'catch' : null, dropped: 'catch', dive: 'catch', runout: 'square', stumped: 'square' }[story];
     const t2 = p.takes[1] ? p.shots[p.takes[1].shot].canon : 'none';
-    if (want) assert.ok(want instanceof RegExp ? want.test(t2) : t2 === want || (story === 'four' && (t2 === 'none' || t2 === 'highEnd') && p.leftOut.length), `${at}: take 2 ${t2} (want ${want}) ${p.leftOut}`);
+    if (want) assert.ok(want instanceof RegExp ? want.test(t2) : t2 === want || (story === 'four' && (t2 === 'none' || t2 === 'stroke') && p.leftOut.length), `${at}: take 2 ${t2} (want ${want}) ${p.leftOut}`);
     if (['routine', 'beaten', 'edge', 'bouncer'].includes(story)) assert.equal(p.takes.length, 1, `${at}: take 1 only`);
   }
   assert.ok(seen.size >= 8, [...seen].join(' '));
@@ -293,7 +293,7 @@ test('the angles: fixed spots (no flying), level, turning within the comfort lim
       assert.ok(p.cuts.length <= 2 && p.cuts.length === p.takes.length - 1, `${at}: ${p.cuts.length} cuts (one dip between takes)`);
       for (const sh of p.shots) if (sh.i0 >= 0) {
         assert.ok(Math.hypot(sh.pos.x, sh.pos.z - CZ) <= (sh.seats ? 82 : DIRECTOR.rim + (sh.rope ? 3.7 : 0)) + 1e-6, `${at}: ${sh.kind} outside the rim (or, a six coming down behind the boards, the apron in front of the seats)`);
-        assert.ok(sh.pos.y >= 1.2 - 1e-6 && sh.pos.y <= (sh.high || sh.canon === "highSide" ? DIRECTOR.highY : 6.5) + 1e-6, `${at}: ${sh.kind} at ${sh.pos.y} m`);
+        assert.ok(sh.pos.y >= 1.2 - 1e-6 && sh.pos.y <= 6.5 + 1e-6, `${at}: ${sh.kind} at ${sh.pos.y} m`);
       }
       if (!xr) for (const f of F) assert.ok(Math.abs(f.pitch) <= 50 * D2R + 1e-6, `${at}: tilted ${f.pitch / D2R}°`);
     }
@@ -315,7 +315,7 @@ test('the ball stays near the middle of the view (±20°) while it is followed: 
     // (a six's view leaves the ball once it has come down, for the crowd: counted up to the landing)
     // (take 1 from the bowler's end follows only as far as its gentle reach: a ball beyond it ends that take)
     const reach = DIRECTOR.arm.yawLim + DIRECTOR.cone;
-    const k = inCone(walk(p, tape).filter((f) => (story !== 'six' || f.t <= Math.min(p.focus + 0.05, ...p.shots.filter((q) => q.stand && q.i0 >= 0).map((q) => q.stand.t))) && !(p.shots[f.shot].kind === 'arm' && Math.abs(Math.atan2(f.bx - f.x, f.bz - f.z)) > reach)));
+    const k = inCone(walk(p, tape).filter((f) => (story !== 'six' || f.t <= Math.min(p.focus + 0.05, ...p.shots.filter((q) => q.stand && q.i0 >= 0).map((q) => q.stand.t))) && !(p.shots[f.shot].kind === 'arm' && Math.abs(Math.atan2(f.bx - f.x, f.bz - f.z)) > reach) && p.shots[f.shot].canon !== 'stroke'));   // (THE SHOT is held on the batter)
     assert.ok(k >= (tier === 'boundary' ? 0.85 : 0.9), `${name}: ball inside ±20° on ${(k * 100).toFixed(0)}% of the frames`);
   }
 });
@@ -374,7 +374,7 @@ test('a six: the subject is the crowd where it lands, the ball coming down into 
     // the people, so there is no crowd take; the bowler's end shows it go)
     // (no spot where the people fill the picture: the arc, else none, never a doubtful one)
     if (p.takes.length < 2) { assert.ok(p.leftOut.length, `${name}: no take 2 and no reason`); continue; }
-    if (sh.arc || sh.high) { assert.ok(takeOK(p, 1, tape).ok, `${name}: the arc / high ${takeOK(p, 1, tape).why}`); continue; }
+    if (sh.arc || sh.canon === 'stroke') { assert.ok(takeOK(p, 1, tape).ok, `${name}: the arc / the shot ${takeOK(p, 1, tape).why}`); continue; }
     if (behindScreen(tape, land)) {
       // (behind a sightscreen: the whole arc from high at long-on / long-off or behind the keeper)
       assert.ok(p.takes.length === 2 && /^long|keeperHigh|screenSide/.test(sh.canon), `${name}: behind the sightscreen, take 2 from ${sh.canon}`);
@@ -454,15 +454,17 @@ test('a catch: 5-8 m from the catcher, chest high, three-quarter on, there befor
   }
 });
 
-test('a four: take 2 with a fielder chasing it (8-12 m from him, him in the middle and big); nobody near: from high behind the far end', () => {
+test('a four: take 2 with a fielder chasing it (8-12 m from him, him in the middle and big); nobody near: THE SHOT, side-on to the batter', () => {
   for (const [name, v] of [['straight', [3, 1.5, -29]], ['straight, lofted', [0.5, 7, -30]], ['straight behind', [0.5, 1.5, 30]], ['cover', [24, 3, -14]],
     ['square', [30, 2, 0]], ['fine', [-12, 1.5, 24]], ['fine (finer)', [-6, 1, 30]]]) {
     const pts = shot(v);
-    // nobody chasing: from high behind the far end, down the ground to the rope (or nothing)
-    { const { p: q, tape: tq } = plan('four', 'boundary', pts); assert.ok(q.takes.length === 1 || (q.shots[q.takes[1].shot].canon === 'highEnd' && takeOK(q, 1, tq).ok), `${name}, nobody chasing: ${q.takes.map((t) => q.shots[t.shot].canon)}`); }
+    // nobody chasing: THE SHOT (or nothing)
+    { const { p: q, tape: tq } = plan('four', 'boundary', pts); assert.ok(q.takes.length === 1 || (q.shots[q.takes[1].shot].canon === 'stroke' && takeOK(q, 1, tq).ok), `${name}, nobody chasing: ${q.takes.map((t) => q.shots[t.shot].canon)}`); }
     const ppl = withMan(chaserOf(pts)), { p, tape } = plan('four', 'boundary', pts, {}, true, ppl);
     if (p.takes.length < 2) { assert.ok(p.leftOut.length, `${name}: no take 2 and no reason`); continue; }   // (dropped rather than shipped doubtful)
     const sh = p.shots[p.takes[1].shot], F = walk(p, tape), e = F[F.length - 1], Fd = ppl[3].c;
+    // (the chase passing nowhere: THE SHOT instead, with the reason the chase was left out)
+    if (sh.canon === 'stroke') { assert.ok(p.leftOut.length && takeOK(p, 1, tape).ok, `${name}: THE SHOT with no reason`); continue; }
     assert.equal(sh.canon, 'rope', name);
     const dF = hypot2(Fd.x - sh.pos.x, Fd.z - sh.pos.z), off = Math.abs(wrap(Math.atan2(Fd.x - sh.pos.x, Fd.z - sh.pos.z) - e.yaw));
     assert.ok(dF <= 14.3, `${name}: the fielder ${dF.toFixed(1)} m away`);
@@ -513,4 +515,29 @@ test('settings: old saves ("bowler", the old default and the only "on") become h
     save({ replay: 'bowler', replayV: 2 }); assert.equal(loadSettings().replay, 'highlights');
     delete store['creasevr.settings.v2']; assert.equal(loadSettings().replay, 'highlights');
   } finally { globalThis.localStorage = prev; }
+});
+
+test('THE SHOT: side-on to the batter, in front of square, 4.5-6.5 m, the view held on him, slowed on bat on ball', () => {
+  for (const [name, v] of [['cover', [24, 3, -14]], ['square', [30, 2, 0]], ['leg side', [-24, 3, -10]], ['straight', [3, 1.5, -29]]]) {
+    for (const xr of [true, false]) {
+      const { p, tape } = plan('four', 'boundary', shot(v), {}, xr);
+      assert.equal(p.takes.length, 2, `${name}: ${p.leftOut}`);
+      const sh = p.shots[p.takes[1].shot], bat = { x: -0.4, z: -1.1 };
+      assert.equal(sh.canon, 'stroke', name);
+      const d = hypot2(sh.pos.x - bat.x, sh.pos.z - bat.z);
+      assert.ok(d >= 4.4 && d <= 6.6, `${name}: ${d.toFixed(1)} m from the batter`);
+      assert.ok(sh.pos.z < bat.z - 1, `${name}: in front of square (z ${sh.pos.z.toFixed(1)})`);
+      assert.ok(Math.abs(sh.pos.x) >= 1.8, `${name}: on the pitch`);
+      // the ball goes away from it: on the other side from where it goes
+      if (Math.abs(v[0]) > 5) assert.ok(Math.sign(sh.pos.x - bat.x) !== Math.sign(v[0]), `${name}: on the side the ball goes to`);
+      // the view on him all through, slowed at bat on ball, the ball never near the camera
+      const F = walk(p, tape).filter((f) => f.shot === p.takes[1].shot);
+      for (const f of F) {
+        assert.ok(Math.abs(wrap(Math.atan2(bat.x - f.x, bat.z - f.z) - f.yaw)) < 6 * D2R, `${name}: the batter off the middle`);
+        assert.ok(Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z) >= 2.5, `${name}: the ball ${Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z).toFixed(1)} m from the camera`);
+      }
+      assert.ok(F.some((f) => Math.abs(f.t - (T0 + 0.6)) < 0.02 && f.rate < 0.6), `${name}: not slowed at bat on ball`);
+      assert.ok(F[0].t <= T0 + 0.1, `${name}: starts after the ball is on its way`);
+    }
+  }
 });

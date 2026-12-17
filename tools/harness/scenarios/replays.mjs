@@ -90,7 +90,7 @@ export default async function ({ page, shot, log }) {
     await step(0); await shot(`${kind}_00_result`);
     const wait = await until('g.replay.active', 72 * 12);
     if (!(await page.evaluate(() => window.__game.replay.active))) { log('NO REPLAY', kind); summary.push(`${kind}=NONE`); continue; }
-    const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)] })) }; });
+    const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, canon: x.canon, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)], face: x.face && [+x.face.x.toFixed(1), +x.face.z.toFixed(1)], who: x.who })), marks: Object.fromEntries(Object.entries(window.__game.replay.marks).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, +v.toFixed(2)])), leftOut: P.leftOut }; });
     log('starts', (wait / 72).toFixed(2), 's after the result; plan', JSON.stringify(plan));
     summary.push(`${kind}=${plan.takes.length}`);
     for (let i = 1; i <= 40; i++) {
