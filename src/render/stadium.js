@@ -59,6 +59,9 @@ const _mix = [0, 0, 0];                                 // (blendMix's answer, r
 // A cross gangway in each tier (two rows with no seats, dark painted): far off, where a fan is 1-2 px, the
 // tiers read as blocks of 6-8 rows split by dark bands, not as an even speckle.
 const GW_LOW = 7, GW_UP = 6;                                  // (the first of two rows)
+// A seat row with no seats in front of it (tier 0 lower, 1 upper): the first, or the first behind the
+// gangway. Its fans' laps are in the open, not in a row's shade (crowd.js: the seated legs show).
+export const openFront = (row, tier) => row === 0 || row === (tier ? GW_UP : GW_LOW) + 2;
 
 // ------------------------------------------------------------------ atlas
 // Bands stacked down the texture (u repeats round the ground), multiplied by
@@ -735,7 +738,8 @@ export function buildStadium(root, lights) {
       const x = Math.sin(a) * rr, z = Math.cos(a) * rr;
       const sh = shadeAt(x, y + 1.0, z, -Math.sin(a) * 0.6, 0.8, -Math.cos(a) * 0.6);
       const mix = blendMix(block, a / D, row, rr);
-      spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block, row, i: Math.round(a / D * 20 + k), type, home: mix[0], away: mix[1], end: mix[2] });
+      spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block, row, i: Math.round(a / D * 20 + k), type, home: mix[0], away: mix[1], end: mix[2],
+        open: openFront(row, block % 3) });
     }
   }
   // Team shares fade into the next block over the outer quarter of each

@@ -397,9 +397,15 @@ function pitchTexture() {
     g2r.addColorStop(0, 'rgb(170,170,170)'); g2r.addColorStop(1, 'rgba(170,170,170,0)');
     g2.fillStyle = g2r; g2.fillRect(s > 0 ? X1 - 0.55 : X0, Z0, 0.55, Z1 - Z0);
   }
-  // Roller passes: three lengthwise bands, and the mower's finer lines.
-  for (let i = 0; i < 3; i++) { g.fillStyle = i % 2 ? 'rgba(255,250,235,0.07)' : 'rgba(70,55,30,0.05)'; g.fillRect(X0 + i * (X1 - X0) / 3, Z0, (X1 - X0) / 3, Z1 - Z0); }
-  for (let i = 0; i < 12; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,240,0.035)' : 'rgba(60,50,30,0.03)'; g.fillRect(X0 + i * (X1 - X0) / 12, Z0, (X1 - X0) / 12, Z1 - Z0); }
+  // Roller passes: three lengthwise bands, and the mower's finer lines; each fading in and out over a
+  // few centimetres (a roller's edge is soft: hard-edged, they read as the seams of pasted strips).
+  const softBand = (xa, xb, c, a, e) => {
+    const w = xb - xa + 2 * e, q = Math.min(0.5, (2 * e) / w), gr = g.createLinearGradient(xa - e, 0, xb + e, 0);
+    gr.addColorStop(0, rgb(c, 0)); gr.addColorStop(q, rgb(c, a)); gr.addColorStop(1 - q, rgb(c, a)); gr.addColorStop(1, rgb(c, 0));
+    g.fillStyle = gr; g.fillRect(xa - e, Z0, w, Z1 - Z0);
+  };
+  for (let i = 0; i < 3; i++) softBand(X0 + i * (X1 - X0) / 3, X0 + (i + 1) * (X1 - X0) / 3, i % 2 ? [255, 250, 235] : [70, 55, 30], i % 2 ? 0.07 : 0.05, 0.16);
+  for (let i = 0; i < 12; i++) softBand(X0 + i * (X1 - X0) / 12, X0 + (i + 1) * (X1 - X0) / 12, i % 2 ? [255, 255, 240] : [60, 50, 30], i % 2 ? 0.035 : 0.03, 0.06);
   // Patchy colour: drier and damper areas, sparse live and dead grass.
   for (let i = 0; i < 220; i++) blob(g, X0 + r() * (X1 - X0), Z0 + r() * (Z1 - Z0), 0.15 + r() * 0.5, 0.3 + r() * 1.2, r() < 0.5 ? [214, 196, 150] : [172, 150, 104], 0.18 + r() * 0.12);
   for (let i = 0; i < 9000; i++) {
@@ -460,6 +466,25 @@ function pitchTexture() {
       }
       blob(g2, x, z, l, w, [0, 0, 0], a);
     };
+    const SH = Math.hypot(SHADOW_X, SHADOW_Z), SX = -SHADOW_X / SH, SZ = -SHADOW_Z / SH;     // (toward the sun, in the map)
+    const hole = (cx, cz, rx, rz, rot, depth, lip = true) => {
+      const n = 16, pts = [];
+      for (let k = 0; k < n; k++) {
+        const t = (k / n) * Math.PI * 2, j = 0.78 + r() * 0.4, px = Math.cos(t) * rx * j, pz = Math.sin(t) * rz * j;
+        pts.push([cx + px * Math.cos(rot) - pz * Math.sin(rot), cz + px * Math.sin(rot) + pz * Math.cos(rot)]);
+      }
+      const path = () => { g.beginPath(); pts.forEach(([x, z], k) => (k ? g.lineTo(x, z) : g.moveTo(x, z))); g.closePath(); };
+      g.lineJoin = 'round';
+      if (lip) { path(); g.strokeStyle = rgb([236, 222, 186], 0.55); g.lineWidth = 0.022; g.stroke(); }     // the lip
+      path(); g.fillStyle = rgb([114, 90, 60], 0.6 + 0.3 * depth); g.fill();                     // the floor
+      g.save(); path(); g.clip();
+      const m = Math.max(rx, rz), gr = g.createLinearGradient(cx + SX * m, cz + SZ * m, cx - SX * m, cz - SZ * m);
+      gr.addColorStop(0, rgb([52, 38, 24], 0.85 * depth)); gr.addColorStop(0.5, rgb([52, 38, 24], 0));
+      gr.addColorStop(0.62, rgb([214, 192, 146], 0)); gr.addColorStop(1, rgb([232, 212, 166], 0.7));
+      g.fillStyle = gr; g.fillRect(cx - m, cz - m, 2 * m, 2 * m);
+      g.restore();
+      blob(g2, cx, cz, rx, rz, [0, 0, 0], 0.6, rot);
+    };
     // The batters' wear: feet planted at the crease (mostly just behind it, where they take guard) and
     // the front foot's strides a stride ahead, near the line of the stumps - not spread across the width.
     for (let i = 0; i < 90; i++) {
@@ -478,13 +503,16 @@ function pitchTexture() {
       // paint is gone where it lies - the pitch shader reads the dark here.)
       const fx = sx * (0.22 + r() * 0.12), fz = pop - dir * (0.02 + r() * 0.07);     // (over the popping crease: the front foot lands with the heel behind it)
       blob(g, fx, fz, 0.2, 0.32, [222, 206, 166], 0.35);
-      blob(g, fx, fz, 0.09, 0.16, [158, 140, 106], 0.38, (r() - 0.5) * 0.4);
       for (let i = 0; i < 22; i++) {
         const gx = fx + (r() - 0.5) * 0.16, gz = fz + (r() - 0.5) * 0.3, w = 0.008 + r() * 0.02, l = 0.02 + r() * 0.05;
         g.fillStyle = rgb([150, 130, 96], 0.26 + r() * 0.26);
         g.beginPath(); g.ellipse(gx, gz, w, l, (r() - 0.5) * 1.0, 0, Math.PI * 2); g.fill();
       }
-      blob(g, fx + 0.01, fz - dir * 0.06, 0.05, 0.07, [122, 104, 78], 0.4);       // the heel's hole, in shadow
+      // The holes themselves (the front foot's, and the heel's deeper one behind it): a ragged-edged
+      // depression, not a stain - a crumbled lighter lip round it, the dark damp clay of its floor, the
+      // wall on the sun's side throwing its shadow in and the far wall, facing the sun, lit.
+      hole(fx, fz, 0.07, 0.13, (r() - 0.5) * 0.4, 0.7);
+      hole(fx + 0.01, fz - dir * 0.07, 0.045, 0.055, r(), 0.9, false);
       for (let i = 0; i < 40; i++) {                                                  // spoil: crumbs kicked out round it
         const ca = r() * Math.PI * 2, cr = 0.1 + r() * 0.16;
         g.fillStyle = rgb(r() < 0.7 ? [232, 218, 182] : [176, 150, 110], 0.4 + r() * 0.35);
@@ -647,8 +675,8 @@ const PITCH_FRAG = /* glsl */`
     // The paint is a hand-rolled whitewash on a used pitch: its edges a little ragged (the clay grain
     // under it), thin in patches (dt.b), and gone where the clay is dug - the bowlers' foot holes on the
     // popping crease, the batters' scuffs where they take guard (the map's darker, warmer dug clay).
-    float dug = smoothstep(0.43, 0.33, m.g) * (1.0 - m.a);
-    alb = mix(alb, vec3(0.86, 0.86, 0.84) * (0.8 + 0.2 * dt.b), ln * (0.75 + 0.25 * dt.b) * (1.0 - 0.85 * dug) * smoothstep(0.18, 0.45, dt.b + (dt.g - 0.5) * 0.6));
+    float dug = smoothstep(0.3, 0.2, m.g) * (1.0 - m.a);       // (linear: the holes' floors ~0.13-0.2, the clay and its scuffs above 0.3)
+    alb = mix(alb, vec3(0.86, 0.86, 0.84) * (0.8 + 0.2 * dt.b), ln * (0.75 + 0.25 * dt.b) * (1.0 - dug) * smoothstep(0.18, 0.45, dt.b + (dt.g - 0.5) * 0.6));
 `;
 
 // ------------------------------------------------------------------ build

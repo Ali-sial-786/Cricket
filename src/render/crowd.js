@@ -95,6 +95,23 @@ function crowdAtlasData() {
     g.beginPath(); g.moveTo(L + rr, T); g.arcTo(R, T, R, B, rr); g.arcTo(R, B, L, B, rr); g.arcTo(L, B, L, T, rr); g.arcTo(L, T, R, T, rr); g.closePath(); fillPath(style);
   };
 
+  // Light that a flat cut-out lacks, laid over a part already drawn in one colour slot: black in R
+  // over it, in that slot's G and B, at an alpha of 1 - k, so R (the shading) is scaled by k and the
+  // slot is kept. Clipped to the part's own outline; a vertical ramp of stops [[y (m), k], ...] or one k.
+  const dim = (clipPath, stops, slot) => {
+    if (outline) return;
+    const [G, B] = SLOT[slot], c = (kk) => `rgba(0,${G},${B},${Math.max(0, Math.min(1, 1 - kk)).toFixed(3)})`;
+    g.save(); clipPath(); g.clip();
+    if (typeof stops === 'number') g.fillStyle = c(stops);
+    else {
+      const ys = stops.map((q) => q[0]), lo = Math.min(...ys), hi = Math.max(...ys), gr = g.createLinearGradient(0, Y(hi), 0, Y(lo));
+      for (const [y, kk] of stops) gr.addColorStop((hi - y) / (hi - lo || 1), c(kk));
+      g.fillStyle = gr;
+    }
+    g.fillRect(ox, oy, CW, CH); g.restore();
+  };
+  const ellPath = (x, y, rx, ry) => () => { g.beginPath(); g.ellipse(X(x), Y(y), rx * PPM, ry * PPM, 0, 0, Math.PI * 2); };
+
   function person(sp, pose, variant) {
     const k = sp.child ? 0.7 : 1, standing = pose >= P.STAND && pose <= P.CLAPS;
     base = standing ? -CARD.stand : 0;
@@ -121,11 +138,18 @@ function crowdAtlasData() {
         ellipse(sx * 0.1 * k, 0.04, 0.06 * k, 0.04, col('dark', 0.25));
       }
     } else {
+      // Seated: the thighs come toward you, so all that shows of them is the knees, end on, a little
+      // apart, their tops catching the sky; under them the shins, short and in the knees' own shade,
+      // angled in or out, the feet back under the seat. (A straight leg to the floor read as standing.)
+      const spread = 0.115 + (variant % 3) * 0.012;
       for (const sx of [-1, 1]) {
-        // Shins down from the knee, thighs coming toward you (foreshortened).
-        limb(sx * 0.1 * k, hipY - 0.05, sx * 0.1 * k, 0.1, 0.095 * k, shade(legSlot, -0.1, hipY, 0.1, 0, 0.8, 0.45));
-        ellipse(sx * 0.1 * k, 0.05, 0.06 * k, 0.04, col('dark', 0.22));
-        ellipse(sx * 0.085 * k, hipY - 0.02, 0.085 * k, 0.07, shade('dark', -0.15, hipY + 0.05, 0.15, hipY - 0.08, 0.9, 0.6));
+        limb(sx * spread * k, hipY - 0.08, sx * (spread - 0.02 + (variant % 2) * 0.035) * k, 0.1, 0.082 * k, shade(legSlot, -0.1, hipY, 0.1, 0, 0.55, 0.32));
+        ellipse(sx * (spread - 0.01 + (variant % 2) * 0.035) * k, 0.06, 0.052 * k, 0.032, col('dark', 0.16));
+      }
+      for (const sx of [-1, 1]) {
+        const kx = sx * spread * k, kr = 0.088 * k;
+        ellipse(kx, hipY - 0.055, kr, 0.07, shade('dark', kx - kr, hipY + 0.02, kx + kr, hipY - 0.12, 0.95, 0.6));
+        dim(ellPath(kx, hipY - 0.055, kr, 0.07), [[hipY - 0.0, 1], [hipY - 0.04, 0.85], [hipY - 0.125, 0.45]], 'dark');
       }
     }
     // Torso: a person's outline, not a box: the neck's base, the slope of the shoulders down to a
@@ -136,6 +160,10 @@ function crowdAtlasData() {
       [-sw * 0.62, shY + 0.03], [-0.065 * k, shY + 0.06]];
     const torsoPts = torso.concat(torso.slice().reverse().map(([x, y]) => [-x, y]));
     poly(torsoPts, shade('shirt', -sw, shY, sw, hipY - 0.05, 1, 0.62));
+    // Lit from above: the tops of the shoulders catch the sky, the chest falls off below them and the
+    // stomach and lap are in the shade of the body (and, seated, of the row in front).
+    const torsoPath = () => { g.beginPath(); torsoPts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); };
+    dim(torsoPath, [[shY + 0.06, 1], [shY - 0.08, 1], [shY - 0.22, 0.88], [hipY + 0.08, 0.7], [hipY - 0.04, 0.58]], 'shirt');
     if (sp.stripes && !outline) {                        // a striped top (the accent: pale or dark bands)
       g.save(); g.beginPath(); torsoPts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.clip();
       for (let y = hipY; y < shY + 0.06; y += 0.075) poly([[-sw, y], [sw, y], [sw, y + 0.032], [-sw, y + 0.032]], shade('accent', -sw, y + 0.03, sw, y, 0.95, 0.7));
@@ -174,12 +202,25 @@ function crowdAtlasData() {
     const drawArm = (sx, el, ha, cup) => {
       const [x0, y0] = S(sx);
       const ex = x0 + sx * el[0] * k, ey = y0 + el[1] * k, hx = x0 + sx * ha[0] * k, hy = y0 + ha[1] * k;
+      // (a darker contour first, a little wider: a sleeve the shirt's own colour has an edge against
+      // the body, so the arm reads as an arm, not as more torso)
+      if (!outline) { limb(x0, y0, ex, ey, 0.104 * k, col('shirt', 0.42)); limb(ex, ey, hx, hy, 0.086 * k, col(forearm, 0.42)); }
       limb(x0, y0, ex, ey, 0.088 * k, shade('shirt', x0 - 0.05, y0, x0 + 0.05, ey, 0.92, 0.6));
       limb(ex, ey, hx, hy, 0.072 * k, shade(forearm, ex - 0.05, ey, ex + 0.05, hy, 0.95, 0.65));
       ellipse(hx, hy, 0.042 * k, 0.045 * k, shade('skin', hx - 0.04, hy + 0.04, hx + 0.04, hy - 0.04, 1, 0.7));
       if (cup) rrect(hx - 0.03, hy - 0.02, hx + 0.035, hy + 0.09, 0.01, shade('accent', hx - 0.03, hy, hx + 0.03, hy, 1, 0.7));
     };
+    // A few more silhouettes than arms in laps: two seated builds raise a drink (a toast to the shot),
+    // standing ones now and then hold a cup up or a phone out at arm's length.
+    const toast = pose === P.SIT && (variant === 3 || variant === 13), cupUp = pose === P.STAND && variant % 4 === 3, film = pose === P.UP && variant % 4 === 1;
     if (drink) { drawArm(-1, [0.03, -0.28], [-0.08 - sw * 0.2, -0.46]); drawArm(1, [0.06, -0.25], [-0.1, 0.02], true); }
+    else if (toast) { drawArm(-1, arms[0], arms[1]); drawArm(1, [0.13, 0.08], [0.1, 0.33], true); }
+    else if (cupUp) { drawArm(-1, arms[0], arms[1]); drawArm(1, [0.1, -0.2], [-0.02, 0.03], true); }
+    else if (film) {
+      drawArm(-1, [0.06, -0.27], [-0.02, -0.46]); drawArm(1, [0.14, 0.2], [0.12, 0.47]);
+      const [x0, y0] = S(1), px = x0 + 0.12 * k, py = y0 + 0.47 * k;
+      rrect(px - 0.04, py + 0.02, px + 0.04, py + 0.15, 0.012, col('dark', outline ? 0 : 0.12));   // the phone, back on
+    }
     else if (pose === P.TALK) { drawArm(1, arms[0], arms[1]); drawArm(-1, [0.11, -0.2], [0.03, -0.02]); }     // a hand up, making a point
     else if (pose === P.FOLD) { drawArm(-1, arms[0], arms[1]); drawArm(1, [0.05, -0.2], [-sw * 1.75, -0.12]); }
     else for (const sx of [-1, 1]) drawArm(sx, arms[0], arms[1]);
@@ -194,6 +235,17 @@ function crowdAtlasData() {
     if (!down) for (const sx of [-1, 1]) ellipse(sx * headR * (0.84 - 0.25 * Math.abs(turn)) - turn * headR * 0.1, headY - headR * 0.08, headR * 0.17, headR * 0.27, col('skin', sx < 0 ? 0.85 : 0.62));
     ellipse(0, headY, headR * 0.86, headR, shade('skin', -headR, headY + headR, headR, headY - headR, 1, 0.62));
     if (!outline) ellipse(0, headY - headR * 0.62, headR * 0.55, headR * 0.36, shade('skin', -headR, headY - headR * 0.4, headR, headY - headR, 0.9, 0.58));
+    // The face lit from above: a lit brow, the eyes' band in the brow's shade, the lower face falling off
+    // to a dark jaw line over the neck.
+    dim(ellPath(0, headY, headR * 0.86, headR), [[headY + headR, 1], [headY + headR * 0.2, 1], [headY - headR * 0.1, 0.84], [headY - headR * 0.3, 0.95], [headY - headR * 0.75, 0.8], [headY - headR, 0.62]], 'skin');
+    // The brim's shadow on the face (a sun hat's over the whole upper face, a cap's over the eyes).
+    const brim = { cap: 0.3, flat: 0.4, sunhat: 0.38, bucket: 0.15 }[sp.hat];
+    if (brim != null) {
+      const drop = sp.hat === 'sunhat' ? 0.75 : sp.hat === 'bucket' ? 0.55 : 0.45;
+      g.save(); g.beginPath(); g.ellipse(X(0), Y(headY), headR * 0.86 * PPM, headR * PPM, 0, 0, Math.PI * 2); g.clip();
+      dim(() => { g.beginPath(); g.rect(ox, Y(headY + headR * brim), CW, drop * headR * PPM); }, sp.hat === 'sunhat' ? 0.62 : 0.68, 'skin');
+      g.restore();
+    }
     const fx = -turn * headR * 0.36, fy = (up * 0.18 - down * 0.3) * headR, fw = 1 - 0.4 * Math.abs(turn);
     if (!outline) {
       ellipse(fx, headY - headR * 0.25 + fy, headR * 0.16, headR * 0.3, col('skin', 0.74));                       // the nose's shade
@@ -206,6 +258,8 @@ function crowdAtlasData() {
       ellipse(0, headY + headR * 0.35, headR * 0.92, headR * 0.7, hairS, Math.PI, Math.PI * 2);
       if (sp.hair === 'bob' || sp.hair === 'long') for (const sx of [-1, 1]) rrect(sx > 0 ? headR * 0.55 : -headR * 0.95, headY - headR * (sp.hair === 'long' ? 1.1 : 0.6), sx > 0 ? headR * 0.95 : -headR * 0.55, headY + headR * 0.4, 0.02, hairS);
       if (sp.hair === 'bun') ellipse(0, headY + headR * 1.05, headR * 0.42, headR * 0.34, hairS);
+      // the hair comes down the sides to the ears (a face framed, not an oval with a cap on it)
+      if (!turn && !down && sp.hair !== 'bob' && sp.hair !== 'long') for (const sx of [-1, 1]) ellipse(sx * headR * 0.74, headY + headR * 0.22, headR * 0.17, headR * 0.36, hairS);
     }
     if (sp.hair === 'afro') ellipse(0, headY + headR * 0.55, headR * 1.15, headR * 0.6, hairS, Math.PI, Math.PI * 2);
     if (sp.hair !== 'bald' && turn) ellipse(turn * headR * 0.5, headY + headR * 0.12, headR * 0.5, headR * 0.82, hairS);     // the back of the head
@@ -398,7 +452,7 @@ const VERT = /* glsl */`
   attribute vec4 aFace;   // facing (xz, toward the pitch), card scale, angle round the ground
   attribute vec4 aInfo;   // body type, team, kind, rnd           (bytes)
   attribute vec4 aLight;  // baked light (rgb / 1.6), rnd2        (bytes)
-  attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + in alpha: sun seen, idle, phase, -
+  attribute vec4 aC0; attribute vec4 aC1; attribute vec4 aC2; attribute vec4 aC3;   // dark, shirt, skin, accent (sRGB) + in alpha: sun seen, idle, phase, open front
   varying vec2 vUv; varying vec3 vC0; varying vec3 vC1; varying vec3 vC2; varying vec3 vC3; varying vec3 vLight; varying float vCy; varying vec3 vMean;
   varying vec4 vSide;     // the sun across the card (right, facing, up); w: card x
   varying vec3 vSun;      // the sun's light on this fan (its colour x how much of it reaches the seat)
@@ -496,7 +550,9 @@ const VERT = /* glsl */`
     vSide = vec4(sR, sF, uSunDir.y, kind < 0.5 ? cx : 0.0);
     // (standing, a fan rises out of the row in front's shade: the lap band slides down off the card, so
     // a section on its feet turns visibly lighter and more colourful from across the ground)
-    vCy = kind < 0.5 ? cy + standing * 0.3 : 1.0;
+    // (and in a row with no seats in front, the first or the one behind a gangway, the band starts
+    // lower: the lap is in the open, only the shins under it in the knees' shade)
+    vCy = kind < 0.5 ? cy + standing * 0.3 + aC3.a * 0.25 : 1.0;
     vec3 p = seat.xyz;
     float sway = uAnim * (sin(t * 0.8 + ph) * 0.018 + sin(t * 2.3 + ph * 3.0) * 0.006);
     float far = smoothstep(45.0, 100.0, length(cameraPosition - seat.xyz));
@@ -568,15 +624,17 @@ const FRAG = /* glsl */`
     float ln = max(0.78 * (u * vSide.x + sqrt(1.0 - u * u) * vSide.y) + 0.62 * vSide.z, 0.0);
     float lf = max(0.78 * vSide.y + 0.62 * vSide.z, 0.0);
     float nearK = 1.0 - smoothstep(2.0, 5.0, texels);
-    vec3 lit = max(vLight + vSun * (ln - lf) * nearK, vLight * 0.4);
-    lit *= 1.0 - 0.2 * nearK * (1.0 - sqrt(1.0 - u * u));          // (the sky's light, too, falls off round the sides)
+    vec3 lit = max(vLight + vSun * (ln - lf) * (1.35 * nearK), vLight * 0.35);
+    lit *= 1.0 - 0.3 * nearK * (1.0 - sqrt(1.0 - u * u));          // (the sky's light, too, falls off round the sides)
     vec3 c = mix(mix(vC0, vC2, m.b), mix(vC1, vC3, m.b), m.g) * (m.r * lit);
     // Far off (a figure a few pixels wide) the detail inside it is below what the eye buffer can hold
     // steady: it fades toward the figure's mean, which keeps the silhouette and the fan's colours.
     c = mix(vMean, c, mix(1.0, uFarContrast, smoothstep(2.0, 5.0, texels)));
-    // Rows: each fan's lap and legs sit in the shade of the row in front, so every row ends in a
-    // darker band under the next row's heads; far off that is what reads as tiers of people.
-    c *= 0.55 + 0.45 * smoothstep(0.12, 0.5, vCy);
+    // Rows: each fan's chest, lap and legs sit in the shade of the row in front (its bodies take the
+    // sky and the low sun off them), so every row darkens down into the next row's heads: a seated
+    // fan's visible strip (shoulders and the top of the chest, ~0.9 m up) shades from lit shoulders to a
+    // dark chest. Far off that is what reads as tiers of people.
+    c *= 0.34 + 0.66 * smoothstep(0.28, 0.66, vCy);
     float th = mix(0.32, 0.2, smoothstep(1.5, 6.0, texels));    // far: mips average a figure with its holes
     // The edge. Near (a fan tens of pixels tall), one pixel's worth of alpha: crisp. Far, a fixed band
     // of the mip-filtered alpha instead: fwidth of a filtered alpha differs from one 2x2 pixel quad to
@@ -797,7 +855,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         cols = [hex(dark), hex(shirt), hex(pick(SKINS)), hex(accent)];
         scale = (kid ? 1 : 0.93 + rand() * 0.13);
         rnd = rand(); rnd2 = rand(); ph = rand();
-        const stander = s.type === 'stand' || (B.ultras && rand() < 0.35) || (s.type === 'grass' ? false : rand() < 0.025);
+        const stander = s.type === 'stand' || (B.ultras && rand() < 0.2) || (s.type === 'grass' ? false : rand() < 0.025);
         const idlePose = rand() < 0.7 ? 0 : 1;
         idle = idlePose * 2 + (stander ? 1 : 0);
       }
@@ -814,7 +872,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         info[v * 4] = body; info[v * 4 + 1] = team; info[v * 4 + 2] = kind; info[v * 4 + 3] = Math.round(rnd * 255);
         lit[v * 4] = Math.round(clamp01(L[0] / 1.6) * 255); lit[v * 4 + 1] = Math.round(clamp01(L[1] / 1.6) * 255); lit[v * 4 + 2] = Math.round(clamp01(L[2] / 1.6) * 255); lit[v * 4 + 3] = Math.round(rnd2 * 255);
         for (let k = 0; k < 4; k++) { cA[k][v * 4] = cols[k][0]; cA[k][v * 4 + 1] = cols[k][1]; cA[k][v * 4 + 2] = cols[k][2]; }
-        cA[0][v * 4 + 3] = kind === KIND.FAN ? Math.round(clamp01(s.sun ?? 1) * 255) : 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = 0;
+        cA[0][v * 4 + 3] = kind === KIND.FAN ? Math.round(clamp01(s.sun ?? 1) * 255) : 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = s.open ? 255 : 0;
       }
       const i6 = slot[quarter[ci]]++ * 6, i4 = ci * 4;
       index[i6] = i4; index[i6 + 1] = i4 + 1; index[i6 + 2] = i4 + 2; index[i6 + 3] = i4 + 2; index[i6 + 4] = i4 + 1; index[i6 + 5] = i4 + 3;

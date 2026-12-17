@@ -37,7 +37,13 @@ function cloudTexture() {
   // A dome: an ellipse (aspect k, turned rot), its height falling smoothly to nothing at the rim, so
   // the density threshold draws a smooth curve however far the layer magnifies it overhead (a jump
   // at the rim read as square and diamond outlines once bilinear-magnified ~3x straight up).
-  const dome = (x, y, rad, a, k = 1, rot = 0) => wrapDraw(cu, x, y, rad * k, (px, py) => {
+  let quiet = false;
+  // (Small lobes: a small dome's height falls to its rim over a few texels, so its outline came out
+  // harder than the body's, its slope lit it brighter, and it hung off the rim as a bright bead once
+  // magnified. None under ~5.5 texels, and those under ~16 lower, so their slope is no steeper than a
+  // big lobe's: they swell the rim instead of standing off it.)
+  const dome = (x, y, rad, a0, k = 1, rot = 0) => quiet || rad < 5.5 || wrapDraw(cu, x, y, rad * k, (px, py) => {
+    const a = a0 * Math.min(1, 0.5 + 0.5 * (rad - 5.5) / 10.5);
     cu.save(); cu.translate(px, py); cu.rotate(rot); cu.scale(k, 1);
     const gr = cu.createRadialGradient(0, 0, 0, 0, 0, rad);
     for (const [s, v] of DOME) gr.addColorStop(s, `rgb(${Math.round(255 * a * v)},0,0)`);
@@ -72,7 +78,11 @@ function cloudTexture() {
       x += Math.cos(turn) * step; y += Math.sin(turn) * step;
     }
   }
-  for (let i = 0; i < 8; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);    // fragments: a few small tufts
+  // (The 8 loose tufts that stood here read as detached puffs scattered round the clouds:
+  // their random draws are still taken, nothing drawn, so every cloud and strand after is unchanged.)
+  quiet = true;
+  for (let i = 0; i < 8; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);
+  quiet = false;
   cu.globalCompositeOperation = 'lighter';
   // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), in blue on the same
   // canvas ('lighter' adds per channel).
