@@ -906,7 +906,10 @@ function buildSlowTag() {
   const x = c.getContext('2d');
   x.fillStyle = 'rgba(8,14,26,0.9)'; rr(x, 0, 0, 320, 60, 16); x.fill();
   x.fillStyle = '#ef2b45'; x.fillRect(18, 15, 8, 30); x.fillRect(32, 15, 8, 30);
-  x.fillStyle = 'rgba(240,244,250,0.96)'; x.font = font(800, 38); x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.fillStyle = 'rgba(240,244,250,0.96)'; x.textBaseline = 'middle'; x.textAlign = 'left';
+  // (measured: at 38 px the word ran past the pill's end, REVIEW16 D3; down to what fits, 16 px clear at the end)
+  let px = 38; x.font = font(800, px);
+  while (px > 24 && x.measureText('SLOW MOTION').width > 320 - 54 - 16) { px -= 1; x.font = font(800, px); }
   x.fillText('SLOW MOTION', 54, 31);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

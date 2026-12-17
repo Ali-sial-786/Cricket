@@ -78,7 +78,18 @@ export default async function ({ page, shot, log }) {
     const g = window.__game, s = g.session, R = g.replay;
     return { ss: s && s.state, rep: R.active, take: R.active ? R.shotNow : null, u: R.active ? +R.u.toFixed(2) : null, story: R.marks.story || null, score: s && s.innings ? `${s.innings.runs}/${s.innings.wickets}` : '-', prompt: g.ui.promptText || '' };
   });
-  const rig = () => page.evaluate(() => { const r = window.__game.rig; return [+r.position.x.toFixed(1), +r.position.y.toFixed(1), +r.position.z.toFixed(1), +(r.rotation.y * 57.3).toFixed(0)]; });
+  // (the rig, then the striker in the left eye: [tall px, centre x px, centre y px] at the eye's own pixels)
+  const rig = () => page.evaluate(() => {
+    const g = window.__game, r = g.rig, out = [+r.position.x.toFixed(1), +r.position.y.toFixed(1), +r.position.z.toFixed(1), +(r.rotation.y * 57.3).toFixed(0)];
+    try {
+      const xc = g.renderer.xr.getCamera(), cam = (xc.cameras && xc.cameras[0]) || g.camera, a = g.batterView.actor;
+      const V = a.pos.constructor, h = new V(); a.h.bones.head.getWorldPosition(h); h.y += 0.12;
+      const f = new V(h.x, 0, h.z), W = innerWidth / 2, H = innerHeight;
+      const ph = h.clone().project(cam), pf = f.clone().project(cam);
+      out.push([Math.round((ph.y - pf.y) / 2 * H), Math.round((ph.x + 1) / 2 * W), Math.round((1 - (ph.y + pf.y) / 2) / 2 * H)]);
+    } catch { /* */ }
+    return out;
+  });
   const summary = [];
   for (const kind of KINDS) {
     log('==', kind);
@@ -90,7 +101,7 @@ export default async function ({ page, shot, log }) {
     await step(0); await shot(`${kind}_00_result`);
     const wait = await until('g.replay.active', 72 * 12);
     if (!(await page.evaluate(() => window.__game.replay.active))) { log('NO REPLAY', kind); summary.push(`${kind}=NONE`); continue; }
-    const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)] })) }; });
+    const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, canon: x.canon, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)], face: x.face && [+x.face.x.toFixed(1), +x.face.z.toFixed(1)], who: x.who })), marks: Object.fromEntries(Object.entries(window.__game.replay.marks).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, +v.toFixed(2)])), leftOut: P.leftOut, tried: P.tried }; });
     log('starts', (wait / 72).toFixed(2), 's after the result; plan', JSON.stringify(plan));
     summary.push(`${kind}=${plan.takes.length}`);
     for (let i = 1; i <= 40; i++) {
