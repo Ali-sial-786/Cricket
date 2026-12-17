@@ -92,7 +92,7 @@ const speedOf = (...texts) => {
 // area starts. Sized for the headset: the panel's canvas px is ~0.8 eye px
 // where it sits in your view, so no text is set below HUD_MIN (a 16 px cap
 // in the eye; REVIEW13 #13).
-export const HUD_MIN = 30;
+export const HUD_MIN = 35;
 export function drawScoreBug(g, W, H, d, st) {
   const N = 'hud', M = 26, F = HUD_MIN;
   // Title strip, review pips (DRS) on the right.
@@ -107,11 +107,11 @@ export function drawScoreBug(g, W, H, d, st) {
     pipsW = n * (2 * r + 8) + 8;
     pipsW += caps(g, 'DRS', W - M - pipsW, 34, F, C.text2, { align: 'right', weight: 800 }) + 14;
   }
-  caps(g, String(d.title || '').toUpperCase(), M, 34, 30, C.accent, { maxW: W - 2 * M - pipsW - 10, weight: 900, track: 0.05 });
+  caps(g, String(d.title || '').toUpperCase(), M, 34, F, C.accent, { maxW: W - 2 * M - pipsW - 10, weight: 900, track: 0.05 });
 
   // Score band: team block, score, overs; the last ball's speed on the right.
   // (None in the menus / mixed-reality set-up: nothing to score yet.)
-  const by = 60, bh = st || d.score ? 92 : -12;
+  const by = 58, bh = st || d.score ? 82 : -12;
   const speed = bh > 0 ? speedOf(d.last, d.big) : null;
   let right = W - M;
   if (speed) {
@@ -126,9 +126,9 @@ export function drawScoreBug(g, W, H, d, st) {
   if (bh > 0) teamBlock(g, team, M, by + 2, 112, bh - 4, team.short.length > 2 ? 32 : 44);
   const sx = M + 128;
   if (st) {
-    g.font = font(900, 80); g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = font(900, 74); g.textAlign = 'left'; g.textBaseline = 'middle';
     const score = `${st.runs}/${st.wkts}`;
-    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 80, 52, C.text, 'left', N);
+    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 74, 52, C.text, 'left', N);
     g.font = font(900, r.size);
     const ox = sx + Math.min(r.width, right - sx - 140) + 20;
     caps(g, 'OVERS', ox, by + 18, F, C.text2);
@@ -144,15 +144,15 @@ export function drawScoreBug(g, W, H, d, st) {
     g.save(); rr(g, M, y, W - 2 * M, h, 10); g.clip(); g.fillStyle = col; g.fillRect(M, y, 6, h); g.restore();
   };
   if (st && st.target != null) {
-    bar(54, C.accent);
+    bar(50, C.accent);
     let rx = W - M - 14;
-    if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 9, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;
-    if (st.rrr != null) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, 32, C.text]], rx, y + 28, 200, 'right', 0.28, F) + 16;
-    runs(g, [['NEED', 800, F, C.text2, 1], [String(st.need), 900, 36, C.accentHi], ['OFF', 800, F, C.text2, 1], [String(st.ballsLeft), 900, 36, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, F, C.text2, 1]], M + 20, y + 28, rx - M - 30, 'left', 0.28, F);
-    y += 64;
+    if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 7, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;
+    if (st.rrr != null) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, F, C.text]], rx, y + 26, 200, 'right', 0.28, F) + 16;
+    runs(g, [['NEED', 800, F, C.text2, 1], [String(st.need), 900, 36, C.accentHi], ['OFF', 800, F, C.text2, 1], [String(st.ballsLeft), 900, 36, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, F, C.text2, 1]], M + 20, y + 26, rx - M - 30, 'left', 0.28, F);
+    y += 58;
   } else if (d.sub) {
     // One line, or two when it must (machine settings).
-    const r = fitText(g, d.sub, { maxW: W - 2 * M - 40 - (st && st.freeHit ? 170 : 0), maxH: 30 + 30 * 1.2, size: 30, min: F, weight: 600, wrap: true, lineHeight: 1.2 });
+    const r = fitText(g, d.sub, { maxW: W - 2 * M - 40 - (st && st.freeHit ? 170 : 0), maxH: F + F * 1.2, size: F, min: F, weight: 600, wrap: true, lineHeight: 1.2 });
     if (!r.fits) reportOverflow(N, d.sub, r.width, W - 2 * M - 40);
     const lines = r.lines.slice(0, 2);
     const h = 18 + r.size + (lines.length - 1) * r.lh;
@@ -170,17 +170,17 @@ export function drawScoreBug(g, W, H, d, st) {
       if (!b) return;
       const x = M + i * half;
       if (on) { g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y + 11); g.lineTo(x + 16, y + 22); g.lineTo(x + 2, y + 33); g.fill(); }
-      runs(g, [[b.name, on ? 800 : 600, 30, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, 30, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, F, C.text2, 1]], x + 22, y + 22, half - 30, 'left', 0.28, F);
+      runs(g, [[b.name, on ? 800 : 600, F, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, F, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, F, C.text2, 1]], x + 22, y + 22, half - 30, 'left', 0.28, F);
     });
     y += 46;
   } else if (d.players || d.drs) {
     const t = [d.players, st ? '' : d.drs].filter(Boolean).join('   ·   ');
-    if (t) { fit(g, t, M, y + 19, W - 2 * M, 600, 30, F, '#ffe9a8', 'left', N); y += 44; }
+    if (t) { fit(g, t, M, y + 21, W - 2 * M, 600, F, F, '#ffe9a8', 'left', N); y += F + 14; }
   }
   if (st && st.bowler) {
     const b = st.bowler;
-    drawIcon(g, 'ball', M + 13, y + 21, 26, C.text2);
-    runs(g, [[b.name, 700, 30, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, 30, C.text]], M + 36, y + 21, W - 2 * M - 40, 'left', 0.28, F);
+    drawIcon(g, 'ball', M + 14, y + 21, 28, C.text2);
+    runs(g, [[b.name, 700, F, C.text2], [`${oversOf(b.balls)}-${b.runs}-${b.wickets}`, 900, F, C.text]], M + 38, y + 21, W - 2 * M - 42, 'left', 0.28, F);
     y += 44;
   }
   if (st && st.over.length) {
@@ -192,20 +192,20 @@ export function drawScoreBug(g, W, H, d, st) {
     for (;;) { wsum = st.over.reduce((t, s) => t + wOf(s, r) + 6, -6); if (wsum <= avail || r <= 24) break; r -= 1; }
     let cx = x0;
     for (const s of st.over) { const w = wOf(s, r); if (cx + w > W - M + 1) break; ballDot(g, cx + w / 2, y + 28, r, s); cx += w + 6; }
-    y += 60;
+    y += 58;
   }
   g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(M, y + 2, W - 2 * M, 2);
-  return y + 12;
+  return y + 9;
 }
 
 // The result readout under the score bug ('big'): a tinted bar in its colour.
 export function drawBigBar(g, W, y, text, color) {
-  const M = 26, h = 84;
+  const M = 26, h = 70;
   g.save();
   rr(g, M, y, W - 2 * M, h, 14);
   g.fillStyle = hgrad(g, M, W - M, hexA(color, 0.26), hexA(color, 0.08)); g.fill();
   g.save(); rr(g, M, y, W - 2 * M, h, 14); g.clip(); g.fillStyle = color; g.fillRect(M, y, 8, h); g.restore();
-  fit(g, text, W / 2 + 4, y + h / 2 + 2, W - 2 * M - 40, 900, 64, 28, color, 'center', 'hud');
+  fit(g, text, W / 2 + 4, y + h / 2 + 2, W - 2 * M - 40, 900, 54, 35, color, 'center', 'hud');
   g.restore();
   return y + h;
 }

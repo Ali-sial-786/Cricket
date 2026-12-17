@@ -1099,7 +1099,7 @@ function drawTossBody(c, rect, r, lines) {
 function drawHud(g, W, H, d, st) {
   const N = 'hud', M = 26, tw = W - 2 * M, F = HUD_MIN;
   let y = drawScoreBug(g, W, H, d, st);
-  if (d.big) y = drawBigBar(g, W, y, d.big, d.bigColor || C.accent) + 12;
+  if (d.big) y = drawBigBar(g, W, y, d.big, d.bigColor || C.accent) + 8;
   // Lower lines flow down (each may wrap); the footer keeps to the bottom.
   let floor = H - 16;
   if (d.footer) {
@@ -1110,9 +1110,9 @@ function drawHud(g, W, H, d, st) {
     g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(M, top - 12, tw, 2);
     g.fillStyle = C.text2; g.textAlign = 'left'; g.textBaseline = 'middle';
     lines.forEach((ln, i) => g.fillText(ln, M, top + r.size / 2 + i * r.lh));
-    floor = top - 18;
+    floor = top - 10;
   }
-  for (const [text, size, color, weight] of [[d.last, 30, C.text, 600], [d.detail, F, C.text2, 500]]) {
+  for (const [text, size, color, weight] of [[d.last, F, C.text, 600], [d.detail, F, C.text2, 500]]) {
     if (!text || y + F > floor) continue;
     const r = fitText(g, text, { maxW: tw, maxH: Math.min(floor - y, size * 2.4), size, min: F, weight, wrap: true, lineHeight: 1.2 });
     const n = Math.max(1, Math.min(r.lines.length, 1 + Math.floor((floor - y - r.size) / r.lh)));
