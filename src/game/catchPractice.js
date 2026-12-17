@@ -9,7 +9,7 @@ import { BallState } from '../physics/ball.js';
 import { predict } from '../physics/trajectory.js';
 import { groundDistance, PITCH } from '../physics/pitch.js';
 import { Vec3, clamp, hypot2 } from '../physics/math.js';
-import { CatchRun, cutTime } from './catching.js';
+import { CatchRun, cutTime, shoulderStand, sampleAt } from './catching.js';
 import { SHOTS } from './aiBatter.js';
 
 export const DRILLS = {
@@ -20,10 +20,13 @@ export const DRILLS = {
   rope: { name: 'On the rope', sub: 'Take it inside the boundary' },
 };
 // Per level: x CONFIG.catching.handRadius, and the hang time (s) range of each kind of ball.
+// shoulder: the share of High skiers that are over the shoulder (running back from the ring, catching.js
+// shoulderStand); wide: the share of ring catches that come wide of you, a one-handed stretch (0.45-0.65 m
+// to the side, knee to head high).
 export const LEVELS = {
-  easy: { radius: 1.15, ring: [1.25, 1.55], deep: [3.6, 4.2], steepler: [3.9, 4.3], rope: [3.8, 4.2], high: 0.15 },
-  medium: { radius: 1.0, ring: [1.0, 1.3], deep: [3.2, 3.8], steepler: [4.2, 4.7], rope: [3.4, 3.9], high: 0.35 },
-  hard: { radius: 0.85, ring: [0.8, 1.05], deep: [2.8, 3.4], steepler: [4.4, 4.9], rope: [3.0, 3.5], high: 0.6 },
+  easy: { radius: 1.15, ring: [1.25, 1.55], deep: [3.6, 4.2], steepler: [3.9, 4.3], rope: [3.8, 4.2], high: 0.15, shoulder: 0.3, wide: 0.15 },
+  medium: { radius: 1.0, ring: [1.0, 1.3], deep: [3.2, 3.8], steepler: [4.2, 4.7], rope: [3.4, 3.9], high: 0.35, shoulder: 0.4, wide: 0.3 },
+  hard: { radius: 0.85, ring: [0.8, 1.05], deep: [2.8, 3.4], steepler: [4.4, 4.9], rope: [3.0, 3.5], high: 0.6, shoulder: 0.5, wide: 0.4 },
 };
 export const SET_BALLS = 10;
 // Where the bat meets it: the striker's drive, at the batting crease.
@@ -107,12 +110,15 @@ function rollBall(rng, kind, level, eyeY, C) {
   const chest = clamp(eyeY - 0.37, 0.95, 1.45);
   const r = (a, b) => a + (b - a) * rng();
   const side = rng() < 0.5 ? -1 : 1;
-  let stand, T, y = chest;
+  let stand, T, y = chest, wide = 0;
+  if (kind === 'deep' && rng() < (L.shoulder ?? 0)) return shoulderBall(rng, r, side, level, L, eyeY, C);
   if (kind === 'ring') {
     const d = r(18, 24), a = side * r(25, 110) * DEG;
     stand = { x: CONTACT.x + Math.sin(a) * d, z: CONTACT.z - Math.cos(a) * d };
     T = r(...L.ring);
     if (rng() < L.high) y = rng() < 0.5 ? r(eyeY + 0.05, eyeY + 0.4) : r(0.7, 0.95);     // (above the head, or down at the knees)
+    // (wide of you: a one-handed stretch to the side, low as often as not)
+    if (rng() < (L.wide ?? 0)) { wide = (rng() < 0.5 ? -1 : 1) * r(0.45, 0.65); y = rng() < 0.5 ? r(0.6, 0.95) : r(1.0, eyeY); }
   } else if (kind === 'deep') {
     const a = side * r(10, 120) * DEG, d0 = r(50, 57);
     stand = { x: CONTACT.x + Math.sin(a) * d0, z: CONTACT.z - Math.cos(a) * d0 };
@@ -131,7 +137,8 @@ function rollBall(rng, kind, level, eyeY, C) {
   }
   // The take: C.standOff in front of you along the line from the bat.
   const ux = stand.x - CONTACT.x, uz = stand.z - CONTACT.z, ul = hypot2(ux, uz) || 1, u = { x: ux / ul, z: uz / ul };
-  const P = { x: stand.x - u.x * C.standOff, y, z: stand.z - u.z * C.standOff };
+  // (a wide one: that far to the side, square to the line from the bat)
+  const P = { x: stand.x - u.x * C.standOff - u.z * wide, y, z: stand.z - u.z * C.standOff + u.x * wide };
   const shot = aimBall(CONTACT, P, T);
   const sm = shot.pred;
   let peak = 0;
@@ -142,7 +149,25 @@ function rollBall(rng, kind, level, eyeY, C) {
     kind: sky ? 'sky' : 'close', x: P.x, y: P.y, z: P.z, tArrive: T, dir: u, stand, face: { x: -u.x, z: -u.z },
     tStart: cutTime(sky ? 'sky' : 'close', T, tPeak, C), rope: groundDistance(stand.x, stand.z) > R - C.ropeNear, peak: sm.samples[peak].y, hang: T,
   };
-  return { kind, level, stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius };
+  return { kind, level, stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide };
+}
+// A High skier over the shoulder: hit up over a ring fielder's head (32-42 m out), you running back for it --
+// stood facing the way it goes, the take up in front of your face (catching.js shoulderStand).
+function shoulderBall(rng, r, side, level, L, eyeY, C) {
+  const a = side * r(10, 110) * DEG, d = r(32, 42), T = r(...L.deep);
+  const P = { x: CONTACT.x + Math.sin(a) * d, y: eyeY + C.shoulderUp + r(-0.1, 0.12), z: CONTACT.z - Math.cos(a) * d };
+  const shot = aimBall(CONTACT, P, T), sm = shot.pred;
+  let peak = 0;
+  for (let i = 0; i < sm.samples.length; i++) if (sm.samples[i].y > sm.samples[peak].y) peak = i;
+  const s = sampleAt(sm.samples, T);
+  // (he came from one side of its line or the other: it drops over the other shoulder)
+  const hv = hypot2(s.vx, s.vz) || 1, from = { x: P.x - s.vx / hv * 8 + (rng() < 0.5 ? -1 : 1) * s.vz / hv * 3, z: P.z - s.vz / hv * 8 - (rng() < 0.5 ? -1 : 1) * s.vx / hv * 3 };
+  const st = shoulderStand({ ...s, x: P.x, z: P.z }, from, C);
+  const spec = {
+    kind: 'sky', over: st.side, x: P.x, y: P.y, z: P.z, tArrive: T, dir: st.dir, stand: { x: st.x, z: st.z }, face: st.face,
+    tStart: cutTime('sky', T, sm.samples[peak].t, C), rope: false, peak: sm.samples[peak].y, hang: T,
+  };
+  return { kind: 'deep', over: true, level, stand: spec.stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide: 0 };
 }
 
 // The kinds of a set's balls: one drill's all the way, or Mixed -- each kind once in every four, the
@@ -270,7 +295,7 @@ export class CatchPractice {
     this.planSwing(this.hitT);
     this.state = 'wait';
     const best = this.best[this.bestKey] || 0;
-    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff', { gaze: true });
+    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${b.over ? 'OVER THE SHOULDER' : b.wide ? 'WIDE OF YOU' : KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff', { gaze: true });
   }
 
   planSwing(Tc) {

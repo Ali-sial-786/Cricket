@@ -62,8 +62,37 @@ export function chooseCatch(samples, { planT = null, bat = null, eyeY = 1.62, R 
     && (samples[down].t >= C.skyHang || groundDistance(samples[down].x, samples[down].z) >= C.innerRing);
   const ok = { from, react, eyeY };
   // (one that comes down where nobody standing inside the rope can reach it, even overhead, is no chance)
-  if (sky) return skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok });
+  if (sky) {
+    // Running back for it (he would have had to go C.shoulderRun or more back along its line, and it hangs):
+    // over the shoulder -- you stand facing the way it is going, the take up in front of your face.
+    if (overShoulder(samples[down], from, C)) {
+      const hi = descentAt(samples, peak, land, t0, eyeY + C.shoulderUp);
+      const c = hi >= 0 ? skyCatch(samples, hi, peak, land, { bat, chest, eyeY, R, C, ok, over: true }) : null;
+      if (c) return c;
+    }
+    return skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok });
+  }
   return closeCatch(samples, land, planT, bat, chest, R, C, ok, up);
+}
+
+// The sample where it comes down through height y (the nearest to it, falling, from t0 on), or -1.
+function descentAt(samples, peak, land, t0, y) {
+  let k = -1;
+  for (let i = Math.max(1, peak); i < land; i++) {
+    const s = samples[i];
+    if (s.t < t0 || s.vy >= 0) continue;
+    if (k < 0 || Math.abs(s.y - y) < Math.abs(samples[k].y - y)) k = i;
+    if (s.y < y) break;
+  }
+  return k >= 0 && Math.abs(samples[k].y - y) < 0.35 ? k : -1;
+}
+// A skier he runs back for: from where he stood it comes down C.shoulderRun or more on along its line (away
+// from the bat), and he has time to get there (C.shoulderHang).
+export function overShoulder(s, from, C = CONFIG.catching) {
+  if (!from || !s || s.t < C.shoulderHang) return false;
+  const hv = hypot2(s.vx, s.vz);
+  if (hv < 0.5) return false;
+  return ((s.x - from.x) * s.vx + (s.z - from.z) * s.vz) / hv >= C.shoulderRun;
 }
 
 // The fielder whose catch it is, for chooseCatch: { planT, from, react, up } (Fielding: its plan).
@@ -130,7 +159,7 @@ function closeCatch(samples, land, planT, bat, chest, R, C, ok, up) {
   };
 }
 
-function skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok }) {
+function skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok, over = false }) {
   // (from the take back up its flight while you would be standing outside the rope: a higher take,
   // up to overhead, so your feet are inside it; then, if he could not have been there by then, on down
   // its flight to a lower one -- more time to get there)
@@ -142,12 +171,20 @@ function skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok }) {
     for (let j = j0; pass ? j < (land - 1) * 4 : j > peak * 4; j += step) {
       const i = j >> 2, s = (j & 3) ? lerpSample(samples[i], samples[i + 1] || samples[i], (j & 3) / 4) : samples[i];
       if (s.y > top || s.y < C.takeLow) break;
-      const st = standFor(s, bat, C);
+      const st = over ? shoulderStand(s, ok.from, C) : standFor(s, bat, C);
       if (!st) continue;
       if (groundDistance(st.x, st.z) > R - C.ropeIn) continue;
       const tA = s.t, tStart = cutTime('sky', tA, samples[peak].t, C);
       if (!canReach(ok, st.x, st.z, tA, CONFIG.field.reach) || skyReal(tA, tStart, C) < C.minReal) continue;
       const rope = groundDistance(st.x, st.z) > R - C.ropeNear;
+      if (over) {
+        // (no catch on the rope this way: that one is taken side-on, the rope in view -- below)
+        if (rope || (bat && hypot2(st.x - bat.x, st.z - bat.z) < C.skyGap)) continue;
+        return {
+          kind: 'sky', over: st.side, x: s.x, y: s.y, z: s.z, tArrive: tA, dir: st.dir, stand: { x: st.x, z: st.z }, face: st.face,
+          tStart, rope: false, peak: samples[peak].y, hang: tA,
+        };
+      }
       // Facing: toward where the ball is as the view cuts to you (it is in front of you, up in the sky).
       const b = sampleAt(samples, tStart);
       let fx = b.x - st.x, fz = b.z - st.z, fl = hypot2(fx, fz);
@@ -184,6 +221,22 @@ function standFor(s, bat, C) {
   }
   if (!gap(x, z)) return null;
   return { x, z, dir: { x: dx, z: dz } };
+}
+
+// Over the shoulder: you face the way it is going, turned C.shoulderTurn toward the side you came from
+// (the ball comes down over the other shoulder), the take C.shoulderOff in front of your eyes and
+// C.shoulderSide toward that shoulder, up in front of your face. { x, z, dir, face, side } (side +1: over
+// your right shoulder).
+export function shoulderStand(s, from, C = CONFIG.catching) {
+  const hv = hypot2(s.vx, s.vz) || 1, dx = s.vx / hv, dz = s.vz / hv;
+  // (which side of its line he came from: he turns that way, so it drops over the other shoulder)
+  const lat = from ? (from.x - s.x) * -dz + (from.z - s.z) * dx : 1;      // (+: on its right, looking along it)
+  const side = lat >= 0 ? -1 : 1, a = C.shoulderTurn * -side;
+  // (dir turned by a: + toward its right)
+  const c = Math.cos(a), sn = Math.sin(a), fx = dx * c - dz * sn, fz = dx * sn + dz * c;
+  const rx = -fz, rz = fx;                       // (your right, facing f)
+  const x = s.x - fx * C.shoulderOff - rx * side * C.shoulderSide, z = s.z - fz * C.shoulderOff - rz * side * C.shoulderSide;
+  return { x, z, dir: { x: dx, z: dz }, face: { x: fx, z: fz }, side };
 }
 
 // When the chance starts (s from the hit). A close one: C.leadTime before it gets to you. A skier: at its

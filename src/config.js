@@ -321,6 +321,16 @@ export const CONFIG = {
     deepScale: 0.35,         // ...this
     skyGap: 2.2,             // m from the striker at least for a skier's take (you are looking up)
     reachUp: 0.55,           // m above your eyes: the highest take (overhead)
+    // Over the shoulder (catching.js shoulderStand): a skier the fielder runs back for -- C.shoulderRun m or more on
+    // along its line from where he stood, in the air shoulderHang s or more -- is taken facing the way it goes,
+    // turned shoulderTurn rad, up in front of your face (shoulderUp m above your eyes), shoulderOff m ahead and
+    // shoulderSide m toward the shoulder it comes over.
+    shoulderRun: 5,
+    shoulderHang: 2.6,
+    shoulderTurn: 0.7,
+    shoulderUp: 0.0,
+    shoulderOff: 0.45,
+    shoulderSide: 0.12,
     ropeIn: 1.0,             // m inside the rope you stand at least
     ropeNear: 4,             // m: a take within this of the rope is a catch on the rope
     ropeTurn: 0.6,           // rad you stand turned side-on there (the rope in the corner of your view)

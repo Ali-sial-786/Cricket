@@ -311,8 +311,11 @@ test('practice: every ball reaches the player on the full, in reach, inside the 
           assert.ok(S.filter((x) => x.t <= s.tArrive).every((x) => x.bouncesSinceBat === 0), `${tag}: on the full`);
           assert.ok(Math.hypot(q.x - s.x, q.y - s.y, q.z - s.z) < 0.1, `${tag}: through the catch point`);
           assert.ok(S.filter((x) => x.t <= s.tArrive).every((x) => groundDistance(x.x, x.z) < R), `${tag}: never over the rope`);
-          // in reach of where you stand: standOff in front of you, knee to overhead
-          assert.ok(Math.abs(Math.hypot(s.stand.x - s.x, s.stand.z - s.z) - C.standOff) < 1e-6, tag);
+          // in reach of where you stand: standOff in front of you (a wide one: that far to the side as well;
+          // over the shoulder: shoulderOff ahead, shoulderSide across), knee to overhead
+          const off = p.over ? Math.hypot(C.shoulderOff, C.shoulderSide) : Math.hypot(C.standOff, p.wide || 0);
+          assert.ok(Math.abs(Math.hypot(s.stand.x - s.x, s.stand.z - s.z) - off) < 1e-6, tag);
+          if (p.wide) assert.ok(Math.abs(p.wide) >= 0.45 && Math.abs(p.wide) <= 0.65 && p.kind === 'ring', tag);
           assert.ok(s.y >= 0.6 && s.y <= 1.62 + C.reachUp, `${tag}: at ${s.y.toFixed(2)} m`);
           assert.ok(groundDistance(s.stand.x, s.stand.z) <= R - C.ropeIn + 1e-6, `${tag}: inside the rope`);
           assert.ok(s.tStart >= 0 && s.tStart < s.tArrive, tag);
@@ -342,4 +345,41 @@ test('practice: Mixed deals every kind in turn, shuffled, never the same twice r
     for (let i = 1; i < set.length; i++) assert.notEqual(set[i], set[i - 1], `${seed}: ${set}`);
   }
   assert.deepEqual(drillKinds('rope', 3, Math.random), ['rope', 'rope', 'rope']);
+});
+
+test('over the shoulder: a skier a ring fielder runs back for is taken facing the way it goes, up in front of the face', () => {
+  // (hit up over mid-off's head: he stood 8 m short of where it comes down, 2 m off its line)
+  const S = flight({ x: 5, y: 22, z: -16 });
+  let land = S.findIndex((s) => s.bouncesSinceBat > 0);
+  const q = S.find((s) => s.vy < 0 && s.y < 1.62), hv = Math.hypot(q.vx, q.vz);
+  const from = { x: q.x - q.vx / hv * 8 + q.vz / hv * 2, z: q.z - q.vz / hv * 8 - q.vx / hv * 2 };
+  const c = chooseCatch(S, { planT: S[land - 1].t - 0.6, bat: BAT, eyeY: 1.62, from, react: CONFIG.field.fielderReaction });
+  assert.ok(c && c.kind === 'sky' && c.over, `over the shoulder: ${JSON.stringify(c && { kind: c.kind, over: c.over })}`);
+  // the take: up in front of the face (eye height), shoulderOff ahead of the eyes, a little to the side it comes over
+  assert.ok(Math.abs(c.y - (1.62 + C.shoulderUp)) < 0.3, `taken at ${c.y.toFixed(2)} m`);
+  const ax = c.x - c.stand.x, az = c.z - c.stand.z, ahead = ax * c.face.x + az * c.face.z, across = ax * -c.face.z + az * c.face.x;
+  assert.ok(Math.abs(ahead - C.shoulderOff) < 1e-6 && Math.abs(Math.abs(across) - C.shoulderSide) < 1e-6, `${ahead.toFixed(2)} ahead, ${across.toFixed(2)} across`);
+  assert.equal(Math.sign(across), c.over, 'the take on the side of the shoulder it comes over');
+  // facing the way it goes (away from the bat), turned shoulderTurn toward the side he came from
+  const dot = c.face.x * c.dir.x + c.face.z * c.dir.z;
+  assert.ok(Math.abs(Math.acos(Math.min(1, dot)) - C.shoulderTurn) < 1e-6);
+  // at the cut it is behind you, up in the sky: you turn to find it (the ball finder's arrow)
+  const b0 = at(S, c.tStart), bx = b0.x - c.stand.x, bz = b0.z - c.stand.z;
+  assert.ok((bx * c.face.x + bz * c.face.z) / Math.hypot(bx, bz) < -0.3, 'behind you as the view cuts');
+  // a fair one still: watched long enough, inside the rope, where he could have got to
+  assert.ok(skyReal(c.tArrive, c.tStart) >= C.minReal);
+  assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn);
+  // the same ball to a man stood under it already (no run back): the usual skier, facing it
+  const d = chooseCatch(S, { planT: S[land - 1].t - 0.6, bat: BAT, eyeY: 1.62, from: { x: c.x, z: c.z }, react: CONFIG.field.fielderReaction });
+  assert.ok(d && d.kind === 'sky' && !d.over);
+});
+
+test('practice: High skiers include ones over the shoulder, Ring catches ones wide of you', () => {
+  let over = 0, wide = 0, n = 0;
+  for (const seed of [1, 2, 3, 4, 5]) {
+    for (const p of practiceSet(seed, 'deep', 'medium')) { n++; if (p.over) { over++; assert.ok(p.spec.over === 1 || p.spec.over === -1); assert.equal(p.spec.kind, 'sky'); } }
+    for (const p of practiceSet(seed, 'ring', 'medium')) if (p.wide) wide++;
+  }
+  assert.ok(over >= 0.25 * n && over <= 0.55 * n, `${over} of ${n} over the shoulder`);
+  assert.ok(wide >= 0.15 * n && wide <= 0.45 * n, `${wide} of ${n} wide`);
 });
