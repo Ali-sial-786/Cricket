@@ -230,7 +230,7 @@ function paintFace(F) {
   const ss = (a, b, v) => { const t = sat((v - a) / (b - a)); return t * t * (3 - 2 * t); };
   const ell = (x, y, cx, cy2, ax, ay) => Math.sqrt(sq((x - cx) / ax) + sq((y - cy2) / ay));
   // the lid opening: headMesh.js's almond (30 mm across, the upper lid over the top of the iris)
-  const ow = 0.0152, oh = 0.0048;
+  const ow = 0.0152, oh = 0.0055;
   // (symmetric: the +x half is painted and mirrored; each feature only where it can reach)
   for (let j = 0; j < M; j++) {
     const y = y0 + (j + 0.5) / M * h;

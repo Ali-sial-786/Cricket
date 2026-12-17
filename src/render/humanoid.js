@@ -1018,16 +1018,18 @@ function kitMaterial(fig = null) {
         // (round the collar the arm's weight is no guide: the collar and the yoke under it get the same
         // push from their places alone, and the collar 3 mm more: its points lie close on the yoke, and the shoulder must never cut them)
         float nearCollar = smoothstep(1.38, 1.43, py) * smoothstep(0.19, 0.13, abs(position.x));
-        float clothP = max(-0.0035, mix(torso, 1.0, nearCollar) * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ + bd.w * 0.8 * upperW * (1.0 - nearCollar));
+        float clothP = max(-0.0035, mix(torso, 1.0, nearCollar) * (bd.y * chestZ + bd.z * waistZ) + bd.x * shZ * (1.0 - nearCollar) + bd.w * 0.8 * upperW * (1.0 - nearCollar));
         vec4 mt = vec4(0.15, 0.022, 6.0, 0.0);       // (cloth: a little wrap, so the folds and the torso keep their form in the sun; a low, broad shine: cotton, not plastic)
         float push = 0.0;
         if (k < 0.5) mt = vec4(0.2, 0.06, 16.0, 5.0);
         else if (k < 1.5 || (k > 9.5 && k < 23.5)) { kc = vK1; push = clothP; }
-        else if (k < 2.5) { kc = vK2; push = clothP + 0.003 * nearCollar; }
+        else if (k < 2.5) { kc = vK2; push = clothP + 0.005 * nearCollar; }
         else if (k < 3.5) kc = FIG(2).rgb;
         else if (k < 4.5) { kc = FIG(3).rgb; push = max(-0.0035, torso * 0.85 * bd.z * waistZ + bd.w * 0.6 * vSeg.x * smoothstep(0.6, 0.75, py)); }
         else if (k < 5.5) {
-          kc = FIG(4).rgb; mt = vec4(vHeadW > 0.5 ? 0.2 : 0.45, 0.05, 6.0, 1.0);   // (the face: little wrap, so its planes show and the far cheek falls into shade)
+          // (the skin a little less saturated than its tone: the warm sun, the turf's bounce, the scatter at the
+          // terminator and the face's own warmth multiply, and a brown came out orange, a fair one peach)
+          kc = mix(vec3(dot(FIG(4).rgb, vec3(0.3, 0.55, 0.15))), FIG(4).rgb, 0.8); mt = vec4(vHeadW > 0.5 ? 0.2 : 0.45, 0.05, 6.0, 1.0);   // (the face: little wrap, so its planes show and the far cheek falls into shade)
           vec2 at = armAt(position);
           float arm = step(0.5, vArmW) * step(at.x, 0.97);
           push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + step(0.5, uLook.w) * 0.003 * step(uLook.w > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95));
@@ -1338,8 +1340,8 @@ function kitMaterial(fig = null) {
         kitH += 0.003 * sin(vBind.x * 70.0 + sin(vBind.y * 24.0 + vBind.z * 30.0) * 1.8) * smoothstep(1.32, 1.18, vBind.y) * smoothstep(1.06, 1.14, vBind.y) * (1.0 - step(0.5, vArmW));
         { vec2 at = armAt(vBind); kitH += 0.0024 * sin(at.x * 140.0 + vBind.z * 60.0) * step(0.5, vArmW) * smoothstep(0.1, 0.2, at.x) * smoothstep(0.42, 0.3, at.x); }
         }
-        if (s > 6.5 && s < 7.5) {
-          // the yoke panel: sublimated pinstripes
+        if (s > 6.5 && s < 7.5 && FIG(2).w < 1.5) {
+          // the yoke panel: sublimated pinstripes (not on an umpire's plain shirt: pale on white, they read as wood grain)
           float st = abs(fract((abs(vBind.x) * 0.7 + vBind.y) * 90.0) - 0.5);
           c = mix(c, c * 0.84, smoothstep(0.36, 0.44, st) * (1.0 - smoothstep(0.0008, 0.0016, fw)));
         }
@@ -1520,7 +1522,7 @@ function kitMaterial(fig = null) {
         float liner = clamp(1.0 - 2.0 * f.b, 0.0, 1.0), white = clamp(2.0 * f.b - 1.0, 0.0, 1.0) * step(0.5, uLod);
         float lip = f.a * step(4.5, s);
         float dk = smoothstep(0.35, 0.12, dot(FIG(4).rgb, vec3(0.3, 0.55, 0.15)));
-        c = mix(c, c * mix(vec3(0.93, 0.8, 0.82), vec3(0.84, 0.75, 0.72), dk), lip * (1.0 - step(7.5, s)));
+        c = mix(c, c * mix(vec3(0.9, 0.7, 0.71), vec3(0.8, 0.68, 0.68), dk), lip * (1.0 - step(7.5, s)));   // (lips a clear rose on fair skin, a deeper brown on dark)
         gSpec += lip * 0.03 * (1.0 - dk); gShin = mix(gShin, 12.0, lip);   // (no sky-blue sheen on dark lips)
         // beard: stubble shadow, then hair where the beard reaches
         float bf = f.g;
@@ -1717,6 +1719,11 @@ function kitMaterial(fig = null) {
     vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
     float det = dot(dpx, r1);
     vec3 gr = sign(det) * (dhx * r1 + dhy * r2);
+    // (the tilt held under ~30 degrees: where the surface turns edge-on to the eye (under a brow, a lid's
+    // fold) det goes to nothing and an unbounded tilt lit single pixels at random: a glitter of specks)
+    float grl = length(gr), lim = 0.55 * abs(det);
+    if (grl > lim) gr *= lim / grl;
+    gr *= smoothstep(0.15, 0.45, abs(dot(normal, normalize(vViewPosition))));
     vec3 bn = normalize(abs(det) * normal - gr);
     normal = abs(det) > 1e-14 ? bn : normal;
   }
