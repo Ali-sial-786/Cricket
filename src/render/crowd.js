@@ -29,9 +29,9 @@ function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = 
 
 // Body types (columns 0-14). sw: half shoulder width (m).
 const PEOPLE = [
-  { sw: 0.2, hair: 'short', sleeve: 'short' },
+  { sw: 0.2, hair: 'short', sleeve: 'short', stripes: true },
   { sw: 0.23, hair: 'short', hat: 'cap', sleeve: 'short', belly: 0.03, shorts: true },
-  { sw: 0.165, hair: 'long', sleeve: 'short', female: true },
+  { sw: 0.165, hair: 'long', sleeve: 'short', female: true, print: true },
   { sw: 0.22, hair: 'bald', sleeve: 'long', jersey: true },
   { sw: 0.17, hair: 'bun', sleeve: 'long', female: true, glasses: true },
   { sw: 0.2, hair: 'short', hat: 'sunhat', sleeve: 'long', collar: true },
@@ -39,7 +39,7 @@ const PEOPLE = [
   { sw: 0.175, hair: 'long', hat: 'sunhat', sleeve: 'short', female: true },
   { sw: 0.2, hair: 'short', hat: 'cap', sleeve: 'short', child: true, jersey: true, shorts: true },
   { sw: 0.18, hair: 'pigtails', sleeve: 'short', child: true, female: true },
-  { sw: 0.24, hair: 'short', hat: 'bucket', sleeve: 'short', belly: 0.06, shorts: true },
+  { sw: 0.24, hair: 'short', hat: 'bucket', sleeve: 'short', belly: 0.06, shorts: true, print: true },
   { sw: 0.17, hair: 'bob', hat: 'cap', sleeve: 'short', female: true, jersey: true },
   { sw: 0.21, hair: 'short', sleeve: 'long', scarf: true, glasses: true },
   { sw: 0.21, hair: 'short', hat: 'flat', sleeve: 'long', collar: true },
@@ -51,6 +51,10 @@ export const NPEOPLE = PEOPLE.length;
 const P = { SIT: 0, SIT2: 1, CLAPA: 2, CLAPB: 3, HEAD: 4, STAND: 5, UP: 6, CLAPS: 7, TALK: 8, PHONE: 9, LOOK: 10, FOLD: 11 };
 // Specials (column 15), by row.
 const SPECIAL = { FLAG_A: 0, FLAG_B: 1, PHOTO: 2, STEWARD: 3, POLE_A: 4, POLE_B: 5, PHONE: 6, BANNER: 7 };
+// The banners' cards (rows 7-11 of the specials: a long sheet, the 6 and 4 cards, a placard, a bedsheet):
+// half width and height (m); the card's foot is 1.4 m above the seat, the shader sizes each by these.
+const BANNERS = [[0.75, 1.0], [0.3, 0.8], [0.3, 0.8], [0.42, 0.95], [0.85, 1.1]];
+export const NBANNERS = BANNERS.length;
 export const KIND = { FAN: 0, FLAG: 1, POLEFLAG: 2, PHOTO: 3, STEWARD: 4 };
 export const TEAM = { NEUTRAL: 0, HOME: 1, AWAY: 2 };
 // Reaction modes (uMode: per team, mode + share of people joining in).
@@ -124,18 +128,34 @@ function crowdAtlasData() {
         ellipse(sx * 0.085 * k, hipY - 0.02, 0.085 * k, 0.07, shade('dark', -0.15, hipY + 0.05, 0.15, hipY - 0.08, 0.9, 0.6));
       }
     }
-    // Torso: shoulders to waist, a little narrower at the waist (wider with a belly).
-    poly([[-sw, shY - 0.02], [-sw * 0.95, shY + 0.02], [sw * 0.95, shY + 0.02], [sw, shY - 0.02], [waist, hipY - 0.03], [-waist, hipY - 0.03]],
-      shade('shirt', -sw, shY, sw, hipY - 0.05, 1, 0.62));
-    if (sp.jersey) {                                     // team kit: trim on the shoulders and a band
-      poly([[-sw, shY - 0.02], [-sw * 0.95, shY + 0.02], [-sw * 0.5, shY + 0.02], [-sw * 0.75, shY - 0.06]], shade('accent', -sw, shY, 0, shY - 0.06, 0.95, 0.75));
-      poly([[sw, shY - 0.02], [sw * 0.95, shY + 0.02], [sw * 0.5, shY + 0.02], [sw * 0.75, shY - 0.06]], shade('accent', 0, shY, sw, shY - 0.06, 0.85, 0.65));
-      rrect(-waist * 0.98, hipY + 0.12 * k, waist * 0.98, hipY + 0.16 * k, 0.01, shade('accent', -waist, 0, waist, 0, 0.9, 0.6));
+    // Torso: a person's outline, not a box: the neck's base, the slope of the shoulders down to a
+    // rounded shoulder point, the chest to a narrower waist (wider with a belly, a little hip on a
+    // woman). The outline is what reads from a fielder's spot 15-20 m off, where a fan is 40-60 px.
+    const hip = waist + (sp.female ? 0.02 : 0);
+    const torso = [[-hip, hipY - 0.03], [-waist * 0.99, hipY + 0.12], [-sw * 0.94, shY - 0.16], [-sw, shY - 0.075], [-sw * 0.97, shY - 0.03], [-sw * 0.88, shY + 0.0],
+      [-sw * 0.62, shY + 0.03], [-0.065 * k, shY + 0.06]];
+    const torsoPts = torso.concat(torso.slice().reverse().map(([x, y]) => [-x, y]));
+    poly(torsoPts, shade('shirt', -sw, shY, sw, hipY - 0.05, 1, 0.62));
+    if (sp.stripes && !outline) {                        // a striped top (the accent: pale or dark bands)
+      g.save(); g.beginPath(); torsoPts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.clip();
+      for (let y = hipY; y < shY + 0.06; y += 0.075) poly([[-sw, y], [sw, y], [sw, y + 0.032], [-sw, y + 0.032]], shade('accent', -sw, y + 0.03, sw, y, 0.95, 0.7));
+      g.restore();
+    }
+    if (sp.print && !outline) ellipse(0, shY - 0.14, 0.055, 0.045, shade('accent', -0.06, shY - 0.1, 0.06, shY - 0.18, 0.95, 0.7));   // a print on the chest
+    if (sp.jersey) {
+      // Team kit: contrasting shoulder panels (raglan), a V collar and a side panel each side, as replica
+      // shirts are cut; no band round the middle (it read as a costume).
+      for (const sx of [-1, 1]) {
+        poly([[sx * sw * 0.97, shY - 0.03], [sx * sw * 0.88, shY + 0.0], [sx * sw * 0.62, shY + 0.03], [sx * 0.09, shY + 0.055], [sx * sw * 0.7, shY - 0.03], [sx * sw * 0.96, shY - 0.09]],
+          shade('accent', sx < 0 ? -sw : 0, shY, sx < 0 ? 0 : sw, shY - 0.06, sx < 0 ? 0.95 : 0.85, sx < 0 ? 0.75 : 0.65));
+        poly([[sx * sw * 0.94, shY - 0.16], [sx * sw * 0.82, shY - 0.16], [sx * waist * 0.86, hipY - 0.03], [sx * hip, hipY - 0.03]], shade('accent', sx * waist, shY, sx * sw, hipY, 0.8, 0.55));
+      }
+      if (!outline) poly([[-0.075, shY + 0.055], [0, shY - 0.07], [0.075, shY + 0.055], [0.045, shY + 0.055], [0, shY - 0.025], [-0.045, shY + 0.055]], col('accent', 0.85));
     }
     if (sp.collar) poly([[-0.06, shY + 0.03], [0.06, shY + 0.03], [0, shY - 0.07]], col('skin', 0.95));
     if (sp.scarf) { rrect(-0.08, shY - 0.02, 0.08, shY + 0.05, 0.03, shade('accent', -0.08, shY, 0.08, shY, 1, 0.7)); rrect(0.02, shY - 0.3, 0.09, shY, 0.02, shade('accent', 0, shY, 0.1, shY - 0.3, 0.95, 0.6)); }
     // Arms: [elbow, hand] relative to each shoulder, x outward.
-    const S = (sx) => [sx * (sw - 0.02), shY - 0.03];
+    const S = (sx) => [sx * (sw - 0.035), shY - 0.05];
     const arms = {
       [P.SIT]: [[0.03, -0.28], [-0.08 - sw * 0.2, -0.46]],
       [P.SIT2]: lean ? [[-0.01, -0.36], [-sw + 0.05, -0.12]] : drink ? null : [[0.025, -0.27], [-sw - 0.09, -0.2]],
@@ -170,7 +190,10 @@ function crowdAtlasData() {
     rrect(-0.045 * k, shY - 0.01, 0.045 * k, shY + 0.09 * k, 0.02, col('skin', 0.72));
     if (sp.hair === 'afro') ellipse(0, headY + headR * 0.25, headR * 1.38, headR * 1.25, shade('dark', -0.1, headY + 0.1, 0.1, headY - 0.05, 0.85, 0.5));
     if (sp.hair === 'pigtails') for (const sx of [-1, 1]) ellipse(sx * headR * 1.25, headY - headR * 0.1, headR * 0.38, headR * 0.5, col('dark', 0.7));
+    // Ears (they break the head's oval into a head's outline), then the head: a little narrower at the jaw.
+    if (!down) for (const sx of [-1, 1]) ellipse(sx * headR * (0.84 - 0.25 * Math.abs(turn)) - turn * headR * 0.1, headY - headR * 0.08, headR * 0.17, headR * 0.27, col('skin', sx < 0 ? 0.85 : 0.62));
     ellipse(0, headY, headR * 0.86, headR, shade('skin', -headR, headY + headR, headR, headY - headR, 1, 0.62));
+    if (!outline) ellipse(0, headY - headR * 0.62, headR * 0.55, headR * 0.36, shade('skin', -headR, headY - headR * 0.4, headR, headY - headR, 0.9, 0.58));
     const fx = -turn * headR * 0.36, fy = (up * 0.18 - down * 0.3) * headR, fw = 1 - 0.4 * Math.abs(turn);
     if (!outline) {
       ellipse(fx, headY - headR * 0.25 + fy, headR * 0.16, headR * 0.3, col('skin', 0.74));                       // the nose's shade
@@ -268,17 +291,47 @@ function crowdAtlasData() {
       if (!outline) rrect(-0.032, 1.84, -0.012, 1.865, 0.004, col('dark', 0.45));   // its lens
       return;
     }
-    if (row === SPECIAL.BANNER) {
-      // A home-made banner held up flat over the heads: two sticks, a sheet in the fan's colours
-      // with blocks of lettering (unreadable at the distance anyone sees it).
+    if (row >= SPECIAL.BANNER) {
+      // Home-made banners and cards held up over the heads (rows 7-11: five designs, each drawn in its
+      // own card's metres, BANNERS[b] the card's half width and height, so the shader's card shows it
+      // unstretched). Slots: dark the sticks, skin the sheet, shirt the lettering, accent the trim.
       if (outline) return;
-      for (const sx of [-1, 1]) limb(sx * 0.4, 0.05, sx * 0.4, 1.65, 0.03, col('dark', 0.5));
-      poly([[-0.4, 0.55], [0.4, 0.55], [0.4, 1.6], [-0.4, 1.6]], shade('accent', -0.4, 1.6, 0.4, 0.55, 1, 0.8));
-      rrect(-0.37, 0.6, 0.37, 1.55, 0.01, shade('shirt', -0.4, 1.6, 0.4, 0.55, 1, 0.82));
-      for (let ln = 0; ln < 2; ln++) for (let i = 0; i < 5; i++) {
-        const x0 = -0.32 + i * 0.13 + (ln ? 0.06 : 0), y0 = ln ? 0.72 : 1.12;
-        if (ln && i > 3) continue;
-        rrect(x0, y0, x0 + 0.09 + (i % 2) * 0.02, y0 + 0.26, 0.01, col('accent', 0.95));
+      const b = row - SPECIAL.BANNER, [bw, bh] = BANNERS[b];
+      const cX = (x) => ox + CW / 2 + (x / bw) * (CW / 2), cY = (y) => oy + CH - (y / bh) * CH;
+      const box = (x0, y0, x1, y1, style) => { g.fillStyle = style; g.fillRect(cX(x0), cY(y1), cX(x1) - cX(x0), cY(y0) - cY(y1)); };
+      const stick = (x, y0, y1) => box(x - 0.016, y0, x + 0.016, y1, col('dark', 0.55));
+      const text = (str, x, y, size, maxW, style, font = '900') => {
+        g.save(); g.translate(cX(x), cY(y)); g.scale(((CW / 2) / bw) * size / 100, (CH / bh) * size / 100);
+        g.font = `${font} 100px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = style;
+        g.fillText(str, 0, 0, (maxW / size) * 100); g.restore();
+      };
+      const sheet = (x0, y0, x1, y1, sag) => {           // a sheet, sagging a little between its sticks, with folds
+        g.beginPath(); g.moveTo(cX(x0), cY(y1)); g.quadraticCurveTo(cX(0), cY(y1 - sag), cX(x1), cY(y1));
+        g.lineTo(cX(x1), cY(y0)); g.quadraticCurveTo(cX(0), cY(y0 - sag), cX(x0), cY(y0)); g.closePath();
+        const gr = g.createLinearGradient(cX(x0), 0, cX(x1), 0);
+        for (let i = 0; i <= 6; i++) gr.addColorStop(i / 6, col('skin', i % 2 ? 0.84 : 1));
+        g.fillStyle = gr; g.fill();
+      };
+      if (b === 0) {                                     // a long sheet on two poles: two lines of lettering
+        for (const sx of [-1, 1]) stick(sx * 0.7, 0, 1.0);
+        sheet(-0.7, 0.4, 0.7, 0.98, 0.04);
+        box(-0.68, 0.93, 0.68, 0.96, col('accent', 0.9)); box(-0.68, 0.43, 0.68, 0.46, col('accent', 0.9));
+        text('BRING ON', 0, 0.8, 0.19, 1.25, col('shirt', 0.95)); text('THE SIXES', 0, 0.58, 0.21, 1.3, col('shirt', 0.95));
+      } else if (b === 1 || b === 2) {                   // the 4 and 6 cards fans wave at a boundary
+        box(-0.27, 0.2, 0.27, 0.78, col('skin', 1)); box(-0.27, 0.2, 0.27, 0.26, col('skin', 0.82));
+        text(b === 1 ? '6' : '4', 0.0, 0.52, 0.5, 0.5, col('shirt', 0.95));
+        box(-0.05, 0.0, 0.05, 0.21, col('dark', 0.5));    // the handle
+      } else if (b === 3) {                              // a placard on one stick: a heart and a line
+        stick(0, 0, 0.6);
+        box(-0.4, 0.42, 0.4, 0.92, col('skin', 1));
+        g.save(); g.translate(cX(-0.25), cY(0.7)); g.scale(((CW / 2) / bw) * 0.0021, (CH / bh) * 0.0021);
+        g.beginPath(); g.moveTo(0, 30); g.bezierCurveTo(-60, -10, -30, -55, 0, -25); g.bezierCurveTo(30, -55, 60, -10, 0, 30); g.fillStyle = col('accent', 0.95); g.fill(); g.restore();
+        text('HI MUM', 0.1, 0.72, 0.17, 0.55, col('shirt', 0.95)); text('& DAD!', 0.0, 0.52, 0.14, 0.62, col('shirt', 0.85));
+      } else {                                           // a painted bedsheet, slanting lettering
+        for (const sx of [-1, 1]) stick(sx * 0.8, 0, 1.1);
+        sheet(-0.8, 0.35, 0.8, 1.08, 0.06);
+        text('HOWZAT?!', 0, 0.82, 0.27, 1.45, col('shirt', 0.92), 'italic 900');
+        text('ALL DAY!', 0, 0.53, 0.15, 1.2, col('accent', 0.9), '900');
       }
       return;
     }
@@ -460,11 +513,13 @@ const VERT = /* glsl */`
       p.y += (cy * 1.7 * slump + standing * 0.4) * scale + lift + 0.006 * sin(t * 1.3 + ph);
     } else if (kind < 1.5) {
       // A flag held up beside its owner: swings about the hands, the free corner flaps.
-      col = 15.0; row = body < 1.5 ? body : 7.0;
-      float banner = step(1.5, body);
+      col = 15.0; row = body < 1.5 ? body : body + 5.0;
+      float banner = step(1.5, body), bt = body - 2.0;
+      vec2 bs = bt < 0.5 ? vec2(${BANNERS[0]}) : bt < 2.5 ? vec2(${BANNERS[1]}) : bt < 3.5 ? vec2(${BANNERS[3]}) : vec2(${BANNERS[4]});
+      float card = step(0.5, bt) * step(bt, 2.5);    // the 4 / 6 cards are waved, not held still
       // A banner stays up, held flat over the owner's head, bobbing a little; a flag swings about the hands.
-      float sw = (sin(t * 2.4 + ph) * 0.5 + sin(t * 1.1 + ph * 2.0) * 0.25) * (1.0 - banner * 0.92);
-      vec2 q = banner > 0.5 ? vec2(cx * 0.6, cy * 1.0 + 0.35 + 0.03 * sin(t * 1.7 + ph)) : vec2(cx * 0.425 + 0.37, cy * 1.7 - 0.45);
+      float sw = (sin(t * 2.4 + ph) * 0.5 + sin(t * 1.1 + ph * 2.0) * 0.25) * (1.0 - banner * (0.92 - 0.5 * card * flagUp));
+      vec2 q = banner > 0.5 ? vec2(cx * bs.x, cy * bs.y + 0.35 + (0.03 + 0.06 * card * flagUp) * sin(t * (1.7 + 4.0 * card) + ph)) : vec2(cx * 0.425 + 0.37, cy * 1.7 - 0.45);
       q += vec2(0.0, (cx * 0.5 + 0.5) * cy * 0.09 * (1.0 - banner) * sin(t * 9.0 + ph));
       float c = cos(sw), s = sin(sw);
       q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
@@ -540,11 +595,16 @@ const FRAG = /* glsl */`
 const HEX = new Map();
 const hex = (h) => { let v = HEX.get(h); if (!v) HEX.set(h, (v = [(h >> 16) & 255, (h >> 8) & 255, h & 255])); return v; };
 const KIT = {
-  home: { a: [0x1f4fa8, 0x1d4a9e, 0x2a5cb8, 0x14285a], b: [0xf2c12e, 0xe8b322, 0xffffff] },     // royal blue / gold
-  away: { a: [0xb3221c, 0xa51e19, 0xc42b23, 0x7a1712], b: [0xf4f4f4, 0xffffff, 0x1a1a1a] },     // crimson / white
+  home: { a: [0x1f4fa8, 0x1d4a9e, 0x2a5cb8, 0x14285a], b: [0xf2c12e, 0xe8b322, 0xffffff],     // royal blue / gold
+    alt: [0x18244a, 0x5b8fd6, 0xf2c12e, 0xf4f4f4],           // the training top, an old sky-blue shirt, the gold change kit, a white polo
+    tee: [0x2a4a8a, 0x1c2a50, 0x3d68b0, 0xe8b322] },          // a plain tee in the colours
+  away: { a: [0xb3221c, 0xa51e19, 0xc42b23, 0x7a1712], b: [0xf4f4f4, 0xffffff, 0x1a1a1a],     // crimson / white
+    alt: [0x6e1410, 0xf4f4f4, 0x1a1a1a, 0x8a2a2a],
+    tee: [0x9a2620, 0x5d1a17, 0xf4f4f4, 0x1a1a1a] },
 };
-const CASUAL = [0xf2f0ea, 0xe8e6e0, 0x2b2f3a, 0x1c2230, 0x3c4a63, 0x7d8a99, 0xb8bec6, 0xd8cdb4, 0x6b6a45, 0x4e5d3a,
-  0x8a2f35, 0x5d2a3a, 0xcf7f8a, 0xe2b7b0, 0x9bb7d4, 0x5f86b3, 0xe9d58a, 0xc58b4a, 0x2f6b6a, 0x3a3a3a, 0xffffff, 0x9e4b3c];
+// A day out: weighted as a real crowd dresses (whites, blacks, navies and greys most; a few brights).
+const CASUAL = [0xf2f0ea, 0xffffff, 0xf4f1ea, 0xe8e6e0, 0x1a1c20, 0x22252b, 0x2b2f3a, 0x1c2230, 0x23304a, 0x3c4a63, 0x7d8a99, 0x9aa0a8,
+  0xb8bec6, 0x4f6e95, 0x9bb7d4, 0xd8cdb4, 0x6b6a45, 0x4e5d3a, 0x8a2f35, 0x5d2a3a, 0xcf7f8a, 0x2f6b6a, 0xe9d58a, 0xc8513a, 0x3a3a3a];
 const SKINS = [0xf6d7bd, 0xefc6a3, 0xe3b48c, 0xd09c70, 0xb8825a, 0x9a6844, 0x7c5034, 0x5e3a26];
 const HAIRS = [0x16110d, 0x241912, 0x3a2a1d, 0x56402c, 0x7a5a3a, 0xa98252, 0xcfae70, 0x8f8f8f, 0xc9c6c0, 0x5c2a18];
 const TROUSERS = [0x2a3446, 0x1d2430, 0x3b4f6e, 0x4a4a4a, 0x8c7a5a, 0x22252a, 0x52606e];
@@ -575,6 +635,27 @@ function makeLighting(dirs, hemi) {
     out[0] = r / Math.PI; out[1] = g / Math.PI; out[2] = b / Math.PI;
     return out;
   };
+}
+
+// Two numbers per party of friends (~4 seats, 2.1 m along a row): which side they are on, how keen.
+export function groupHash(s, seed = 0) {
+  const a = Math.atan2(s.x, s.z), r = Math.hypot(s.x, s.z), k = Math.floor((a * r) / 2.1), row = s.row || 0;
+  const v = Math.sin(k * 12.9898 + row * 78.233 + (s.block ?? 0) * 3.71 + seed) * 43758.5453, w = Math.sin(k * 7.13 + row * 19.31 + seed * 1.7) * 24634.6345;
+  return [v - Math.floor(v), w - Math.floor(w)];
+}
+// A fan's side: most of a party share theirs (the party's draw against the seat's shares), a few came
+// with friends from the other side or none. 1 home, 2 away, 0 neutral.
+export function teamOf(home, away, g, r1, r2) {
+  const v = r1 < 0.72 ? g : r2;
+  return v < home ? 1 : v < home + away ? 2 : 0;
+}
+// What a team's fan wears: 'kit' (this season's shirt), 'alt' (an older or change shirt), 'tee' (a plain
+// top in the colours), or 'casual' (just a cap or a scarf, if that). p: the block's share in a shirt;
+// g: how keen the party is (a keen party is mostly in shirts, a casual one mostly not).
+export function kitWear(p, g, r1, r2) {
+  const q = Math.min(0.95, Math.max(0.05, p + (g - 0.5) * 0.5));
+  if (r1 < q) return r2 < 0.78 ? 'kit' : 'alt';
+  return r2 < 0.4 ? 'tee' : 'casual';
 }
 
 // spots: [{ x, y, z (relative to the pitch centre), nx, nz (facing), sun, sky (0..1 visibility),
@@ -667,9 +748,18 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
       if (kind === KIND.FLAG) {
         // Same timing bytes as its owner, so it goes up when they do.
         ({ team, rnd, rnd2, ph, idle } = prev.d);
-        body = Math.floor(rand() * (B_ULTRA.has(prev.s.block) ? 3 : 2.3)); scale = prev.d.scale;     // (2: a banner, mostly in the ultras' block)
+        scale = prev.d.scale;
         const kit = team === 2 ? KIT.away : KIT.home;
-        cols = [hex(0x3a3a3a), hex(kit.a[0]), hex(0xffffff), hex(kit.b[0])];
+        // A flag (0, 1), or one of the banners and cards (2-6), mostly in the ultras' block.
+        if (rand() < (B_ULTRA.has(prev.s.block) ? 0.34 : 0.15)) {
+          body = 2 + Math.floor(rand() * NBANNERS);
+          const sheet = body === 3 || body === 4 ? pick([0xffffff, 0xf4d12a, 0xffffff, 0x58c4e8]) : pick([0xf4f1e8, 0xffffff, 0xf2e7c4, kit.b[0]]);
+          const ink = pick(sheet === kit.b[0] ? [kit.a[0], kit.a[3]] : [kit.a[0], kit.a[3], 0x1a1a1a, team === 2 ? 0x1a1a1a : 0xb3221c]);
+          cols = [hex(pick([0x6b5a45, 0x3a3a3a, 0x8a7a62])), hex(ink), hex(sheet), hex(pick([kit.b[0] === sheet ? kit.a[0] : kit.b[0], 0xd23a3a]))];
+        } else {
+          body = rand() < 0.5 ? 0 : 1;
+          cols = [hex(0x3a3a3a), hex(kit.a[0]), hex(0xffffff), hex(kit.b[0])];
+        }
       } else if (kind === KIND.POLEFLAG) {
         team = 0; rnd = rand(); rnd2 = rand(); ph = rand(); idle = 0; body = s.design ?? 0; scale = s.scale ?? 1.25;
         cols = s.cols.map(hex);
@@ -679,19 +769,26 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
           : [hex(0x1d2430), hex(0x1d2430), hex(pick(SKINS)), hex(0xd8f23a)];
       } else {
         const B = blocks.get(s.block) || { home: 0.4, away: 0.1 };
-        const r0 = rand();
         const sh = s.home ?? B.home, sa = s.away ?? B.away;      // (a seat near a block's edge has a blended mix)
-        team = s.team ?? (r0 < sh ? 1 : r0 < sh + sa ? 2 : 0);
+        // Friends sit together: a party of ~4 seats along the row shares a side and, mostly, how they
+        // dress for it, so the colours come in clumps, not an even speckle.
+        const grp = groupHash(s, holeSeed);
+        team = s.team ?? teamOf(sh, sa, grp[0], rand(), rand());
         const kid = s.type !== 'members' && rand() < (s.row != null && s.row < 4 ? 0.12 : 0.05);
         body = kid ? (rand() < 0.5 ? 8 : 9) : pick([0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14]);
         if (s.type === 'members') body = pick([5, 13, 12, 3, 7, 0, 5, 13]);
         const sp = PEOPLE[body];
         const kit = team === 1 ? KIT.home : team === 2 ? KIT.away : null;
-        // Team fans mostly wear the shirt (a few just a cap or scarf); everyone else dresses for a day out.
-        const inKit = kit && rand() < (B.ultras ? 0.9 : 0.7 + 0.18 * (s.end ?? (B.strong ? 1 : 0)));
-        const shirt = inKit ? pick(kit.a) : s.type === 'members' ? pick([0xf2efe6, 0x2b3550, 0xe8e2d0, 0x1f2a44, 0x9bb7d4, 0xffffff]) : pick(CASUAL);
+        // Team fans: the replica shirt (this season's, or an older or change one), a plain top in the
+        // colours, or just a cap or scarf; everyone else dresses for a day out.
+        const wear = kit ? kitWear(B.ultras ? 0.82 : 0.42 + 0.22 * (s.end ?? (B.strong ? 1 : 0)), grp[1], rand(), rand()) : 'casual';
+        const inKit = wear === 'kit' || wear === 'alt';
+        const shirt = wear === 'kit' ? pick(kit.a) : wear === 'alt' ? pick(kit.alt) : wear === 'tee' ? pick(kit.tee)
+          : s.type === 'members' ? pick([0xf2efe6, 0x2b3550, 0xe8e2d0, 0x1f2a44, 0x9bb7d4, 0xffffff]) : pick(CASUAL);
         let accent;
-        if (sp.jersey) accent = inKit ? pick(kit.b) : pick(CASUAL);
+        if (sp.jersey) accent = inKit ? (shirt === 0xf2c12e || shirt === 0xf4f4f4 ? kit.a[0] : pick(kit.b)) : pick(CASUAL);
+        else if (sp.stripes && kit && wear !== 'casual') accent = shirt;                 // (no stripes on a team top)
+        else if (sp.print && inKit) accent = shirt;                                      // (nor a print)
         else if (sp.scarf || sp.hat === 'cap') accent = kit ? (rand() < 0.7 ? pick(kit.a.concat(kit.b)) : pick(HATS)) : pick(HATS.concat(CASUAL));
         else accent = s.type === 'members' && sp.hat === 'sunhat' ? 0xe8dcb0 : pick(HATS);
         const hairC = rand() < 0.1 && s.type === 'members' ? 0xbdb9b2 : pick(HAIRS);

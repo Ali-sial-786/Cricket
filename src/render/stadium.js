@@ -49,6 +49,7 @@ const WEDGES = [[350, 10], [170, 190]];                // behind the sightscreen
 // The tone behind the bowler's arm (sRGB 0x111822: the sightscreens' face in their shade, as measured
 // in the batter's view): the boards in the wedges are this, plain.
 export const BEHIND_ARM = 0x111822;
+const FASCIA = 0x18222d;                               // the upper tier's fascia, round the LED ribbon
 const MEDIA = [170, 190], MEDIA_TOP = 21.6;            // the far wedge's upper tier: the media centre's glass
 const TOWERS = [45, 135, 225, 315];
 const TV = [160, 200, 340, 270];                       // camera platforms on the upper tier front
@@ -112,7 +113,7 @@ function stadiumAtlas() {
     }
     noise(y0, y1, 5000, 0.12);
   }
-  band('PLAIN', '#eeeeee'); noise(...BAND.PLAIN, 1500, 0.05);
+  band('PLAIN', '#eeeeee'); noise(...BAND.PLAIN, 1500, 0.012);     // (all but clean: painted steel and render; a speckle here crawled on the roof fascia)
   // Concrete / painted panels: joints every 2 m, a little staining.
   {
     const [y0, y1] = BAND.CONC;
@@ -132,6 +133,10 @@ function stadiumAtlas() {
     for (let i = 0; i < 8; i++) { g.fillStyle = '#9aa1a8'; g.fillRect(i * 128, y0, 6, y1 - y0); g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(i * 128 + 1, y0, 2, y1 - y0); }
     g.fillStyle = '#8e959c'; g.fillRect(0, y0, TEX, 7); g.fillRect(0, y1 - 10, TEX, 10); g.fillRect(0, y0 + 40, TEX, 3);
     g.fillStyle = 'rgba(255,255,255,0.06)'; for (let i = 0; i < 30; i++) { const x = rand() * TEX; g.beginPath(); g.moveTo(x, y0); g.lineTo(x + 40, y0); g.lineTo(x - 30, y1); g.lineTo(x - 60, y1); g.fill(); }
+    // The head of the glass in the shade of the fascia above it, fading in over the top ~10 cm: the
+    // fascia and the glass then meet at one dark tone, so their long level edge has nothing to
+    // staircase (from the crease it ran as a dotted line along the upper tier as the head turned).
+    g.fillStyle = vgrad(y0, y0 + 26, [[0, 'rgba(22,30,40,1)'], [0.45, 'rgba(22,30,40,0.75)'], [1, 'rgba(22,30,40,0)']]); g.fillRect(0, y0, TEX, 26);
   }
   // Roof deck seen from below: profiled sheet ribs running out to the edge, purlins across.
   {
@@ -577,7 +582,7 @@ export function buildStadium(root, lights) {
   const T = (h) => B.tint(h);
   const C = {
     concrete: T(0xb9b5ad), wall: T(0x24333f), seatLow: T(0x2f5266), seatUp: T(0x3b6276), seatAlt: T(0xc9ced4), cover: T(0x272d36), gangway: T(0x1d2024),
-    members: T(0x2f5a3c), fascia: T(0x18222d), roofUnder: T(0xbcc5d2), roofTop: T(0xdfe3e6), steel: T(0xe9ecee), dark: T(0x14181d),
+    members: T(0x2f5a3c), fascia: T(FASCIA), roofUnder: T(0xbcc5d2), roofTop: T(0xdfe3e6), steel: T(0xe9ecee), dark: T(0x14181d),
     grass: T(0x5e8f3e), cream: T(0xece3cf), green: T(0x3f6b55), white: T(0xf4f2ec), tower: T(0xa8afb6), tarp: T(0x47554e),
   };
 
@@ -1225,26 +1230,33 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
   const tex = ledAtlas();
   // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
   // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
-  const dark = new THREE.Color(BEHIND_ARM);
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) } };
+  const dark = new THREE.Color(BEHIND_ARM), rim = new THREE.Color(FASCIA).multiplyScalar(0.9);     // (the fascia round the ribbon, as lit)
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr;
+      uniform vec2 uFlip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
       void main() {
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
-        vB = aLed.y; vScr = aScr;
+        vB = aLed.y; vScr = aScr; vRib = step(1.5, aLed.x);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: `#include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; varying vec2 vUv; varying float vB; varying float vScr;
+      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
       void main() {
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
-        gl_FragColor = vec4(vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * vB, 1.0);
+        vec3 c = vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * vB;
+        // The ribbon's long top and bottom edges: the face meets the dark fascia over a pixel and a half
+        // inside the panel (its row's v, in pixels), not at the polygon's edge. A bright face cut off at
+        // a nearly level polygon edge is a staircase, and from the crease (110 m) the steps ran along
+        // the upper tier as the head turned; inside the panel the change is filtered like the texture.
+        float f = fract(vUv.y * 8.0), ew = min(f, 1.0 - f) / max(fwidth(vUv.y) * 8.0, 1e-6);
+        c = mix(c, mix(uRim, c, smoothstep(0.2, 1.7, ew)), vRib);
+        gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,

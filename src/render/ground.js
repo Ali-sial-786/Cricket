@@ -125,11 +125,15 @@ function detailTexture() {
   // A fissure, not a line on the surface: a real width (both ends narrowing), a soft-edged dark
   // groove with a darker bottom, and a lighter crumbled rim along both sides; a branch only rarely
   // (REVIEW15: thin dark tapering lines with side-branches read as twigs lying on the pitch).
+  // (Jagged, not curved: the heading snaps to a new value every 2-4 texels about a straight mean, as
+  // clay parts along its grain, and the width swells and pinches along it. Smoothly bending runs of an
+  // even width read as hairs lying on the pitch at native headset pixels, REVIEW15 / round 19.)
   const crack = (x, y, a, len, w, depth) => {
-    const drift = (q() - 0.5) * 0.05;
+    const a0 = a;
+    let nextJag = 0, pinch = 1;
     for (let t = 0; t < len; t += 0.7) {
-      if (t % 5 < 0.7) a += (q() - 0.5) * 0.42 + drift * 1.5;       // a small jag every few texels
-      const ww = w * Math.sqrt(Math.sin(Math.PI * Math.min(1, (t + 1) / (len + 2)))) * (0.85 + 0.3 * q());
+      if (t >= nextJag) { a = a0 + (q() - 0.5) * 1.1; nextJag = t + 2 + q() * 2.5; pinch = 0.55 + q() * 0.75; }
+      const ww = w * pinch * Math.sqrt(Math.sin(Math.PI * Math.min(1, (t + 1) / (len + 2)))) * (0.85 + 0.3 * q());
       const nx = -Math.sin(a), ny = Math.cos(a);
       for (const sd of [-1, 1]) dot(x + nx * (ww + 1.1) * sd, y + ny * (ww + 1.1) * sd, 0.9, 0.11);
       dot(x, y, Math.max(0.5, ww), -0.17);
@@ -138,7 +142,7 @@ function detailTexture() {
       x += Math.cos(a) * 0.7; y += Math.sin(a) * 0.7;
     }
   };
-  for (let i = 0; i < 20; i++) { const big = q(); crack(q() * N, q() * N, q() * Math.PI * 2, 25 + big * big * 140, 1.0 + big * 1.4, 0); }
+  for (let i = 0; i < 20; i++) { const big = q(); crack(q() * N, q() * N, q() * Math.PI * 2, 18 + big * big * 110, 1.1 + big * 1.5, 0); }
   // Whitewash: mostly solid, thin in soft patches, grainy.
   for (let i = 0; i < 160; i++) {
     const cx = q() * N, cy = q() * N, rr = 8 + q() * 26, v = 0.28 * q();
@@ -452,7 +456,7 @@ function pitchTexture() {
       if (!dark) { blob(g, x, z, l, w, [222, 206, 164], a * 0.8, rot + Math.PI / 2); return; }
       for (let k = 0, n = 2 + Math.floor(r() * 3); k < n; k++) {
         const ox = (r() - 0.5) * w * 1.6, oz = (r() - 0.5) * l * 1.2, sl = l * (0.25 + r() * 0.4), sw = w * (0.18 + r() * 0.3);
-        blob(g, x + ox, z + oz, sl, sw, [156, 144, 116], a * (1.1 + r() * 0.7), rot + Math.PI / 2 + (r() - 0.5) * 0.5);
+        blob(g, x + ox, z + oz, sl, sw, [158, 136, 100], a * (1.1 + r() * 0.7), rot + Math.PI / 2 + (r() - 0.5) * 0.5);
       }
       blob(g2, x, z, l, w, [0, 0, 0], a);
     };
@@ -469,14 +473,23 @@ function pitchTexture() {
       // Foot holes: where the bowlers' front feet land, heel just behind the popping crease and close to
       // the line of the stumps (over and round the wicket), dug by many landings: a ragged cluster of
       // stud gouges along the stride in a muted darker clay, loose dust round it.
-      const fx = sx * (0.22 + r() * 0.12), fz = pop - dir * (0.12 + r() * 0.1);
-      blob(g, fx, fz, 0.2, 0.32, [220, 204, 164], 0.35);
-      for (let i = 0; i < 18; i++) {
+      // (Dug, not stained: the clay under the surface is darker and warmer, damp; the deepest part, the
+      // heel's, in its own shadow; the spoil thrown up round the hole lighter and in crumbs. The crease's
+      // paint is gone where it lies - the pitch shader reads the dark here.)
+      const fx = sx * (0.22 + r() * 0.12), fz = pop - dir * (0.02 + r() * 0.07);     // (over the popping crease: the front foot lands with the heel behind it)
+      blob(g, fx, fz, 0.2, 0.32, [222, 206, 166], 0.35);
+      blob(g, fx, fz, 0.09, 0.16, [158, 140, 106], 0.38, (r() - 0.5) * 0.4);
+      for (let i = 0; i < 22; i++) {
         const gx = fx + (r() - 0.5) * 0.16, gz = fz + (r() - 0.5) * 0.3, w = 0.008 + r() * 0.02, l = 0.02 + r() * 0.05;
-        g.fillStyle = rgb([158, 146, 118], 0.3 + r() * 0.28);
+        g.fillStyle = rgb([150, 130, 96], 0.26 + r() * 0.26);
         g.beginPath(); g.ellipse(gx, gz, w, l, (r() - 0.5) * 1.0, 0, Math.PI * 2); g.fill();
       }
-      blob(g, fx, fz + dir * 0.03, 0.045, 0.08, [150, 138, 112], 0.25);
+      blob(g, fx + 0.01, fz - dir * 0.06, 0.05, 0.07, [122, 104, 78], 0.4);       // the heel's hole, in shadow
+      for (let i = 0; i < 40; i++) {                                                  // spoil: crumbs kicked out round it
+        const ca = r() * Math.PI * 2, cr = 0.1 + r() * 0.16;
+        g.fillStyle = rgb(r() < 0.7 ? [232, 218, 182] : [176, 150, 110], 0.4 + r() * 0.35);
+        g.fillRect(fx + Math.cos(ca) * cr * 0.7, fz + Math.sin(ca) * cr, 0.008 + r() * 0.012, 0.008 + r() * 0.012);
+      }
       blob(g2, fx, fz, 0.16, 0.28, [0, 0, 0], 0.85);
       // Follow-through: scuffs angling down the side, away from the danger area.
       for (let i = 0; i < 26; i++) { const t = r(); scuff(sx * (0.7 + t * 0.55) + (r() - 0.5) * 0.25, pop + dir * (0.6 + t * 4.5), 0.06 + r() * 0.1, 0.08 + r() * 0.14, 0.18 + r() * 0.18); }
@@ -631,7 +644,11 @@ const PITCH_FRAG = /* glsl */`
     ln = max(ln, band(s - pop, hw, fw.y) * band(ax, uCreaseX.y + hw, fw.x));               // popping crease
     ln = max(ln, band(ax - uCreaseX.x, hw, fw.x) * band(s, pop + hw, fw.y));               // return creases (to pop - 2.44)
     ln = max(ln, band(ax - uCreaseX.z, hw, fw.x) * band(s - pop + 0.3, 0.3 + hw, fw.y));   // wide guides
-    alb = mix(alb, vec3(0.86, 0.86, 0.84) * (0.8 + 0.2 * dt.b), ln * (0.75 + 0.25 * dt.b));
+    // The paint is a hand-rolled whitewash on a used pitch: its edges a little ragged (the clay grain
+    // under it), thin in patches (dt.b), and gone where the clay is dug - the bowlers' foot holes on the
+    // popping crease, the batters' scuffs where they take guard (the map's darker, warmer dug clay).
+    float dug = smoothstep(0.43, 0.33, m.g) * (1.0 - m.a);
+    alb = mix(alb, vec3(0.86, 0.86, 0.84) * (0.8 + 0.2 * dt.b), ln * (0.75 + 0.25 * dt.b) * (1.0 - 0.85 * dug) * smoothstep(0.18, 0.45, dt.b + (dt.g - 0.5) * 0.6));
 `;
 
 // ------------------------------------------------------------------ build
