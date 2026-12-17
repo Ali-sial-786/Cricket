@@ -39,6 +39,15 @@ const NAMES = ['ALDERTON', 'BRANDT', 'CASWELL', 'DESAI', 'ELLERY', 'FARROW', 'GU
   'WICKRAM', 'YATES', 'ZAIDI', 'BAPTISTE', 'CORNISH', 'DALTON', 'FERREIRA', 'GRAYSON', 'HUSSAIN', 'MCKAY', 'PATEL', 'ROWE'];
 
 // ------------------------------------------------------------------ per-player look
+// The heads' types: face length, width, jaw (narrow .. square), cheeks (lean .. full), brow ridge, nose,
+// chin (receding .. strong), cheekbones (flat .. high), each -1 .. 1 (humanoid.js: the face's morphs).
+export const FACE_TYPES = [
+  { name: 'oval', len: 0, wid: 0, jaw: -0.1, cheek: 0, brow: 0, nose: 0, chin: 0, bone: 0 },
+  { name: 'long', len: 0.9, wid: -0.75, jaw: -0.55, cheek: -0.2, brow: 0.2, nose: 0.6, chin: 0.7, bone: 0.1 },
+  { name: 'square', len: -0.35, wid: 0.75, jaw: 1, cheek: 0.15, brow: 0.6, nose: -0.1, chin: 0.2, bone: 0.2 },
+  { name: 'round', len: -0.7, wid: 0.55, jaw: -0.3, cheek: 0.9, brow: -0.5, nose: -0.5, chin: -0.6, bone: -0.5 },
+  { name: 'angular', len: 0.35, wid: -0.15, jaw: 0.45, cheek: -0.3, brow: 0.9, nose: 0.8, chin: 0.6, bone: 1 },
+];
 // Deterministic from the seed: the same man looks the same every session.
 // role: 'player' | 'umpire' | 'self' (your own body: no long sleeves; a wide wristband above each glove).
 // kind: what he does, for his build ('pace' a fast bowler, 'keeper', 'bat'; else a fielder).
@@ -93,6 +102,22 @@ export function lookFor(seed, team, role = 'player', kind = '') {
     const f = cl(r() * 2 - 1 + B[0] + L.build * 60), m = cl(r() * 1.6 - (role === 'umpire' ? 0.6 : 1) + B[1]);
     const mp = Math.max(0, m), mn = Math.max(0, -m), lo = (x) => Math.max(-0.0035, x);
     L.body = [lo(0.009 * f + 1.5 * j()), lo(0.008 * f + 0.01 * mp - 0.0015 * mn + j()), lo(0.032 * Math.pow(mp, 1.5) - 0.003 * mn + j()), lo(0.005 * f + 0.004 * m + j())];
+  }
+  // The head's type (drawn after the rest, so every earlier draw, and so every man's look, is as it was):
+  // five structures far enough apart to tell at a few metres -- an oval, a long narrow face with a strong
+  // chin, a broad square one, a round full one, an angular one with a heavy brow and high cheekbones --
+  // with his own draws above a third of the way on top. Then the chin and cheekbones, and now and then a
+  // moustache on a clean-shaven man.
+  {
+    const T = FACE_TYPES[Math.floor(r() * FACE_TYPES.length)], cl = (x) => Math.max(-1, Math.min(1, x));
+    L.faceType = FACE_TYPES.indexOf(T);
+    L.faceLen = cl(T.len + 0.35 * L.faceLen); L.faceWid = cl(T.wid + 0.35 * L.faceWid);
+    L.jaw = cl(T.jaw + 0.35 * L.jaw); L.brow = cl(T.brow + 0.4 * L.brow); L.nose = cl(T.nose + 0.5 * L.nose);
+    L.cheek = cl(T.cheek + 0.3 * L.cheek);
+    if (L.faceLen > 0.3) L.cheek = Math.max(L.cheek, -0.3);
+    if (L.faceWid > 0.3 || L.age > 0.55) L.cheek = Math.min(L.cheek, 0.45);
+    L.chin = cl(T.chin + (r() * 2 - 1) * 0.4); L.cheekbone = cl(T.bone + (r() * 2 - 1) * 0.35);
+    L.tache = L.beard === 0 && role !== 'self' && r() < 0.14 ? 1 : 0;
   }
   if (role === 'self') { L.sweatband = 2; L.sleeves = 0; L.build = 0; L.body = [0, 0, 0, 0]; }   // (2: a wide wristband above each glove's cuff, in the trim: the arms you look down at read as a batter's)
   return L;
@@ -267,7 +292,7 @@ function paintFace(F) {
         if (t > -0.1 && t < 1.1) {
           const arcY = by + 0.004 * Math.sin(Math.PI * sat(t) * 0.9) - 0.003 * t;
           // (thickest a third of the way out, tapering to both ends, the outer one most)
-          const thick = 0.001 + 0.0027 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t * 0.82 + 0.14))), 0.7);
+          const thick = 0.0014 + 0.0034 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, t * 0.82 + 0.14))), 0.7);   // (R20: fuller, a man's brow 6-9 mm at its widest; 4-5 mm read as a pencil line)
           const d = Math.abs(y - arcY) / thick;
           liner = Math.max(liner, 0.95 * ss(1.4, 0.35, d) * ss(-0.12, 0.12, t) * ss(1.08, 0.78, t));     // (soft edges and ends)
           shade -= 0.05 * Math.exp(-sq((y - arcY + 0.008) / 0.006)) * ss(-0.1, 0.2, t) * ss(1.2, 0.8, t);  // brow ridge shadow under it
@@ -300,7 +325,7 @@ function paintFace(F) {
           const top = 0.0048 * Math.pow(Math.max(0, 1 - ux * ux), 0.7) + bow * 0.5, bot = -0.0056 * Math.pow(Math.max(0, 1 - ux * ux), 0.7);   // (thin, tapering into the corners)
           const inLip = up ? ss(top + 0.0011, top - 0.0011, y - my) : ss(bot - 0.0013, bot + 0.0013, y - my);
           lips = Math.max(lips, inLip * (up ? 1 : 0.62));      // (the upper lip darker than the lower)
-          shade -= 0.17 * Math.exp(-sq((y - my - 0.0014 * ux * ux) / 0.0007)) * ss(1.02, 0.6, ux);   // (a soft closed line, not a slot)        // the parting
+          shade -= 0.26 * Math.exp(-sq((y - my - 0.0014 * ux * ux) / 0.0008)) * ss(1.02, 0.55, ux);   // (a soft closed line, not a slot)        // the parting
           shade -= 0.1 * ss(0.0022, 0, Math.abs(ux - 1)) * Math.exp(-sq((y - my) / 0.003));                  // corners
           shade -= 0.07 * up * inLip;
           shade += 0.06 * (1 - up ? 1 : 0) * Math.exp(-sq((y - my + 0.0045) / 0.002)) * ss(0.8, 0.2, ux);   // lower lip highlight

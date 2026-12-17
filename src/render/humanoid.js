@@ -17,6 +17,7 @@ import { buildGear } from './gear.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
 import { buildTrousers } from './trousers.js';
 import { replaceHead } from './headMesh.js';
+import { rebuildCollar } from './collar.js';
 
 const PARENT = {
   hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck',
@@ -206,7 +207,7 @@ const f4 = (x) => x.toFixed(4);
 // wrist; the elbow is at 0.54), and no trunk
 // (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the
 // elbow's bend); your thighs from FP_THIGH[0] of the way down from the hip to the knee, closing over FP_THIGH[1] (7 cm)
-export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.5, 0.17];
+export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.05, 0.12];
 // (the arm's close is a low dome FP_DOME high, in the arm's length: the close's vertices are set on it,
 // whatever the arm mesh's ring spacing; drawn to its own point they made a long cone, a 'pointed' sleeve)
 export const FP_DOME = 0.032, FP_DOME_FORE = 0.12;
@@ -286,6 +287,7 @@ function slimBoots(lods, J, meta) {
 function fitClothes(lods, J, meta) {
   lods.forEach((L, lod) => L.forEach((p) => {
     if (p.name === 'Trousers') { p.geo = buildTrousers(J, meta.bones, lod); weldNormals(p.geo, 0.5, true, 1); }
+    if (p.name === 'Details_Shirt') p.geo = rebuildCollar(p.geo, L.find((q) => q.name === 'Performance_Polo').geo, lod);   // (collar.js: a flat folded collar, REVIEW16 A2)
     if (p.name === 'Athlete_Body') {
       // (the source's thigh skin left inside the shorts would poke through the fitted trousers)
       const P = p.geo.attributes.position, I = p.geo.index.array, keep = [];
@@ -781,9 +783,12 @@ const KIT_GLSL_COMMON = /* glsl */`
     // is at a = 1.68..2.09, q.y = -0.065..-0.003) and leaving it clear, then down behind it to the nape)
     float yl = 0.059;
     yl = mix(yl, 0.048, smoothstep(0.0, 0.55, a));
-    yl = mix(yl, 0.02, smoothstep(0.55, 1.2, a));
-    yl = mix(yl, 0.01, smoothstep(1.2, 1.6, a));
-    yl = mix(yl, -0.055, smoothstep(2.2, 2.55, a));
+    // (at the sides down to the top of the ear, behind it lower: under a cap or hat the sides and back must
+    // read as hair, not a bald band between the rim and the ears, REVIEW)
+    yl = mix(yl, 0.014, smoothstep(0.55, 1.2, a));
+    yl = mix(yl, 0.0, smoothstep(1.2, 1.6, a));
+    yl = mix(yl, -0.03, smoothstep(2.05, 2.25, a));
+    yl = mix(yl, -0.06, smoothstep(2.25, 2.6, a));
     yl = mix(yl, -0.086, smoothstep(2.55, 3.1, a));
     if (abs(st - 3.0) < 0.5) yl += 0.028 * exp(-pow((a - 0.5) / 0.25, 2.0)) + 0.016 * (1.0 - smoothstep(0.0, 0.7, a));   // (receding: deep temples)
     if (abs(st - 4.0) < 0.5) yl -= 0.008 * (1.0 - smoothstep(0.3, 0.7, a));                                              // (a fringe forward)
@@ -799,7 +804,7 @@ const KIT_GLSL_COMMON = /* glsl */`
     // a crop close, a fade bare at the sides, a side part swept over, a longer top standing up.
     vol = smoothstep(yl, yl + 0.028, q.y);
     if (st < 0.5) vol *= 0.6;
-    if (abs(st - 1.0) < 0.5) { cv *= 1.0 - 0.75 * sides; vol *= 1.0 - sides; }
+    if (abs(st - 1.0) < 0.5) { float fd = sides * smoothstep(0.015, -0.03, q.y); cv *= 1.0 - 0.7 * fd; vol *= 1.0 - sides; }   // (a fade: short at the sides, skin only at its foot)
     if (abs(st - 2.0) < 0.5) { cv *= 1.0 - 0.6 * smoothstep(0.003, 0.0, abs(q.x - 0.028)) * step(0.05, q.y) * step(a, 1.3);
       vol *= 1.0 + 0.8 * smoothstep(0.03, -0.01, q.x) * smoothstep(0.02, 0.06, q.y); }
     if (abs(st - 4.0) < 0.5) vol *= 1.0 + 1.8 * smoothstep(0.02, 0.07, q.y);
@@ -845,6 +850,7 @@ function figureValues() {
     uLook3: { value: new THREE.Vector4(0, 0, 0, 0) },    // age, nose, brow, jaw (FIG(17))
     uLook4: { value: new THREE.Vector4(0, 0, 0, 0) },
     uLook5: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uLook6: { value: new THREE.Vector4(0, 0, 0, 0) },    // chin, cheekbones, moustache (FIG(21))
     uBody: { value: new THREE.Vector4(0, 0, 0, 0) },     // the build: shoulders, chest, waist, limbs (m out along the surface; FIG(20))    // face length, face width, cheek fullness, lips (FIG(19))    // expression: 1 focused, 2 smile (FIG(18).x); haircut 0..5 (.y)
     uCrestUV: { value: new THREE.Vector4() }, uSponsorUV: { value: new THREE.Vector4() },
     uTeamIx: { value: 0 },         // 0/1 the teams (sponsor, name, number), 2 officials (crest only)
@@ -1161,22 +1167,33 @@ function kitMaterial(fig = null) {
         // each man's own face (FIG(17): nose, brow, jaw), on the face's skin only: a longer or flatter
         // nose, a heavier or flatter brow ridge, a squarer or narrower jaw
         if (k > 4.5 && k < 8.5 && vHeadW > 0.3 && position.z > 0.03) {
+          vec3 tMorph0 = transformed;        // (the painted face follows the shape: vBind moved with it, below)
           vec4 L3 = FIG(17);
           float ax = abs(position.x), dy = position.y - uFaceMisc.y;
           float nose = exp(-(ax * ax) / 0.00018 - (dy - 0.004) * (dy - 0.004) / 0.0005) * smoothstep(0.13, 0.16, position.z);
           transformed.z += 0.0025 * L3.y * nose; transformed.y -= 0.0015 * L3.y * nose;
           float brow = exp(-pow((position.y - uEye.y - 0.024) / 0.01, 2.0)) * smoothstep(0.065, 0.035, ax) * smoothstep(0.11, 0.15, position.z);
           transformed.z += 0.0028 * L3.z * brow;
-          float jaw = smoothstep(uFaceMisc.w + 0.006, uFaceMisc.w - 0.02, position.y) * smoothstep(1.47, 1.5, position.y) * smoothstep(0.02, 0.06, ax);
-          transformed.x += position.x * 0.06 * L3.w * jaw;
+          // (every shape below faded out by the jaw's lower border (lowF): the neck under it is on the head bone
+          // only down to ~1.51 m, where this block's vHeadW cut falls, and a morph still alive there tore the
+          // throat's triangles into vertical streaks, the painted skin stretched down them -- R20)
+          float lowF = smoothstep(uFaceMisc.w - 0.067, uFaceMisc.w - 0.035, position.y);
+          float jaw = smoothstep(uFaceMisc.w + 0.006, uFaceMisc.w - 0.02, position.y) * lowF * smoothstep(0.02, 0.06, ax);
+          transformed.x += position.x * 0.1 * L3.w * jaw;
           // (FIG(19): face length and width, cheek fullness, lips; and from hashes of FIG(17) the nose's width
           // and bridge, the jaw's shape (square / tapered), so no two men share a structure)
           if (color.g < 0.5) {
             vec4 L5 = FIG(19);
             float fr = smoothstep(0.03, 0.08, position.z);
-            float lo = smoothstep(uEye.y + 0.005, uEye.y - 0.03, position.y);
-            transformed.y += (position.y - uEye.y) * 0.05 * L5.x * lo * fr;
-            transformed.x += position.x * 0.05 * L5.y * smoothstep(uEye.y + 0.035, uEye.y + 0.005, position.y) * fr;
+            float lo = smoothstep(uEye.y + 0.005, uEye.y - 0.03, position.y) * lowF;
+            transformed.y += (position.y - uEye.y) * 0.075 * L5.x * lo * fr;
+            transformed.x += position.x * 0.07 * L5.y * smoothstep(uEye.y + 0.035, uEye.y + 0.005, position.y) * fr * lowF;
+            // (FIG(21): the chin forward and down, or back; the cheekbones out and up, or flat)
+            vec4 L6 = FIG(21);
+            float chinM = exp(-pow(ax / 0.024, 2.0) - pow((position.y - uFaceMisc.w + 0.038) / 0.02, 2.0)) * smoothstep(0.09, 0.12, position.z) * lowF;
+            transformed.z += 0.0045 * L6.x * chinM; transformed.y -= 0.0025 * L6.x * chinM;
+            float boneM = exp(-pow((ax - 0.05) / 0.014, 2.0) - pow((position.y - uEye.y + 0.022) / 0.012, 2.0)) * fr;
+            transformed += objectNormal * 0.0028 * L6.y * boneM;
             float chk = exp(-pow((ax - 0.04) / 0.016, 2.0) - pow((position.y - uFaceMisc.w - 0.016) / 0.018, 2.0)) * fr;
             transformed += objectNormal * 0.0026 * L5.z * chk;
             float lipM = exp(-pow(ax / 0.016, 2.0) - pow((position.y - uFaceMisc.w) / 0.0075, 2.0)) * smoothstep(0.125, 0.14, position.z);
@@ -1199,11 +1216,12 @@ function kitMaterial(fig = null) {
             transformed.y += 0.0028 * corner; transformed.z -= 0.0012 * corner; transformed.x += sign(position.x) * 0.0012 * corner;
             transformed.y += 0.0015 * sm * exp(-pow((ax - 0.045) / 0.015, 2.0) - pow((position.y - uEye.y + 0.028) / 0.012, 2.0));
           }
+          vBind += transformed - tMorph0;
         }
         if (k > 25.5 && k < 26.5 && position.y < uEye.y - 0.03) {
           vec4 L5m = FIG(19);
-          transformed.y += (position.y - uEye.y) * 0.05 * L5m.x;
-          transformed.x += position.x * 0.05 * L5m.y;
+          transformed.y += (position.y - uEye.y) * 0.075 * L5m.x;
+          transformed.x += position.x * 0.07 * L5m.y;
         }
         if (k > 4.5 && k < 5.5 && color.g > 0.5) {
           float es = fract(sin(FIG(17).z * 61.3 + 0.7) * 173.1) * 2.0 - 1.0;
@@ -1512,7 +1530,9 @@ function kitMaterial(fig = null) {
         // (the painted and the socket shades scaled down on light skin: the same shade reads twice as
         // strong there, and made the fair players look fifty)
         float shk = mix(1.0, 0.45, smoothstep(0.15, 0.45, dot(FIG(4).rgb, vec3(0.3, 0.55, 0.15))));
-        float m = 1.0 + (0.9 * f.r - 0.45) * 0.45 * shk;          // (the head's own geometry carries the form now: the paint only accents it)
+        // (the painted features at their full strength (REVIEW: at a fifth of it the nostrils, the line between
+        // the lips and the nose's sides were gone, a "mannequin"); a little less on light skin)
+        float m = 1.0 + (f.r - 0.5) * 1.7 * mix(1.0, 0.75, smoothstep(0.15, 0.45, dot(FIG(4).rgb, vec3(0.3, 0.55, 0.15))));
         c *= m;
         // skin is not one colour: warmer, redder cheeks, nose and lips, a darker, cooler jaw and upper
         // lip (the beard under the skin), a little paler forehead; and pores and blotches close up
@@ -1556,7 +1576,7 @@ function kitMaterial(fig = null) {
         float cbone = exp(-pow(length(vec2(ax - 0.048, yy - uEye.y + 0.022) / vec2(0.018, 0.008)), 2.0));
         float old = smoothstep(0.5, 1.0, age);      // (age 0.5 is about 35: nothing of it before)
         c *= (1.0 - (0.05 * sock + 0.04 * hollow) * shk) * (1.0 + 0.05 * cbone);
-        c *= mix(1.0, 0.3 + 1.4 * f.r, (0.12 + 0.32 * old) * shk);       // (less for age than it was: an older man's creases read as dents, REVIEW14 #9)
+        c *= mix(1.0, 0.3 + 1.4 * f.r, 0.32 * old * shk);       // (age: the creases deeper still)
         float fine = 1.0 - smoothstep(0.0005, 0.0011, fw);
         float fh = smoothstep(uEye.y + 0.03, uEye.y + 0.045, yy) * smoothstep(uEye.y + 0.08, uEye.y + 0.06, yy) * smoothstep(0.06, 0.03, ax);
         c *= 1.0 - old * 0.32 * fh * smoothstep(0.4, 1.0, sin(yy * 820.0 + sin(vBind.x * 40.0) * 1.5)) * fine;
@@ -1568,7 +1588,7 @@ function kitMaterial(fig = null) {
         float liner = clamp(1.0 - 2.0 * f.b, 0.0, 1.0), white = clamp(2.0 * f.b - 1.0, 0.0, 1.0) * step(0.5, uLod);
         float lip = f.a * step(4.5, s);
         float dk = smoothstep(0.35, 0.12, dot(FIG(4).rgb, vec3(0.3, 0.55, 0.15)));
-        c = mix(c, c * mix(vec3(0.9, 0.7, 0.71), vec3(0.8, 0.68, 0.68), dk), lip * (1.0 - step(7.5, s)));   // (lips a clear rose on fair skin, a deeper brown on dark)
+        c = mix(c, c * mix(vec3(0.86, 0.6, 0.6), vec3(0.74, 0.58, 0.6), dk), lip * (1.0 - step(7.5, s)));   // (lips a clear rose on fair skin, a deeper brown on dark)
         gSpec += lip * 0.03 * (1.0 - dk); gShin = mix(gShin, 12.0, lip);   // (no sky-blue sheen on dark lips)
         // beard: stubble shadow, then hair where the beard reaches
         float bf = f.g;
@@ -1587,6 +1607,14 @@ function kitMaterial(fig = null) {
         c = mix(c, mix(hc, c * 0.55, 0.35) * strands, beard * 0.72);
         gSSS *= 1.0 - beard; gSpec = mix(gSpec, 0.1, beard); gShin = mix(gShin, 12.0, beard);
         kitH += beard * 0.00004 * sin(bph2) * (1.0 - smoothstep(0.3, 0.8, fwidth(bph2)));
+        // a moustache on a clean-shaven man (FIG(21).z): over the upper lip, from under the nose to the lip's
+        // edge, a little past the mouth's corners, thinning at its ends, its hairs combed down and out
+        { float my = uFaceMisc.w, ny = uFaceMisc.y;
+          float tm = FIG(21).z * smoothstep(0.027, 0.02, ax + 0.3 * max(0.0, yy - my - 0.004)) * smoothstep(my + 0.0022, my + 0.005, yy) * smoothstep(ny - 0.002, ny - 0.008, yy);
+          tm *= 0.75 + 0.25 * smoothstep(0.024, 0.008, ax);
+          float tph = vBind.x * 2100.0 * sign(vBind.x) + yy * 900.0;
+          c = mix(c, mix(hc, c * 0.5, 0.25) * (0.92 + 0.08 * sin(tph) * (1.0 - smoothstep(0.3, 0.8, fwidth(tph)))), tm * 0.85);
+          gSSS *= 1.0 - tm; gSpec = mix(gSpec, 0.08, tm); }
         // a soft shadow under the brow and in the eye's inner corner (depth, not a line)
         { float bs = exp(-pow(length(vec2(ax - uEye.x + 0.002, yy - uEye.y - 0.009) / vec2(0.016, 0.0055)), 2.0));
           float ic = exp(-pow(length(vec2(ax - uEye.x + 0.0155, yy - uEye.y + 0.0005) / vec2(0.004, 0.0045)), 2.0));
@@ -1595,10 +1623,15 @@ function kitMaterial(fig = null) {
         // out along them; the lash line as it was)
         if (yy > uEye.y + 0.011) {
           float bh = FIG(17).z;
-          float bl = smoothstep(0.32 - 0.16 * bh, 0.8 - 0.16 * bh, liner);
-          float sph = ax * 1100.0 - yy * 1500.0;
-          vec3 bc = uHair * (0.45 + 0.1 * sin(sph) * (1.0 - smoothstep(0.4, 1.0, fwidth(sph)))) + 0.008;
-          c = mix(c, bc, bl * 0.9); gSpec *= 1.0 - 0.6 * bl;
+          // (R20, REVIEW16 A1 "brows painted with hair-like strokes": the strokes ~3 mm apart, kept while a
+          // pixel is under ~1.5 mm (to ~1.5 m), the brow's edges feathered by them, its head at the nose
+          // its hairs upright, the tail thinner; the old grain went at a millimetre a pixel, 0.8 m)
+          float hd = smoothstep(uEye.x - 0.006, uEye.x - 0.014, ax);
+          float sph = ax * mix(1350.0, 600.0, hd) - yy * mix(1500.0, 2100.0, hd) + 1.3 * sin(ax * 310.0 + yy * 170.0);
+          float sk = sin(sph) * (1.0 - smoothstep(1.2, 2.4, fwidth(sph)));
+          float bl = smoothstep(0.32 - 0.16 * bh - 0.16 * sk, 0.8 - 0.16 * bh - 0.16 * sk, liner);
+          vec3 bc = uHair * (0.47 + 0.16 * sk) + 0.008;
+          c = mix(c, bc, bl * (0.9 - 0.12 * smoothstep(uEye.x + 0.012, uEye.x + 0.024, ax))); gSpec *= 1.0 - 0.6 * bl;
         } else c = mix(c, uHair * 0.35, liner * 0.92);
         c = mix(c, vec3(0.78, 0.76, 0.72), white);
         // forehead, nose and cheekbones are a little shinier
@@ -1631,7 +1664,15 @@ function kitMaterial(fig = null) {
       float locks = sin(lph) * (1.0 - smoothstep(0.7, 1.5, fwidth(lph)));
       bool brow = vBind.z > uEye.w - 0.01;            // (the brows, not the scalp)
       // (the brows: hair, drawn as hair, its strokes running outward and a little up)
-      if (brow) { float st = 0.75 + 0.25 * sin((abs(vBind.x) * 900.0 - vBind.y * 1400.0)) * (1.0 - smoothstep(0.0005, 0.001, fw)); c = mix(c, uSkin * 0.45, 0.25) * st; gSpec = 0.04; }
+      // (R20, REVIEW16 A1: strokes ~3-4 mm apart that still read at 0.8-1.5 m, lighter between them; a
+      // fine set over them close in; the brow's head, at the nose, its hairs more upright and thinner)
+      if (brow) {
+        float bx = abs(vBind.x), head = smoothstep(0.022, 0.012, bx);
+        float bph = bx * mix(950.0, 500.0, head) - vBind.y * mix(1100.0, 1900.0, head) + sin(bx * 260.0) * 1.2;
+        float bph2 = bx * 2300.0 - vBind.y * 2900.0 + sin(vBind.y * 900.0) * 1.5;
+        float st = 0.8 + 0.2 * sin(bph) * (1.0 - smoothstep(0.0013, 0.0024, fw)) + 0.1 * sin(bph2) * (1.0 - smoothstep(0.0005, 0.001, fw));
+        c = mix(c, uSkin * 0.45, 0.25 + 0.2 * head) * st; gSpec = 0.04;
+      }
       else {
         c = mix(uSkin * 0.82, c * (0.86 + 0.1 * strands + 0.07 * locks), cover * (0.55 + 0.45 * uLook2.z));
         kitH += 0.00008 * strands * uLook2.z;
@@ -1675,6 +1716,9 @@ function kitMaterial(fig = null) {
       }
       vec2 cl = vec2(vBind.x - sign(vBind.x) * uEye.x - 0.0024, e.y - 0.0026);
       totalEmissiveRadiance += vec3(0.85, 0.88, 0.92) * 0.35 * smoothstep(0.0012, 0.0007, length(cl)) * (1.0 - lid);
+      // (the white either side of the iris: deep under the brow and the cap it read as grey slate, the eye
+      // all iris at 1-2 m (REVIEW16 A1); the wet white catches the sky and the light scattered in it)
+      if (s < 24.5) totalEmissiveRadiance += c * vec3(0.16, 0.16, 0.17) * (1.0 - lid) * smoothstep(0.0, 0.003, e.y - lo);
       gSpec = mix(gSpec, 0.1, lid); gShin = mix(gShin, 16.0, lid); gSSS = lid;
     } else if (gKind > 5.5) {
       // sunglass lenses: a dark smoked lens with a blue-violet mirror coat, deeper toward the bottom
@@ -1817,10 +1861,14 @@ function kitMaterial(fig = null) {
             if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.1)}, armAt(vBind).x);
             else if (vSlot > 3.5 && vSlot < 4.5 && vSeg.x > 0.3) {
               vec3 h = vec3(vBind.x > 0.0 ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(vBind.x > 0.0 ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
-              wc = smoothstep(${f4(FP_THIGH[0])}, ${f4(FP_THIGH[0] + FP_THIGH[1] + 0.05)}, dot(vBind - h, a) / dot(a, a));
+              // (R20, REVIEW16 A3: the thigh's close is not lit at all, the sky's light too fading out up it, so
+              // the thigh runs on up into the shade under you; lit, its round close read as a blue dome on each pad)
+              wc = smoothstep(${f4(FP_THIGH[0] + 0.04)}, ${f4(FP_THIGH[0] + FP_THIGH[1] + 0.3)}, dot(vBind - h, a) / dot(a, a));
+              wc *= wc;
+              reflectedLight.indirectDiffuse *= 0.18 + 0.82 * wc;
             }
             {
-              reflectedLight.directDiffuse *= wc; reflectedLight.directSpecular *= wc; reflectedLight.indirectDiffuse *= 1.0 + 0.6 * (1.0 - wc);
+              reflectedLight.directDiffuse *= wc; reflectedLight.directSpecular *= wc; if (vArmW > 0.5) reflectedLight.indirectDiffuse *= 1.0 + 0.6 * (1.0 - wc);
             }
           #endif
           float nv = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
@@ -1891,6 +1939,7 @@ export class Humanoid {
     u.uLook3.value.set(look.age, look.nose, look.brow, look.jaw);
     u.uLook4.value.set(look.expr || 0, look.hairStyle || 0, headgear === 'cap' || headgear === 'hat' || headgear === 'helmet' ? 1 : 0, 0);
     u.uLook5.value.set(look.faceLen || 0, look.faceWid || 0, look.cheek || 0, look.lips || 0);
+    u.uLook6.value.set(look.chin || 0, look.cheekbone || 0, look.tache || 0, 0);
     u.uBody.value.fromArray(look.body);
     if (vary) scale *= look.scale;
     u.uSeed.value = rnd(9);
@@ -2039,7 +2088,7 @@ export class Humanoid {
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
   copyLook(o) {
     const u = this.u, v = o.u;
-    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uBody']) u[k].value.copy(v[k].value);
+    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody']) u[k].value.copy(v[k].value);
     this.lookChanged();
     this.setNumber(o.number);
     this.setName(o.name);
@@ -2318,7 +2367,7 @@ export class Humanoid {
     const v4 = (i, v) => { const k = o + i * 4; M[k] = v.x; M[k + 1] = v.y; M[k + 2] = v.z; M[k + 3] = v.w; };
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, u.uNoHead.value);
     c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, u.uHideHand.value); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
-    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value);
+    v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
     M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
