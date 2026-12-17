@@ -737,7 +737,8 @@ export class UI {
         });
         // (the frame rate and the controllers' velocity source are on the performance panel)
         label(PW - M, PH - 24, `v${g.version}`, { align: 'right', size: 20, color: C.text3 });
-        hint('Y / Esc: back to the game');
+        // (in the headset Esc means nothing, and with no game on there is no game to go back to: the header's Back)
+        if (g.session) hint(g.input.xr ? 'Y: back to the game' : 'Esc: back to the game');
       } else {
         const v = s.vision, cw = (CW - 16) / 2, rh = 47, gap = 6;     // (clear of the two lines under them)
         const R = (c, r) => ({ x: M + c * (cw + 16), y: y0 + r * (rh + gap), w: cw, h: rh });
