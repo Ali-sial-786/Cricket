@@ -53,3 +53,32 @@ test('the neck ends inside the chest, under the collar: no tube of skin running 
   assert.ok(f(0, H.E - 0.25, H.zE - 0.1) < 0, 'neck at the collar');
   for (const y of [H.E - 0.36, 1.2, 1.0]) assert.ok(f(0, y, H.zE - 0.1) > 0, `no neck at y ${y.toFixed(2)}`);
 });
+
+test('the head mesh has no folded triangles, and rows close enough over the brow and eyes to hold their shape', async () => {
+  // (REVIEW15 / round 19: a single row of triangles spanned 12 mm from the brow ridge down into the socket,
+  // and its bump glittered at 0.8 m; the lid's fold overhung the lid and the ray mesh folded under it)
+  const THREE = await import('three');
+  const { buildHead } = await import('../src/render/headMesh.js');
+  const g = buildHead(H, 0, { head: 1, neck: 2, chest: 3 }, 1.56);
+  const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color, I = g.index.array;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), m = new THREE.Vector3(), t = new THREE.Vector3();
+  let flipped = 0;
+  for (let k = 0; k < I.length; k += 3) {
+    if (C.getY(I[k]) > 0.5) continue;           // (the ears have their own normals)
+    a.fromBufferAttribute(P, I[k]); b.fromBufferAttribute(P, I[k + 1]); c.fromBufferAttribute(P, I[k + 2]);
+    const n = b.sub(a).cross(c.sub(a));
+    m.set(0, 0, 0); for (let j = 0; j < 3; j++) m.add(t.fromBufferAttribute(N, I[k + j]));
+    if (n.dot(m) < 0) flipped++;
+  }
+  assert.equal(flipped, 0, `${flipped} folded triangles`);
+  // over the eye's middle, from the brow down to the lower lid: no two neighbouring vertices of a column more than 9 mm apart (the brow's underside is the steepest; it was 23 mm)
+  let worst = 0;
+  for (let v = 1; v < P.count; v++) {
+    if (C.getY(v) > 0.5) continue;
+    const x = P.getX(v), y = P.getY(v) - H.E;
+    if (Math.abs(Math.abs(x) - H.ex) > 0.006 || y < -0.012 || y > 0.03 || P.getZ(v) < H.zE + 0.006) continue;   // (in front of the eyeball's middle: not inside the lids' opening)
+    // the vertex in the next row of the same column is `n` on (rays: 1 + row * n + column)
+    for (const n of [72]) { const u = v + n; if (u < P.count && C.getY(u) < 0.5 && P.getY(u) - H.E > -0.014 && P.getZ(u) > H.zE + 0.006) { a.fromBufferAttribute(P, v); b.fromBufferAttribute(P, u); worst = Math.max(worst, a.distanceTo(b)); } }
+  }
+  assert.ok(worst < 0.009, `rows ${(worst * 1000).toFixed(1)} mm apart over the eye`);
+});

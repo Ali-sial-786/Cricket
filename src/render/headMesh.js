@@ -10,7 +10,7 @@
 // at the front; normals are the field's gradient, so the surface is smooth with no seams. Each
 // ear is its own small mesh (concha, antihelix, a helix rim that rolls forward, a lobe). Adult
 // proportions: the eyes at mid-height, 63 mm apart, the face in thirds (brow, nose base, chin),
-// the mouth a third of the way from the nose to the chin, a head 19 cm long and 15.5 cm wide.
+// the mouth under a third of the way from the nose to the chin (a 22 mm upper lip), a head 19 cm long and 15.5 cm wide.
 // Skinned to the head and neck bones (and the chest where it goes into the collar); kit slot 5
 // (skin): the hair is the skin's (humanoid.js, the per-player hairline in the skin branch).
 import * as THREE from 'three';
@@ -29,6 +29,7 @@ function cone(px, py, pz, a, b, ra, rb) {
   const ux = qx - bx * h, uy = qy - by * h, uz = qz - bz * h;
   return Math.sqrt(ux * ux + uy * uy + uz * uz) - mix(ra, rb, h);
 }
+const CURVE_K = 5;
 const NECK_DOWN = 0.3;        // m below the eye line: the neck's (unseen) bottom, inside the chest below the collar's V
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const smax = (a, b, k) => -smin(-a, -b, k);
@@ -39,7 +40,7 @@ const pair = (s, x, k) => smin(s(x), s(-x), k);
 // L: landmarks (bind metres): E eye line, C chin, ex eye half-spacing, zE eyeball centre z, re eyeball radius.
 export function headLandmarks(L) {
   const { E, C, zE, re } = L;
-  const brow = E + 0.024, nose = (brow + C) / 2, mouth = nose - (nose - C) * 0.36;
+  const brow = E + 0.024, nose = (brow + C) / 2, mouth = nose - (nose - C) * 0.315;
   const zF = zE + re;                                // the front of the eyes
   const zfore = zF + 0.006, zback = zfore - 0.19;
   return { ...L, brow, nose, mouth, zF, top: E + 0.123, cran: { c: [0, E + 0.02, (zfore + zback) / 2], r: [0.0765, 0.103, (zfore - zback) / 2] } };
@@ -49,8 +50,14 @@ export function headLandmarks(L) {
 export function headField(H, eyes = true) {
   const { E, C, ex, zE, re, brow, nose, mouth, zF, cran } = H;
   const czN = zE - 0.1;                              // the neck's axis
-  return (x, y, z) => {
-    const ax = Math.abs(x);
+  return (x0, y, z0) => {
+    // (the face below the eyes curved back toward its sides: the soft unions of its shapes left a broad,
+    // flat front from cheek to cheek, a box with rounded edges; a real one turns away from the nose on a
+    // curve. The surface pulled back by K (x - 12 mm)^2: 2.5 mm at 4 cm out, 6 mm at 5.5 cm; nothing
+    // at the eyes, the throat or the back of the jaw)
+    const ax0 = Math.abs(x0), lx = Math.max(0, ax0 - 0.012);
+    const z = z0 + CURVE_K * lx * lx * sstep(E - 0.012, E - 0.032, y) * sstep(C - 0.025, C + 0.004, y) * sstep(zE - 0.1, zE - 0.05, z0);
+    const x = x0, ax = ax0;
     // cranium: temples flatter toward the front
     const tw = 1 - 0.1 * sstep(cran.c[2], cran.c[2] + cran.r[2], z) * sstep(E + 0.07, E + 0.0, y);
     let d = ell(ax / tw, y, z, cran.c, cran.r);
@@ -83,7 +90,7 @@ export function headField(H, eyes = true) {
     d = smin(d, pair((sx) => cone(sx, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008), x, 0.012), 0.03);   // (the sternomastoids: soft relief, not cords)
     if (z < zE - 0.045 || y > brow + 0.03 || y < C - 0.01) return d;   // (the features below are all on the face)
     // brow ridge, cheekbones
-    d = smin(d, ell(ax, y, z, [0, brow - 0.002, zF - 0.009], [0.052, 0.0095, 0.012]), 0.018);
+    d = smin(d, ell(ax, y, z, [0, brow - 0.002, zF - 0.005], [0.052, 0.0105, 0.012]), 0.018);   // (its front ~8 mm before the eyes: they sit in under it)
     d = smin(d, ell(ax, y, z, [0.047, E - 0.024, zE - 0.017], [0.022, 0.014, 0.017]), 0.026);
     // (soft tissue filling the valleys between the shapes: beside the nose's wings down toward the mouth,
     // and under the cheekbone; a valley's far side in the sun's shade read as a dark patch or dent, REVIEW15)
@@ -91,7 +98,7 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0.043, (E - 0.024 + mouth + 0.014) / 2, zE - 0.026], [0.016, 0.019, 0.015]), 0.014);
     // nose: nasion to tip, the base, the wings
     const nm = [0, (E + nose) / 2 + 0.004, zF + 0.0035];
-    d = smin(d, cone(ax, y, z, [0, E + 0.004, zF - 0.003], nm, 0.0064, 0.0057), 0.011);            // (nasion to a narrow bridge)
+    d = smin(d, cone(ax, y, z, [0, E + 0.006, zF - 0.0005], nm, 0.0066, 0.0057), 0.011);            // (nasion to a narrow bridge)
     d = smin(d, cone(ax, y, z, nm, [0, nose + 0.01, zF + 0.0115], 0.0057, 0.0092), 0.01);         // (the bridge to the tip)
     d = smin(d, ell(ax, y, z, [0, nose + 0.0068, zF + 0.0105], [0.0074, 0.0066, 0.0066]), 0.006);  // (a rounded tip)
     d = smin(d, ell(ax, y, z, [0, nose + 0.0045, zF + 0.0065], [0.0088, 0.0064, 0.0085]), 0.01);
@@ -105,14 +112,14 @@ export function headField(H, eyes = true) {
     d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.021, 0.0011, 0.0085]), 0.0025);
     if (eyes) {
       // sockets carved in front of each eyeball, lids over it with an almond opening
-      d = smax(d, -ell(ax, y, z, [ex, E + 0.001, zE + 0.01], [0.017, 0.0115, 0.009]), 0.008);
-      d = smax(d, -ell(ax, y, z, [ex - 0.002, E + 0.009, zE + 0.009], [0.016, 0.0065, 0.0075]), 0.008);   // (under the brow: brow, socket, cheekbone one soft S)
+      d = smax(d, -ell(ax, y, z, [ex, E + 0.0025, zE + 0.01], [0.017, 0.0105, 0.009]), 0.008);
+      d = smax(d, -ell(ax, y, z, [ex - 0.002, E + 0.012, zE + 0.0165], [0.016, 0.0055, 0.0045]), 0.008);   // (under the brow: brow, socket, cheekbone one soft S)
       const dx = ax - ex, dy = y - E;
-      const ox = dx / 0.0152, oy = (dy - 0.08 * dx) / (dy > 0 ? 0.0048 : 0.006), open = Math.sqrt(ox * ox + oy * oy) - 1;   // < 0 in the almond
+      const ox = dx / 0.0152, oy = (dy - 0.08 * dx) / (dy > 0 ? 0.0055 : 0.006), open = Math.sqrt(ox * ox + oy * oy) - 1;   // < 0 in the almond
       let lid = Math.sqrt(dx * dx + dy * dy + (z - zE) * (z - zE)) - (re + 0.0017);
       if (open < 0 && z > zE - 0.002) lid = Math.max(lid, -open * 0.005);                         // (the opening)
       d = smin(d, lid, 0.003);
-      d = smin(d, ell(ax, y, z, [ex + 0.001, E + 0.0072, zE + 0.0085], [0.0135, 0.0024, 0.0055]), 0.0025);   // (the upper lid's fold)
+      d = smin(d, ell(ax, y, z, [ex, E + 0.0092, zE + 0.0068], [0.0125, 0.0024, 0.0045]), 0.004);   // (the upper lid's fold: a soft roll, never over the lid (an overhang folds the ray mesh))
     }
     return d;
   };
@@ -208,9 +215,12 @@ function ear(H, s, lod, f) {
 export function buildHead(H, lod, bones, neckY) {
   const f = headField(H, !lod);
   const O = [0, H.E - 0.01, H.zE - 0.07];
-  const rows = lod ? 13 : 38, n = lod ? 22 : 64;
-  // (rows crowd to the eyes (theta ~1.45) and the mouth (~2.2), thin over the crown)
-  const dens = (th) => 0.7 + 1.2 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.0 * Math.exp(-(((th - 1.45) / 0.12) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2));
+  const rows = lod ? 13 : 46, n = lod ? 22 : 72;
+  // (rows crowd to the brow and eyes (theta ~1.1..1.5: the brow ridge, the lid's fold and the socket under it
+  // all inside 3 cm, at 2-3 mm a row: a row every 12 mm there drew one long sliver from the brow down into
+  // the socket, and its bump glittered), the face (~1.85) and the mouth (~2.2), thin over the crown)
+  const dens = lod ? (th) => 0.7 + 1.2 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.0 * Math.exp(-(((th - 1.45) / 0.12) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2))
+    : (th) => 0.55 + 1.0 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.6 * Math.exp(-(((th - 1.3) / 0.2) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2));
   const G = rays(f, O, rows, n, 3.0, dens);   // (down to the throat below the collar's V: skin fills the opening)
   const parts = [{ P: G.P, I: G.I, ear: 0 }];
   for (const s of [1, -1]) { const e = ear(H, s, lod, f); parts.push({ P: e.P, I: e.I, ear: 1 }); }
