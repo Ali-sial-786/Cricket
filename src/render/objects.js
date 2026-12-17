@@ -641,6 +641,7 @@ export class PitchMark {
     this.age = 0;
     this.mesh.visible = true;
   }
+  clear() { this.age = 99; this.mesh.visible = false; }
   update(dt) {
     this.age += dt;
     const a = this.age < 6 ? Math.min(1, this.age * 12) * (this.age < 4 ? 1 : 1 - (this.age - 4) / 2) : 0;

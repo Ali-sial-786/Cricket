@@ -832,6 +832,11 @@ export class Game {
     this.world.removeBall();
     this.ballView.setVisible(false);
     this.ballOverride = null;
+    this.particles.clear();             // (a six's confetti, dust, sparkle: nothing of this game left in the air)
+    this.pitchMark.clear();
+    this.stumps.batting.reset(); this.stumps.bowling.reset(); this.world.resetWickets();   // (no stumps left lying where a wicket fell)
+    try { this.commentary.stop(); } catch { /* optional */ }   // (no call of this game's last ball over the menu)
+    if (this.crowd) this.crowd.chant = null;
   }
 
   showResult(info) {

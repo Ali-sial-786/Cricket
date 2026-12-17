@@ -273,6 +273,12 @@ export class Particles {
     }
   }
 
+  // Everything gone at once: a game ended (no confetti left falling over the menu or into the next game).
+  clear() {
+    this.age.fill(1e9); this.alpha.fill(0); this.live = 0; this.points.visible = false;
+    this.geo.attributes.alpha.needsUpdate = true;
+  }
+
   update(dt, halfH) {
     this.mat.uniforms.uHalfH.value = halfH;
     if (dt <= 0 || this.live === 0) return;
