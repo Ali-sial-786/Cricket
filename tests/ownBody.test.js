@@ -80,3 +80,24 @@ test('your arms end on the bare upper arm, between the sleeve and the elbow; the
   const [t0, tc] = humanoid.FP_THIGH;
   assert.ok(t0 + tc < 0.8 && tc * J.hipL.distanceTo(J.kneeL) > 0.05, `thigh close ${t0}..${t0 + tc}`);
 });
+
+test('your arm\'s close is drawn round the upper arm\'s own centre line, not off it', { skip }, async () => {
+  // (the bind pose's arm is bent at the elbow: a close round the shoulder-hand line had its point outside the arm,
+  // a cone leaning off the end of the sleeve -- "the sleeve end is pointed")
+  const { humanoid, rig } = await load();
+  const J = rig.J, a = J.handL.clone().sub(J.shoulderL), bend = humanoid.armBend(J, 'L');
+  const h = new humanoid.Humanoid({ team: 'home', headgear: 'helmet', pads: true, gloves: true, playerGrip: true });
+  const g = h.mesh.geometry, P = g.attributes.position, K = g.attributes.kit, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
+  const T = humanoid.FP_ELBOW + humanoid.FP_CAP - humanoid.FP_DOME / 2, c = new THREE.Vector3(); let n = 0;
+  for (let i = 0; i < P.count; i++) {
+    if (K.getX(i) !== 5 || P.getX(i) < 0.15) continue;
+    let w = 0; for (let k = 0; k < 4; k++) { const b = SI.getComponent(i, k); if (b === rig.index.shoulderL || b === rig.index.elbowL) w += SW.getComponent(i, k); }
+    const v = new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)), t = v.clone().sub(J.shoulderL).dot(a) / a.lengthSq();
+    if (w > 0.5 && Math.abs(t - T) < 0.02) { c.add(v); n++; }
+  }
+  c.divideScalar(n);
+  const onLine = J.shoulderL.clone().add(a.clone().add(bend).multiplyScalar(T)), old = J.shoulderL.clone().add(a.clone().multiplyScalar(T));
+  assert.ok(n > 10 && c.distanceTo(onLine) < 0.025, `the arm's centre ${(c.distanceTo(onLine) * 100).toFixed(1)} cm off the close's axis (${n} vertices)`);
+  assert.ok(c.distanceTo(old) > 0.05, 'the shoulder-hand line is off the arm (why the bend is needed)');
+  assert.ok(humanoid.FP_DOME * a.length() < 0.6 * 0.045, 'the close is a low dome, not a cone');
+});

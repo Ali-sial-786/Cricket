@@ -80,6 +80,8 @@ export function buildTrousers(J, bones, lod) {
         // (folds that hold at any distance: the cloth bagging under the kneecap, and the break above the boot, in front)
         ao *= 1 - 0.25 * Math.max(0, ca) * Math.exp(-Math.pow((y - knee.y + 0.035) / 0.03, 2));
         ao *= 1 - 0.25 * Math.max(0, ca) * Math.exp(-Math.pow((y - 0.25) / 0.035, 2));
+        // the inside of each leg, facing the other one, gets less sky: the two legs stay apart at 20 m
+        ao *= 1 - 0.22 * Math.max(0, -sa) ** 2 * sstep(0.25, 0.55, y) * sstep(yC + 0.02, yC - 0.04, y);
         kit.push(4, ao);
         // weights
         const t = sstep(hip.y + 0.06, yC - 0.03, y), mid = sstep(0, 0.06, s * x);

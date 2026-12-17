@@ -29,7 +29,7 @@ function cone(px, py, pz, a, b, ra, rb) {
   const ux = qx - bx * h, uy = qy - by * h, uz = qz - bz * h;
   return Math.sqrt(ux * ux + uy * uy + uz * uz) - mix(ra, rb, h);
 }
-const CURVE_K = +(globalThis.__CK ?? 5);
+const CURVE_K = 5;
 const NECK_DOWN = 0.3;        // m below the eye line: the neck's (unseen) bottom, inside the chest below the collar's V
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const smax = (a, b, k) => -smin(-a, -b, k);
