@@ -253,11 +253,12 @@ export const CONFIG = {
     // pad in line: LBW) rather than an edge -- a better batter covers his edge and is beaten on the inside.
     // miscue: the chance (times 0.4 + his aggression, times his profile's sigma) that a lofted drive is skied --
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.3 },
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55 },
     medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.08, premed: 0.55 },
     hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.3, miscue: 0.08, flight: 0.05, premed: 0.6 },
     // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
-    // the full one before it is bowled. fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
+    // the full one before it is bowled (Y5: at easy as often as at medium -- a weaker batter still reads a bowler
+    // who bowls one ball every ball; set up, he is out more often too, so easy stays easy). fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
     // shorter than `len` m moves his expectation `learn` of the way to 1, each longer one toward 0; he sets up
     // once it is over `from` (fully at from + span), standing a stride out (outM m, `out` of the time) or backing
     // away to leg (awayM m); expecting it, a yorker is (1 - ready x expect) as hard to dig out; set up for it and
