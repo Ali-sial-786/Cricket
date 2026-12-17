@@ -40,7 +40,19 @@ export function segDist(ax, ay, az, bx, by, bz, px, py, pz) {
 //     dir {x, z} (the ball's way along the ground at the take), stand {x, z} (your eyes),
 //     face {x, z} (the way you face as the view cuts to you), rope (a catch on the rope), peak, hang,
 //     scale (a close one: its time scale -- deeper than C.slowMo when it is on you that soon) }
-export function chooseCatch(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, C = CONFIG.catching, from = null, react = 0, up = false } = {}) {
+export function chooseCatch(samples, opts = {}) {
+  const C = opts.C || CONFIG.catching;
+  const c = choose(samples, opts, C);
+  if (c || !(C.lowTake < C.takeLow)) return c;
+  // (none at a crouch or above: the low one -- the fielder's own take is down by his boots, a dive
+  // forward -- is yours too, down to C.lowTake: you get down to it)
+  const lo = choose(samples, opts, lowOf(C));
+  if (lo) lo.low = true;
+  return lo;
+}
+const _low = new WeakMap();
+function lowOf(C) { let L = _low.get(C); if (!L) { L = { ...C, takeLow: C.lowTake }; _low.set(C, L); } return L; }
+function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, from = null, react = 0, up = false } = {}, C) {
   if (!samples || samples.length < 2) return null;
   const chest = clamp(eyeY - 0.37, 0.95, 1.45);
   let land = samples.length, peak = 0;

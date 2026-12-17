@@ -12,7 +12,7 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist, planFrom, closeScale, skyReal } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds, CONTACT } from '../src/game/catchPractice.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
@@ -382,4 +382,36 @@ test('practice: High skiers include ones over the shoulder, Ring catches ones wi
   }
   assert.ok(over >= 0.25 * n && over <= 0.55 * n, `${over} of ${n} over the shoulder`);
   assert.ok(wide >= 0.15 * n && wide <= 0.45 * n, `${wide} of ${n} wide`);
+});
+
+test('a low one (round 20): when no take at a crouch or above is fair, the fielder\'s take down by his boots is yours (low), never under C.lowTake', () => {
+  // (driven flat and dipping: it is under 0.5 m before the man at mid-on could be there -- his own take is a dive forward)
+  const S = flight({ x: 0, y: 1.6, z: -21 });
+  const land = S.find((s) => s.bouncesSinceBat > 0);
+  const c = chooseCatch(S, { planT: 0.6, bat: BAT, eyeY: 1.62, from: { x: 0, z: land.z + 0.5 }, react: CONFIG.field.fielderReaction });
+  assert.ok(c && c.kind === 'close' && c.low, JSON.stringify(c));
+  assert.ok(c.y >= C.lowTake && c.y < C.takeLow, `taken at ${c.y.toFixed(2)} m`);
+  // (one at a crouch is not called low)
+  const hi = chooseCatch(flight({ x: 0, y: 4, z: -21 }), { planT: 0.6, bat: BAT, eyeY: 1.62, from: { x: 0, z: -14 }, react: CONFIG.field.fielderReaction });
+  assert.ok(hi && !hi.low, JSON.stringify(hi));
+  // (a ball that never comes off the turf by C.lowTake is still no chance)
+  const C0 = { ...C, lowTake: C.takeLow };
+  assert.equal(chooseCatch(S, { planT: 0.6, bat: BAT, eyeY: 1.62, from: { x: 0, z: land.z + 0.5 }, react: CONFIG.field.fielderReaction, C: C0 }), null);
+});
+
+test('over the shoulder (REVIEW16 C2): from the cut to the take the ball never asks for more than 120 degrees of head turn from the way you are put to face', () => {
+  let worst = 0, n = 0;
+  for (let seed = 1; seed <= 12; seed++) for (const lv of ['easy', 'medium', 'hard']) for (const b of practiceSet(seed, 'deep', lv)) {
+    if (!b.over) continue;
+    n++;
+    const S = flight(b.vel, CONTACT), sp = b.spec, fa = Math.atan2(sp.face.x, sp.face.z);
+    for (const s of S) {
+      if (s.t < sp.tStart || s.t > sp.tArrive) continue;
+      const dx = s.x - sp.stand.x, dz = s.z - sp.stand.z;
+      if (Math.atan2(s.y - 1.62, Math.hypot(dx, dz)) > 65 * Math.PI / 180) continue;     // (looking up, not round)
+      let d = Math.atan2(dx, dz) - fa; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      worst = Math.max(worst, Math.abs(d) * 180 / Math.PI);
+    }
+  }
+  assert.ok(n > 30 && worst <= 120, `${n} balls, the most head turn ${worst.toFixed(0)} deg`);
 });

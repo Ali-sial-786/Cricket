@@ -25,6 +25,8 @@
 // Seeds 2 and 5 once more in round 18: under a judged catch his spot is read again off the ball itself in its
 // last 1.5 s and he stands 0.5 m on along its line (was 0.35), the take as it reaches his palms (TAKE_HANDS),
 // so the ball comes down into his hands, not onto his forearms. Same outcomes; seed 2 is one frame longer.
+// Seed 3 once in round 20: when you bowl a seamer, square leg stands back at deep midwicket (CONFIG.field.aiBatting,
+// DECISIONS CM5), so he walks and fields from there. Same outcomes and frame count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
@@ -32,7 +34,7 @@ import { playPassage } from './fieldTrace.js';
 const CASES = [
   [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
   [{ seed: 2, balls: 14, spinner: true }, '62634636', 11800],
-  [{ seed: 3, balls: 14, bowlerFields: false }, 'aa95ef5f', 12050],
+  [{ seed: 3, balls: 14, bowlerFields: false }, '6ebeb24c', 12050],
   [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
   [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '2d3e29cd', 12484],
   [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],

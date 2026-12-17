@@ -376,11 +376,11 @@ export class FieldView {
     a.h.update();
     return a.h.worldPos('handL', _p).distanceTo(a.h.worldPos('handR', _hf));
   }
+  // Between the palms (not the wrists: a ball there sits on the forearms -- REVIEW16 C1).
   glovesPos(i, out) {
     const a = this.actors[i];
-    a.h.update();
-    a.h.worldPos('handL', out);
-    a.h.worldPos('handR', _p);
+    a.handPos(out, 'L');
+    a.handPos(_p, 'R');
     return out.add(_p).multiplyScalar(0.5);
   }
 }

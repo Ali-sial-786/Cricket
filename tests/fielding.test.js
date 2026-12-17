@@ -4,6 +4,7 @@ import { Vec3, makeRng } from '../src/physics/math.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
 import { Fielding, FIELD, stopTime } from '../src/game/fielding.js';
+import { CONFIG } from '../src/config.js';
 
 // Launch a "hit" ball from the batter toward (dirX, dirZ) and play it out.
 function play({ toward, speed, elev, catchSkill = 1, seed = 5 }) {
@@ -240,4 +241,19 @@ test('the keeper stays square to the pitch through a take on the move (his dive 
   }
   assert.ok(took || L.keeperMissed, 'he went for it');
   assert.ok(yawMax < 0.2, `turned ${yawMax.toFixed(2)} rad off square in his take`);
+});
+
+test('you bowl a seamer: square leg stands back at deep midwicket (CONFIG.field.aiBatting); to the spinner he comes in to the ring, and back out again', () => {
+  const [x, z, name] = CONFIG.field.aiBatting['square leg'];
+  const ring = FIELD.find((f) => f.name === 'square leg');
+  const L = new Fielding({ rng: makeRng(3), bowlerFields: false });
+  const f = L.fielders.find((g) => g.name === name);
+  assert.ok(f && f.home.x === x && f.home.z === z && f.pos.x === x, 'deep midwicket on his mark');
+  L.setSpinner(true);
+  assert.ok(f.name === 'square leg' && f.home.x === ring.x && f.home.z === ring.z, 'in for the spinner');
+  L.setSpinner(false);
+  assert.ok(f.name === name && f.home.x === x, 'back out for the seamer');
+  // (you bat: the AI bowls to his own field, square leg where he was)
+  const B = new Fielding({ rng: makeRng(3) });
+  assert.ok(B.fielders.some((g) => g.name === 'square leg' && g.home.x === ring.x && g.home.z === ring.z));
 });
