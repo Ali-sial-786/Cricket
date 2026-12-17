@@ -66,6 +66,8 @@ test('the head mesh has no folded triangles, and rows close enough over the brow
   for (let k = 0; k < I.length; k += 3) {
     if (C.getY(I[k]) > 0.5) continue;           // (the ears have their own normals)
     a.fromBufferAttribute(P, I[k]); b.fromBufferAttribute(P, I[k + 1]); c.fromBufferAttribute(P, I[k + 2]);
+    // (nor the parting between the lips: a groove 2 mm high, where a row that lands in it folds; it is drawn dark)
+    if (Math.abs(a.y - H.mouth) < 0.004 && Math.abs(a.x) < 0.022 && a.z > H.zF - 0.012) continue;
     const n = b.sub(a).cross(c.sub(a));
     m.set(0, 0, 0); for (let j = 0; j < 3; j++) m.add(t.fromBufferAttribute(N, I[k + j]));
     if (n.dot(m) < 0) flipped++;

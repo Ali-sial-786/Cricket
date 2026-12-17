@@ -80,8 +80,14 @@ function handGeometry(R) {
       }
       return r;
     };
+    // (each angle's radius the most the skin reaches anywhere under the band and a little past its edges,
+    // smoothed round: a radius per row let the wrist's flare toward the hand poke through the band's edge
+    // in a zigzag, REVIEW16 A4; the band is a straight-edged sleeve over all of it)
+    const R0 = [];
+    for (let k = 0; k < NA; k++) { const ang = (k / NA) * Math.PI * 2; let r = 0; for (let t = BAND[0] - 0.002; t <= BAND[1] + 0.0061; t += 0.004) r = Math.max(r, rAt(t, ang)); R0.push(r); }
+    const RS = R0.map((r, k) => Math.max(r, (R0[(k + NA - 1) % NA] + 2 * r + R0[(k + 1) % NA]) / 4));
     for (const [t, out] of rows) for (let k = 0; k < NA; k++) {
-      const ang = (k / NA) * Math.PI * 2, r = rAt(t, ang) + out;
+      const ang = (k / NA) * Math.PI * 2, r = RS[k] + out;
       pos.push(t, cy + Math.cos(ang) * r, cz + Math.sin(ang) * r);
       const tilt = t === BAND[0] ? -0.6 : t === BAND[1] ? 0.6 : 0;
       nrm.push(tilt, Math.cos(ang), Math.sin(ang));

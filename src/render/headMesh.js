@@ -78,7 +78,7 @@ export function headField(H, eyes = true) {
     // neck (to below the collar), the sternomastoids
     // (about 15% narrower than the head at mid-neck, sloping out into the shoulders under the collar)
     // (narrower only above the collar: as wide as the collar's opening at it, sloping out below it)
-    const nf = 0.007 * sstep(E - 0.14, E - 0.165, y) + 0.013 * sstep(E - 0.17, E - 0.225, y), nrx = 0.046 + nf, nrz = 0.049 + nf;
+    const nf = 0.007 * sstep(E - 0.14, E - 0.165, y) + 0.013 * sstep(E - 0.17, E - 0.225, y), nrx = 0.046 + nf, nrz = 0.049 + nf * (z > czN ? 0.35 : 1);   // (R20: in front only a little: the throat stood out through the shirt's open V)
     const nx = ax / nrx, nz = (z - czN) / nrz;
     let n = Math.sqrt(nx * nx + nz * nz) * nrx - nrx;
     n = smax(n, y - (E - 0.01), 0.03);
@@ -86,8 +86,8 @@ export function headField(H, eyes = true) {
     // it to the waist, and a long tube of neck skin, carried by the chest, poked out through the back of
     // the shirt and trousers when the spine bent -- the oval of skin at the small of every fielder's back)
     n = smax(n, (E - NECK_DOWN) - y, 0.03);
-    d = smin(d, n, 0.03);
-    d = smin(d, pair((sx) => cone(sx, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008), x, 0.012), 0.03);   // (the sternomastoids: soft relief, not cords)
+    d = smin(d, n, 0.016);       // (a tight join: the jaw's lower border stands off the neck, not melted into it)
+    d = smin(d, pair((sx) => cone(sx, y, z, [0.042, E - 0.045, zE - 0.126], [0.014, 1.45, zE - 0.062], 0.007, 0.008) + 0.003, x, 0.012), 0.035);   // (the sternomastoids: soft relief, not cords; R20: lower still, they read as cords at 0.8 m)
     if (z < zE - 0.045 || y > brow + 0.03 || y < C - 0.01) return d;   // (the features below are all on the face)
     // brow ridge, cheekbones
     d = smin(d, ell(ax, y, z, [0, brow - 0.002, zF - 0.005], [0.052, 0.0105, 0.012]), 0.018);   // (its front ~8 mm before the eyes: they sit in under it)
@@ -105,11 +105,12 @@ export function headField(H, eyes = true) {
     d = smin(d, ell(ax, y, z, [0.0115, nose + 0.0045, zF + 0.001], [0.0078, 0.0072, 0.008]), 0.011);
     // lips, the line between them: the upper with a bow at its middle and a fuller edge; the philtrum's
     // two ridges from the nose to the bow (no carved corners: they read as dents, REVIEW14 #9)
-    d = smin(d, ell(ax, y, z, [0, mouth + 0.0055, zF - 0.0075], [0.0195, 0.0056, 0.0078]), 0.008);
+    // (joined to the face softly at their ends: a tight join stood the lips' corners out as the sides of a box)
+    d = smin(d, ell(ax, y, z, [0, mouth + 0.0055, zF - 0.0075], [0.0195, 0.0056, 0.0078]), 0.013);
     d = smin(d, ell(ax, y, z, [0.0045, mouth + 0.0066, zF - 0.0062], [0.0062, 0.0032, 0.0052]), 0.004);
-    d = smin(d, ell(ax, y, z, [0, mouth - 0.006, zF - 0.0085], [0.0175, 0.0064, 0.0078]), 0.008);
+    d = smin(d, ell(ax, y, z, [0, mouth - 0.006, zF - 0.0085], [0.0175, 0.0064, 0.0078]), 0.013);
     d = smin(d, pair((sx) => cone(sx, y, z, [0.0052, mouth + 0.011, zF - 0.0055], [0.0042, nose - 0.006, zF - 0.002], 0.0022, 0.0018), x, 0.004), 0.005);
-    d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.021, 0.0011, 0.0085]), 0.0025);
+    d = smax(d, -ell(ax, y, z, [0, mouth - 0.0002, zF - 0.002], [0.0182, 0.0011, 0.0085]), 0.0025);   // (no wider than the lips: past them it cut a slit down the cheek)
     if (eyes) {
       // sockets carved in front of each eyeball, lids over it with an almond opening
       d = smax(d, -ell(ax, y, z, [ex, E + 0.0025, zE + 0.01], [0.017, 0.0105, 0.009]), 0.008);
@@ -126,28 +127,71 @@ export function headField(H, eyes = true) {
 }
 
 // Mesh the field by rays from O: rings (theta from the top) of n points (phi round the vertical, 0 = front).
-function rays(f, O, rows, n, thMax, dens) {
+// Below the last row, `neck` more rings: from each column's last point down to neck.yBot, each point hit by a
+// level ray out from the neck's axis (neck.z) in the column's own direction: the throat and the nape, which
+// no ray from inside the head reaches past the jaw's corner.
+function rays(f, Of, rows, n, thMax, dens, neck = null) {
   const P = [];
   // rows crowded round the face (theta about 80..130 deg), columns crowded at the front
   const N = 400, cdf = [0];
   for (let i = 1; i <= N; i++) { const th = (i / N) * thMax; cdf.push(cdf[i - 1] + dens(th)); }
   const thAt = (u) => { const t = u * cdf[N]; let i = 1; while (i < N && cdf[i] < t) i++; return mix((i - 1) / N, i / N, (t - cdf[i - 1]) / (cdf[i] - cdf[i - 1])) * thMax; };
   // (bracketed round the last ray's distance first: neighbours are close, so few steps are needed)
-  let tp = 0.1;
+  // (O: the rays' origin, a function of theta: it moves down for the rows below the nose, so the lower
+  // lip's underside, the hollow under it and the chin are all in view of it, the shape star-shaped from it)
+  let tp = 0.1, O = Of(0);
   const at = (dx, dy, dz, t) => f(O[0] + dx * t, O[1] + dy * t, O[2] + dz * t);
+  // (the OUTERMOST crossing along each ray: marched in from outside, then bisected. Where a ray crosses the
+  // surface more than once (the lips and the line between them, the hollow under the lower lip), the first
+  // crossing out from O differed column to column -- dark bars, teeth -- the outermost is what is seen)
   const hit = (dx, dy, dz) => {
-    let lo = tp * 0.8, hi = tp * 1.25, k = 15;
-    if (!(at(dx, dy, dz, lo) < 0 && at(dx, dy, dz, hi) >= 0)) { lo = 0; hi = 0.32; k = 24; while (at(dx, dy, dz, hi) < 0 && hi < 1) hi *= 1.5; }
-    for (; k > 0; k--) { const m = (lo + hi) / 2; if (at(dx, dy, dz, m) < 0) lo = m; else hi = m; }
+    let hi = Math.max(0.2, tp * 1.6), v = at(dx, dy, dz, hi);
+    while (v < 0 && hi < 1) { hi *= 1.5; v = at(dx, dy, dz, hi); }
+    let lo = hi;
+    for (let i = 0; i < 80 && v >= 0; i++) { hi = lo; lo = Math.max(0, lo - Math.max(0.0006, 0.6 * v)); v = at(dx, dy, dz, lo); if (lo === 0) break; }
+    for (let k = 16; k > 0; k--) { const m = (lo + hi) / 2; if (at(dx, dy, dz, m) < 0) lo = m; else hi = m; }
     const t = tp = (lo + hi) / 2; P.push(O[0] + dx * t, O[1] + dy * t, O[2] + dz * t);
   };
   hit(0, 1, 0);
   for (let r = 1; r <= rows; r++) {
     const th = thAt(r / rows);
+    O = Of(th);
     for (let j = 0; j < n; j++) {
       const t = 2 * j / n - 1, ph = Math.PI * (0.34 * t + 0.66 * t * t * t);   // (columns crowd to the face, thin round the back)
       hit(Math.sin(th) * Math.sin(ph), Math.cos(th), Math.sin(th) * Math.cos(ph));
     }
+  }
+  if (neck) {
+    const last = P.length / 3 - n;
+    const live = (j) => P[(last + j) * 3 + 1] >= neck.yBot + 0.04;
+    const ang = (j) => Math.atan2(P[(last + j) * 3], P[(last + j) * 3 + 2] - neck.z);
+    // (each run of live columns spread evenly in angle between the dead columns either side of it: the
+    // front columns all end bunched at the throat's middle, and rings dropped straight under them were
+    // a fan of slivers -- cords, streaks down the throat. Each ring turns from the column's own angle
+    // to its even share)
+    const even = new Float64Array(n);
+    for (let j = 0; j < n; j++) even[j] = ang(j);
+    for (let j = 0; j < n; j++) {
+      if (!live(j) || live((j + n - 1) % n)) continue;
+      let e = j; while (live((e + 1) % n) && (e + 1) % n !== j) e++;
+      const a0 = ang((j + n - 1) % n); let a1 = ang((e + 1) % n); if (a1 <= a0) a1 += 2 * Math.PI;
+      const cnt = e - j + 2;
+      for (let q = j; q <= e; q++) even[q % n] = a0 + (a1 - a0) * (q - j + 1) / cnt;
+    }
+    for (let k = 1; k <= neck.K; k++) {
+      const s = (k / neck.K) ** 2;
+      for (let j = 0; j < n; j++) {
+        const y0 = P[(last + j) * 3 + 1];
+        // (round the back the last row is already down inside the collar: its point repeated, no rings)
+        if (!live(j)) { P.push(P[(last + j) * 3], y0, P[(last + j) * 3 + 2]); continue; }
+        // (out from the axis, from toward the column's last point to its even share of the throat)
+        let a0 = ang(j), a = even[j]; while (a - a0 > Math.PI) a -= 2 * Math.PI; while (a0 - a > Math.PI) a += 2 * Math.PI;
+        a = a0 + (a - a0) * s;
+        O = [0, y0 - (y0 - neck.yBot) * Math.pow(k / neck.K, 1.4), neck.z]; tp = 0.05;
+        hit(Math.sin(a), 0, Math.cos(a));
+      }
+    }
+    rows += neck.K;
   }
   const I = [];
   for (let j = 0; j < n; j++) I.push(0, 1 + j, 1 + (j + 1) % n);
@@ -184,15 +228,19 @@ function ear(H, s, lod, f) {
   const TR = 4.36;
   const hF = (sr, al = 0) => 0.0015 + 0.0085 * sstep(0.3, 0.72, sr) - 0.0028 * Math.exp(-(((sr - 0.86) / 0.06) ** 2)) + 0.0042 * sstep(0.9, 1, sr)
     + (lod ? 0 : 0.0052 * Math.exp(-(((sr - 0.5) / 0.16) ** 2)) * Math.exp(-((Math.atan2(Math.sin(al - TR), Math.cos(al - TR)) / 0.42) ** 2)));
-  pos.push(pt(0, 0, hF(0)));
-  for (const sr of radial) for (let k = 0; k < na; k++) { const al = (k / na) * Math.PI * 2; pos.push(pt(sr, al, hF(sr, al), sr > 0.97 ? 0.985 : 1)); }
+  // (and each point's occlusion: the concha's bowl dark, the groove inside the rim, the rim itself open; the
+  // back toward the head in its shade)
+  const ao = [];
+  const aoF = (sr) => 0.5 + 0.5 * sstep(0.3, 0.78, sr) - 0.16 * Math.exp(-(((sr - 0.86) / 0.05) ** 2));
+  pos.push(pt(0, 0, hF(0))); ao.push(aoF(0));
+  for (const sr of radial) for (let k = 0; k < na; k++) { const al = (k / na) * Math.PI * 2; pos.push(pt(sr, al, hF(sr, al), sr > 0.97 ? 0.985 : 1)); ao.push(aoF(sr)); }
   for (let k = 0; k < na; k++) idx.push(0, 1 + k, 1 + (k + 1) % na);
   for (let r = 1; r < radial.length; r++) { const p0 = 1 + (r - 1) * na, p1 = 1 + r * na; for (let k = 0; k < na; k++) { const k1 = (k + 1) % na; idx.push(p0 + k, p1 + k, p0 + k1, p0 + k1, p1 + k, p1 + k1); } }
   // back: from the rim (just behind it) into the head
   const rim = 1 + (radial.length - 1) * na, back = pos.length;
-  for (let k = 0; k < na; k++) pos.push(pt(0.98, (k / na) * Math.PI * 2, 0.0005));
+  for (let k = 0; k < na; k++) { pos.push(pt(0.98, (k / na) * Math.PI * 2, 0.0005)); ao.push(0.8); }
   const back2 = pos.length;
-  for (let k = 0; k < na; k++) pos.push(pt(0.6, (k / na) * Math.PI * 2, -0.006));
+  for (let k = 0; k < na; k++) { pos.push(pt(0.6, (k / na) * Math.PI * 2, -0.006)); ao.push(0.55); }
   for (let k = 0; k < na; k++) { const k1 = (k + 1) % na; idx.push(rim + k, rim + k1, back + k, rim + k1, back + k1, back + k); idx.push(back + k, back + k1, back2 + k, back + k1, back2 + k1, back2 + k); }
   // wind every triangle outward from the ear's middle plane... front faces along +N, back along -N
   const P = pos.flat(), out = [];
@@ -207,23 +255,52 @@ function ear(H, s, lod, f) {
     const side = nrm.dot(N) * want;
     if (isBack ? nrm.dot(m.clone().sub(c)) < 0 : side < 0) out.push(i0, i2, i1); else out.push(i0, i1, i2);
   }
-  return { P, I: out };
+  return { P, I: out, ao, c: [A.x, A.y, A.z] };
+}
+
+// Ambient occlusion at a surface point from a distance field (n: the outward normal): how far the field
+// falls short of the distance walked out along the normal and along four directions tilted round it
+// (up, down, to each side), the near steps weighted most. 1 open .. ~0.35 in a deep fold.
+const AO_H = [0.0025, 0.005, 0.009, 0.015, 0.024], AO_W = [0.5, 0.4, 0.3, 0.22, 0.15];
+export const AO_K = 0.9;
+export function fieldAO(f, x, y, z, nx, ny, nz) {
+  // the tilted directions: n turned 40 degrees toward +-u and +-v (u: the world's up made square to n)
+  let ux = -ny * nx, uy = 1 - ny * ny, uz = -ny * nz; const ul = Math.hypot(ux, uy, uz);
+  if (ul < 1e-3) { ux = 1; uy = 0; uz = 0; } else { ux /= ul; uy /= ul; uz /= ul; }
+  const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  const c = 0.766, sn = 0.643, dirs = [[nx, ny, nz]];
+  for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) dirs.push([c * nx + sn * (a * ux + b * vx), c * ny + sn * (a * uy + b * vy), c * nz + sn * (a * uz + b * vz)]);
+  // (the field is a distance only near its surface and only roughly: its own rate along n here is the scale)
+  const g = Math.max(0.3, (f(x + nx * 0.001, y + ny * 0.001, z + nz * 0.001) - f(x - nx * 0.001, y - ny * 0.001, z - nz * 0.001)) / 0.002);
+  let occ = 0;
+  for (let d = 0; d < dirs.length; d++) {
+    const [dx, dy, dz] = dirs[d], wd = d ? 0.15 : 0.4;
+    for (let i = 0; i < AO_H.length; i++) {
+      const h = AO_H[i], q = f(x + dx * h, y + dy * h, z + dz * h) / g, e = h * (d ? 0.766 : 1);
+      occ += wd * AO_W[i] * Math.max(0, (e - q) / e);
+    }
+  }
+  return Math.max(0.35, 1 - AO_K * occ);
 }
 
 // The head's geometry for a LOD: attributes as the model's parts (position, normal, colour, kit, skin).
 // bones: { head, neck, chest } indices; neckY: the neck joint's height.
 export function buildHead(H, lod, bones, neckY) {
   const f = headField(H, !lod);
-  const O = [0, H.E - 0.01, H.zE - 0.07];
-  const rows = lod ? 13 : 46, n = lod ? 22 : 72;
+  // (a single origin above the mouth saw the hollow under the lower lip only past the lip's edge: rays
+  // flicked between the lip and the chin column by column, a row of dark teeth under the lip)
+  const O = (th) => { const k = lod ? 0 : sstep(1.95, 2.45, th); return [0, H.E - 0.01 - 0.072 * k, H.zE - 0.07 + 0.012 * k]; };
+  const rows = lod ? 13 : 48, n = lod ? 22 : 72;
   // (rows crowd to the brow and eyes (theta ~1.1..1.5: the brow ridge, the lid's fold and the socket under it
   // all inside 3 cm, at 2-3 mm a row: a row every 12 mm there drew one long sliver from the brow down into
   // the socket, and its bump glittered), the face (~1.85) and the mouth (~2.2), thin over the crown)
   const dens = lod ? (th) => 0.7 + 1.2 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.0 * Math.exp(-(((th - 1.45) / 0.12) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2))
-    : (th) => 0.55 + 1.0 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.6 * Math.exp(-(((th - 1.3) / 0.2) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2));
-  const G = rays(f, O, rows, n, 3.0, dens);   // (down to the throat below the collar's V: skin fills the opening)
+    : (th) => 0.55 + 1.0 * Math.exp(-(((th - 1.85) / 0.45) ** 2)) + 2.95 * Math.exp(-(((th - 1.3) / 0.2) ** 2)) + 1.3 * Math.exp(-(((th - 2.2) / 0.15) ** 2))
+      + 1.0 * Math.exp(-(((th - 2.45) / 0.1) ** 2)) + 0.5 * Math.exp(-(((th - 2.75) / 0.15) ** 2));   // (and the lower lip, chin and under the jaw, the throat: REVIEW, a jaw melted into the neck)
+  const G = rays(f, O, rows, n, lod ? 3.0 : 2.93, dens, lod ? null : { K: 6, yBot: H.E - 0.29, z: H.zE - 0.1 });   // (down to the throat below the collar's V: skin fills the opening)
   const parts = [{ P: G.P, I: G.I, ear: 0 }];
-  for (const s of [1, -1]) { const e = ear(H, s, lod, f); parts.push({ P: e.P, I: e.I, ear: 1 }); }
+  const earC = [];
+  for (const s of [1, -1]) { const e = ear(H, s, lod, f); parts.push({ P: e.P, I: e.I, ear: 1, ao: e.ao }); earC.push(e.c); }
   const pos = [], nrm = [], col = [], kit = [], si = [], sw = [], idx = [];
   const e = 1e-4;
   for (const p of parts) {
@@ -236,12 +313,17 @@ export function buildHead(H, lod, bones, neckY) {
         nrm.push(gx / l, gy / l, gz / l);
       } else nrm.push(0, 0, 0);
       col.push(1, p.ear, 1);                                       // (colour.g: an ear, no hair on it)
-      // baked occlusion: the sockets, under the nose and the jaw, the ear's hollow, the neck under the chin
-      const ax = Math.abs(x);
-      let ao = 1 - 0.08 * Math.exp(-(((ax - H.ex) / 0.016) ** 2) - (((y - H.E) / 0.011) ** 2)) * sstep(H.zE - 0.01, H.zE + 0.01, z)
-        - 0.25 * Math.exp(-((ax / 0.016) ** 2) - (((y - H.nose) / 0.004) ** 2)) * sstep(H.zF, H.zF + 0.012, z)
-        - 0.3 * sstep(H.C + 0.006, H.C - 0.012, y) * sstep(H.zE - 0.07, H.zE - 0.02, z);
-      if (p.ear) ao = 0.75 + 0.25 * sstep(0.003, 0.008, Math.abs(x) - 0.06);
+      // baked occlusion, from the field itself (the head's own shape: the sockets, the nostrils and under
+      // the nose, the line between the lips and the corners of the mouth, under the lower lip, under the jaw
+      // and the chin, the neck below it); the ear's hollow
+      // (the cranium's top and back are convex, open all round: not sampled)
+      let ao = p.ear ? p.ao[v]
+        : (y > H.E + 0.05 || (y > H.E - 0.01 && z < H.zE - 0.09)) ? 1 : fieldAO(f, x, y, z, nrm[nrm.length - 3], nrm[nrm.length - 2], nrm[nrm.length - 1]);
+      // (the head round the ear's root in its shade, most behind and under it)
+      if (!p.ear) for (const c of earC) if (Math.sign(x) === Math.sign(c[0])) {
+        const d2 = ((y - c[1] + 0.004) / 0.036) ** 2 + ((z - c[2] + 0.006) / 0.026) ** 2;
+        ao *= 1 - 0.3 * Math.exp(-d2 * 2) * sstep(0.03, 0.055, Math.abs(x));
+      }
       kit.push(5, Math.max(0.45, ao));
       // skin: the head down to the neck joint's band, the neck, the chest where it goes into the collar
       const th = sstep(neckY - 0.02, neckY + 0.05, y), cw = sstep(1.475, 1.445, y);
@@ -312,7 +394,10 @@ export function replaceHead(lods, J, meta) {
     if (p.name !== 'Athlete_Body') continue;
     const g = p.geo, P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, I = g.index.array, keep = [];
     const up = (v) => { if (P.getY(v) < 1.458) return false; let w = 0; for (let k = 0; k < 4; k++) { const b = SI.getComponent(v, k); if (b === bones.head || b === bones.neck) w += SW.getComponent(v, k); } return w > 0.3; };
-    for (let t = 0; t < I.length; t += 3) if (!(up(I[t]) && up(I[t + 1]) && up(I[t + 2]))) keep.push(I[t], I[t + 1], I[t + 2]);
+    // (and the body's own neck skin over the collar, round the throat: it lay a few millimetres outside the
+    // new neck in places and showed through it in strips down the throat -- R20)
+    const KK = g.attributes.kit, sk = (v) => KK.getX(v) === 5 && P.getY(v) > 1.38 && Math.abs(P.getX(v)) < 0.075 && P.getZ(v) > -0.02;
+    for (let t = 0; t < I.length; t += 3) if (!(up(I[t]) && up(I[t + 1]) && up(I[t + 2])) && !(sk(I[t]) && sk(I[t + 1]) && sk(I[t + 2]))) keep.push(I[t], I[t + 1], I[t + 2]);
     g.setIndex(keep);
   }
   lods.forEach((L, lod) => L.push({ name: 'Head', optional: false, geo: buildHead(H, lod, bones, J.neck.y) }));
