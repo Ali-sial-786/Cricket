@@ -38,7 +38,7 @@ const PLAYER_PAD = { halfX: 0.15, front: 0, back: 0.36, top: 0.7, dx: -0.07 };  
 // from its ankle, a pad's width either way along the pitch, to past the knee (which bends toward the off side).
 const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
-import { Innings, runsText } from './scoring.js';
+import { Innings, runsText, shotAngle } from './scoring.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3(), _padAt = new THREE.Vector3();
@@ -866,6 +866,7 @@ export class BattingSession {
 
     let big = '', color = '#ffffff';
     const outcome = { runs: 0, wide: false, wicket: null, boundary: 0 };
+    if (this.hit && this.hit.dir) outcome.dir = shotAngle(this.hit.dir);      // (the wagon wheel: scoring.js shotAngle)
     const now = g.clock;
     switch (res.kind) {
       case 'bowled': big = 'BOWLED!'; color = '#ff5a5a'; outcome.wicket = 'bowled'; this.stats.bowled++; break;

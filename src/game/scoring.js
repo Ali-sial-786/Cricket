@@ -76,6 +76,22 @@ export class Innings {
   }
 }
 
+// Where a hit went, for the wagon wheel: its bearing in radians from the batter, 0 straight back past the
+// bowler, + toward +x (the off side of a right-hander), +-PI fine behind him. v: the ball's velocity off the bat.
+export function shotAngle(v) { return Math.atan2(v.x, -v.z); }
+
+// The innings' scoring shots for the wagon wheel: [{ a, runs, boundary }] -- runs off the bat (no byes,
+// wides or no-ball penalties; a run-out's completed runs count), from balls that carry a direction.
+export function wagonShots(log) {
+  const out = [];
+  for (const o of log) {
+    if (o.dir == null || o.byes || o.wide) continue;
+    const r = o.boundary || o.runs || 0;
+    if (r > 0) out.push({ a: o.dir, runs: r, boundary: o.boundary || 0 });
+  }
+  return out;
+}
+
 // Wickets allowed per innings for a given number of overs.
 export function wicketsForOvers(overs) { return Math.max(2, Math.min(5, overs + 1)); }
 

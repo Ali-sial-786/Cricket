@@ -37,3 +37,19 @@ test('chase targets scale with overs and difficulty', () => {
   assert.equal(chaseTarget('medium', 2), Math.round(1.6 * 12));
   assert.ok(chaseTarget('hard', 2) > chaseTarget('easy', 2));
 });
+
+test('the wagon wheel: a shot\'s bearing (0 straight back, + toward +x, behind the batter +-PI) and the scoring shots off the bat only', async () => {
+  const { shotAngle, wagonShots } = await import('../src/game/scoring.js');
+  assert.ok(Math.abs(shotAngle({ x: 0, z: -20 })) < 1e-9);
+  assert.ok(Math.abs(shotAngle({ x: 10, z: 0 }) - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(Math.abs(shotAngle({ x: 0, z: 5 })) - Math.PI) < 1e-9);
+  const inn = new Innings({ balls: 12, wickets: 3 });
+  inn.record({ runs: 4, boundary: 4, dir: 0.5 });
+  inn.record({ runs: 0, dir: 1 });                          // (a dot off the bat: not drawn)
+  inn.record({ runs: 2, byes: true, dir: 0.2 });            // (byes: not off the bat)
+  inn.record({ runs: 1, wide: true });
+  inn.record({ runs: 6, boundary: 6, dir: -0.3 });
+  inn.record({ runs: 1, wicket: 'run out', dir: 2 });       // (the completed run of a run-out counts)
+  inn.record({ runs: 3 });                                  // (no direction: an old save / a ball not tracked)
+  assert.deepEqual(wagonShots(inn.log), [{ a: 0.5, runs: 4, boundary: 4 }, { a: -0.3, runs: 6, boundary: 6 }, { a: 2, runs: 1, boundary: 0 }]);
+});

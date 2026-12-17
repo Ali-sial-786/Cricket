@@ -958,7 +958,9 @@ export class Game {
       this.ballFinder.update(dt, this.eye, this.settings.ballFinder !== false ? this.ballView.mesh.position : null, ring, ring);
       return;
     }
-    const hit = ses && this.state === 'play' && (ses.hit || ses.byes) && (ses.state === 'live' || ses.state === 'settle') && !this.viewOverride;
+    // (not over a card -- the result, a menu -- and not once a boundary is dead: the arrow was left pointing
+    // at a ball in the crowd beside the FOUR / SIX banner, and drawn over the result card)
+    const hit = ses && this.state === 'play' && (ses.hit || ses.byes) && (ses.state === 'live' || (ses.state === 'settle' && !b.crossedBoundary)) && !this.viewOverride && !this.ui.menuOpen;
     let ball = null, landing = null;
     if (hit && this.settings.ballFinder !== false) {
       if (b.active && (b.batted || ses.byes)) {

@@ -17,7 +17,7 @@ import { trackLbw } from './lbw.js';
 import { isWide, shouldAppeal, heldBallAlpha, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
 import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
-import { Innings, runsText } from './scoring.js';
+import { Innings, runsText, shotAngle } from './scoring.js';
 import { batProfile } from './squad.js';
 import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
 import { RunUp } from './runup.js';
@@ -729,7 +729,8 @@ export class BowlingSession {
     }
     if (e.type === 'bat' && e.batId === 'ai' && !this.hit) {
       const pred = predict(g.world.ball, { maxTime: 8, h: 1 / 240 });
-      this.hit = { t: e.t, quality: e.quality, edge: e.isEdge, exit: e.speedOut, sixOnFull: !!(pred.boundary && pred.boundary.onFull), pred };
+      const v0 = g.world.ball.vel;
+      this.hit = { t: e.t, quality: e.quality, edge: e.isEdge, exit: e.speedOut, sixOnFull: !!(pred.boundary && pred.boundary.onFull), pred, dir: { x: v0.x, z: v0.z } };
       if (e.isEdge) { this.stats.edges++; g.ui.setHud({ big: 'Edged!', bigColor: '#ff9f43' }); g.crowdReact('edge'); }
       else if (e.vel.y > 7 && e.speedOut > 20) g.crowdReact('skied');
       const v = g.world.ball.vel;
@@ -763,6 +764,7 @@ export class BowlingSession {
     this.state = 'settle';
     this.timer = this.kind === 'bowlnets' ? 2.4 : 3.2;
     const outcome = { runs: 0, wide: false, wicket: null, boundary: 0 };
+    if (this.hit && this.hit.dir) outcome.dir = shotAngle(this.hit.dir);      // (the wagon wheel: scoring.js shotAngle)
     let big = '', color = '#ffffff';
     const now = g.clock;
     switch (res.kind) {
