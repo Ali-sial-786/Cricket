@@ -202,3 +202,18 @@ test('easy, yorkers every ball (Y5): the off-spinner\'s go for 4.5 or more an ov
   assert.ok(y.c.pre.charge + y.c.pre.across > 0.3 * N, say);
   assert.ok(f.rpo >= 4.5, say);
 });
+
+// (round 20, the owner: more slow-motion catches, "especially outfield catches and long skiers". When you
+// bowl a seamer square leg stands at deep midwicket, where the lofted pull comes down; going for it the batter
+// hits a good-length ball over the top (skill.slog) and sometimes gets under it; a low one is yours too
+// (catching.js lowTake). Before: ~0.34 chances an over in a medium chase, a third of them skiers.)
+test('your catch chances when you bowl (DECISIONS CM5): about one an over in two at medium in a chase, more than a third of them skiers and outfield catches; fewer at hard; the spinner\'s still come', () => {
+  const N = 3000, two = (kind, d) => [41, 42].map((seed) => bowlAt({ aim: 'mix', kind, difficulty: d, n: N, seed, aggression: 0.62, auto: true }));
+  const per = (cs, k) => 6 * cs.reduce((a, c) => a + (k ? c[k] : c.skyChances + c.closeChances), 0) / (cs.length * N);
+  const m = two('fast', 'medium'), h = two('fast', 'hard'), s = two('spin', 'medium');
+  const say = `medium: ${per(m).toFixed(2)} an over (skiers ${per(m, 'skyChances').toFixed(2)}); hard ${per(h).toFixed(2)}; the spinner ${per(s).toFixed(2)}`;
+  assert.ok(per(m) >= 0.45, say);
+  assert.ok(per(m, 'skyChances') >= 0.35 * per(m), say);
+  assert.ok(per(h) < per(m), say);
+  assert.ok(per(s) >= 0.35, say);
+});

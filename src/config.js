@@ -227,6 +227,10 @@ export const CONFIG = {
     diveSlide: 7.0,          // …then slowing by this much a second along the ground (never below 2.5 m/s)
     diveReach: 2.1,          // m the bat reaches ahead of a batter at full stretch (1.0 running)
     getUp: 1.45,             // s on the ground after a dive (lying a moment, then ~1.1 s getting up) before another run can be called
+    // When you bowl (the AI bats: Fielding bowlerFields false) the captain sends square leg back to deep
+    // midwicket, where the AI's lofted pulls come down (45-57 m out, 60-90 degrees to leg): the man under
+    // the skier, so it is a catch (yours) rather than a four. { name: [x, z, new name] } (DECISIONS CM5).
+    aiBatting: { 'square leg': [-48, -24, 'deep midwicket'] },
   },
 
   keeper: {
@@ -253,9 +257,9 @@ export const CONFIG = {
     // pad in line: LBW) rather than an edge -- a better batter covers his edge and is beaten on the inside.
     // miscue: the chance (times 0.4 + his aggression, times his profile's sigma) that a lofted drive is skied --
     // under it, up and not far: your skier or outfield catch when you bowl (aiBatter.js misplay).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55 },
-    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.08, premed: 0.55 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.3, miscue: 0.08, flight: 0.05, premed: 0.6 },
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55, slog: 0.3, keepDown: 0.0 },
+    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.13, catchSkill: 0.72, line: 0.45, miscue: 0.45, flight: 0.09, premed: 0.55, slog: 0.25, errFull: 1.25, keepDown: 0.6 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.36, miscue: 0.08, flight: 0.05, premed: 0.6, slog: 0.1, keepDown: 0.9 },
     // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
     // the full one before it is bowled (Y5: at easy as often as at medium -- a weaker batter still reads a bowler
     // who bowls one ball every ball; set up, he is out more often too, so easy stays easy). fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
@@ -265,7 +269,7 @@ export const CONFIG = {
     // given another length, x `caught` as hard.
     fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2,
       spinOut: 0.6, spinOutM: [0.9, 1.5], acrossM: [0.25, 0.4] },   // (to the spinner: down the pitch spinOut of the time, else across to off)
-    charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
+    charge: { easy: 0.35, medium: 0.32, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
   },
@@ -308,6 +312,7 @@ export const CONFIG = {
     minReal: 1.5,            // s (real, after the slow motion) from the cut to the take at least: find the ball, react, move your hands
     slowMin: 0.1,            // the deepest slow motion for a close one that is on you sooner (the keeper standing up)
     takeLow: 0.5,            // m: the lowest take (a crouch)...
+    lowTake: 0.25,           // m: ...or, when there is no take that high, the low one down by your boots (catching.js chooseCatch: low)
     takeHigh: 0.28,          // ...the highest of a close one: m above your eyes (a skier: reachUp)
     minGap: 3.0,             // m from the striker to where you stand at least (nearer, his body fills your view)...
     upGap: 1.5,              // ...for the keeper standing up, and his slip: he is that near
@@ -328,7 +333,7 @@ export const CONFIG = {
     // shoulderSide m toward the shoulder it comes over.
     shoulderRun: 5,
     shoulderHang: 2.6,
-    shoulderTurn: 0.7,
+    shoulderTurn: 1.1,           // (63 deg: at the cut the ball is no more than ~117 deg off the way you face -- REVIEW16 C2, a 120 deg head turn at most)
     shoulderUp: 0.0,
     shoulderOff: 0.45,
     shoulderSide: 0.12,

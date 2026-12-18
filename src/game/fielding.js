@@ -280,6 +280,13 @@ export class Fielding {
       coverSide: 0, noGatherUntil: 0, stopTried: false, prevStop: Infinity, _way: null,
       huddleUntil: null, huddleCenter: false, huddleAt: null, huddleInner: undefined, huddleMood: null,
     }));
+    // (you bowl, a seamer: the AI's field has a man in the deep where his lofted shots come down --
+    // CONFIG.field.aiBatting; to the spinner he stays in the ring. setSpinner moves him.)
+    this.deep = [];
+    if (!bowlerFields) for (const f of this.fielders) {
+      const m = cfg.field.aiBatting && cfg.field.aiBatting[f.name];
+      if (m) this.deep.push({ f, ring: { x: f.x, z: f.z, name: f.name }, deep: { x: m[0], z: m[1], name: m[2] || f.name } });
+    }
     this.setSpinner(spinner);
     this.reset();
   }
@@ -289,6 +296,13 @@ export class Fielding {
     const back = this.cfg.keeper.standBack;
     k.home.set(0, 0, on ? 0.75 : back);
     s.home.set(on ? 0.9 : 1.5, 0, on ? 1.8 : back + 1.1);
+    for (let i = 0; i < this.deep.length; i++) {
+      const D = this.deep[i], f = D.f, at = on ? D.ring : D.deep;
+      if (f.home.x === at.x && f.home.z === at.z) continue;
+      f.home.set(at.x, 0, at.z); f.name = at.name;
+      if (!this.started) { f.pos.copy(f.home); f.state = 'set'; f.target = null; f.speed = 0; f.vel.set(0, 0, 0); }
+      else if (f.state === 'set') { f.state = 'return'; f.target = null; }
+    }
     // Between balls they go to the new position (up to the stumps for spin,
     // back for pace) on their feet, like everyone else returning to his mark;
     // only before any ball has been bowled are they simply stood there.

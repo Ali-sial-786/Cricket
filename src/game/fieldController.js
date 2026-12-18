@@ -340,7 +340,7 @@ export class FieldController {
       r = c.run.update(t, b);                       // (the cut, the marker, the time scale)
       const s = c.spec;
       // (the call is short: it sits under the middle of your view, where the ball is once you are watching it)
-      g.ui.prompt(c.ret ? 'CAUGHT AND BOWLED?  Hands!' : s.rope ? 'ON THE ROPE!  Take it inside' : s.over ? 'OVER YOUR SHOULDER!  Find it' : s.kind === 'sky' ? 'SKIER!  Watch it all the way down' : 'CATCH IT!  Get a hand to the ball', s.kind === 'sky' ? 1.6 : 0.9, '#ffd34d', { gaze: true });
+      g.ui.prompt(c.ret ? 'CAUGHT AND BOWLED?  Hands!' : s.rope ? 'ON THE ROPE!  Take it inside' : s.over ? 'OVER YOUR SHOULDER!  Find it' : s.kind === 'sky' ? 'SKIER!  Watch it all the way down' : s.low ? 'LOW!  Get down to it' : 'CATCH IT!  Get a hand to the ball', s.kind === 'sky' ? 1.6 : 0.9, '#ffd34d', { gaze: true });
       g.say('catch_chance', { time: c.tArrive - L.hitT });
     } else if (c.state === 'live') r = c.run.update(t, b);
     if (!r) return;

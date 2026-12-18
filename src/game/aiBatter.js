@@ -115,7 +115,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   const full = fullness(L, sp);
   const attack = r() < aggression;
   const mistake = r() < skill.mistakeRate;
-  let type, push = false, pow = 1, glance = false, dab = false, dig = false;
+  let type, push = false, pow = 1, glance = false, dab = false, dig = false, slog = false;
   if (L < 0) type = 'drive';                                // full toss: hit it
   else if (yb > 1.3) {                                      // bouncer
     if (xb > 0.35 && attack) type = 'cut';
@@ -158,6 +158,9 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
       if (type === 'defend') { push = r() < 0.6 + 0.3 * aggression; dab = push && r() < 0.4; }
       if (type === 'drive') pow = 0.7;
     } else if (!hitsStumps && aggression > 0.7 && r() < aggression - 0.6) { type = 'drive'; pow = 0.5; }   // on the up (not at one on the stumps): he has to score
+    // (going for it, he backs himself to hit a good-length ball over the top: the slog -- it goes for six, or he
+    // does not get to the pitch of it and it goes up, a skier for the man in the deep: skill.slog, DECISIONS CM5)
+    else if (attack && !hitsStumps && aggression >= SLOG_FROM && r() < (skill.slog ?? 0) * aggression) { type = 'drive'; pow = 1; slog = true; }
     else { type = 'defend'; push = r() < 0.85 + 0.2 * aggression; }
   }
   // (to a spinner he pushes into the ring for one as he does to the quicks -- the keeper standing up leaves
@@ -184,13 +187,18 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   let loft = t.loft;
   // (in the air only off a ball he can get under: a half-volley, a full toss, a short one)
   // (over the top only when he goes for it -- and then properly over the top, not a chip to the ring; otherwise kept down)
-  if (type === 'pull') loft += aggression * 0.3 * r();
-  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < 0.2 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
+  // (the pull: in the air the more he goes for it -- unless, with a man back on the leg side, he rolls his
+  // wrists and keeps it down, as a better batter does more often: skill.keepDown, DECISIONS CM5)
+  if (type === 'pull') loft += r() < (skill.keepDown ?? 0) ? -0.12 : aggression * 0.3 * r();
+  else if (slog) loft = 0.3 + 0.15 * r();
+  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < 0.3 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
   else if (type === 'drive') loft = -0.06;
   else if (deadBat) loft = -0.28;
-  return push ? { type, push, ang, loft, pow } : { type, ang, loft, pow };
+  return push ? { type, push, ang, loft, pow } : slog ? { type, ang, loft, pow, slog } : { type, ang, loft, pow };
 }
 
+const SLOG_FROM = 0.45;      // the slog only when he is going for it (a batter content to bat time keeps the good-length ball down)
+const SLOG_MISCUE = 1;        // (a good-length ball hit over the top: skied as often as a half-volley -- skill.miscue; it is hit harder)
 const hermite = (p0, m0, p1, m1, s) => {
   const s2 = s * s, s3 = s2 * s;
   return p0 * (2 * s3 - 3 * s2 + 1) + m0 * (s3 - 2 * s2 + s) + p1 * (-2 * s3 + 3 * s2) + m1 * (s3 - s2);
@@ -248,7 +256,7 @@ export class AIBatter {
   setProfile(d, profile = null) {
     const base = this.cfg.ai[d] || this.cfg.ai.medium;
     const k = profile ? profile.sigma : 1;
-    this.skill = { ...base, timingSigma: base.timingSigma * k, posSigma: base.posSigma * k, mistakeRate: Math.min(0.5, base.mistakeRate * k), miscue: (base.miscue ?? 0) * k };
+    this.skill = { ...base, timingSigma: base.timingSigma * k, posSigma: base.posSigma * k, mistakeRate: Math.min(0.5, base.mistakeRate * k), miscue: (base.miscue ?? 0) * k, keepDown: Math.min(1, (base.keepDown ?? 0) / k), slog: (base.slog ?? 0) * k };
   }
 
   reset() { this.plan = null; this.tReady = null; }
@@ -383,7 +391,7 @@ export class AIBatter {
     // he has to go for it (the asking rate, the pressure of the dots: his aggression), more from the tail;
     // less off the spinner (down the pitch to him he is more often to the pitch of it), and less hit
     // straight back over the bowler's head at one on the stumps than slashed at one with width.
-    if (shot.type === 'drive' && shot.loft > 0.2 && r() < clamp((this.skill.miscue ?? 0) * (0.4 + this.aggression) * (speed < 27.5 ? 0.35 : 1) * (info.hitsStumps ? 0.3 : 1), 0, 0.6)) {
+    if (shot.type === 'drive' && shot.loft > 0.2 && r() < clamp((this.skill.miscue ?? 0) * (0.4 + this.aggression) * (speed < 27.5 ? 0.35 : 1) * (info.hitsStumps ? 0.3 : 1) * (shot.slog ? SLOG_MISCUE : 1), 0, 0.8)) {
       ex.kind = 'skied'; shot.loft += 0.15 + 0.15 * r(); shot.pow = (shot.pow ?? 1) * 0.6;
       return ex;
     }
