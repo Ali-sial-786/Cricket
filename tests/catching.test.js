@@ -363,9 +363,10 @@ test('over the shoulder: a skier a ring fielder runs back for is taken facing th
   // facing the way it goes (away from the bat), turned shoulderTurn toward the side he came from
   const dot = c.face.x * c.dir.x + c.face.z * c.dir.z;
   assert.ok(Math.abs(Math.acos(Math.min(1, dot)) - C.shoulderTurn) < 1e-6);
-  // at the cut it is behind you, up in the sky: you turn to find it (the ball finder's arrow)
-  const b0 = at(S, c.tStart), bx = b0.x - c.stand.x, bz = b0.z - c.stand.z;
-  assert.ok((bx * c.face.x + bz * c.face.z) / Math.hypot(bx, bz) < -0.3, 'behind you as the view cuts');
+  // at the cut it is behind your shoulders, up in the sky: you turn your head to find it (the ball finder's
+  // arrow) -- just behind, under 100 deg of head turn (REVIEW17 C2), not over your back
+  const b0 = at(S, c.tStart), bx = b0.x - c.stand.x, bz = b0.z - c.stand.z, cb = (bx * c.face.x + bz * c.face.z) / Math.hypot(bx, bz);
+  assert.ok(cb < 0 && cb > -0.35, `behind you as the view cuts (${(Math.acos(cb) * 180 / Math.PI).toFixed(0)} deg)`);
   // a fair one still: watched long enough, inside the rope, where he could have got to
   assert.ok(skyReal(c.tArrive, c.tStart) >= C.minReal);
   assert.ok(groundDistance(c.stand.x, c.stand.z) <= R - C.ropeIn);
@@ -399,7 +400,7 @@ test('a low one (round 20): when no take at a crouch or above is fair, the field
   assert.equal(chooseCatch(S, { planT: 0.6, bat: BAT, eyeY: 1.62, from: { x: 0, z: land.z + 0.5 }, react: CONFIG.field.fielderReaction, C: C0 }), null);
 });
 
-test('over the shoulder (REVIEW16 C2): from the cut to the take the ball never asks for more than 120 degrees of head turn from the way you are put to face', () => {
+test('over the shoulder (REVIEW16 C2, REVIEW17 C2): from the cut to the take the ball never asks for more than 100 degrees of head turn from the way you are put to face', () => {
   let worst = 0, n = 0;
   for (let seed = 1; seed <= 12; seed++) for (const lv of ['easy', 'medium', 'hard']) for (const b of practiceSet(seed, 'deep', lv)) {
     if (!b.over) continue;
@@ -413,5 +414,5 @@ test('over the shoulder (REVIEW16 C2): from the cut to the take the ball never a
       worst = Math.max(worst, Math.abs(d) * 180 / Math.PI);
     }
   }
-  assert.ok(n > 30 && worst <= 120, `${n} balls, the most head turn ${worst.toFixed(0)} deg`);
+  assert.ok(n > 30 && worst <= 100, `${n} balls, the most head turn ${worst.toFixed(0)} deg`);
 });

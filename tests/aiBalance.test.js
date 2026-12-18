@@ -41,10 +41,15 @@ test('medium, a sensible mix: a wicket every 11-18 balls, 5.5-8 an over, a bound
 });
 
 test('medium in a short-format chase (needing 8 an over: aggression 0.62, bowling.js aggressionNow): about 7-9 an over, a wicket every 10-16 balls, LBW still 15-25%', () => {
-  const N = 3000, m = mix('medium', N, 41, 0.62), { c, w } = m;
-  const say = `rpo ${f1(m.rpo)}, a wicket every ${f1(m.bpw)}, a boundary every ${f1(m.bpb)}, dots ${(100 * m.dots).toFixed(0)}%, out b/lbw/c/st ${c.bowled}/${c.lbw}/${c.caught}/${c.stumped}`;
-  assert.ok(m.rpo >= 6.8 && m.rpo <= 9, say);
-  assert.ok(m.bpw >= 10 && m.bpw <= 16, say);
+  // (three seeds, 9000 balls: on one 3000-ball seed the rate runs anywhere from 10.1 to 12.2 -- REVIEW17: the
+  // bound held on seed 41 alone while others read 9.4-10.4; each seed is held to 9.5 at the least)
+  const N = 3000, ms = [41, 42, 43].map((seed) => mix('medium', N, seed, 0.62)), m = ms[0], { c } = m;
+  for (const x of ms.slice(1)) for (const k of ['bowled', 'lbw', 'caught', 'stumped', 'r0', 'r1', 'r2', 'r3', 'r4', 'r6', 'beaten', 'left']) c[k] += x.c[k];
+  const n3 = 3 * N, w = outs(c), bpw = n3 / w, rpo = 6 * runs(c) / n3;
+  const say = `rpo ${f1(rpo)}, a wicket every ${f1(bpw)} (by seed ${ms.map((x) => f1(x.bpw)).join(' ')}), out b/lbw/c/st ${c.bowled}/${c.lbw}/${c.caught}/${c.stumped}`;
+  assert.ok(rpo >= 6.8 && rpo <= 9, say);
+  assert.ok(bpw >= 10 && bpw <= 16, say);
+  for (const x of ms) assert.ok(x.bpw >= 9.5, say);
   assert.ok(c.lbw / w >= 0.15 && c.lbw / w <= 0.25, say);
   assert.ok(c.caught > c.lbw && c.caught > c.bowled, say);
 });
@@ -216,4 +221,9 @@ test('your catch chances when you bowl (DECISIONS CM5): about one an over in two
   assert.ok(per(m, 'skyChances') >= 0.35 * per(m), say);
   assert.ok(per(h) < per(m), say);
   assert.ok(per(s) >= 0.35, say);
+  // (REVIEW17: and not at the cost of the levels -- your arm, the level's own hands, no hurry: medium still out
+  // no more often than every 11.5 balls, his chances still 0.4 an over; two seeds)
+  const arm2 = [7, 11].map((seed) => bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed, aggression: 0.5, auto: false }));
+  const bpw = 2 * N / arm2.reduce((a, c) => a + outs(c), 0);
+  assert.ok(bpw >= 11.5 && per(arm2) >= 0.4, `your arm at medium: a wicket every ${f1(bpw)}, ${per(arm2).toFixed(2)} chances an over`);
 });

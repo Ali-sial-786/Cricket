@@ -160,7 +160,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
     } else if (!hitsStumps && aggression > 0.7 && r() < aggression - 0.6) { type = 'drive'; pow = 0.5; }   // on the up (not at one on the stumps): he has to score
     // (going for it, he backs himself to hit a good-length ball over the top: the slog -- it goes for six, or he
     // does not get to the pitch of it and it goes up, a skier for the man in the deep: skill.slog, DECISIONS CM5)
-    else if (attack && !hitsStumps && aggression >= SLOG_FROM && r() < (skill.slog ?? 0) * aggression) { type = 'drive'; pow = 1; slog = true; }
+    else if (attack && !hitsStumps && aggression >= (skill.slogFrom ?? SLOG_FROM) && r() < (skill.slog ?? 0) * aggression) { type = 'drive'; pow = 1; slog = true; }
     else { type = 'defend'; push = r() < 0.85 + 0.2 * aggression; }
   }
   // (to a spinner he pushes into the ring for one as he does to the quicks -- the keeper standing up leaves
@@ -191,7 +191,7 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   // wrists and keeps it down, as a better batter does more often: skill.keepDown, DECISIONS CM5)
   if (type === 'pull') loft += r() < (skill.keepDown ?? 0) ? -0.12 : aggression * 0.3 * r();
   else if (slog) loft = 0.3 + 0.15 * r();
-  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < 0.3 + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
+  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < (skill.loftDrive ?? 0.3) + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
   else if (type === 'drive') loft = -0.06;
   else if (deadBat) loft = -0.28;
   return push ? { type, push, ang, loft, pow } : slog ? { type, ang, loft, pow, slog } : { type, ang, loft, pow };
