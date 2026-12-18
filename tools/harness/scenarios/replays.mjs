@@ -10,16 +10,17 @@
 // 'bat' event as the physics would send it), or at release for the bowled one; everything after that is the
 // game's own (the field, the result, the director's cut, the skip). Per kind it logs the plan (takes, shots
 // and where their cameras are) and a line per picture (the take, the replay's clock, the rig); pictures
-// `<kind>_00_result`, `<kind>_NN` and `<kind>_99_back` (after it). Ends `REPLAYS: <kind>=<takes>|NONE ...`.
-// env: W/H (default 2064x1104: both eyes at half the headset's pixels), FOV (100), KINDS.
+// `<kind>_00_result`, `<kind>_NN` and `<kind>_99_back` (after it). Ends `REPLAYS: <kind>=<story>:<takes>|NONE ...`.
+// env: W/H (default 2064x1104: both eyes at half the headset's pixels), FOV (100), KINDS, SEED (1). Every forced ball is the same
+// legal full toss whatever the AI bowler chose (no no-ball, no wide), so each kind gives its own story.
 export const width = +(process.env.W || 2064), height = +(process.env.H || 1104), xr = true;
 const KINDS = (process.env.KINDS || 'six,six2,four,skier,bowled,skip').split(',');
 const VEL = { six: [5, 19, -31], six2: [-17, 17, -24], four: [-14, 6, -26], skip: [-14, 6, -26], skier: [3, 21, -9] };
 const s = Math.sin(-35 * Math.PI / 180), c = Math.cos(-35 * Math.PI / 180);
 
 export default async function ({ page, shot, log }) {
-  await page.evaluate(async (fov) => {
-    await window.__seed(1);
+  await page.evaluate(async ({ fov, seed }) => {
+    await window.__seed(seed);
     const g = window.__game, R = window.__R = {};
     g.perf.force('high');
     const orig = g.renderer.render.bind(g.renderer);
@@ -30,7 +31,7 @@ export default async function ({ page, shot, log }) {
     d.fovy = fov * Math.PI / 180;
     d.position.set(0, 1.62, 0);
     g.requestXR('vr');
-  }, +(process.env.FOV || 100));
+  }, { fov: +(process.env.FOV || 100), seed: +(process.env.SEED || 1) });
   for (let i = 0; i < 60; i++) {
     await page.waitForTimeout(100);
     if (await page.evaluate(() => { window.__R.fast(true); window.__step(2); window.__R.fast(false); return !!window.__game.input.xr; })) break;
@@ -65,10 +66,18 @@ export default async function ({ page, shot, log }) {
       return sub(t0, t1);
     };
     W.launch = (o) => {
+      // (every forced ball the same legal delivery whatever the AI bowler chose: a full toss at middle, knee
+      // high at the popping crease, 0.62 s from the hand, no swing or spin; the forced shot is put on it there)
+      if (window.__force && !window.__force.bowled) {
+        const T = 0.62, p = o.pos, V = o.vel.constructor, z = -1.4;
+        o.vel = new V((0.05 - p.x) / T, (0.55 - p.y + 0.5 * 9.81 * T * T) / T, (z - p.z) / T); o.swing = 0; o.spin = new V(0, 0, 0);
+        const s = window.__game.session; if (s) { s.noBall = false; s.wide = false; }
+      }
       if (window.__force && window.__force.bowled) {      // (a full toss into middle stump, 0.62 s from the hand)
         const T = 0.62, p = o.pos, V = o.vel.constructor;
         o.vel = new V(-p.x / T, (0.45 - p.y + 0.5 * 9.81 * T * T) / T, -p.z / T); o.swing = 0; o.spin = new V(0, 0, 0);
         for (const bt of W.bats) if (bt.id === 'player') bt.enabled = false;
+        const s = window.__game.session; if (s) { s.noBall = false; s.wide = false; }
         window.__force = null; window.__unbat = true;
       }
       return launch(o);
@@ -87,6 +96,19 @@ export default async function ({ page, shot, log }) {
       const f = new V(h.x, 0, h.z), W = innerWidth / 2, H = innerHeight;
       const ph = h.clone().project(cam), pf = f.clone().project(cam);
       out.push([Math.round((ph.y - pf.y) / 2 * H), Math.round((ph.x + 1) / 2 * W), Math.round((1 - (ph.y + pf.y) / 2) / 2 * H)]);
+      // (the strap and the slow-motion tag: their boxes in the left eye [x0, y0, x1, y1] px, and whether
+      // either overlaps the striker's box, his height tall and 0.45 of it wide; REVIEW17 D1)
+      const box = (m) => {
+        if (!m.visible) return null;
+        const xs = [], ys = [], w = m.userData.w * m.scale.x / 2, hh = m.userData.h * m.scale.x / 2;
+        for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const q = new V(sx * w, sy * hh, 0).applyQuaternion(m.quaternion).add(m.position).project(cam); xs.push((q.x + 1) / 2 * W); ys.push((1 - q.y) / 2 * H); }
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map(Math.round);
+      };
+      const R = g.replay, tall = (ph.y - pf.y) / 2 * H, scx = (ph.x + 1) / 2 * W, scy = (1 - (ph.y + pf.y) / 2) / 2 * H;
+      const sb = [scx - tall * 0.225, scy - tall / 2, scx + tall * 0.225, scy + tall / 2];
+      const hit = (b) => b && b[0] < sb[2] && b[2] > sb[0] && b[1] < sb[3] && b[3] > sb[1];
+      const lb = box(R.label), tb = box(R.slowTag);
+      out.push({ strap: lb, slow: tb, over: !!(hit(lb) || hit(tb)) });
     } catch { /* */ }
     return out;
   });
@@ -103,7 +125,7 @@ export default async function ({ page, shot, log }) {
     if (!(await page.evaluate(() => window.__game.replay.active))) { log('NO REPLAY', kind); summary.push(`${kind}=NONE`); continue; }
     const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, canon: x.canon, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)], face: x.face && [+x.face.x.toFixed(1), +x.face.z.toFixed(1)], who: x.who })), marks: Object.fromEntries(Object.entries(window.__game.replay.marks).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, +v.toFixed(2)])), leftOut: P.leftOut, tried: P.tried }; });
     log('starts', (wait / 72).toFixed(2), 's after the result; plan', JSON.stringify(plan));
-    summary.push(`${kind}=${plan.takes.length}`);
+    summary.push(`${kind}=${(await st()).story}:${plan.takes.length}`);
     for (let i = 1; i <= 40; i++) {
       const a = await st();
       if (!a.rep) break;

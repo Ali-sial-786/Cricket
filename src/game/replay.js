@@ -575,6 +575,8 @@ export class Replay {
     const T = this.path.takes;
     if (!T) return;
     for (let j = 1; j < T.length; j++) if (T[j].i === i) { setLabel(this.label, T[j].name, this.labelSub); this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0; this.findBall(T[j].shot); return; }
+    // (take 1's cut to CLOSE IN in the headset: named as what you now see, not the bowler's end; REVIEW17 D1)
+    if (this.path.split && this.path.split.includes(i)) { setLabel(this.label, 'REPLAY · CLOSE IN', this.labelSub); this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0; }
   }
 
   // A take whose subject is a ball far off (the shot's `findBall`: from high, the arc): the ball drawn at
@@ -756,11 +758,12 @@ export class Replay {
     if (L.visible) this.placeTag(L, eye, 0);
     if (T.visible) this.placeTag(T, eye, L.visible ? L.userData.h * 1.25 : 0);
   }
-  // Low and to the left, at the edge of the view; in the headset 0.6 m away,
-  // about 20° left and 16° down; on a monitor the same place on the screen. up: m higher.
+  // Low and to the left, at the edge of the view; in the headset 0.6 m away, its outer corner about 28° left
+  // and 27° down (was 20° / 17°: it sat on the striker's legs and the fielder, REVIEW17 D1; every take's
+  // subject is within ~10° of the middle); on a monitor the same place on the screen. up: m higher.
   placeTag(L, eye, up) {
     const cam = this.g.camera, xr = !!this.g.input.xr;
-    const ty = xr ? 0.36 : Math.tan((cam.fov * Math.PI) / 360), tx = xr ? 0.42 : ty * cam.aspect;
+    const ty = xr ? 0.6 : Math.tan((cam.fov * Math.PI) / 360), tx = xr ? 0.62 : ty * cam.aspect;
     const d = 0.6, k = xr ? 1 : ty / 0.7;
     L.position.set(-tx * d * 0.86 + L.userData.w * k / 2, -ty * d * 0.84 + (L.userData.h / 2 + up) * k, -d).applyQuaternion(eye.q).add(eye.p);
     L.quaternion.copy(eye.q);
