@@ -207,7 +207,7 @@ const f4 = (x) => x.toFixed(4);
 // wrist; the elbow is at 0.54), and no trunk
 // (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the
 // elbow's bend); your thighs from FP_THIGH[0] of the way down from the hip to the knee, closing over FP_THIGH[1] (7 cm)
-export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.05, 0.12];
+export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.3, 0.12];
 // (the arm's close is a low dome FP_DOME high, in the arm's length: the close's vertices are set on it,
 // whatever the arm mesh's ring spacing; drawn to its own point they made a long cone, a 'pointed' sleeve)
 export const FP_DOME = 0.032, FP_DOME_FORE = 0.12;
@@ -928,7 +928,7 @@ function kitMaterial(fig = null) {
           // round end from any angle, not spikes (a close made before skinning spread its tip, REVIEW14 #3).
           #ifdef USE_SKINNING
           {
-            vec3 axB = vec3(0.0), axD = vec3(0.0); float u = 1.0, bone = -1.0, bone2 = -1.0, w2 = 0.0;
+            vec3 axB = vec3(0.0), axD = vec3(0.0); float u = 1.0, bone = -1.0, bone2 = -1.0, w2 = 0.0; bool thighC = false;
             if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
               bool lf = position.x > 0.0;
               vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
@@ -939,16 +939,17 @@ function kitMaterial(fig = null) {
               // (on the dome: from the close's top down FP_DOME to its point, not each vertex's own place)
               axD = (a.xyz + (lf ? uArmBendL : uArmBendR)) * (${f4(FP_ELBOW + FP_CAP)} - ${f4(FP_DOME)} * (1.0 - u) - max(t, ${f4(FP_ELBOW)}));
             } else if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
-              bool lf = position.x > 0.0;
+              bool lf = color.r > 0.5;      // (trousers.js: colour.r is the leg; above the fork each tube's inside lies ON the midline, x = 0, and went to the other leg's close: a strand between your thighs)
               vec3 h = vec3(lf ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(lf ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
               float t = dot(position - h, a) / dot(a, a);
               u = clamp((t - ${f4(FP_THIGH[0])}) / ${f4(FP_THIGH[1])}, 0.0, 1.0);
-              axB = h + a * max(t, ${f4(FP_THIGH[0])}); bone = lf ? uLegIdx.x : uLegIdxR.x;
+              axB = h + a * max(t, ${f4(FP_THIGH[0])}); bone = lf ? uLegIdx.x : uLegIdxR.x; thighC = true;
+              vLegW = max(vLegW, 1.0);      // (the close by the hip is the leg's, whatever the pelvis's share of its weights: not cut away as trunk, an open tube, REVIEW17 A1)
             }
             // (gone: drawn in to the close's point, or the trunk; a triangle all of whose corners are gone is
             // not drawn -- so none is stretched from your shoulder or hip to the point -- while the close's own
             // crown, one corner at the point, is)
-            vFpGone = u <= 0.0 || 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0) > 0.5 || (bone >= 0.0 && vArmW > 0.5 && k > 0.5 && k < 2.5) ? 1.0 : 0.0;   // (... or the sleeve: the close is on the bare arm below it)
+            vFpGone = u <= 0.0 || (!thighC && 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0) > 0.5) || (bone >= 0.0 && vArmW > 0.5 && k > 0.5 && k < 2.5) ? 1.0 : 0.0;   // (... or the sleeve: the close is on the bare arm below it)
             if (u < 1.0) {
               // The point is carried by one fixed blend of the close's bones (the upper arm's, and the forearm's
               // at the share it has there: FP_DOME_FORE), the same for every vertex, so all meet at it; each
@@ -1192,9 +1193,9 @@ function kitMaterial(fig = null) {
             vec4 L6 = FIG(21);
             float chinM = exp(-pow(ax / 0.024, 2.0) - pow((position.y - uFaceMisc.w + 0.038) / 0.02, 2.0)) * smoothstep(0.09, 0.12, position.z) * lowF;
             transformed.z += 0.0045 * L6.x * chinM; transformed.y -= 0.0025 * L6.x * chinM;
-            float boneM = exp(-pow((ax - 0.05) / 0.014, 2.0) - pow((position.y - uEye.y + 0.022) / 0.012, 2.0)) * fr;
+            float boneM = exp(-pow((ax - 0.05) / 0.022, 2.0) - pow((position.y - uEye.y + 0.022) / 0.017, 2.0)) * fr;   // (broad: a narrower bump read as a lump on the cheek, REVIEW17)
             transformed += objectNormal * 0.0028 * L6.y * boneM;
-            float chk = exp(-pow((ax - 0.04) / 0.016, 2.0) - pow((position.y - uFaceMisc.w - 0.016) / 0.018, 2.0)) * fr;
+            float chk = exp(-pow((ax - 0.042) / 0.024, 2.0) - pow((position.y - uFaceMisc.w - 0.014) / 0.026, 2.0)) * fr;
             transformed += objectNormal * 0.0026 * L5.z * chk;
             float lipM = exp(-pow(ax / 0.016, 2.0) - pow((position.y - uFaceMisc.w) / 0.0075, 2.0)) * smoothstep(0.125, 0.14, position.z);
             transformed += objectNormal * 0.0012 * L5.w * lipM;
@@ -1628,9 +1629,11 @@ function kitMaterial(fig = null) {
           // its hairs upright, the tail thinner; the old grain went at a millimetre a pixel, 0.8 m)
           float hd = smoothstep(uEye.x - 0.006, uEye.x - 0.014, ax);
           float sph = ax * mix(1350.0, 600.0, hd) - yy * mix(1500.0, 2100.0, hd) + 1.3 * sin(ax * 310.0 + yy * 170.0);
-          float sk = sin(sph) * (1.0 - smoothstep(1.2, 2.4, fwidth(sph)));
-          float bl = smoothstep(0.32 - 0.16 * bh - 0.16 * sk, 0.8 - 0.16 * bh - 0.16 * sk, liner);
-          vec3 bc = uHair * (0.47 + 0.16 * sk) + 0.008;
+          // (soft: the strokes as a faint grain in the colour and only a touch on the edge; cut deep into the
+          // edge they read as a comb's teeth, REVIEW17 A3)
+          float sk = (sin(sph) * 0.6 + 0.4 * sin(sph * 1.7 + 2.0 * sin(yy * 700.0))) * (1.0 - smoothstep(1.0, 2.0, fwidth(sph)));
+          float bl = smoothstep(0.32 - 0.16 * bh - 0.04 * sk, 0.8 - 0.16 * bh - 0.04 * sk, liner);
+          vec3 bc = uHair * (0.47 + 0.07 * sk) + 0.008;
           c = mix(c, bc, bl * (0.9 - 0.12 * smoothstep(uEye.x + 0.012, uEye.x + 0.024, ax))); gSpec *= 1.0 - 0.6 * bl;
         } else c = mix(c, uHair * 0.35, liner * 0.92);
         c = mix(c, vec3(0.78, 0.76, 0.72), white);
@@ -1701,7 +1704,8 @@ function kitMaterial(fig = null) {
       gBounce = 0.8;
       c *= vec3(0.97, 0.9, 0.82) * mix(1.0, 0.84, smoothstep(up - 0.003, up, e.y)) * mix(1.0, 0.9, smoothstep(lo + 0.002, lo, e.y));
       float lid = max(smoothstep(up - px, up + px, e.y), smoothstep(lo + px, lo - px, e.y));
-      c = mix(c, uSkin * 0.95, lid);
+      c = mix(c, mix(vec3(dot(uSkin, vec3(0.3, 0.55, 0.15))), uSkin, 0.8) * 0.86, lid);   // (the lid: the face's own skin, grey-shifted as it is)
+      if (s > 24.5 && lid > 0.5) discard;      // (the iris and pupil stand proud of the white: where the lid is down, the white's lid shows)
       float lash = exp(-pow((e.y - up - 0.0003) / 0.0008, 2.0)) * (1.0 - smoothstep(0.8, 1.05, abs(u)));
       c = mix(c, uHair * 0.22, clamp(lash, 0.0, 1.0) * 0.95);
       c *= 1.0 - 0.35 * exp(-pow((e.y - up + 0.0007) / 0.0006, 2.0)) * (1.0 - lid);      // (the lid's thickness: its shadow on the eye)
@@ -1710,9 +1714,10 @@ function kitMaterial(fig = null) {
       // catch-light (the sky in the wet eye) on the same side of both eyes
       float ir = length(eo) / (uEye.z * 0.84);
       if (s > 24.5 && s < 25.5) {
+        // (none of it where the lid is down: a blink drew the iris and pupil over the closed lid, REVIEW17 A2)
         float fl = 0.88 + 0.12 * sin(atan(eo.y, eo.x) * 23.0);
-        c *= mix(1.3 * fl, 0.3, smoothstep(0.72, 0.98, ir));      // (a darker limbal ring)
-        c = mix(c, vec3(0.012), smoothstep(0.42, 0.36, ir));
+        c *= mix(1.0, mix(1.3 * fl, 0.3, smoothstep(0.72, 0.98, ir)), 1.0 - lid);      // (a darker limbal ring)
+        c = mix(c, vec3(0.012), smoothstep(0.42, 0.36, ir) * (1.0 - lid));
       }
       vec2 cl = vec2(vBind.x - sign(vBind.x) * uEye.x - 0.0024, e.y - 0.0026);
       totalEmissiveRadiance += vec3(0.85, 0.88, 0.92) * 0.35 * smoothstep(0.0012, 0.0007, length(cl)) * (1.0 - lid);
@@ -1860,7 +1865,7 @@ function kitMaterial(fig = null) {
             float wc = 1.0;
             if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.1)}, armAt(vBind).x);
             else if (vSlot > 3.5 && vSlot < 4.5 && vSeg.x > 0.3) {
-              vec3 h = vec3(vBind.x > 0.0 ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(vBind.x > 0.0 ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
+              vec3 h = vec3(vColor.r > 0.5 ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(vColor.r > 0.5 ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
               // (R20, REVIEW16 A3: the thigh's close is not lit at all, the sky's light too fading out up it, so
               // the thigh runs on up into the shade under you; lit, its round close read as a blue dome on each pad)
               wc = smoothstep(${f4(FP_THIGH[0] + 0.04)}, ${f4(FP_THIGH[0] + FP_THIGH[1] + 0.3)}, dot(vBind - h, a) / dot(a, a));

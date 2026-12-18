@@ -18,12 +18,12 @@ export const COLLAR = {
   neck: [0.089, 0.062],       // the shirt's neckline (semi-axes x, z): the stand's foot
   fold: [0.07, 0.071, 0.03],  // the fold at the stand's top (semi x, semi z, centre z): ~1 cm clear of the neck
   edge: [0.104, 0.079],       // the fall's outer edge
-  open: 0.11,                 // half the opening at the front (rad): the placket between the points
+  open: 0.04,                  // half the opening at the front (rad): the placket between the points
   yNeck: 1.488, yFold: 1.516,
 };
 
-// Highest point of the polo under (x, z) (or -1 off it).
-function polyHeight(P, I, x, z) {
+// Highest point of the polo under (x, z) (or -1 off it); hit (if given) gets its triangle and weights.
+function polyHeight(P, I, x, z, hit = null) {
   let best = -1;
   for (let t = 0; t < I.length; t += 3) {
     const a = I[t], b = I[t + 1], c = I[t + 2];
@@ -34,7 +34,7 @@ function polyHeight(P, I, x, z) {
     const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d, l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d, l3 = 1 - l1 - l2;
     if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue;
     const y = l1 * P.getY(a) + l2 * P.getY(b) + l3 * P.getY(c);
-    if (y > best && y < 1.6) best = y;
+    if (y > best && y < 1.6) { best = y; if (hit) { hit.v = [a, b, c]; hit.w = [l1, l2, l3]; } }
   }
   return best;
 }
@@ -63,7 +63,7 @@ export function collarPoints(polo, lod, C = COLLAR) {
     let yS = polyHeight(P, I, O[0], O[1]);
     if (yS < 0) yS = yPrev != null ? yPrev : yN - 0.01;
     yPrev = yS;
-    const yO = Math.max(yS + 0.0045, Math.max(yF - 0.036, Math.min(yF - 0.012, yS + 0.006)) - 0.006 * end);   // (the points no longer than a real one's)
+    const yO = Math.max(yS + 0.006, Math.max(yF - 0.036, Math.min(yF - 0.012, yS + 0.0075)) - 0.006 * end);   // (the points no longer than a real one's)
     // the outward direction in plan at the fold, for the crest's rounding
     const ol = Math.hypot(O[0] - F[0], O[1] - F[1]) || 1, ux = (O[0] - F[0]) / ol, uz = (O[1] - F[1]) / ol;
     const at = (h, y, k) => { pos.push(h[0], y, h[1]); ao.push(k); };
@@ -113,7 +113,16 @@ export function rebuildCollar(shirt, polo, lod) {
     p[o * 3] = x; p[o * 3 + 1] = y; p[o * 3 + 2] = z;
     let best = Infinity, b = 0;
     for (const v of near) { const d = (PP.getX(v) - x) ** 2 + (PP.getY(v) - y) ** 2 + (PP.getZ(v) - z) ** 2; if (d < best) { best = d; b = v; } }
-    for (let k = 0; k < 4; k++) { si[o * 4 + k] = PSI.getComponent(b, k); sw[o * 4 + k] = PSW.getComponent(b, k); }
+    // (the fall's points over the shirt take the weights of the shirt right under them, blended across its
+    // triangle: from the nearest vertex at the neckline, the shoulder moved the shirt up through the fall
+    // in a pose -- holes torn in the collar, REVIEW17 A4; the stand, over the opening, keeps the nearest)
+    const hit = {}, under = polyHeight(PP, polo.index.array, x, z, hit);
+    const acc = new Map();
+    if (under > 0 && y - under < 0.03) {
+      hit.v.forEach((v, j) => { for (let k = 0; k < 4; k++) { const bn = PSI.getComponent(v, k), w = PSW.getComponent(v, k) * hit.w[j]; if (w > 0) acc.set(bn, (acc.get(bn) || 0) + w); } });
+    } else for (let k = 0; k < 4; k++) { const w = PSW.getComponent(b, k); if (w > 0) acc.set(PSI.getComponent(b, k), (acc.get(PSI.getComponent(b, k)) || 0) + w); }
+    const top = [...acc].sort((q, r) => r[1] - q[1]).slice(0, 4), tw = top.reduce((t, q) => t + q[1], 0) || 1;
+    for (let k = 0; k < 4; k++) { si[o * 4 + k] = top[k] ? top[k][0] : 0; sw[o * 4 + k] = top[k] ? top[k][1] / tw : 0; }
     for (let k = 0; k < 3; k++) col[o * 3 + k] = PC.getComponent(b, k);
     kit[o * 2] = 2; kit[o * 2 + 1] = ao[i];
     nr[o * 3 + 1] = 1;     // (recomputed from the triangles: refinePart welds the shirt's normals)
