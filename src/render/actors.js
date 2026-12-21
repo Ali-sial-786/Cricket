@@ -14,6 +14,7 @@ import { swingAt } from './swingProfile.js';
 import { battingGripAngle } from './gear.js';
 import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
+import { bodyPhase, captureTime, leadElbow } from './shotSense.js';
 import { shotFor, poseShot } from './shots.js';
 import { coverDriveBat, coverDriveBody, finishCoverDrive } from './coverDrive.js';
 import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw } from './legs.js';
@@ -165,7 +166,13 @@ export class Actor {
     if (!clipsReady()) { poseLocomotion(h, this.phase, this.speed, lean); return; }
     if (this.speed < 0.75) applyClip(h, 'idle', t + this.idleOff);     // the walk fades in over the idle
     applyLocomotion(h, this.phase, this.speed);
-    if (lean) h.addRot('spine', lean, 0, 0);
+    // Counter the shoulder roll with the neck. Keep the legs and their
+    // distance-driven contact phase intact through turns and acceleration.
+    const run = sstep(1.4, 5.8, this.speed);
+    const sway = Math.sin(this.phase) * run;
+    h.addRot('spine', lean, 0, 0.035 * sway);
+    h.addRot('chest', 0, -0.055 * sway, 0);
+    h.addRot('neck', -0.55 * lean, 0.04 * sway, -0.035 * sway);
   }
   apply(offX = 0, offZ = 0) {
     this.h.root.position.set(this.pos.x + offX, 0, this.pos.z + offZ);
@@ -340,12 +347,18 @@ export class FielderActor extends Actor {
     } else if (act && act.type === 'catch' && act.dive && ta < 1.1) {
       const k = ta / 0.95;
       poseDive(h, k, act.side);
-      const lunge = act.lunge * sstep(0, 0.32, k);
+      // Slide a little on landing, then brake with the forearm.
+      const lunge = act.lunge * (0.88 * sstep(0, 0.32, k) + 0.12 * sstep(0.19, 0.52, k));
       offX = act.dir.x * lunge; offZ = act.dir.z * lunge; lunging = true;
       this.apply(offX, offZ);
       h.update(); settle(h);
       this.lieDown(k);
-      if (k < 0.45 && act.target) this.reachBoth(act.target, 0.6);
+      if (act.target && k < 0.65) {
+        h.update();
+        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.24);
+        const tuck = act.success ? sstep(0.18, 0.52, k) : 0;
+        this.reachBoth(_e.lerpVectors(act.target, _e, tuck), 0.8 * (1 - sstep(0.48, 0.65, k)));
+      }
     } else if (act && act.type === 'pickup' && ta < act.dur + 0.05) {
       poseIdle(h, t, 1);
       posePickup(h, ta / act.dur);
@@ -402,7 +415,7 @@ export class FielderActor extends Actor {
         h.update();
         this.palmsAt(this.bent(this.inFront(_e2v.copy(act.target), PALM_AHEAD), sstep(0, 0.1, ta)));
         h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
-        this.reachBoth(_e.lerpVectors(_e2v, _e, sstep(0.05, 0.35, ta)), 1);
+        this.reachBoth(_e.lerpVectors(_e2v, _e, (0.36 * sstep(0, 0.105, ta) + 0.64 * sstep(0.05, 0.36, ta))), 1);
       } else if (act.target && !act.dive) this.reachBoth(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), 1);
       else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
@@ -1433,9 +1446,7 @@ function pinBack(foot, crease) {
 }
 const STANCE = { footL: [-0.31, -1.40], footR: [-0.34, -0.99] };
 const STANCE_MID = [(STANCE.footL[0] + STANCE.footR[0]) / 2, (STANCE.footL[1] + STANCE.footR[1]) / 2];
-const _mi = new THREE.Matrix4(), _yq = new THREE.Vector3(), _zAxis = new THREE.Vector3(0, 0, 1);
-// Heading of a rotation's +Z about the vertical.
-function yawOfQ(q) { _yq.set(0, 0, 1).applyQuaternion(q); return Math.atan2(_yq.x, _yq.z); }
+const _mi = new THREE.Matrix4(), _zAxis = new THREE.Vector3(0, 0, 1);
 // How much of a full (baseball-style) body turn each cricket shot uses.
 const SWING_AMP = { pull: 0.85, hook: 0.85, slog: 0.9, cut: 0.5, drive: 0.5, flick: 0.45, defend: 0.12, leave: 0 };
 const _sw = {};
@@ -1486,7 +1497,7 @@ export class BatterActor extends Actor {
     // and the others, has one shape and the code they share sees few)
     this._pSnap = undefined; this._legN = undefined; this._legM = undefined; this._legP = undefined; this._lk = undefined;
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
-    this._mUse = undefined; this._shotRef = undefined; this._tk = undefined; this._mw = undefined; this._elbowUp = undefined;
+    this._mUse = undefined; this._tk = undefined; this._mw = undefined; this._elbowUp = undefined;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
     this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
     // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
@@ -1498,6 +1509,7 @@ export class BatterActor extends Actor {
   // (the bat too: it swings round from where it was to where it is carried)
   handover() {
     super.handover();
+    this.restArms();
     this._batFrom = { p: this.bat.position.clone(), q: this.bat.quaternion.clone(), t: 0 };
     this._batKey = undefined; this.noteBat();
     this._armFrom = null; this._armKey = undefined;
@@ -1562,17 +1574,36 @@ export class BatterActor extends Actor {
     const use = !opts.head && p && p.feet && p.shot && !(p.adv > 0) && !(opts.adv > 0.001) ? this.mocapFor(p) : null;
     const cover = use?.name === 'cover_drive';
     const w = cover ? sstep(p.t0, p.t0 + 0.15, opts.t) : use ? this.mocapWeight(opts.t, p) : 0;
+    if (w > 0) {
+      this._gframe = opts.t; this._gdt = dt;
+    }
+    // Keep a low full ball on the blade. Raising the grip along the
+    // shaft leaves the face plane and both edges on their physics lines.
+    if (w > 0 && !cover && p.Hc && p.foot === 'front') {
+      const d = opts.t - p.Tc, lift = 0.01 - (p.Hc.y + BAT_GEO.toeY);
+      if (lift > 0 && d > -0.135 && d < 0.12) {
+        const amount = sstep(-0.135, -0.02, d) * (1 - sstep(0.02, 0.12, d));
+        batPos = this.bat.position.copy(batPos).addScaledVector(_by.copy(_up).applyQuaternion(batQuat), lift * amount);
+      }
+    }
+    if (w > 0 && p.shot.type === 'cut') {
+      // Fold a cut across the chest after the ball has passed.
+      const d = opts.t - p.Tc;
+      const fold = sstep(0.03, 0.26, d) * (1 - sstep(0.55, 1.07, d));
+      this.bat.position.copy(batPos);
+      this.bat.position.z += fold * (use.name === 'late_cut' ? 0.31 : 0.18);
+      this.bat.position.y -= 0.09 * fold;
+      batPos = this.bat.position;
+    }
     if (cover && w > 0) {
       this.bat.position.copy(batPos);
       this.bat.quaternion.copy(batQuat);
       coverDriveBat(this.bat, p, opts.t, BAT_GEO);
       batPos = this.bat.position;
       batQuat = this.bat.quaternion;
-      // A blend can solve the arms several times. Limit elbow travel once
-      // per displayed frame, at the headset's actual refresh rate.
-      this._gframe = opts.t; this._gdt = dt;
     }
-    if (w < 1) this.batProcedural(dt, batPos, batQuat, opts);
+    // Recover to guard rather than blending back to an extended lunge.
+    if (w < 1) this.batProcedural(dt, batPos, batQuat, opts, use && opts.t > p.Tc + 0.5);
     if (w <= 0) { this.steadyLegs(dt); return; }
     const h = this.h;
     let snap = null;
@@ -1592,13 +1623,16 @@ export class BatterActor extends Actor {
       const P = this._legP || (this._legP = {});
       legsBlend(h, this._legN, this._legM, w, P);
       h.update(); h.clearFoot('L', P.L); h.clearFoot('R', P.R);          // (the blend of two grounded poses can dip a toe)
-      if (!cover) this.gripBat(batPos, batQuat, this._elbowUp);
+      if (!cover) this.gripBat(batPos, batQuat, this._elbowUp, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
     }
-    if (cover) {
-      finishCoverDrive(this, opts);
-      this._gframe = this._gdt = undefined;
-    } else if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
-    else h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
+    if (cover) finishCoverDrive(this, opts);
+    else {
+      const d = opts.t - p.Tc;
+      const gaze = opts.ball ? _c.copy(opts.ball) : _c.set(0.4, 1.9, -18.8);
+      if (p.C) gaze.lerp(p.C, sstep(-0.08, 0, d) * (1 - sstep(0.045, 0.23, d)));
+      h.lookAt(gaze, 1, 1.7);
+    }
+    this._gframe = this._gdt = undefined;
     this.steadyLegs(dt);
   }
 
@@ -1655,48 +1689,21 @@ export class BatterActor extends Actor {
 
   // Capture time for game time t: stance at the release, the top of the
   // backlift at the top of the bat's backswing, contact at contact, the finish
-  // at the end of the bat's follow-through (piecewise linear).
+  // at the end of the bat's follow-through (with a stroke-specific transfer).
   shotTime(t, p, use) {
     const s = use.shot, ev = s.events;
     const Tc = p.Tc ?? p.tCommit + 0.3, Tf = p.Tf || 0.2;
     const tTop = clamp(p.tSwingStart ?? Tc - 0.2, p.t0 + 0.12, Tc - 0.08);
-    if (t <= p.t0) return 0;
-    if (t < tTop) return ev.top * (t - p.t0) / (tTop - p.t0);
-    if (t < Tc) return ev.top + (ev.contact - ev.top) * (t - tTop) / (Tc - tTop);
-    if (use.hold) return ev.contact + 0.1 * sstep(0, 0.35, t - Tc);
-    if (t < Tc + Tf) return ev.contact + (ev.finish - ev.contact) * (t - Tc) / Tf;
-    return Math.min(s.dur, ev.finish + (t - Tc - Tf) * 0.8);
+    const phase = t <= tTop ? (t - p.t0) / Math.max(0.01, tTop - p.t0)
+      : t < Tc ? 1 + (t - tTop) / (Tc - tTop) : 2 + (t - Tc) / Tf;
+    return captureTime(bodyPhase(use.name, phase), ev);
   }
 
-  // Where the capture's ankles are in its stance and at contact (figure frame,
-  // model units) and which way its pelvis faces in the stance.
-  shotRef(s) {
-    const R = (this._shotRef ||= {});
-    if (R[s.name]) return R[s.name];
-    const h = this.h, out = {};
-    for (const [k, time] of [['s', 0], ['c', s.events.contact]]) {
-      h.reset();
-      poseShot(h, s, time);
-      h.update();
-      out[k + 'L'] = h.bones.ankleL.getWorldPosition(new THREE.Vector3()).applyMatrix4(_mi.copy(h.root.matrixWorld).invert());
-      out[k + 'R'] = h.bones.ankleR.getWorldPosition(new THREE.Vector3()).applyMatrix4(_mi);
-    }
-    h.reset();
-    poseShot(h, s, 0);
-    out.yaw0 = yawOfQ(h.bones.hips.quaternion);
-    h.reset();
-    return (R[s.name] = out);
-  }
-
-  // The body from the capture: feet fitted to the plan, pelvis kept where the
-  // capture has it between the feet (weight transfer), hips as low as it
-  // crouches, trunk and head from the capture, turned a little more toward the
-  // hands if they need it; hands on the bat.
+  // Use the captured turn and knee directions with the planned footprints.
   mocapBody(batPos, batQuat, opts, use) {
     const h = this.h, t = opts.t, p = opts.plan, s = use.shot, sc = h.root.scale.x;
     const Tc = p.Tc ?? p.tCommit + 0.3;
     const u = this.shotTime(t, p, use);
-    const ref = this.shotRef(s);
     this.mode = 'bat';
     this.bat.position.copy(batPos);
     this.bat.quaternion.copy(batQuat);
@@ -1713,69 +1720,58 @@ export class BatterActor extends Actor {
       tk.q[i].copy(q);
     });
     tk.t = t;
-    // A shot with less turn than the capture (a push): take some of the pelvis turn out.
-    if (use.turn < 1) {
-      const dy = angDiff(ref.yaw0, yawOfQ(h.bones.hips.quaternion));
-      h.bones.hips.quaternion.premultiply(_q.setFromAxisAngle(_up, -(1 - use.turn) * dy));
-    }
+    // A push keeps the defensive stroke compact after the ball has gone.
+    if (p.shot.push) h.bones.chest.quaternion.slerp(_q.identity(), 0.24 * sstep(Tc, Tc + 0.32, t));
     h.update();
-    // The capture's feet now, in its stance and at contact (world).
-    const M = this._mw || (this._mw = { L: new THREE.Vector3(), R: new THREE.Vector3(), sL: new THREE.Vector3(), sR: new THREE.Vector3(), cL: new THREE.Vector3(), cR: new THREE.Vector3(), kL: new THREE.Vector3(), kR: new THREE.Vector3(), qL: new THREE.Quaternion(), qR: new THREE.Quaternion(), H: new THREE.Vector3(), FL: new THREE.Vector3(), FR: new THREE.Vector3() });
+    // Raw pose in world space, before fitting the legs.
+    const M = this._mw || (this._mw = { L: new THREE.Vector3(), R: new THREE.Vector3(), kL: new THREE.Vector3(), kR: new THREE.Vector3(), qL: new THREE.Quaternion(), qR: new THREE.Quaternion(), H: new THREE.Vector3(), FL: new THREE.Vector3(), FR: new THREE.Vector3() });
     h.worldPos('ankleL', M.L); h.worldPos('ankleR', M.R); h.worldPos('hips', M.H);
     h.worldPos('kneeL', M.kL); h.worldPos('kneeR', M.kR);
     h.bones.ankleL.getWorldQuaternion(M.qL); h.bones.ankleR.getWorldQuaternion(M.qR);
-    M.sL.copy(ref.sL).applyMatrix4(h.root.matrixWorld); M.sR.copy(ref.sR).applyMatrix4(h.root.matrixWorld);
-    M.cL.copy(ref.cL).applyMatrix4(h.root.matrixWorld); M.cR.copy(ref.cR).applyMatrix4(h.root.matrixWorld);
-    // Knee poles: the way the capture bends them.
+    // Keep the bend direction, independent of the raw position of the knee.
     for (const sd of SIDES) {
       const k = M[nm('k', sd)], hip = h.worldPos(nm('hip', sd), _a);
       _b.addVectors(hip, M[sd]).multiplyScalar(0.5);
-      k.addScaledVector(_d.subVectors(k, _b), 1.0);
+      k.sub(_b);
       // (a leg the capture has straight has no bend direction of its own: out over its toes)
       _d.set(0, 0, 1).applyQuaternion(M[nm('q', sd)]); _d.y = 0;
-      if (_d.lengthSq() > 1e-6) k.addScaledVector(_d.normalize(), 0.2);
+      if (_d.lengthSq() > 1e-6) k.addScaledVector(_d.normalize(), 0.08);
     }
-    // The plan's feet: from the stance to where it puts them at contact. Each
-    // foot moves as the capture's does (its progress along its own step and
-    // its lift); a foot the capture hardly moves follows the plan's timing.
-    const front = p.foot === 'front';
-    const tLand = Math.max(p.tCommit + 0.12, Tc - 0.06);
-    const k1 = sstep(p.tCommit, front ? tLand : mix(p.tCommit, tLand, 0.62), t);
-    const k2 = sstep(mix(p.tCommit, tLand, front ? 0.55 : 0.3), tLand + (front ? 0.12 : 0), t);
+    // Fit a continuous step to each planned footprint. The plant is
+    // independent of the length and jitter of the step in the video.
+    const front = p.foot === 'front', cross = p.shot.type === 'pull' || p.shot.type === 'cut';
+    const land = Tc - (cross ? 0.085 : 0.055);
+    const begin = Math.min(land - 0.13, Math.max(p.t0 + 0.07, land - (front ? 0.29 : 0.23)));
     const ankleY = h.ankleHeight * sc;
+    const release = sstep(Tc + 0.62, Tc + 1.12, t);
     for (const sd of SIDES) {
-      const g0x = sd === 'L' ? STANCE.footL[0] : STANCE.footR[0], g0z = sd === 'L' ? STANCE.footL[1] : STANCE.footR[1];
-      const gx = p.feet[sd][0] - g0x, gz = p.feet[sd][1] - g0z, gl = hyp(gx, gz);
-      const m = M[sd], m0 = M[nm('s', sd)], mc = M[nm('c', sd)];
-      const Dx = mc.x - m0.x, Dz = mc.z - m0.z, Dl2 = Dx * Dx + Dz * Dz;
-      const dx = m.x - m0.x, dz = m.z - m0.z;
-      let k, rx, rz, lift = 0;
-      if (Dl2 > 0.08 * 0.08) {
-        k = clamp((dx * Dx + dz * Dz) / Dl2, -0.2, 1.4);
-        rx = clamp((dx - k * Dx) * 0.5, -0.12, 0.12); rz = clamp((dz - k * Dz) * 0.5, -0.12, 0.12);
-        if (gl * gl > Dl2 * 2.2) lift = 0.05 * Math.sin(Math.PI * clamp(k, 0, 1)) * Math.min(1, gl / 0.4);   // a longer step than the capture's: pick it up more
-      } else {
-        k = (sd === 'L') === front ? k1 : k2;
-        rx = clamp(dx * 0.5, -0.12, 0.12); rz = clamp(dz * 0.5, -0.12, 0.12);
-        lift = 0.085 * Math.sin(Math.PI * k) * Math.min(1, gl / 0.3);
-      }
-      // (a foot going somewhere is picked up and put down, never dragged along the turf)
-      // (up first, then along: the step eases out of and into the turf)
-      lift = Math.max(lift, 0.05 * Math.sin(Math.PI * clamp(k, 0, 1)) * Math.min(1, gl / 0.15));
-      const kh = k > 0 && k < 1 ? k * k * (3 - 2 * k) : k;
-      const F = M[nm('F', sd)];
-      F.set(g0x + kh * gx + rx, Math.max(ankleY * 0.95, m.y) + lift, g0z + kh * gz + rz);
+      const primary = (sd === 'L') === front;
+      const start = sd === 'L' ? STANCE.footL : STANCE.footR, end = p.feet[sd];
+      const stride = hyp(end[0] - start[0], end[1] - start[1]);
+      const step = (primary ? sstep(begin, land, t)
+        : front ? sstep(p.t0, begin + 0.04, t) : sstep(begin + 0.08, Tc - 0.008, t))
+        * (1 - (primary ? release : sstep(Tc + 1.02, Tc + 1.4, t)));
+      const lift = (primary ? 0.085 : 0.055) * Math.min(1, stride / 0.27) * Math.sin(Math.PI * step);
+      // Keep the weight-bearing boot level and let the other heel roll.
+      const roll = primary ? 0 : (front ? 0.57 : 0.23) * sstep(land - 0.12, Tc + 0.15, t) * (1 - release);
+      const q = M[nm('q', sd)];
+      const yaw = (sd === 'L' ? 1.99 : 1.53) + step * (sd === 'L' ? 0.53 : 0.22);
+      q.setFromAxisAngle(_up, yaw).multiply(_ql.setFromAxisAngle(_x.set(1, 0, 0), roll));
+      const heel = h.toeLength * sc * Math.sin(roll) + ankleY * (Math.cos(roll) - 1);
+      const pivot = h.toeLength * sc * (1 - Math.cos(roll)) + ankleY * Math.sin(roll);
+      M[nm('F', sd)].set(mix(start[0], end[0], step) + pivot * Math.sin(yaw), ankleY + lift + heel,
+        mix(start[1], end[1], step) + pivot * Math.cos(yaw));
     }
-    // Pelvis: where the capture has it between its feet (along and across the
-    // line of the feet), and as high.
-    const lx = M.L.x - M.R.x, lz = M.L.z - M.R.z, ll = hyp(lx, lz);
-    const Hg = _hp;
-    if (ll > 0.12) {
-      // (clamped: with the capture's feet close together a small sway would throw the pelvis far out)
-      const a = clamp(((M.H.x - M.R.x) * lx + (M.H.z - M.R.z) * lz) / (ll * ll), -0.3, 1.3), b = clamp(((M.H.x - M.R.x) * -lz + (M.H.z - M.R.z) * lx) / ll, -0.3, 0.3);
-      const gxl = M.FL.x - M.FR.x, gzl = M.FL.z - M.FR.z, gll = hyp(gxl, gzl) || 1;
-      Hg.set(M.FR.x + a * gxl + b * -gzl / gll, M.H.y, M.FR.z + a * gzl + b * gxl / gll);
-    } else Hg.set(M.H.x + (M.FL.x + M.FR.x - M.L.x - M.R.x) / 2, M.H.y, M.H.z + (M.FL.z + M.FR.z - M.L.z - M.R.z) / 2);
+    // Project weight down the planned stance. The captured ankles can
+    // cross in a hook, making their inferred line reverse in one frame.
+    const load = sstep(begin - 0.025, Tc + 0.025, t) * (1 - release);
+    const through = sstep(Tc, Tc + 0.32, t);
+    const weight = mix(0.5, p.weight ?? 0.5, load) + (cross ? 0.1 : 0.025) * through;
+    const Hg = _hp.lerpVectors(M.FR, M.FL, weight);
+    Hg.x -= 0.055;
+    Hg.z -= 0.035;
+    Hg.y = mix(0.84 * sc, clamp(M.H.y, 0.71 * sc, 0.92 * sc), 0.35)
+      - (p.drop ?? 0.1) * sc * load * (0.58 - 0.28 * through);
     // Legs too short for the plan's (longer) stride: sit lower.
     const legLen = (h.bones.kneeL.position.length() + h.bones.ankleL.position.length()) * sc;
     for (let pass = 0; pass < 2; pass++) {
@@ -1791,8 +1787,12 @@ export class BatterActor extends Actor {
     }
     Hg.y = Math.max(Hg.y, M.H.y - 0.15);           // never much lower than the capture (no collapsing)
     // Move the pelvis (and the knee poles with it).
-    _d.subVectors(Hg, M.H);
-    M.kL.add(_d); M.kR.add(_d);
+    for (const sd of SIDES) {
+      const pole = M[nm('k', sd)], ankle = M[nm('F', sd)];
+      _f.set(0, 0, 1).applyQuaternion(M[nm('q', sd)]).setY(0).normalize();
+      pole.setY(0).normalize().lerp(_f, 0.72).setLength(0.6).add(ankle);
+      pole.y += 0.42 * sc;
+    }
     h.bones.hips.position.copy(h.bones.hips.parent.worldToLocal(_e.copy(Hg)));
     h.update();
     for (const sd of SIDES) {
@@ -1819,7 +1819,9 @@ export class BatterActor extends Actor {
     h.bones.chest.getWorldQuaternion(_ql);
     _f.set(0, 0, 1).applyQuaternion(_ql);
     const want = Math.atan2(batPos.x - ch.x, batPos.z - ch.z), have = Math.atan2(_f.x, _f.z);
-    const dyaw = clamp(angDiff(have, want), -1.2, 1.2) * 0.45;
+    const targetYaw = clamp(angDiff(have, want), -1.2, 1.2) * 0.45;
+    const dyaw = tk.yaw = dtk > 0 && dtk < 0.1 && tk.yaw != null
+      ? tk.yaw + clamp(targetYaw - tk.yaw, -5 * dtk, 5 * dtk) : targetYaw;
     for (const [b, f] of TRUNK_SHARE) {
       h.bones[b].getWorldQuaternion(_ql);
       h.setWorldQuat(b, _ql.premultiply(_q.setFromAxisAngle(_up, dyaw * f)));
@@ -1848,14 +1850,14 @@ export class BatterActor extends Actor {
     }
     // Front elbow up and leading through a straight-bat front-foot shot.
     const kf = sstep(Tc - 0.03, Tc + (p.Tf || 0.2), t);
-    this._elbowUp = front && p.shot.type !== 'flick' ? sstep(p.tCommit, Tc - 0.05, t) * (1 - 0.6 * kf) : 0;
-    this.gripBat(batPos, batQuat, this._elbowUp);
+    this._elbowUp = leadElbow(use.name) * sstep(begin, land, t) * (1 - 0.6 * kf);
+    this.gripBat(batPos, batQuat, this._elbowUp, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
     // Where the batter is (for the runner taking over after the shot): under the pelvis.
     h.worldPos('hips', _a);
     this.pos.set(_a.x, 0, _a.z);
   }
 
-  batProcedural(dt, batPos, batQuat, opts) {
+  batProcedural(dt, batPos, batQuat, opts, recovering = false) {
     const h = this.h, t = opts.t;
     this.mode = 'bat';
     this.bat.position.copy(batPos);
@@ -1864,7 +1866,7 @@ export class BatterActor extends Actor {
     const fr = _b.set(STANCE.footR[0], 0, STANCE.footR[1]);
     const ai = !opts.head;
     let hipsDrop = ai ? AI_KNEES : STANCE_KNEES, lean = STANCE_LEAN, weight = 0.5, heel = 0, elbowUp = 0, swing = null, open = FRONT_OPEN, leaveSway = 0, toes = ai ? AI_TOES : 0, trigLift = 0;
-    const p = opts.plan;
+    const p = recovering ? null : opts.plan;
     const adv = opts.adv || 0;
     if (p && t >= p.t0) {
       const type = p.shot.type;
@@ -1915,7 +1917,7 @@ export class BatterActor extends Actor {
           weight = mix(weight, 0.5, kr);
         }
       } else if (p.shot.duck && p.leaveKind !== 'sway') {
-        const k = sstep(p.tCommit, p.tCommit + 0.2, t);
+        const k = sstep(p.tCommit, p.tCommit + 0.2, t) * (1 - sstep(p.tPass + 0.2, p.tPass + 0.85, t));
         hipsDrop += 0.4 * k; lean += 0.55 * k;
       } else if (type === 'leave') {
         // A leave (p.leaveKind, people.js): the front pad across the line and the
@@ -1924,17 +1926,17 @@ export class BatterActor extends Actor {
         // and away from its line; a late one ('late') is half played at first --
         // the front foot going toward it -- then the bat pulled up out of the way.
         // The head goes with the ball through to the keeper (lookAt, below).
-        const kind = p.leaveKind, k = sstep(p.tCommit, p.tCommit + 0.25, t);
-        const k2 = sstep(p.tCommit + 0.08, p.tCommit + 0.34, t), u = t - p.tCommit;
+        const kind = p.leaveKind, k = sstep(p.tCommit, p.tCommit + 0.25, t) * (1 - sstep(p.tPass + 0.4, p.tPass + 0.87, t));
+        const k2 = sstep(p.tCommit + 0.08, p.tCommit + 0.34, t) * (1 - sstep(p.tPass + 0.83, p.tPass + 1.23, t)), u = t - p.tCommit;
         const rel = 1 - sstep(p.tPass + 0.5, p.tPass + 1.3, t);           // (and back to his stance after)
         if (kind === 'sway') {
-          fr.x -= 0.1 * k2 * rel; fr.z += 0.06 * k2 * rel; fr.y = 0.05 * Math.sin(Math.PI * k2) * rel;
+          fr.x -= 0.1 * k2; fr.z += 0.06 * k2; fr.y = 0.05 * Math.sin(Math.PI * k2);
           weight = 0.5 - 0.22 * k * rel; lean -= 0.3 * k * rel; hipsDrop -= 0.03 * k;
           leaveSway = k * rel;
         } else {
           const half = kind === 'late' ? Math.sin(Math.PI * clamp(u / 0.45, 0, 1)) : 0;     // (the start of a push, then not)
           fl.x += (0.06 + 0.04 * half) * k; fl.z -= (0.16 + 0.12 * half) * k; fl.y = 0.05 * Math.sin(Math.PI * k);
-          fr.x += 0.08 * k2 * rel; fr.y = Math.max(fr.y, 0.045 * Math.sin(Math.PI * k2));          // (the shuffle across)
+          fr.x += 0.08 * k2; fr.y = Math.max(fr.y, 0.045 * Math.sin(Math.PI * k2));          // (the shuffle across)
           hipsDrop -= 0.04 * k; lean += (0.18 * half - 0.14) * k * rel; weight = 0.5 + (0.12 * half - 0.12) * k * rel;
         }
       }
@@ -2229,7 +2231,7 @@ export class BatterActor extends Actor {
   // drawn on your real bat every frame, whatever the body is doing). The player's
   // gripAcross is the shared direction across the shaft from the forearms. A bat out
   // of the arms' reach first leans the trunk toward it, and for your figure
-  // (stretchArms) the arms then lengthen by what is still missing.
+  // and the captured strokes, a bounded arm adjustment closes the last gap.
   gripBat(batPos, batQuat, elbowUp = 0, gripAcross = null) {
     const h = this.h;
     this.restArms();
@@ -2290,7 +2292,7 @@ export class BatterActor extends Actor {
         if (gripAcross) this.steadyPole(side, sh, _wr, _pole.copy(_gripPole));
         h.ikArm(side, _wr, _pole);
         if (pass) {
-          if (this.stretchArms) this.stretchTo(side, _wr, _pole);
+          if (this.stretchArms || gripAcross) this.stretchTo(side, _wr, _pole);
           if (gripAcross) {
             // When the wrist passes close to the shoulder the arm axis can
             // turn sharply in a few millimetres. Preserve the upper arm's
@@ -2433,7 +2435,7 @@ export class BatterActor extends Actor {
   }
 
   // Still out of reach after the IK: lengthen the upper arm and forearm (same
-  // share each) until the wrist is on its target, at most by half again.
+  // share each). Allow a smaller correction for AI than for tracked hands.
   stretchTo(side, target, pole) {
     const h = this.h;
     h.update();
@@ -2441,7 +2443,7 @@ export class BatterActor extends Actor {
     const sh = h.worldPos(nm('shoulder', side), _a), d = sh.distanceTo(target);
     const L = h.worldPos(nm('elbow', side), _b).distanceTo(sh) + _b.distanceTo(_el);
     if (d <= L * 0.999) return;                          // (in reach: nothing to stretch)
-    const k = Math.min(1.5, d / L * 1.0005);
+    const k = Math.min(this.stretchArms ? 1.5 : 1.18, d / L * 1.0005);
     h.bones[nm('elbow', side)].position.copy(this.armRest[nm('elbow', side)]).multiplyScalar(k);
     h.bones[nm('hand', side)].position.copy(this.armRest[nm('hand', side)]).multiplyScalar(k);
     this._stretched = true;
@@ -2450,6 +2452,7 @@ export class BatterActor extends Actor {
 
   // Generic locomotion (running between the wickets / walking), carrying the bat.
   updateMoving(dt, t, look = null, diving = false, sad = false, joy = 0) {
+    this.restArms();
     const h = this.h;
     this.mode = 'run';
     this.gait(dt);
@@ -2707,6 +2710,7 @@ export class BatterActor extends Actor {
   // straight in front (taking guard), shadow: 0..1 through a practice push and
   // shadowW its weight, twirl: rad the bat is spun about its handle }.
   updateLeaning(dt, t, look, tap = 0, opt = null) {
+    this.restArms();
     const h = this.h;
     this.mode = 'idle';
     this.poseKey = 'lean';
@@ -2783,6 +2787,7 @@ const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new TH
 const _kpL = new THREE.Vector3(), _kpR = new THREE.Vector3();
 const _bottomGrip = new THREE.Vector3(), _gripPole = new THREE.Vector3();
 const _H = new THREE.Vector3(), _iL = new THREE.Vector3(), _iR = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _top = new THREE.Vector3();
+const _gripAxis = new THREE.Vector3();
 const _ql = new THREE.Quaternion(), _ft = new THREE.Vector3(), _sR = new THREE.Vector3(), _sL = new THREE.Vector3(), _ch = new THREE.Vector3(), _pole = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _hp = new THREE.Vector3(), _el = new THREE.Vector3(), _f = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();

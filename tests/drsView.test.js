@@ -103,3 +103,36 @@ test('LBW: bat first ends after Hot Spot, NOT OUT, no tracking; no bat: tracking
   assert.equal(drs4.done, true);
   assert.deepEqual(drs4.takeCues(), ['out']);
 });
+
+test('LBW uses the law without a supplied outcome and excludes the rebound from the trail', () => {
+  const drs = new DRSView(new THREE.Scene());
+  const track = { pitching: 'in_line', impact: 'in_line', wickets: 'hitting', pitchPos: { x: 0, y: 0.036, z: -5 },
+    impactPos: { x: 0, y: 0.4, z: -1.15 }, stumpsPos: { x: 0, y: 0.3 }, projectionValid: true };
+  const deliveryPath = [-18, -12, -8, -5, -2, -1.15, -4, -7].map(z => ({ x: 0, y: 0.4, z }));
+  drs.startLbw({ track, deliveryPath, viewerPos: viewer });
+  const d = drs._delivery;
+  for (let i = 1; i < d.n; i++) assert.ok(d.ctr[3 * i + 2] > d.ctr[3 * i - 1]);
+  drs.skip();
+  assert.equal(drs.result.out, true);
+  assert.deepEqual(drs.takeCues(), ['out']);
+  drs.startLbw({ track: { ...track, wickets: 'umpires_call' }, viewerPos: viewer });
+  drs.skip();
+  assert.equal(drs.result.out, false);
+  assert.equal(drs.result.reviewKept, true);
+  assert.equal(drs.result.umpiresCall, true);
+  drs.startLbw({ track: { ...track, projectionValid: false, stumpsPos: null }, viewerPos: viewer });
+  drs.skip();
+  assert.equal(drs.result.out, false);
+  assert.equal(drs.result.umpiresCall, false);
+  assert.equal(drs._projection.mesh.visible, false);
+});
+
+test('bat before pad keeps the tracking overlays hidden even after skipping', () => {
+  const drs = new DRSView(new THREE.Scene());
+  const edge = edgeEvidence(log({ edge: true, pad: 0.51 }), { review: 'lbw' });
+  drs.startLbw({ edge, track: { fullToss: true, pitching: 'in_line', impact: 'in_line', wickets: 'hitting',
+    impactPos: { x: 0, y: 0.4, z: -1.15 }, stumpsPos: { x: 0, y: 0.3 } }, onFieldOut: true });
+  drs.skip();
+  assert.equal(drs.result.out, false);
+  for (const mesh of [drs._zone, drs._projection.mesh, drs._delivery.mesh, drs._ball, drs._impactMark]) assert.equal(mesh.visible, false);
+});

@@ -143,3 +143,47 @@ test('cover drive: stride, contact, two-handed finish and recovery at headset ra
     assert.ok(prev.foot.distanceTo(new THREE.Vector3(-0.31, h.ankleHeight, -1.4)) < 0.03, label + ' fails to return to guard');
   }
 });
+
+test('AI strokes keep both gloves on the bat and plant the supporting foot at 72 Hz', { skip }, async () => {
+  const M = await load(), hz = 72;
+  // Same pace, varying length, line and decision seed to exercise each AI clip.
+  for (const [name, length, line, seed] of [
+    ['lofted_drive', 3.55, 0, 1], ['straight_drive', 3.55, 0, 3], ['forward_defence', 3.55, 0, 13],
+    ['cover_drive', 3.55, 0.25, 3], ['flick', 3.55, -0.31, 1], ['square_cut', 7, 0.55, 1],
+    ['late_cut', 7, 0.55, 13], ['pull', 9, 0, 2], ['back_defence', 9, -0.31, 22], ['hook', 11, 0, 1],
+  ]) {
+    const world = new M.PhysicsWorld(M.CONFIG, seed), ai = new M.AIBatter();
+    ai.setDifficulty('hard'); ai.aggression = 0.65;
+    world.addBat('ai', ai, undefined, 1);
+    const d = M.machineDelivery({ paceKmh: 125, length, line }, null);
+    world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: d.seamDeg, seamRandomScale: 0 });
+    ai.setReady(-0.38);
+    const plan = ai.planDelivery(world.ball.clone(), 0, M.makeRng(seed * 7919 + 13));
+    const view = new M.BatterView(new THREE.Scene(), ai), a = view.actor;
+    view.show(true);
+    let prev, bounced = false, hit = false, travel = 0;
+    for (let i = -hz; i < 2.25 * hz; i++) {
+      const t = i / hz;
+      if (i >= 0) {
+        world.advanceTo(t);
+        for (const e of world.drainEvents()) {
+          if (e.type === 'bat') hit = true;
+          if (e.type === 'bounce' && !bounced) { ai.adjust(world.ball.clone(), world.time); bounced = true; }
+        }
+      }
+      view.update(t, 1 / hz, i >= 0 ? world.ball.pos : null);
+      a.h.update();
+      const pos = ['head', 'ankleL', 'ankleR'].map(b => a.h.worldPos(b, new THREE.Vector3()));
+      if (i >= 0) {
+        assert.ok(a.gripErr < 0.006, name + ' glove leaves handle');
+        const step = pos.map((v, j) => v.distanceTo(prev[j]));
+        assert.ok(Math.max(...step) < 0.09, name + ' head or foot jumps at frame ' + i);
+        if (t > plan.Tc && t < plan.Tc + 0.4) travel += step[plan.foot === 'front' ? 1 : 2];
+      }
+      prev = pos;
+    }
+    assert.equal(a._mUse?.name, name);
+    assert.ok(hit, name + ' misses ball');
+    assert.ok(travel < 0.065, name + ' support foot slides through finish');
+  }
+});

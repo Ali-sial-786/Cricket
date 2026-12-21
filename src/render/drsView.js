@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { CanvasPanel, roundRect } from '../ui/panel.js';
 import { PITCH, battingPoppingZ, bowlingPoppingZ } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
-import { verdictRows } from '../game/lbw.js';
+import { reviewOutcome, verdictRows } from '../game/lbw.js';
 import { frameAt, snickoTrace, hotspotMarks } from '../game/edgeTrack.js';
 import { radialTexture } from './util.js';
 import { drawSnicko, batDims } from './snicko.js';
@@ -141,6 +141,13 @@ function corridorGeometry(w, len) {
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 4));
   return g;
+}
+
+function incomingEnd(path, stopZ) {
+  // A ball hit back up the pitch can cross the same plane twice.
+  let i = 0;
+  while (i < path.length && path[i].z < stopZ - 0.02 && (!i || path[i].z >= path[i - 1].z)) i++;
+  return i - 1;
 }
 
 // The delivery seen from its own end (the bowler reviewing his own ball) starts NEAR_CLEAR m in
@@ -501,12 +508,13 @@ export class DRSView {
   startLbw({ track, deliveryPath = null, onFieldOut = false, outcome = null, viewerPos = null, edge = null } = {}) {
     this._begin('lbw', viewerPos);
     const R = CONFIG.ball.radius;
-    let verdicts = (outcome && outcome.rows) || verdictRows(track, edge ? { edgeRows: edge.rows, batFirst: edge.truth.batFirst } : {});
-    const batFirst = !!(edge && edge.truth.batFirst);
+    const batFirst = !!edge?.truth.batFirst;
+    const options = { onFieldOut, edgeRows: edge?.rows, batFirst };
+    outcome ??= reviewOutcome(track, options);
+    let verdicts = outcome.rows ?? verdictRows(track, options);
     if (batFirst) verdicts = verdicts.filter((r) => !TRACKING_ROWS.has(r.label));
-    const out = outcome ? !!outcome.out : false;
-    const umpiresCall = outcome ? !!outcome.umpiresCall : false;
-    const reviewKept = outcome ? !!outcome.reviewKept : true;
+    const out = !!outcome.out, umpiresCall = !!outcome.umpiresCall;
+    const reviewKept = outcome.reviewKept ?? (umpiresCall || out !== !!onFieldOut);
     const stands = out === !!onFieldOut;
     this._outcome = {
       kind: 'lbw', out, umpiresCall, reviewKept,
@@ -522,8 +530,7 @@ export class DRSView {
     const pts = this._pts;
     pts.length = 0;
     const src = deliveryPath || [];
-    let last = -1;
-    for (let i = 0; i < src.length; i++) if (src[i].z < impact.z - 0.02) last = i;
+    const last = incomingEnd(src, impact.z);
     if (last >= 1) {
       const n = Math.min(last + 1, MAX_DELIVERY - 2);     // room for the pitching point and the impact
       for (let k = 0; k < n; k++) pts.push(src[n > 1 ? Math.round(k * last / (n - 1)) : 0]);
@@ -559,7 +566,7 @@ export class DRSView {
     const pn = Math.min(path.length, MAX_PROJECTION - 1);
     for (let k = 0; k < pn; k++) pts.push(path[pn > 1 ? Math.round(k * (path.length - 1) / (pn - 1)) : 0]);
     if (pts.length < 2) { pts.length = 0; pts.push(impact, { x: impact.x, y: impact.y, z: PITCH.battingStumpsZ }); }
-    this._hasStumps = track.projectionValid !== false && Number.isFinite(track.stumpsPos.x) && Number.isFinite(track.stumpsPos.y);
+    this._hasStumps = track.projectionValid !== false && Number.isFinite(track.stumpsPos?.x) && Number.isFinite(track.stumpsPos.y);
     if (track.wickets === 'missing' && this._hasStumps) {
       const a = pts[pts.length - 2], b = pts[pts.length - 1];
       const l = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
@@ -579,9 +586,10 @@ export class DRSView {
     for (const part of this._lbwParts) part.visible = false;
     this._corridor.visible = true;
     this._corridor.material.opacity = 0;
-    this._zone.visible = this._zoneInner.visible = this._zoneEdges.visible = true;
     this._zone.material.color.setHex(HEX.blue);
-    this._delivery.mesh.visible = this._projection.mesh.visible = true;
+    this._delivery.mesh.visible = !batFirst;
+    this._projection.mesh.visible = !batFirst && this._hasStumps;
+    this._zone.visible = this._zoneInner.visible = this._zoneEdges.visible = !batFirst;
     if (this._hasPitch) this._pitchMark.position.set(track.pitchPos.x, 0.02, track.pitchPos.z);
     this._pitchMark.material.color.setHex(HEX.white);
     this._impactMark.position.set(impact.x, impact.y, impact.z);
@@ -593,13 +601,13 @@ export class DRSView {
     const T = LBW_T;
     const E = edge ? this._edgeStage(EDGE_T.start) : null;
     const tTrack = E ? E.end + 0.2 : T.track;
-    this._tTrack = tTrack;
+    this._tTrack = batFirst ? Infinity : tTrack;
     const tPitching = tTrack + T.toImpact;
     const tImpact = tPitching + T.hold;
     const tWickets = tImpact + T.hold;
     const tWicketsRow = tWickets + T.project + T.wicketsRow;
     let tDecision = tWicketsRow + T.decideAfter;
-    this._tProject = tWickets;
+    this._tProject = this._projection.mesh.visible ? tWickets : Infinity;
     if (batFirst) tDecision = E.hotRow + EDGE_T.batRow + 0.9;
     else {
       this._at(tTrack, 'phase', 'tracking');
@@ -653,8 +661,7 @@ export class DRSView {
     const F = log.frames.length ? tr.frames.map((t) => frameAt(log, t)) : [];
     const zStart = F.length ? F[0].z : Infinity;
     const src = deliveryPath || [];
-    let last = -1;
-    for (let i = 0; i < src.length; i++) if (src[i].z < zStart - 0.02) last = i;
+    const last = incomingEnd(src, zStart);
     const room = MAX_DELIVERY - F.length - 1;
     if (last >= 1) {
       const n = Math.max(2, Math.min(last + 1, room));
@@ -663,11 +670,15 @@ export class DRSView {
       const m = CONFIG.machine;
       pts.push({ x: m.releaseX, y: m.releaseHeight, z: m.releaseZ });
     }
-    const pre = pts.length - trimNear(pts, this._viewer);
+    // Include the first close-up sample when clipping a short delivery.
+    if (F.length) pts.push(F[0]);
+    trimNear(pts, this._viewer);
+    if (F.length) pts.pop();
+    const pre = pts.length;
     for (const f of F) pts.push({ x: f.x, y: Math.max(R, f.y), z: f.z });
     if (pts.length < 2) pts.push({ x: 0, y: 0.5, z: PITCH.battingStumpsZ - 1 });
     fillTube(this._delivery, pts, pts.length, R);
-    this._cPreS = this._delivery.len[Math.max(0, pre - 1)];
+    this._cPreS = this._delivery.len[Math.min(pre, this._delivery.n - 1)];
     this._cS = F.map((_, k) => this._delivery.len[Math.min(this._delivery.n - 1, pre + k)]);
     pts.length = 0;
     const bat = edge.truth.bat;
@@ -730,8 +741,9 @@ export class DRSView {
     const isOut = out == null ? margin > -1e-6 : !!out;
     this._outcome = { kind, out: isOut, umpiresCall: false, reviewKept: true, sub: '' };
     this._title = `THIRD UMPIRE — ${kind === 'run_out' ? 'RUN OUT' : 'STUMPING'}`;
-    const cm = Math.max(1, Math.round(Math.abs(margin) * 100));
-    const grounding = Math.abs(margin) <= 1e-6 ? 'ON THE LINE' : margin > 0 ? `SHORT BY ${cm} cm` : `IN BY ${cm} cm`;
+    const cm = Math.abs(margin) * 100;
+    const distance = cm < 1 ? '<1 cm' : Math.round(cm) + ' cm';
+    const grounding = Math.abs(margin) <= 1e-6 ? 'ON THE LINE' : (margin > 0 ? 'SHORT BY ' : 'IN BY ') + distance;
     this._rows = [
       { label: 'CHECKING', text: end === 'bowling' ? "BOWLER'S END" : "STRIKER'S END", colour: 'white' },
       { label: 'GROUNDING', text: grounding, colour: isOut ? 'red' : 'green' },
@@ -837,7 +849,7 @@ export class DRSView {
       while (this._ev < ev.length && this._t >= ev[this._ev].t) this._fire(ev[this._ev++]);
       // "CHECKING..." ticks (a board redraw only when the dot count changes).
       if (this._dots >= 0) {
-        const d = Math.floor(this._clock * 2.5) % 3;
+        const d = Math.floor(this._t * 2.5) % 3;
         if (d !== this._dots) { this._dots = d; this._dirty = true; }
       }
       if (this._dirty) this._drawBoard();
@@ -864,11 +876,13 @@ export class DRSView {
     // The delivery, eased so it settles into the pad.
     const u = clamp01((t - this._tTrack) / T.toImpact);
     const d = this._delivery;
-    const s = d.total * u * (1.15 - 0.15 * u);
+    // Slow only on the final approach, with zero velocity on the pad.
+    const brake = Math.max(0, (u - 0.75) * 4);
+    const s = d.total * (u + 0.25 * brake * brake * (1 - brake));
     const u2 = clamp01((t - this._tProject) / T.project);
     const p = this._projection;
     growTube(d, s, this._head);
-    if (u2 > 0) growTube(p, p.total * u2 * (2 - u2), this._head);
+    if (u2 > 0) growTube(p, p.total * u2 * u2 * (3 - 2 * u2), this._head);
     this._ball.visible = t >= this._tTrack && !this._tipHidden;
     if (this._ball.visible && (u2 > 0 || u > 0)) this._ball.position.copy(this._head);
 
@@ -908,8 +922,7 @@ export class DRSView {
     const ev = this._events;
     while (this._ev < ev.length) this._fire(ev[this._ev++]);
     // Only the result is announced: no backlog of chimes.
-    this._cues = this._cues.filter((c) => !c.startsWith('chime:'));
-    this._cues = this._cues.filter((c) => c !== 'spike' && c !== 'mark');
+    this._cues = this._cues.filter((c) => c === 'out' || c === 'not_out');
     this._t = ev.length ? ev[ev.length - 1].t : 0;
     this._drawBoard();
     this._screenDirty = true;

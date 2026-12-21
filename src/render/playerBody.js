@@ -28,7 +28,7 @@
 // from them through the same code (resolve), so it shows the body you had.
 import * as THREE from 'three';
 import { BatterActor } from './actors.js';
-import { ShotSense, FAMILIES, captureTime, SENSE } from './shotSense.js';
+import { ShotSense, FAMILIES, bodyPhase, leadElbow, captureTime, SENSE } from './shotSense.js';
 import { Footwork } from './footwork.js';
 import { liftPole, steadyKnees, kneeWay } from './legs.js';
 import { shotByName, shotsReady, poseShot } from './shots.js';
@@ -51,7 +51,7 @@ const KNEE_MIN = 0.12;             // knee joint above the turf at least (the pa
 const SNAP_EVERY = 12;             // frames between saved solver states in the log
 const LOG_SECONDS = 24, LOG_MAX = 3200;   // the log covers what the replay tape does (24 s of game time; 120 Hz frames)
 const LOOK_RATE = 7;               // rad/s: the head turns (and nods) at most this fast
-const UPRIGHT = ['forward_defence', 'straight_drive', 'cover_drive', 'lofted_drive'];
+
 const HALF_PI = Math.PI / 2, TAU = Math.PI * 2;
 const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 };
 const NB = 17;
@@ -440,7 +440,7 @@ export class PlayerBodyView {
       for (let i = 0; i < FAMILIES.length; i++) {
         const name = FAMILIES[i], w = o.weights[i], s = w > 0.03 ? shotByName(name) : null;
         if (!s) { delete st.u[name]; continue; }
-        const uT = captureTime(o.phase, s.events);
+        const uT = captureTime(bodyPhase(name, o.phase), s.events);
         let u = st.u[name];
         u = u == null || E < 0.02 ? uT : u + clamp(uT - u, -SENSE.uRate * dt, SENSE.uRate * dt);
         st.u[name] = u;
@@ -453,7 +453,7 @@ export class PlayerBodyView {
           c.w /= sum;
           const p = pats[c.name];
           for (const k of ['Lx', 'Lz', 'Rx', 'Rz', 'yawL', 'yawR']) pat[k] += p[k] * c.w * (k[0] === 'y' ? 1 : sc);
-          if (UPRIGHT.includes(c.name)) upright += c.w;
+          upright += leadElbow(c.name) * c.w;
         }
         // (capped: the head, not the capture, says how far you have gone)
         const cl = (x, z, m) => { const l = hyp(x, z); return l > m ? m / l : 1; };
@@ -546,7 +546,7 @@ export class PlayerBodyView {
     const gripAcross = this.gripFrame(bp, bq, dt);
     A.gripBat(bp, bq, elbowUp, gripAcross);
     this.kneesUp(dt);
-    this.look(hq, e.ball, dt);
+    this.look(hq, e.ball, dt, Hj);
     h.syncShadow();
     // (lifted clear of the turf: the gloves go back on the handle; the arms only, the trunk has leant already)
     if (h.guardLift > 0.002) {
@@ -658,7 +658,9 @@ export class PlayerBodyView {
     st.toeR += clamp(toeT - st.toeR, -5 * dt, 5 * dt);
     const toe = st.toeR;
     M.tL.set(F.L.x, ankleY + F.L.y, F.L.z);
-    M.tR.set(F.R.x + Math.sin(yawR) * toeLen * (1 - Math.cos(toe)), ankleY + F.R.y + toeLen * Math.sin(toe), F.R.z + Math.cos(yawR) * toeLen * (1 - Math.cos(toe)));
+    // Pivot around the sole under the toe, including the ankle height.
+    const shift = toeLen * (1 - Math.cos(toe)) + ankleY * Math.sin(toe);
+    M.tR.set(F.R.x + Math.sin(yawR) * shift, ankleY * Math.cos(toe) + F.R.y + toeLen * Math.sin(toe), F.R.z + Math.cos(yawR) * shift);
     // pelvis: your head less the capture's trunk
     const P = _P.copy(Hj).sub(M.hd).add(M.H);
     // (kept over the feet: along their line from a little behind the back foot to a little ahead of the front, and near it across)
@@ -838,7 +840,7 @@ export class PlayerBodyView {
 
   // The head looks where you look (the headset's forward), as far as a neck
   // turns; on a monitor at the ball, or down the pitch.
-  look(hq, ball, dt) {
+  look(hq, ball, dt, target) {
     const h = this.actor.h, st = this.st;
     h.update();
     const neck = h.bones.neck;
@@ -860,6 +862,18 @@ export class PlayerBodyView {
     st.look = yaw; st.lookP = pitch;
     h.rot('neck', pitch * 0.4, yaw * 0.45, 0, 'YXZ');
     h.rot('head', pitch * 0.6, yaw * 0.55, 0, 'YXZ');
+    // After reaching for the handle, let the neck take up the remaining
+    // headset offset. Counter-rotate the head to preserve the gaze exactly.
+    if (hq && target) {
+      const head = h.bones.head;
+      const from = _a.copy(head.position).normalize(), to = neck.worldToLocal(_b.copy(target));
+      if (to.lengthSq() < 1e-6) return;
+      _q.setFromUnitVectors(from, to.normalize());
+      const angle = 2 * Math.acos(clamp(_q.w, 0, 1));
+      if (angle > 0.16) _q.slerp(_q2.identity(), 1 - 0.16 / angle);
+      neck.quaternion.multiply(_q);
+      head.quaternion.premultiply(_q.invert());
+    }
   }
 }
 // Move P (the pelvis) the least it must so that P + oL is within `reach` of

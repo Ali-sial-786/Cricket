@@ -203,14 +203,14 @@ function handMaterial(curl, arm, fade, ball, band) {
           // fingers' undersides paler and pinker (the more so on dark skin), the backs and knuckles a shade
           // darker; nails on the backs of the fingertips; a faint mottle
           vec3 sk = diffuseColor.rgb;
-          float lum = dot(sk, vec3(0.3, 0.55, 0.15)), dark = smoothstep(0.45, 0.15, lum);
+          float lum = dot(sk, vec3(0.3, 0.55, 0.15)), dark = 1.0 - smoothstep(0.15, 0.45, lum);
           float palm = smoothstep(-0.1, 0.6, vHandN.y) * smoothstep(-0.03, 0.0, vHandP.x);
           vec3 palmC = mix(sk * vec3(1.08, 0.98, 0.94), mix(sk, vec3(0.78, 0.6, 0.52), 0.55), dark);
           sk = mix(sk, palmC, palm);
-          float knuck = exp(-pow((vHandP.x - ${K}) / 0.012, 2.0)) * smoothstep(0.0, -0.6, vHandN.y);
-          sk *= 1.0 - 0.1 * knuck - 0.05 * smoothstep(0.0, -0.7, vHandN.y);
+          float knuck = exp(-pow((vHandP.x - ${K}) / 0.012, 2.0)) * (1.0 - smoothstep(-0.6, 0.0, vHandN.y));
+          sk *= 1.0 - 0.1 * knuck - 0.05 * (1.0 - smoothstep(-0.7, 0.0, vHandN.y));
           float tipX = vHandP.x - ${K};
-          float nail = smoothstep(0.052, 0.06, tipX) * smoothstep(-0.35, -0.7, vHandN.y);
+          float nail = smoothstep(0.052, 0.06, tipX) * (1.0 - smoothstep(-0.7, -0.35, vHandN.y));
           sk = mix(sk, mix(vec3(0.86, 0.68, 0.64), sk, 0.35) * (0.95 + 0.1 * dark), nail * 0.85);
           gSpec = mix(0.05, 0.3, nail);
           sk *= 1.0 + 0.035 * sin(vHandP.x * 210.0 + 1.3 * sin(vHandP.z * 170.0)) * sin(vHandP.z * 190.0 - vHandP.y * 120.0);
@@ -305,8 +305,8 @@ export class CatchHands {
       const h = this.hands[i], side = i ? 'right' : 'left', g = h.grip;
       h.target = !held ? CURL.open : two ? CURL.two : (held === side || held === 'mouse') ? CURL.one : CURL.rest;
       // (closing fast, the take; opening slower)
-      const k = h.target > h.curl.value ? dt / 0.06 : dt / 0.3;
-      h.curl.value += Math.max(-k, Math.min(k, h.target - h.curl.value));
+      const delta = h.target - h.curl.value;
+      h.curl.value += Math.abs(delta) < 0.001 ? delta : delta * -Math.expm1(-dt / (delta > 0 ? 0.016 : 0.075));
       if (input.xr) {
         const c = input[side];
         g.visible = c.connected;
@@ -356,7 +356,7 @@ export class CatchHands {
         want = Math.max(-TURN_MAX, Math.min(TURN_MAX, th)) * Math.min(1, (lxy / l) * 2.5);
       }
     }
-    h.tw += (want - h.tw) * Math.min(1, dt * 8);
+    h.tw += (want - h.tw) * -Math.expm1(-8 * dt);
     h.turn.quaternion.setFromAxisAngle(_zAx, h.tw);
   }
 

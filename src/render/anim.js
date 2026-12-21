@@ -138,7 +138,8 @@ export function poseThrow(h, k) {
   h.rot('shoulderR', keys([[0, 0.3], [0.42, 2.45], [0.62, 3.95], [0.8, 4.6], [1, 4.3]], k), 0, keys([[0, -0.2], [0.42, -0.55], [0.8, -0.2], [1, -0.1]], k));
   h.rot('elbowR', keys([[0, -0.6], [0.42, -1.5], [0.62, -0.25], [1, -0.4]], k), 0, 0);
   h.rot('shoulderL', keys([[0, 0], [0.42, -1.45], [0.7, -0.3], [1, 0.1]], k), 0, keys([[0, 0.1], [0.42, 0.25], [1, 0.2]], k));
-  h.rot('elbowL', -0.3, 0, 0);
+  // The pointing arm pulls in as the throwing shoulder comes through.
+  h.rot('elbowL', -0.3 - 0.85 * sstep(0.39, 0.66, k) * (1 - sstep(0.72, 1, k)), 0, 0);
 }
 
 // Diving stop / catch. side = +1 to the figure's left (+X), -1 to the right.
@@ -150,19 +151,22 @@ export function poseDive(h, k, side) {
   const reach = keys([[0, 0], [0.25, 1], [0.7, 1], [1, 0]], k);
   h.rot('shoulderL', -0.3 * reach, 0, side > 0 ? 2.7 * reach : 0.8 * reach);
   h.rot('shoulderR', -0.3 * reach, 0, side < 0 ? -2.7 * reach : -0.8 * reach);
-  h.rot('elbowL', -0.15, 0, 0);
-  h.rot('elbowR', -0.15, 0, 0);
+  // Flex the supporting elbow on landing, then push the chest up.
+  const cushion = sstep(0.28, 0.43, k) * (1 - sstep(0.61, 0.88, k));
+  h.rot('elbowL', -0.15 - (side > 0 ? 0.82 : 0.32) * cushion, 0, 0);
+  h.rot('elbowR', -0.15 - (side < 0 ? 0.82 : 0.32) * cushion, 0, 0);
   // The lower leg (on the side he lands on) comes forward, beside the trunk
   // rather than under it, so he lies on the turf instead of propped up on it.
   h.rot('hipL', (side > 0 ? -0.75 : -0.1) * reach, 0, side > 0 ? 0.1 : 0.35 * reach);
   h.rot('hipR', (side < 0 ? -0.75 : -0.1) * reach, 0, side < 0 ? -0.1 : -0.35 * reach);
-  h.rot('kneeL', 0.5 * reach, 0, 0);
-  h.rot('kneeR', 0.8 * reach, 0, 0);
+  const tuck = 0.3 * sstep(0.12, 0.35, k) * (1 - sstep(0.58, 0.9, k));
+  h.rot('kneeL', 0.5 * reach + (side < 0 ? tuck : 0), 0, 0);
+  h.rot('kneeR', 0.5 * reach + (side > 0 ? tuck : 0), 0, 0);
 }
 
 // Bend down to pick the ball up. k: 0..1 (bottom at 0.5).
 export function posePickup(h, k) {
-  const b = Math.sin(Math.PI * clamp(k, 0, 1));
+  const b = sstep(0, 0.46, k) * (1 - sstep(0.54, 1, k));
   h.bones.hips.position.y = h.hipsRest.y - 0.3 * b;
   h.rot('spine', 0.75 * b, 0, 0);
   h.rot('chest', 0.35 * b, 0, 0);

@@ -228,6 +228,20 @@ function batTexture(geo) {
   const faceX = (x) => X(U.face[0] + (x / (2 * (W - 0.012)) + 0.5) * (U.face[1] - U.face[0]));
   const backX = (x) => X(U.back[0] + (0.5 - x / (2 * (W - 0.014))) * (U.back[1] - U.back[0]));     // (the back runs right to left)
   const pxPerM = (TEX_H / L);
+  // Narrow paired latewood lines and a translucent protective edge
+  // strip, baked once into the shared bat texture.
+  for (let i = -4; i <= 4; i++) {
+    const x = faceX(W * i / 5.5);
+    g.fillStyle = 'rgba(125,77,32,0.23)';
+    g.fillRect(x, yBladeTop, 1.8, TEX_H - yBladeTop);
+    g.fillStyle = 'rgba(255,247,214,0.27)';
+    g.fillRect(x + 2, yBladeTop, 2, TEX_H - yBladeTop);
+  }
+  for (const side of [-1, 1]) {
+    const x = faceX(side * (W - 0.017));
+    g.fillStyle = 'rgba(255,253,239,0.38)';
+    g.fillRect(x, Y(shY - 0.08), side * 0.005 * pxPerM, 0.57 * pxPerM);
+  }
   // Splice: the handle's V running into the blade, on the face and the back.
   const spliceV = (cx, halfW) => {
     const yT = Y(shY + 0.03), yB = Y(shY - 0.15);
@@ -317,6 +331,15 @@ function batTexture(geo) {
     g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, y + pitch * 0.55); g.lineTo(TEX_W, y - rise + pitch * 0.55); g.stroke();
   }
   for (let y = -rise * 2; y < yg + rise; y += rise) { g.strokeStyle = 'rgba(212,165,44,0.85)'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(0, y + pitch * 0.2); g.lineTo(TEX_W, y - rise + pitch * 0.2); g.stroke(); }
+  // Raised chevrons on the rubber, meeting across the UV seam.
+  g.lineWidth = 2;
+  for (let y = -12; y < yg; y += 12) {
+    g.beginPath();
+    g.moveTo(0, y);
+    for (let i = 1; i <= 32; i++) g.lineTo(i * TEX_W / 32, y + (i % 2) * 7);
+    g.strokeStyle = 'rgba(180,192,204,0.18)';
+    g.stroke();
+  }
   for (let i = 0; i < 2200; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.05)'; g.fillRect(rnd() * TEX_W, rnd() * yg, 1.5, 1.5); }
   g.restore();
   g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(0, yg - 3, TEX_W, 3);

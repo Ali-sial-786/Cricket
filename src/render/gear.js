@@ -116,7 +116,6 @@ function tube(pts, radii, radial = 7, { caps = true, ratio = 1, up = null } = {}
 }
 // Points on a circle arc in the XY plane around (cx, cy) at depth z:
 // angle b = 0 at +sx (the back of the hand), increasing toward -Y.
-const arc = (sx, cx, cy, z, R, b0, b1, n) => Array.from({ length: n + 1 }, (_, k) => { const b = mix(b0, b1, k / n); return [cx + sx * Math.cos(b) * R, cy - Math.sin(b) * R, z]; });
 // A rounded box / pillow: superellipsoid with half-sizes s and roundness e (1 = ellipsoid).
 function pillow(s, e = 0.5, ws = 12, hs = 8) {
   const g = new THREE.SphereGeometry(1, ws, hs);
@@ -248,12 +247,12 @@ function helmet(P, part, c, R, S, lod) {
     return pts;
   };
   const bars = lod ? [-0.045, -0.12] : [-0.044, -0.077, -0.11, -0.143];
-  bars.forEach((dy, i) => part(P, tube(bar(dy, i === bars.length - 1 ? 0.012 : 0), 0.0035, lod ? 4 : 6, { caps: false }), 'head', STEEL, [0, 0, 0], null, null, STEEL_M));
+  bars.forEach((dy, i) => part(P, tube(bar(dy, i === bars.length - 1 ? 0.012 : 0), 0.0028, lod ? 4 : 6, { caps: false }), 'head', STEEL, [0, 0, 0], null, null, STEEL_M));
   if (!lod) {
-    for (const phi of [-0.4, 0, 0.4]) {
+    for (const phi of [-0.53, -0.18, 0.18, 0.53]) {
       const pts = [];
-      for (let k = 0; k <= 5; k++) { const dy = mix(-0.044, -0.143, k / 5), rin = k === 5 ? 0.012 : 0; pts.push([c[0] + Math.sin(phi) * (Rg - rin) * 0.86, c[1] + dy, zc + Math.cos(phi) * (Rg - rin)]); }
-      part(P, tube(pts, 0.0032, 5, { caps: false }), 'head', STEEL, [0, 0, 0], null, null, STEEL_M);
+      for (let k = 0; k <= 3; k++) { const dy = mix(-0.044, -0.143, k / 3), rin = k === 3 ? 0.012 : 0; pts.push([c[0] + Math.sin(phi) * (Rg - rin) * 0.86, c[1] + dy, zc + Math.cos(phi) * (Rg - rin)]); }
+      part(P, tube(pts, 0.0026, 5, { caps: false }), 'head', STEEL, [0, 0, 0], null, null, STEEL_M);
     }
     // the grille's mounting under the peak
     part(P, tube(bar(-0.012), 0.0035, 5, { caps: false }), 'head', STEEL, [0, 0, 0], null, null, STEEL_M);
@@ -275,7 +274,7 @@ function helmet(P, part, c, R, S, lod) {
       NG.grid([ra, rb]);
       part(P, NG.geo(), 'head', KIT.shell, [0, 0, 0], null, null, { ao: (x, y) => 0.7 + 0.3 * sstep(top - 0.05, top, y) }); }
     // badge on the front of the shell
-    part(P, pillow([0.026, 0.026, 0.004], 0.6, 10, 6), 'head', KIT.shell, [cc[0], cc[1] + A[1] * Math.cos(1.08), cc[2] + A[2] * Math.sin(1.08) + 0.0015], [-(Math.PI / 2 - 1.08), 0, 0]);
+    part(P, pillow([0.026, 0.026, 0.004], 0.6, 10, 6), 'head', KIT.trim, [cc[0], cc[1] + A[1] * Math.cos(1.08), cc[2] + A[2] * Math.sin(1.08) + 0.0015], [-(Math.PI / 2 - 1.08), 0, 0]);
   }
 }
 
@@ -371,7 +370,8 @@ function pad(P, part, s, keeper, S, lod) {
   const knee = 'knee' + s, hip = 'hip' + s, sx = s === 'L' ? 1 : -1;
   const W = keeper ? 1.5 : 2.35;                        // wrap half-angle (rad): the wings curl round the calf (and leave it and the straps showing behind)
   const yt = (a) => mix(keeper ? 0.1 : 0.215, keeper ? 0.04 : 0.07, sstep(0.55, 1.45, Math.abs(a)));
-  const yb = (a) => mix(keeper ? -0.425 : -0.445, -0.385, sstep(0.25, 1.6, Math.abs(a)));
+  // The ankle is 42 cm below the knee. Leave room for the boot as the shin tilts.
+  const yb = (a) => mix(keeper ? -0.385 : -0.395, -0.35, sstep(0.25, 1.6, Math.abs(a)));
   // (the inside hugs the fitted trousers, trousers.js: about 7 cm round the shin, 1 cm of lining)
   const rin = (a, y) => { const k = 1 + (keeper ? 0 : 0.14 * sstep(0.06, 0.2, y)), w = sstep(0.6, 1.7, Math.abs(a)), tuck = 1 - (keeper ? 0.3 : 0.46) * sstep(1.25, W, Math.abs(a)); return [mix(0.084, 0.072, w) * k * tuck, mix(0.09, 0.076, w) * k * tuck]; };   // (the wings tuck in round the calf, and close behind it)
   const cz = 0.008;
@@ -380,7 +380,7 @@ function pad(P, part, s, keeper, S, lod) {
     const kneeZone = Math.exp(-Math.pow((y - 0.03) / 0.07, 2));
     // rounded bolsters with narrow stitched grooves between them
     const f = a / (keeper ? 0.55 : 0.4) + 0.5, q = f - Math.floor(f) - 0.5;
-    const rib = (keeper ? 0.006 : 0.008) * Math.pow(Math.max(0, Math.cos(Math.PI * q)), 0.45);
+    const rib = (keeper ? 0.006 : 0.008) * Math.pow(Math.max(0, Math.cos(Math.PI * q)), 0.7);
     return rib * front * (1 - kneeZone);
   };
   const thick = (a, y) => {
@@ -396,12 +396,25 @@ function pad(P, part, s, keeper, S, lod) {
     return t;
   };
   const outer = (a, y) => {
-    const [rx, rz] = rin(a, y), t = thick(a, y), inst = 0.022 * sstep(-0.37, -0.445, y) * Math.pow(Math.cos(clamp(a, -1.5, 1.5)), 2);
+    const [rx, rz] = rin(a, y), t = thick(a, y), inst = 0.018 * sstep(-0.33, -0.395, y) * Math.pow(Math.cos(clamp(a, -1.5, 1.5)), 2);
     return [Math.sin(a) * (rx + t), y, cz + Math.cos(a) * (rz + t) + inst];
   };
-  const inner = (a, y) => { const [rx, rz] = rin(a, y), inst = 0.022 * sstep(-0.37, -0.445, y) * Math.pow(Math.cos(clamp(a, -1.5, 1.5)), 2); return [Math.sin(a) * rx, y, cz + Math.cos(a) * rz + inst]; };
+  const inner = (a, y) => { const [rx, rz] = rin(a, y), inst = 0.018 * sstep(-0.33, -0.395, y) * Math.pow(Math.cos(clamp(a, -1.5, 1.5)), 2); return [Math.sin(a) * rx, y, cz + Math.cos(a) * rz + inst]; };
   const nu = lod ? 10 : 34, nv = lod ? 10 : 24, B = new Builder();
-  const at = (i, j, n, m) => { const a = mix(-W, W, i / n); return [a, mix(yb(a), yt(a), j / m)]; };
+  // Spend the existing vertices on cane valleys and knee seams. Uniform
+  // rows missed the narrow grooves and made the ribs wander up the shin.
+  const at = (i, j, n, m) => {
+    if (lod || keeper || n !== nu) {
+      const a = mix(-W, W, i / n);
+      return [a, mix(yb(a), yt(a), j / m)];
+    }
+    const k = i - n / 2;
+    const a = Math.abs(k) <= 12 ? k * 0.1 : Math.sign(k) * mix(1.2, W, (Math.abs(k) - 12) / 5);
+    const top = yt(a), seam = Math.min(0.105, top - 0.02);
+    const y = j <= 12 ? mix(yb(a), -0.03, j / 12)
+      : j <= 20 ? mix(-0.03, seam, (j - 12) / 8) : mix(seam, top, (j - 20) / 4);
+    return [a, y];
+  };
   const rowsO = [];
   for (let j = 0; j <= nv; j++) { const r = []; for (let i = 0; i <= nu; i++) { const [a, y] = at(i, j, nu, nv); r.push(B.v(outer(a, y), [0, y, cz])); } rowsO.push(r); }
   B.grid(rowsO);
@@ -423,7 +436,7 @@ function pad(P, part, s, keeper, S, lod) {
     const groove = 1 - canes(a, y) / (keeper ? 0.006 : 0.008);
     const r = Math.hypot(x, z - cz), rr = rin(a, y);
     const innerSide = r < Math.max(rr[0], rr[1]) + 0.004 ? 0.3 : 1;
-    return innerSide * (1 - 0.22 * groove * (1 - sstep(1.0, 1.25, Math.abs(a))) * (1 - Math.exp(-Math.pow((y - 0.03) / 0.07, 2))))
+    return innerSide * (1 - 0.34 * groove * (1 - sstep(1.0, 1.25, Math.abs(a))) * (1 - Math.exp(-Math.pow((y - 0.03) / 0.07, 2))))
       * (1 - 0.25 * Math.exp(-Math.pow((y + 0.03) / 0.015, 2)));
   };
   part(P, geo, knee, PAD_WHITE, [0, 0, 0], null, null, { blend: keeper ? null : { to: hip, y0: 0.07, y1: 0.15 }, ao, m: 31 });
@@ -457,7 +470,7 @@ function battingGlove(P, part, s, S, lod, playerGrip) {
   const aoF = (fz, rf, g1 = 9, g2 = 9) => (x, y, z) => {
     const d = Math.hypot(x, y + G), side = Math.min(1, Math.abs(z - fz) / rf), b = Math.atan2(-(y + G), sx * x);
     const groove = Math.max(Math.exp(-Math.pow((b - g1) / 0.09, 2)), Math.exp(-Math.pow((b - g2) / 0.09, 2)));
-    return clamp(0.62 + 0.38 * sstep(HANDLE_R + 0.004, 0.042, d), 0, 1) * (1 - 0.3 * side * side) * (1 - 0.38 * groove);
+    return clamp(0.62 + 0.38 * sstep(HANDLE_R + 0.004, 0.042, d), 0, 1) * (1 - 0.3 * side * side) * (1 - 0.48 * groove);
   };
   // The fist is built round a straight-across handle (along Z at y = -G) and
   // then turned about the palm so it wraps the diagonal one.
@@ -478,9 +491,15 @@ function battingGlove(P, part, s, S, lod, playerGrip) {
       // continuous surface: no gaps or end caps between them). Your own gloves, right in front of
       // your eyes, get rounder sections.
       const g1 = playerGrip ? 1.1 : 1.24, g2 = playerGrip ? 2.15 : 2.48, n = lod ? 6 : playerGrip ? 22 : 14;
-      const pts = arc(sx, 0, -G, fz, R, -0.3, end, n);
+      // Anchor one ring exactly at each joint, even on the shorter
+      // bottom-hand fingers. Share its angle with the shading function.
+      const angle = (i) => {
+        const a = Math.round(n * 0.36), b = Math.round(n * 0.72);
+        return i <= a ? mix(-0.3, g1, i / a) : i <= b ? mix(g1, g2, (i - a) / (b - a)) : mix(g2, end, (i - b) / (n - b));
+      };
+      const pts = Array.from({ length: n + 1 }, (_, i) => [sx * Math.cos(angle(i)) * R, -G - Math.sin(angle(i)) * R, fz]);
       const radii = pts.map((_, k) => {
-        const b = mix(-0.3, end, k / n), groove = Math.max(Math.exp(-Math.pow((b - g1) / 0.07, 2)), Math.exp(-Math.pow((b - g2) / 0.07, 2)));
+        const b = angle(k), groove = Math.max(Math.exp(-Math.pow((b - g1) / 0.07, 2)), Math.exp(-Math.pow((b - g2) / 0.07, 2)));
         return rf * (b > g2 ? 0.93 : 1) * (1 - (lod ? 0.16 : 0.24) * groove);
       });
       fpart(tube(pts, radii, lod ? 4 : playerGrip ? 10 : 7, { caps: true, up: [0, 0, 1] }), WHITE, { ao: lod ? aoF(fz, rf) : aoF(fz, rf, g1, g2), m: 31 });

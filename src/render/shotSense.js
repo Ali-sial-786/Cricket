@@ -382,3 +382,32 @@ export function captureTime(phase, ev) {
   if (phase <= 2) return ev.top + (ev.contact - ev.top) * (phase - 1);
   return ev.contact + (ev.finish - ev.contact) * Math.min(1, phase - 2);
 }
+
+// Timing within the three phases of a stroke. The body leads a long swing,
+// waits on a late cut and settles early on a block. The bat itself stays
+// on its tracked or simulated path. Each curve passes through 0,1,2,3.
+const TIMING = {
+  //                  pickup, transfer, finish, lead elbow
+  forward_defence:    [0.12, 0.38, 0.58, 0.84],
+  back_defence:       [0.08, 0.24, 0.50, 0.56],
+  straight_drive:     [0.22, 0.36, 0.16, 1],
+  cover_drive:        [0.24, 0.40, 0.12, 1],
+  lofted_drive:       [0.34, 0.28, -0.2, 0.94],
+  back_foot_punch:    [0.16, 0.22, 0.35, 0.72],
+  flick:              [0.14, 0.18, 0.08, 0.33],
+  square_cut:         [0.24, 0.08, 0.18, 0.24],
+  late_cut:           [0.12, -0.3, 0.34, 0.16],
+  pull:               [0.26, 0.36, 0.04, 0.2],
+  hook:               [0.32, 0.31, -0.15, 0.14],
+  sweep:              [0.22, 0.42, 0.18, 0.12],
+  slog_sweep:         [0.34, 0.46, -0.18, 0.16],
+  reverse_sweep:      [0.28, 0.32, 0.12, 0.08],
+};
+
+export function bodyPhase(name, phase) {
+  const p = clamp(phase, 0, 3), i = Math.min(2, Math.floor(p)), u = p - i;
+  // Zero slope of the correction at each landmark avoids a kick at contact.
+  return p + (TIMING[name]?.[i] ?? 0) * 4 * u * u * (1 - u) * (1 - u);
+}
+
+export function leadElbow(name) { return TIMING[name]?.[3] ?? 0; }

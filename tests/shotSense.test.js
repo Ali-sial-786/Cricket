@@ -5,7 +5,7 @@
 // read into lifting the bat, walking or waggling between balls. Pure JS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ShotSense, FAMILIES, SENSE, scoreShots, weighShots, captureTime } from '../src/render/shotSense.js';
+import { ShotSense, FAMILIES, SENSE, scoreShots, weighShots, bodyPhase, leadElbow, captureTime } from '../src/render/shotSense.js';
 import { SHOTS, shotTrack, buildTrack } from './battingTracks.js';
 
 // The bat's +Y (up the handle) and +Z (its face) from its quaternion.
@@ -186,4 +186,17 @@ test('a direct return to the player’s own angled guard ends a drive', () => {
     assert.ok(out.some(o => o.state === 'follow' && o.engage > 0.90), `played the drive from a ${angle} degree guard`);
     assert.equal(out.at(-1).state, 'ready', `returned to a ${angle} degree guard`);
   }
+});
+
+test('all stroke profiles advance smoothly without moving the swing landmarks', () => {
+  for (const name of FAMILIES) {
+    for (let n = 0; n <= 3; n++) assert.equal(bodyPhase(name, n), n, name);
+    assert.ok(leadElbow(name) > 0 && leadElbow(name) <= 1, name);
+    for (let i = 1; i <= 360; i++) {
+      const delta = bodyPhase(name, i / 120) - bodyPhase(name, (i - 1) / 120);
+      assert.ok(delta > 0 && delta < 2 / 120, name);
+    }
+  }
+  assert.ok(bodyPhase('late_cut', 1.5) < bodyPhase('square_cut', 1.5));
+  assert.ok(bodyPhase('sweep', 2.5) > bodyPhase('slog_sweep', 2.5));
 });
