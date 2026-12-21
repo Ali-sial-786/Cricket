@@ -15,6 +15,7 @@ import { battingGripAngle } from './gear.js';
 import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
 import { shotFor, poseShot } from './shots.js';
+import { coverDriveBat, coverDriveBody, finishCoverDrive } from './coverDrive.js';
 import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw } from './legs.js';
 import { CONFIG } from '../config.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
@@ -1553,14 +1554,24 @@ export class BatterActor extends Actor {
   // The AI's shots are played with a real batter's body (motion capture,
   // src/render/shots.js) where there is one for the shot: its footwork, knees,
   // hips, trunk and head, time-warped onto the plan and fitted to the plan's
-  // feet, with the hands on the physics bat. It takes over from the
-  // procedural stance as the ball is released and hands back once the shot
-  // has been held; anything else (and you) stays procedural.
+  // feet. The cover drive uses the capture for the trunk only and handles
+  // its own recovery step. Your controller-driven figure stays procedural.
   updateBatting(dt, batPos, batQuat, opts) {
     const p = opts.plan;
     this.poseKey = 'bat';
     const use = !opts.head && p && p.feet && p.shot && !(p.adv > 0) && !(opts.adv > 0.001) ? this.mocapFor(p) : null;
-    const w = use ? this.mocapWeight(opts.t, p) : 0;
+    const cover = use?.name === 'cover_drive';
+    const w = cover ? sstep(p.t0, p.t0 + 0.15, opts.t) : use ? this.mocapWeight(opts.t, p) : 0;
+    if (cover && w > 0) {
+      this.bat.position.copy(batPos);
+      this.bat.quaternion.copy(batQuat);
+      coverDriveBat(this.bat, p, opts.t);
+      batPos = this.bat.position;
+      batQuat = this.bat.quaternion;
+      // A blend can solve the arms several times. Limit elbow travel once
+      // per displayed frame, at the headset's actual refresh rate.
+      this._gframe = opts.t; this._gdt = dt;
+    }
     if (w < 1) this.batProcedural(dt, batPos, batQuat, opts);
     if (w <= 0) { this.steadyLegs(dt); return; }
     const h = this.h;
@@ -1572,7 +1583,8 @@ export class BatterActor extends Actor {
       snap.hipsP.x += -dz / sc; snap.hipsP.z += dx / sc;
       legsNow(h, this._legN || (this._legN = {}));
     }
-    this.mocapBody(batPos, batQuat, opts, use);
+    if (cover) coverDriveBody(this, opts, use.shot, STANCE, STANCE_MID);
+    else this.mocapBody(batPos, batQuat, opts, use);
     if (snap) {
       legsNow(h, this._legM || (this._legM = {}));
       h.blendFrom(snap, w);
@@ -1580,9 +1592,12 @@ export class BatterActor extends Actor {
       const P = this._legP || (this._legP = {});
       legsBlend(h, this._legN, this._legM, w, P);
       h.update(); h.clearFoot('L', P.L); h.clearFoot('R', P.R);          // (the blend of two grounded poses can dip a toe)
-      this.gripBat(batPos, batQuat, this._elbowUp);
+      if (!cover) this.gripBat(batPos, batQuat, this._elbowUp);
     }
-    if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
+    if (cover) {
+      finishCoverDrive(this, opts);
+      this._gframe = this._gdt = undefined;
+    } else if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
     else h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
     this.steadyLegs(dt);
   }
@@ -2323,7 +2338,7 @@ export class BatterActor extends Actor {
   // A value that may change at most `rate` per second from what it was last
   // frame (S[side]; S[nm('b', side)] keeps last frame's while gripBat runs more
   // than once in a frame). The frame and its length come from _gframe / _gdt
-  // when the caller sets them (your figure), else each call is a 72 Hz frame.
+  // when the caller sets them, else each call is a 72 Hz frame.
   limitStep(S, side, v, rate) {
     const fr = this._gframe ?? null, dt = this._gdt ?? 1 / 72, bk = nm('b', side);
     if (fr == null || S.f !== fr) { S.bL = S.L; S.bR = S.R; S.f = fr; }
@@ -2343,8 +2358,8 @@ export class BatterActor extends Actor {
     const D = _v1.subVectors(at, sh); if (D.lengthSq() < 1e-8) return; D.normalize();
     const n = _v2.subVectors(pole, sh), len = n.length();
     n.addScaledVector(D, -n.dot(D));
-    // (your figure: from last frame's bend direction, at most POLE_RATE a second, however often gripBat runs;
-    // the AI: from the last call's, 0.3 rad a call)
+    // With a frame time, turn at most POLE_RATE a second however often gripBat runs.
+    // Otherwise turn at most 0.3 rad from the last call's bend direction.
     const fr = this._gframe ?? null;
     if (fr != null && S.pf !== fr) { (S.pbL ||= new THREE.Vector3()).copy(S.L); (S.pbR ||= new THREE.Vector3()).copy(S.R); S.pokL = S.okL; S.pokR = S.okR; S.pf = fr; }
     const prev = fr != null ? _v3.copy(S[nm('pb', side)]) : S[side], step = fr != null ? POLE_RATE * Math.min(this._gdt ?? 1 / 72, 0.05) : 0.3;

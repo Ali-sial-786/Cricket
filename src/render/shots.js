@@ -85,7 +85,8 @@ export function shotFor(type, want = null) {
 
 const _q = new THREE.Quaternion(), _p = new THREE.Vector3();
 const BIT = (names) => names.reduce((m, n) => m | (1 << ['hips', 'spine', 'chest', 'neck', 'head', 'shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR', 'hipL', 'kneeL', 'ankleL', 'hipR', 'kneeR', 'ankleR'].indexOf(n)), 0);
-export const SHOT_BODY = BIT(['hips', 'spine', 'chest', 'neck', 'head', 'hipL', 'kneeL', 'ankleL', 'hipR', 'kneeR', 'ankleR']);
+export const SHOT_TRUNK = BIT(['hips', 'spine', 'chest']);
+export const SHOT_BODY = SHOT_TRUNK | BIT(['neck', 'head', 'hipL', 'kneeL', 'ankleL', 'hipR', 'kneeR', 'ankleR']);
 
 // Pose from shot `s` (an entry of shots.json) at `time` (s from its stance);
 // the hips translation goes with the hips bone, scaled to the figure's legs.

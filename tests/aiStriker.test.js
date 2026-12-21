@@ -66,3 +66,65 @@ test('AI striker: drives, pulls, flicks and blocks without a joint flipping, sin
   }
   assert.ok(seen.size >= 4, 'several kinds of stroke: ' + [...seen].join(', '));
 });
+
+test('cover drive: stride, contact, two-handed finish and recovery at headset rates', { skip }, async () => {
+  const M = await load();
+  // Repeat the comparison ball at three rates, then vary the time to take
+  // the stride and the distance the batter has to reach across the crease.
+  for (const [hz, pace, line] of [[72, 125, 0.25], [90, 125, 0.25], [120, 125, 0.25], [72, 150, 0.42], [90, 95, 0.57]]) {
+    const seed = 11, dt = 1 / hz, ai = new M.AIBatter(), world = new M.PhysicsWorld(M.CONFIG, seed);
+    ai.setDifficulty('hard'); ai.aggression = 0.65;
+    world.addBat('ai', ai, undefined, 1);
+    const delivery = M.machineDelivery({ paceKmh: pace, length: 3.55, line }, null);
+    world.launch({ pos: delivery.releasePos, vel: delivery.vel, spin: delivery.spin, swing: delivery.swing, seamDeg: delivery.seamDeg, seamRandomScale: 0 });
+    const view = new M.BatterView(new THREE.Scene(), ai);
+    view.show(true);
+    const a = view.actor, h = a.h, pos = (name) => h.worldPos(name, new THREE.Vector3());
+    const label = `${pace} km/h at ${hz} Hz, line ${line} m`;
+    let prev = null, bounce = false, hit = false, strike = false, extension = false, finish = false;
+    for (let i = -hz; i <= Math.ceil(2.5 * hz); i++) {
+      const t = i * dt, key = label + ', frame ' + i;
+      if (t >= -0.38) ai.setReady(-0.38);
+      if (i === 0) ai.planDelivery(world.ball.clone(), 0, M.makeRng(seed * 7919 + 13));
+      if (i >= 0) {
+        world.advanceTo(t);
+        for (const e of world.drainEvents()) {
+          if (e.type === 'bounce' && !bounce) { bounce = true; ai.adjust(world.ball.clone(), world.time); }
+          if (e.type === 'bat') hit = true;
+        }
+      }
+      view.update(t, dt, i >= 0 ? world.ball.pos : null);
+      h.update();
+      const head = pos('head'), foot = pos('ankleL'), bat = a.bat.quaternion.clone();
+      if (i >= 0) {
+        const p = ai.plan, d = t - ai.currentTc(t);
+        assert.equal(a._mUse?.name, 'cover_drive', key);
+        assert.ok(foot.distanceTo(prev.foot) < 5 * dt, key + ' ankle jumps');
+        assert.ok(head.distanceTo(prev.head) < 4.5 * dt, key + ' head jumps');
+        assert.ok(bat.angleTo(prev.bat) < 31 * dt, key + ' bat flips');
+        assert.ok(a.gripErr < 0.006, key + ' glove leaves handle');
+        assert.ok(h.guardLift < 0.015, key + ' sinks into turf');
+        if (d > -0.04 && d < 0.65) {
+          assert.ok(Math.hypot(foot.x - p.feet.L[0], foot.z - p.feet.L[1]) < 0.002, key + ' planted front foot slides');
+          assert.ok(foot.y < h.ankleHeight + 0.015, key + ' front foot lifts');
+        }
+        if (Math.abs(d) <= dt / 2) {
+          strike = true;
+          // view.pose is the unmodified pose supplied by the physics bat.
+          assert.ok(a.bat.position.distanceTo(view.pose.p) < 1e-6, key + ' bat misses contact position');
+          assert.ok(bat.angleTo(new THREE.Quaternion().copy(view.pose.q)) < 1e-6, key + ' face changes at contact');
+          assert.ok(Math.abs(head.z - foot.z) < 0.12, key + ' head falls away');
+          assert.ok(pos('elbowL').y > pos('handL').y, key + ' lead elbow drops');
+        }
+        if (d > 0.08 && d < 0.19 && a.bat.position.z < p.Hc.z - 0.1) extension = true;
+        if (d > 0.28 && d < 0.55 && a.bat.position.y > head.y && pos('ankleR').y > 0.15) finish = true;
+      }
+      prev = { foot, head, bat };
+    }
+    assert.ok(hit, label + ' misses ball');
+    assert.ok(strike, label + ' never sampled contact');
+    assert.ok(extension, label + ' fails to extend through the ball');
+    assert.ok(finish, label + ' missing high finish on the back toe');
+    assert.ok(prev.foot.distanceTo(new THREE.Vector3(-0.31, h.ankleHeight, -1.4)) < 0.03, label + ' fails to return to guard');
+  }
+});

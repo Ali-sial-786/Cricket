@@ -23,6 +23,28 @@ reported, not judged. env: `RUNS` (cost runs per side, default 2), `GPU=1` (the 
 `BASE_ROOT` is any tree with `index.html`, `src`, `assets` (three.js is taken from this repo's
 `node_modules` when the base has none), e.g. `git archive main index.html src assets | tar -x -C /tmp/base`.
 
+## coverDrive.mjs
+
+    node tools/harness/run.mjs tools/harness/scenarios/coverDrive.mjs <out>
+    GAME_ROOT=<checkpoint tree> node tools/harness/run.mjs tools/harness/scenarios/coverDrive.mjs <before>
+    node --test tests/aiStriker.test.js
+
+Compare the AI cover drive from the side and the bowler's end. The batter and ball use the game's
+physics and views. Other players stay still for a clean comparison. A 125 km/h machine delivery
+(length 3.55 m, line 0.25 m, seed 11) reaches the bat at 0.515 s. The scenario checks the shot and
+hit, logs the outgoing velocity and draw count, and saves seven pairs of pictures. Each filename
+gives the sample number plus 1000 at 120 Hz. Compare `side1052.jpg` for the stride, `front1062.jpg`
+for impact and `side1110.jpg` for the finish. Set `SEQUENCE=side` for 60 fps from preparation to
+recovery or `SEQUENCE=front` for 120 fps around contact. These are capture rates on a simulated clock.
+
+Watch the plant before contact, the eyes staying down and the hands extending before the bat
+finishes over the shoulder. References for those cues include [Sikana's cover drive lesson](https://www.sikana.tv/en/sport/cricket/cover-drive),
+the YouTube footage in [UCF101](https://www.crcv.ucf.edu/data/UCF101.php)
+(`CricketShot_g22_c02` and `CricketShot_g22_c05`, around 4 s) and the gameplay trailers for
+[Cricket 22](https://store.steampowered.com/app/1701380/Cricket_22/) and
+[Cricket 24](https://store.steampowered.com/app/2358260/Cricket_24/).
+The rotation of the trunk comes from the existing cover drive in `assets/anim/shots.bin`.
+
 ## smoke.mjs
 
     node tools/harness/run.mjs tools/harness/scenarios/smoke.mjs <out>
