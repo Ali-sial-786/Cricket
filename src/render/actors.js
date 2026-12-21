@@ -1565,7 +1565,7 @@ export class BatterActor extends Actor {
     if (cover && w > 0) {
       this.bat.position.copy(batPos);
       this.bat.quaternion.copy(batQuat);
-      coverDriveBat(this.bat, p, opts.t);
+      coverDriveBat(this.bat, p, opts.t, BAT_GEO);
       batPos = this.bat.position;
       batQuat = this.bat.quaternion;
       // A blend can solve the arms several times. Limit elbow travel once

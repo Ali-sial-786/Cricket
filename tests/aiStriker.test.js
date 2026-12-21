@@ -71,16 +71,19 @@ test('cover drive: stride, contact, two-handed finish and recovery at headset ra
   const M = await load();
   // Repeat the comparison ball at three rates, then vary the time to take
   // the stride and the distance the batter has to reach across the crease.
-  for (const [hz, pace, line] of [[72, 125, 0.25], [90, 125, 0.25], [120, 125, 0.25], [72, 150, 0.42], [90, 95, 0.57]]) {
+  const cases = [[72, 125, 0.25], [90, 125, 0.25], [120, 125, 0.25],
+    [72, 150, 0.42], [90, 95, 0.57], [120, 150, 0.25, 2.5]];
+  for (const [hz, pace, line, length = 3.55] of cases) {
     const seed = 11, dt = 1 / hz, ai = new M.AIBatter(), world = new M.PhysicsWorld(M.CONFIG, seed);
     ai.setDifficulty('hard'); ai.aggression = 0.65;
     world.addBat('ai', ai, undefined, 1);
-    const delivery = M.machineDelivery({ paceKmh: pace, length: 3.55, line }, null);
+    const delivery = M.machineDelivery({ paceKmh: pace, length, line }, null);
     world.launch({ pos: delivery.releasePos, vel: delivery.vel, spin: delivery.spin, swing: delivery.swing, seamDeg: delivery.seamDeg, seamRandomScale: 0 });
     const view = new M.BatterView(new THREE.Scene(), ai);
     view.show(true);
     const a = view.actor, h = a.h, pos = (name) => h.worldPos(name, new THREE.Vector3());
-    const label = `${pace} km/h at ${hz} Hz, line ${line} m`;
+    const label = `${pace} km/h at ${hz} Hz, line ${line} m, length ${length} m`;
+    const { toeY, bladeHalf, sweetY } = ai.geom;
     let prev = null, bounce = false, hit = false, strike = false, extension = false, finish = false;
     for (let i = -hz; i <= Math.ceil(2.5 * hz); i++) {
       const t = i * dt, key = label + ', frame ' + i;
@@ -108,11 +111,23 @@ test('cover drive: stride, contact, two-handed finish and recovery at headset ra
           assert.ok(Math.hypot(foot.x - p.feet.L[0], foot.z - p.feet.L[1]) < 0.002, key + ' planted front foot slides');
           assert.ok(foot.y < h.ankleHeight + 0.015, key + ' front foot lifts');
         }
+        if (Math.abs(d) < 0.08) {
+          // Check all four corners, including the lower edge of a tilted blade.
+          for (const x of [-bladeHalf.x, bladeHalf.x]) for (const z of [-bladeHalf.z, bladeHalf.z]) {
+            const toe = new THREE.Vector3(x, toeY, z).applyQuaternion(bat).add(a.bat.position);
+            assert.ok(toe.y >= 0, key + ' toe buried in pitch');
+          }
+        }
         if (Math.abs(d) <= dt / 2) {
           strike = true;
-          // view.pose is the unmodified pose supplied by the physics bat.
-          assert.ok(a.bat.position.distanceTo(view.pose.p) < 1e-6, key + ' bat misses contact position');
+          // On low balls the grip can rise along the blade. The contact plane,
+          // edge lines and the ball's contact point must still match physics.
           assert.ok(bat.angleTo(new THREE.Quaternion().copy(view.pose.q)) < 1e-6, key + ' face changes at contact');
+          const shift = a.bat.position.clone().sub(view.pose.p).applyQuaternion(bat.clone().invert());
+          assert.ok(Math.hypot(shift.x, shift.z) < 1e-6, key + ' face or edge moves off the ball');
+          assert.ok(shift.y >= -1e-6 && sweetY - shift.y > toeY, key + ' contact outside blade');
+          if (pace === 125) assert.ok(shift.length() < 1e-6, key + ' unnecessary grip adjustment');
+          if (length === 2.5) assert.ok(shift.y > 0.1, key + ' expected a low half-volley');
           assert.ok(Math.abs(head.z - foot.z) < 0.12, key + ' head falls away');
           assert.ok(pos('elbowL').y > pos('handL').y, key + ' lead elbow drops');
         }

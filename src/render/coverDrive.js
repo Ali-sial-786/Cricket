@@ -14,7 +14,7 @@ const left = new THREE.Vector3(), right = new THREE.Vector3();
 const poleL = new THREE.Vector3(), poleR = new THREE.Vector3();
 
 // +Y along the handle, +Z out of the face. All scratch storage is shared
-// across frames. Only the visual bat is shaped outside the contact window.
+// across frames. Keep the physics bat's face plane through contact.
 function blade(ax, ay, az, fx, fy, fz) {
   y.set(ax, ay, az).normalize();
   x.crossVectors(y, z.set(fx, fy, fz)).normalize();
@@ -22,7 +22,7 @@ function blade(ax, ay, az, fx, fy, fz) {
   return q.setFromRotationMatrix(mat.makeBasis(x, y, z));
 }
 
-export function coverDriveBat(bat, p, t) {
+export function coverDriveBat(bat, p, t, geom) {
   const d = t - p.Tc;
   const gather = sstep(p.t0, p.tCommit, t);
   const release = sstep(0.59, 1.015, d);
@@ -65,6 +65,16 @@ export function coverDriveBat(bat, p, t) {
     // Unwind in front, passing through horizontal before the toe goes down.
     rot.slerp(blade(-0.46, 0.04, 0.89, 0.08, 1, 0), release);
     rot.slerp(blade(-0.07, 0.93, -0.35, 0, 0, -1), sstep(0.32, 1, recover));
+  }
+
+  // The AI aims its sweet spot at even the lowest half-volley. With the
+  // longer VR blade that can bury the toe. Raise the hands along the bat
+  // so the ball meets it lower on the same face, clear of the turf. Ease
+  // into the correction before impact so the wrists never snap upwards.
+  const lift = 0.01 - (p.Hc.y + geom.toeY);
+  if (lift > 0 && d > -0.135 && d < 0.12) {
+    const w = sstep(-0.135, -0.02, d) * (1 - sstep(0.02, 0.12, d));
+    pos.addScaledVector(y.copy(up).applyQuaternion(rot), lift * w);
   }
 }
 
