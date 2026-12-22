@@ -67,7 +67,8 @@ players: a shot of `tests/battingTracks.js` by its name (none given: all of them
 he wore the headset (his tracked ears and wrists: noisy, and his hands often nearer his body than a real player's); `mouse:<swing>`, a
 flick of the mouse on a monitor (`straight`, `off`, `leg`, `block`, `slow`; `_short` after it for a short ball, `_sweep` with the sweep
 key held; `reverse_sweep`); `button:<sweep>`, a player who stays standing with the sweep button held (`still`, `sweep`, `slog_sweep`,
-`reverse_sweep`). They are made in `tools/strokes/own.mjs`. `AT`: seconds into the track (`coach:`, from contact); `VIEWS` as above.
+`reverse_sweep`). `+out`, `+side` or `+legside` after any of them: the same while the game takes you down the pitch and back, or
+across the crease (`pull+out`). They are made in `tools/strokes/own.mjs`. `AT`: seconds into the track (`coach:`, from contact); `VIEWS` as above.
 
 ## smoke.mjs
 
