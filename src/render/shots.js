@@ -2,6 +2,9 @@
 // retargeted onto the game's 17-bone Humanoid by tools/video_shots/build_video_shots.mjs
 // (from the owner's labelled coaching video; tools/build_shots.mjs built the earlier mimem.ai set).
 //
+// The strokes themselves are no longer played from these: strokes.js has them (DECISIONS.md,
+// "Strokes from footage"). What is still read is the sweep's kneel (actors.js sweepTemplate).
+//
 //   loadShots()                   once, beside loadClips(); fails soft
 //   shotsReady()                  false -> callers keep the procedural body
 //   shotFor(type, want)           the capture to use for a game shot type (or null)

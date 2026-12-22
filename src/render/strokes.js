@@ -102,6 +102,42 @@ STROKES.push = { ...STROKES.forward_defence, hold: 0,
   bat: [[0.12, [0.21, -0.33, 0.36], [0.03, -0.9, 0.36], 0], [0.3, [0.21, -0.3, 0.38], [0.03, -0.88, 0.45], 0], [0.6, [0.21, -0.32, 0.34], [0.03, -0.93, 0.35], 0]] };
 STROKES.charge = { ...STROKES.lofted_drive };
 
+// Strokes only you play (the AI striker has none of them): the body for your own figure, your hands have the bat (playerBody.js).
+// Off the back foot, standing tall: a straight drive without the stride.
+STROKES.back_foot_punch = { foot: 'back', elbow: 0.8, heel: 0.3, turn: 0.25,
+  body: [[-0.34, 2, -16, 6, 2, 0.42, 0.82], [-0.17, 6, -14, 7, 1, 0.34, 0.84], [0, 16, 8, 8, 4, 0.4, 0.86], [0.12, 22, 20, 7, 3, 0.44, 0.86], [0.32, 26, 30, 5, 1, 0.48, 0.86], [0.75, 24, 28, 5, 1, 0.48, 0.86]] };
+// Down on the back knee, head over the front one, chest opening to midwicket behind the bat and no further.
+STROKES.sweep = { foot: 'kneel', elbow: 0.1, heel: 1, turn: 0.35,
+  body: [[-0.34, 6, -14, 9, 6, 0.44, 0.74], [-0.17, 10, -12, 15, 14, 0.54, 0.58], [0, 28, 28, 25, 24, 0.6, 0.44], [0.12, 44, 58, 22, 27, 0.62, 0.42], [0.32, 60, 88, 10, 22, 0.62, 0.42], [0.75, 60, 88, 9, 20, 0.62, 0.43]] };
+// The same knee down, a full swing up and over midwicket: the chest comes up as he goes through with it.
+STROKES.slog_sweep = { foot: 'kneel', elbow: 0.1, heel: 1, turn: 0.35,
+  body: [[-0.34, 6, -18, 8, 4, 0.44, 0.75], [-0.17, 14, -16, 13, 9, 0.52, 0.6], [0, 38, 38, 20, 18, 0.6, 0.46], [0.12, 54, 66, 14, 16, 0.62, 0.45], [0.32, 68, 92, 3, 6, 0.62, 0.46], [0.75, 68, 92, 2, 5, 0.62, 0.47]] };
+// The other way round: he opens up to the bowler as the bat goes back over the front leg, and it takes his chest back to point.
+STROKES.reverse_sweep = { foot: 'kneel', elbow: 0, heel: 1, turn: 0.3,
+  body: [[-0.34, 10, 0, 8, 6, 0.46, 0.74], [-0.17, 40, 58, 14, 18, 0.56, 0.58], [0, 34, 44, 20, 28, 0.62, 0.44], [0.12, 26, 24, 24, 27, 0.62, 0.42], [0.32, 18, 6, 27, 20, 0.6, 0.42], [0.75, 18, 6, 26, 19, 0.6, 0.43]] };
+
+// Where your own figure's feet go in a stroke, from where they were: the front foot [off, forward], the back foot
+// [off, forward] (m), and how far the front one opens on top of what the hips turn it (rad).
+const OWN_FEET = {
+  forward_defence: [0.05, 0.35, 0, 0, 0.25], back_defence: [0, -0.14, 0.05, -0.18, 0.1], straight_drive: [0.02, 0.33, 0, 0, 0.2], cover_drive: [0.1, 0.32, 0, 0, 0.2],
+  lofted_drive: [0.04, 0.32, 0, 0, 0.15], back_foot_punch: [0, -0.1, 0.05, -0.17, 0.1], flick: [-0.1, 0.2, 0, 0, 0.2], square_cut: [0, 0, 0.08, -0.16, 0.05], late_cut: [0, 0, 0.08, -0.16, 0],
+  pull: [-0.14, 0.04, 0.08, -0.14, 0.35], hook: [-0.14, 0.02, 0.08, -0.14, 0.35], sweep: [0.05, 0.35, 0, 0, 0.2], slog_sweep: [-0.05, 0.35, 0, 0, 0.25], reverse_sweep: [0.08, 0.35, 0, 0, 0.1],
+};
+export const ownFeet = (name) => OWN_FEET[name];
+// The body at d (s from contact) for your own figure: [ , hips, chest, lean off, lean to the bowler (deg), weight on the front
+// foot, pelvis height (m), the back heel up (rad), how far the knees go with the ball (0..1), which way that is for the front one (deg)].
+export const ROW = 10;
+export function strokeRow(name, d, out) {
+  const D = STROKES[name], front = D.foot === 'front';
+  curve(D.body, d, out);
+  out[7] = (0.25 * sstep(-0.16, 0, d) + 0.75 * D.heel * sstep(-0.05, 0.28, d)) * (front ? 1 : 0.8);
+  out[8] = front ? sstep(-0.3, -0.06, d) : 0; out[9] = D.knee || 98;
+  return out;
+}
+// A stroke's phase (shotSense.js: 0 stance, 1 top of the backlift, 2 contact, 3 finish) as d.
+const PHASE = [-0.34, -0.17, 0, 0.32];
+export function phaseTime(p) { const i = clamp(Math.floor(p), 0, 2); return mix(PHASE[i], PHASE[i + 1], clamp(p - i, 0, 1)); }
+
 const NAMES = { defend: 'forward_defence', backdef: 'back_defence', flick: 'flick' };
 // The stroke a plan is played with.
 export function strokeName(p) {
@@ -144,9 +180,11 @@ export function offTurf(p, q) {
   p.x += 2 * (q.x * q.y - q.z * q.w) * k; p.y += low; p.z += 2 * (q.y * q.z + q.x * q.w) * k;
 }
 const facingYaw = (deg) => HALF + deg * RAD;
+// How much of the trunk's lean each part of it takes.
+export const TILT = { hips: 0.5, spine: 1.2, chest: 1.35 };
 // A part of the trunk facing f (deg), tilted with the trunk's line A: `share` of its lean, all of it leaning back.
 const _tx = V(), _tq = Q();
-function trunkQuat(A, f, share, out) {
+export function trunkQuat(A, f, share, out) {
   const l = hyp(A.x, A.z), a = l > 1e-6 ? Math.acos(clamp(A.y, -1, 1)) / l : 0, c = Math.cos(f * RAD), s = -Math.sin(f * RAD);
   const back = Math.min(0, A.x * c + A.z * s) * (1 - share), x = A.x * share + c * back, z = A.z * share + s * back, n = hyp(x, z);
   if (n > 1e-6) out.setFromAxisAngle(_tx.set(z / n, 0, -x / n), n * a); else out.identity();
@@ -504,7 +542,6 @@ function spline(rows, t) {
 
 // ------------------------------------------------------------------ the figure
 const hip = V(), sh = V(), poleL = V(), poleR = V(), footL = V(), footR = V(), want = V(), have = V(), gaze = V(), ax = V();
-const TILT = { hips: 0.5, spine: 1.2, chest: 1.35 };
 
 // Where a foot is at d: its spot, its lift, its yaw and how far the heel is off the ground.
 function footAt(so, side, d, out) {

@@ -1789,7 +1789,7 @@ export class BatterActor extends Actor {
     h.update();
     const chest = h.worldPos('chest', _c), yp = o.yawPoint || batPos;
     const hx = yp.x - chest.x, hz = yp.z - chest.z;
-    const yaw = clamp(Math.atan2(hx * c - hz * s, Math.max(0.05, hx * s + hz * c)), -1.3, 1.45);
+    const yaw = clamp(Math.atan2(hx * c - hz * s, Math.max(0.05, hx * s + hz * c)), o.closed ?? -1.3, 1.45);
     const yh = yaw * 0.2, ys = yaw * 0.3, yc = yaw * 0.44;
     h.addRot('hips', 0, yh, 0);
     h.addRot('spine', 0, ys, 0);

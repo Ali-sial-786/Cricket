@@ -7,9 +7,9 @@
 //   head back over the back foot       the back foot goes back, the front foot follows
 //   across                             both follow, the nearer one first
 //   right down (a sweep)               a long stride with the back knee to go down behind it
-// and during a stroke the feet do what the AI batter's do for that shot
-// (pattern: its captured feet at contact against its stance, from
-// src/render/playerBody.js), as far as your head allows.
+// and during a stroke the feet do what that stroke's do (pattern: how far
+// each goes from where it was, src/render/strokes.js ownFeet), as far as your
+// head allows.
 // Standing still for a while brings them back to a stance under you.
 //
 // Pure JS (no three.js), deterministic; its state is plain data (save / load).
@@ -107,8 +107,11 @@ export class Footwork {
     // where the feet are (or are landing), in the stance's frame; how fast your head goes in it
     const pL = toS(L.m ? L.m.tx : L.x, L.m ? L.m.tz : L.z, _pL), pR = toS(R.m ? R.m.tx : R.x, R.m ? R.m.tz : R.z, _pR);
     const vx = S.vx * cs - S.vz * sn, vz = S.vx * sn + S.vz * cs;
-    // the stroke's footwork is measured from where the feet were when it began
-    if (E > 0.12 && i.pat) { if (!S.anchor) S.anchor = { Lx: pL.x, Lz: pL.z, Rx: pR.x, Rz: pR.z, pL: null, pR: null }; }
+    // the stroke's footwork is measured from where the feet were when it began (a foot already on its way: along the
+    // pitch from where it set off, so a stride your head has called for is not made twice)
+    if (E > 0.12 && i.pat) {
+      if (!S.anchor) S.anchor = { Lx: pL.x, Lz: L.m ? toS(L.m.fx, L.m.fz, _q).z : pL.z, Rx: pR.x, Rz: R.m ? Math.min(pR.z, toS(R.m.fx, R.m.fz, _q).z) : pR.z, pL: null, pR: null };
+    }
     else if (E < 0.06) S.anchor = null;
 
     // ---- where each foot ought to be (its own place if that is still fine)
@@ -136,19 +139,19 @@ export class Footwork {
       const aLo = settle ? F.front - 0.08 : F.frontMin, aHi = settle ? want + 0.1 : want + F.frontSlack;
       if (a < aLo || a > aHi || offL < xLo - 0.03 || offL > xHi + 0.03) xz(tL, hx - ax + 0.03 + vx * lead, hz - want + vz * lead);
       // a stroke: the feet the shot has, from where they were, as far as the head allows.
-      // Each foot goes there once (again only if the shot turned out to be another one):
-      // after that it stays planted until your head moves it.
+      // Each foot goes there once (again only if the shot turned out to be another one; while it
+      // is in the air it follows the shot): after that it stays planted until your head moves it.
       if (S.anchor && i.pat && E > 0.12) {
         const A = S.anchor, p = i.pat, pin = i.pin && i.pin.k > 0;
         const pl = hyp(p.Lx, p.Lz), pr = hyp(p.Rx, p.Rz);
         if (pr > 0.05 && !pin && b >= bLo && b <= bHi) {
           const z = clamp(A.Rz + p.Rz, hz + 0.08, hz + bHi), x = clamp(A.Rx + p.Rx, hx - F.xHi, hx - F.xLo + 0.05);
-          if (!A.pR || hyp(x - A.pR.x, z - A.pR.z) > 0.2) { A.pR = { x, z }; xz(tR, x, z); thrR = 0.06; }
+          if (!A.pR || R.m || hyp(x - A.pR.x, z - A.pR.z) > 0.2) { A.pR = xz(A.pR || {}, x, z); xz(tR, x, z); thrR = 0.06; }
         }
         if (pl > 0.05 && a >= aLo) {
           const ahead = F.front + 0.16 + F.lunge * lungeOf(tR.z, hz);
           const z = clamp(A.Lz + p.Lz, hz - ahead, hz - F.frontMin), x = clamp(A.Lx + p.Lx, hx - F.xHi - 0.1, hx - F.xLo + 0.2);
-          if (!A.pL || hyp(x - A.pL.x, z - A.pL.z) > 0.2) { A.pL = { x, z }; xz(tL, x, Math.min(z, tL.z)); thrL = 0.06; }
+          if (!A.pL || L.m || hyp(x - A.pL.x, z - A.pL.z) > 0.2) { A.pL = xz(A.pL || {}, x, z); xz(tL, x, Math.min(z, tL.z)); thrL = 0.06; }
         }
       }
     }

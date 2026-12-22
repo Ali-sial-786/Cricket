@@ -10,12 +10,12 @@
 //              the other hand is on the handle
 //   phase      where the bat is in a stroke, from its own angle and speed:
 //              0 stance .. 1 top of the backlift .. 2 contact .. 3 finish
-//   weights    soft weights over the shots the AI batter has captures for
-//              (src/render/shots.js), with hysteresis, settled at contact
+//   weights    soft weights over the strokes there are (src/render/strokes.js),
+//              with hysteresis, settled at contact
 //   engage     0 (no stroke: the body just follows your head and hands)
 //              .. 1 (a stroke is being played)
 //
-// The body (src/render/playerBody.js) is posed from the weighted captures at
+// The body (src/render/playerBody.js) is posed from the weighted strokes at
 // the phase the bat is really in. Pure JS: no three.js, deterministic, its
 // whole state is plain data (save() / load() for replays). Tested in
 // tests/shotSense.test.js.
@@ -46,7 +46,7 @@ export const SENSE = {
   rise: 16, fall: 6.5, // 1/s: how fast the body is taken into a stroke and let out of it (critically damped)
   wTau: 0.07,          // s: smoothing of the shot weights
   stay: 1.3,           // the leading shot's score counts this much more (hysteresis)
-  uRate: 2.2,          // the body moves through a capture at most this many times its real speed
+  uRate: 2.2,          // the body moves through a stroke at most this many times its real speed
   homeAfter: 1.0, homeTau: 0.5,   // s: where you took guard follows your head once you have been still this long
   offOn: 0.24,         // m: the other controller this near the top of the handle is "on the handle"
   flatFrom: [0.1, 0.4],  // stroke progress over which the blade's lie (upright / flat) comes to count for the swing plane
@@ -377,6 +377,7 @@ export class ShotSense {
 }
 
 // Capture time (s from its stance) for a phase: 1 -> the top of its backlift, 2 -> contact, 3 -> its finish.
+// (For a video capture; the strokes the figures play have their own: strokes.js phaseTime.)
 export function captureTime(phase, ev) {
   if (phase <= 1) return ev.top * clamp(phase, 0, 1);
   if (phase <= 2) return ev.top + (ev.contact - ev.top) * (phase - 1);

@@ -108,7 +108,9 @@ export function buildTrack(keys, { hz = 72, t0 = 100, noise = 1, extra = null, s
 
 // ---------------------------------------------------------------- the shots
 // A player 1.73 m tall (eyes 1.62 m standing), taking guard astride the
-// popping crease, head a little flexed in the stance.
+// popping crease, head a little flexed in the stance. After a finish over the
+// front shoulder the hands come back down in front of him, as they must: a man's own chest is in
+// the way of the straight line to his guard.
 const S = { head: [-0.25, 1.56, -1.05], look: [0, -0.05], hand: [0.02, 0.8, -0.98], toe: [0.1, -0.95, 0.28], face: [0, 0, -1] };
 const stance = (t, o = {}) => ({ t, ...S, ...o });
 const SIDE = [-0.45, 0.95, -1.0];            // the other controller down by the front hip (not on the handle)
@@ -155,7 +157,7 @@ export const SHOTS = {
       { t: 1.36, head: [-0.31, 1.48, -1.4], hand: [-0.5, 1.2, -1.72], toe: [-0.45, 0.45, -0.77], face: [-0.5, 0.6, 0.6] },
       { t: 1.55, head: [-0.31, 1.5, -1.4], look: [0.3, 0], hand: [-0.52, 1.48, -1.5], toe: [-0.4, 0.9, -0.15], face: [-0.4, 0.2, 0.9] },
       { t: 2.2, head: [-0.31, 1.5, -1.4], look: [0.3, 0], hand: [-0.52, 1.48, -1.5], toe: [-0.4, 0.9, -0.15], face: [-0.4, 0.2, 0.9] },
-      { t: 2.6, head: [-0.28, 1.53, -1.22], hand: [-0.2, 1.05, -1.3], toe: [-0.1, -0.2, -0.97], face: [0, 0.9, -0.3] },
+      { t: 2.6, head: [-0.28, 1.53, -1.22], hand: [-0.24, 1.08, -1.6], toe: [-0.1, -0.2, -0.97], face: [0, 0.9, -0.3] },
       stance(3.0), stance(3.6)],
   },
   cut: {
@@ -179,6 +181,7 @@ export const SHOTS = {
       { t: 1.32, head: [-0.35, 1.56, -0.88], hand: [-0.58, 1.24, -1.25], toe: [-0.05, 0.1, -1.0], face: [-0.98, 0, 0.1] },
       { t: 1.5, head: [-0.36, 1.58, -0.9], look: [0.9, 0], hand: [-0.62, 1.38, -0.92], toe: [-0.85, 0.35, 0.4], face: [-0.4, 0, 0.92] },
       { t: 2.1, head: [-0.36, 1.58, -0.9], look: [0.9, 0], hand: [-0.62, 1.38, -0.92], toe: [-0.85, 0.35, 0.4], face: [-0.4, 0, 0.92] },
+      { t: 2.5, head: [-0.31, 1.57, -0.97], look: [0.3, -0.1], hand: [-0.32, 1.14, -1.4], toe: [-0.25, -0.3, -0.92], face: [0, 0.95, -0.3] },
       stance(3.0), stance(3.6)],
   },
   hook: {
@@ -190,6 +193,7 @@ export const SHOTS = {
       { t: 1.32, head: [-0.4, 1.6, -0.84], hand: [-0.6, 1.58, -1.18], toe: [-0.05, 0.25, -0.97], face: [-0.98, 0, 0.1] },
       { t: 1.5, head: [-0.4, 1.61, -0.86], look: [1.1, 0.1], hand: [-0.66, 1.62, -0.85], toe: [-0.8, 0.4, 0.45], face: [-0.4, 0, 0.92] },
       { t: 2.1, head: [-0.4, 1.61, -0.86], look: [1.1, 0.1], hand: [-0.66, 1.62, -0.85], toe: [-0.8, 0.4, 0.45], face: [-0.4, 0, 0.92] },
+      { t: 2.55, head: [-0.33, 1.58, -0.96], look: [0.3, -0.1], hand: [-0.34, 1.16, -1.4], toe: [-0.25, -0.3, -0.92], face: [0, 0.95, -0.3] },
       stance(3.0), stance(3.6)],
   },
   sweep: {
@@ -201,6 +205,7 @@ export const SHOTS = {
       { t: 1.52, head: [-0.23, 1.1, -1.55], hand: [-0.42, 0.62, -1.68], toe: [-0.3, -0.1, -0.95], face: [-0.95, 0, 0.3] },
       { t: 1.7, head: [-0.24, 1.12, -1.53], look: [0.9, -0.1], hand: [-0.55, 0.95, -1.32], toe: [-0.85, 0.35, 0.4], face: [-0.4, 0, 0.9] },
       { t: 2.3, head: [-0.24, 1.12, -1.53], look: [0.9, -0.1], hand: [-0.55, 0.95, -1.32], toe: [-0.85, 0.35, 0.4], face: [-0.4, 0, 0.9] },
+      { t: 2.75, head: [-0.25, 1.25, -1.42], look: [0.3, -0.1], hand: [-0.24, 0.86, -1.86], toe: [-0.25, -0.3, -0.92], face: [0, 0.95, -0.3] },
       stance(3.4), stance(4.0)],
   },
   back_foot_punch: {
@@ -248,6 +253,7 @@ export const SHOTS = {
       { t: 1.18, head: [-0.38, 1.56, -1.12], hand: [-0.55, 1.15, -1.45], toe: [-0.35, 0.2, -0.92], face: [-0.9, 0.2, 0.35] },
       { t: 1.3, head: [-0.42, 1.6, -1.05], look: [1.2, 0.2], hand: [-0.62, 1.55, -0.98], toe: [-0.72, 0.5, 0.48], face: [-0.3, 0.2, 0.93] },
       { t: 1.9, head: [-0.42, 1.6, -1.05], look: [1.2, 0.2], hand: [-0.62, 1.55, -0.98], toe: [-0.72, 0.5, 0.48], face: [-0.3, 0.2, 0.93] },
+      { t: 2.35, head: [-0.34, 1.58, -1.05], look: [0.3, -0.1], hand: [-0.34, 1.16, -1.5], toe: [-0.25, -0.3, -0.92], face: [0, 0.95, -0.3] },
       stance(2.8, { off: SIDE }), stance(3.4, { off: SIDE })],
   },
   // Between balls: tapping the bat, shuffling weight, looking round, a twirl, the bat up on the shoulder.
