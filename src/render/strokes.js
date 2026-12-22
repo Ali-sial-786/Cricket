@@ -450,7 +450,7 @@ export class StrokeSolver {
     // back to guard: the bat comes down in front of him
     const up = D.bat.length > 0 && D.bat[D.bat.length - 1][2][1] > 0;
     from = this.hold(this.key(1.0), up ? BACK_UP : BACK_DOWN, from, up ? BACK_UP_TOE : BACK_DOWN_TOE, 0).q;
-    if (up) this.hold(this.key(1.19), BACK_MID, from, BACK_MID_TOE, 0);
+    this.hold(this.key(1.19), up ? BACK_MID : BACK_LOW, from, up ? BACK_MID_TOE : BACK_LOW_TOE, 0);          // (round his front knee)
     this.poseAt(this.Tp + 9, this.out); offTurf(this.out.p, this.out.q); this.key(1.38, this.out.p, this.out.q).row[3] -= this.advNow;
     this.seal();
     this.guard();
@@ -524,6 +524,7 @@ export class StrokeSolver {
 const _sp = [0, 0, 0], _sv = [0, 0, 0], _sr = [];
 const BACK_MID = [0.34, -0.36, 0.24], BACK_MID_TOE = [0.5, -0.8, 0.2];
 const BACK_UP = [0.26, -0.28, 0.3], BACK_UP_TOE = [0.4, -0.2, 0.9], BACK_DOWN = [0.32, -0.36, 0.18], BACK_DOWN_TOE = [0.14, -0.95, 0.12];
+const BACK_LOW = [0.33, -0.4, 0.13], BACK_LOW_TOE = [0.12, -0.97, -0.06];
 // Non-uniform Catmull-Rom (the bat keeps its speed through a key).
 function spline(rows, t) {
   const n = rows.length; let i = 0;

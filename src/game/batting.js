@@ -53,6 +53,7 @@ const WAIT_HURRY = 2.5, WAIT_CAP = 7, WAIT_CAP_WICKET = 13;
 // out too when the middle of the bat stays above `high` x standing for `highFor` s; never to a ball
 // coming at you above `short` x standing.
 const LOW = { on: 0.68, off: 0.76, bat: 0.3, swing: 3, hold: 0.12, high: 0.55, highFor: 0.15, short: 0.55 };
+const SWEEP_AT = -2.2;            // m along the pitch: where a sweep on a monitor meets the ball (xr/input.js SWEPT)
 const SWEEP_IN = 4.5, SWEEP_OUT = 3.5;   // 1/s: the sweep button's hold on your figure comes in over 0.22 s, goes over 0.29 s
 
 // The shot read-out. launch: degrees above the horizontal of the ball as it
@@ -89,7 +90,7 @@ export function runControls(input, off) {
 // the machine counts down) rather than in the frame the ball leaves the hand: the ball exactly as
 // world.launch will set it up (BallState.reset, then the delivery's position, velocity, spin, swing,
 // seam), and predict() is deterministic (no random seam: rng null), so the result is the same.
-// Returns { d, cT, cY, length, crease } (times from the release).
+// Returns { d, cT, cY, length, sweepY, crease } (times from the release).
 const _relBall = new BallState();
 export function releasePath(d) {
   const b = _relBall.reset();
@@ -97,8 +98,8 @@ export function releasePath(d) {
   if (d.spin) b.spin.copy(d.spin); else b.spin.set(0, 0, 0);
   b.swing = d.swing ?? 0; b.seamDeg = d.seamDeg ?? 0; b.seamRandomScale = 1; b.active = true;
   const pred = predict(b, { maxTime: 3, h: 1 / 240, stop: (bb) => bb.pos.z > 0.5 });
-  const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ);
-  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null };
+  const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ), f = crossingAtZ(pred, SWEEP_AT);
+  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, sweepY: f ? f.y : null, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null };
 }
 
 export class BattingSession {
@@ -267,8 +268,10 @@ export class BattingSession {
     const sweeping = R.buttons.squeeze.pressed || this.lowSweep;
     this.sweepK = clamp((this.sweepK || 0) + (sweeping ? SWEEP_IN : -SWEEP_OUT) * dt, 0, 1);
     this.sweepSlog = sweeping ? R.buttons.trigger.pressed || this.advance > 0.4 : this.sweepSlog;
-    // a reverse sweep: the middle of the bat swung toward the off side of your stance while sweeping
-    if (sweeping) { const s = this.sweepSide(); if (s.speed > 2.5) this.sweepReverse = s.off > 0.35; }
+    // a reverse sweep: the bat coming round from the leg side to the off (not where it is going: every sweep's bat goes out to
+    // the off side on its way round, and your figure would start down the wrong way; nor lifting it). The mouse's knows itself.
+    if (sweeping && !g.input.xr) this.sweepReverse = g.input.desktop.side < 0;
+    else if (sweeping) { const s = this.sweepSide(), turn = R.angVel.y; if (s.speed > 2.5 && s.up < 0.3 && Math.abs(turn) > 5) this.sweepReverse = turn < 0; }
     else if (this.sweepK <= 0) this.sweepReverse = false;
 
     if (this.lbw.active) return;
@@ -508,6 +511,7 @@ export class BattingSession {
       this.relPath = null;
       this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: P.cT != null ? t + P.cT : null, y: P.cY, length: P.length };
       this.atCrease = P.crease;   // (the height it would have passed you at)
+      if (!g.input.xr && P.sweepY != null) g.input.desktop.ballY = P.sweepY;     // (the mouse says nothing of height: its sweep goes to the ball's)
     }
     this.guardX = this.body().x;     // where you took guard: moving across neither makes nor saves a wide
     g.sample('whoosh', { gain: 0.5 }) || g.sfx.whoosh(d.vel.length() * 0.4);
@@ -697,14 +701,14 @@ export class BattingSession {
   }
 
   // Which way the middle of your bat is going across your stance (the stick turns it): its speed, and
-  // the share of that toward the off side (+1) or the leg side (-1).
+  // the share of that toward the off side (+1) or the leg side (-1), and up (+) or down.
   sweepSide() {
     const g = this.game, R = g.input.right, pose = g.playerBatProvider.curr.pose;
     if (_sweetY == null) _sweetY = new BatGeometry(CONFIG.bat).sweetY;
     pose.dirToWorld(_lever.set(0, _sweetY, 0), _lever);
     pointVelocity(_bv, R.linVel, R.angVel, _lever);
     const th = g.input.xr ? g.lookYaw || 0 : 0, sp = _bv.length();
-    return { speed: sp, off: sp > 1e-6 ? (_bv.x * Math.cos(th) - _bv.z * Math.sin(th)) / sp : 0 };
+    return { speed: sp, off: sp > 1e-6 ? (_bv.x * Math.cos(th) - _bv.z * Math.sin(th)) / sp : 0, up: sp > 1e-6 ? _bv.y / sp : 0 };
   }
 
   // The middle of your bat this frame (real velocity: the controller's plus its turning x the lever

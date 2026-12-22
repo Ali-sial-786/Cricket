@@ -36,7 +36,9 @@ export const FEET = {
   retarget: 3,                   // m/s: how fast the landing spot of a foot in the air may be moved
   teleport: 1.6,                 // m: further than this in one go is not a step (the rig was moved): the feet are just put there
   stumpX: 0.3, stumpZ: 0.27,     // the feet stay out of this box round the stumps (m, from the middle stump)
-  kneelBack: 0.46, kneelSide: 0.2, kneelFront: 0.2,
+  kneelBack: 0.64, kneelSide: 0.2, kneelFront: 0.18,   // m: right down, the back foot behind your head (its knee goes down in front of it, under the hips), both to the leg side of it, the front one ahead
+  kneelNear: 0.52, kneelFar: 0.95,                    // m: a back foot this far behind it is fine where it is (its knee can be down)
+  kneelStride: 0.1, kneelOver: -0.05, kneelAhead: 0.42,   // m: and a front foot this far ahead of it (Stride: going down; Over: once it has been put there)
   turnStep: 0.45,                // rad: turned this far (the stick) past the way a planted foot points, it steps round
   turnJump: 0.5,                 // rad in one frame: not a turn but the rig put back: the feet go with it
   yawMaxL: 1.0, yawMaxR: 1.45,   // rad: the feet turned toward the bowler at most (front, back)
@@ -59,7 +61,7 @@ export class Footwork {
   constructor() { this.reset(); }
   reset() {
     const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, m: null });
-    this.s = { init: false, L: foot(), R: foot(), hx: 0, hz: 0, vx: 0, vz: 0, cool: 0, anchor: null, steps: 0 };
+    this.s = { init: false, L: foot(), R: foot(), hx: 0, hz: 0, vx: 0, vz: 0, cool: 0, anchor: null, steps: 0, knelt: false };
   }
   save() { return structuredClone(this.s); }
   load(s) { this.s = structuredClone(s); }
@@ -70,6 +72,7 @@ export class Footwork {
   //      turn      rad the stroke has opened the hips (the feet pivot after them)
 //      heading   rad the stick has turned you from side-on (your stance turns with it; your feet step round)
 //      kneel     0..1 right down                          pin     { z, k }: your real back foot while a stumping is judged, or null
+  //      to        { x, z } where your head is going, if that is known (a monitor's), or null
   //      stumpsZ   the wicket's z (your feet stay out of it), or null
   //      maxStride m between the feet at most (legs only reach so far with the head where it is) }
   // The planner works in the frame of your stance (side-on, turned by `heading` about your head);
@@ -110,7 +113,7 @@ export class Footwork {
     // the stroke's footwork is measured from where the feet were when it began (a foot already on its way: along the
     // pitch from where it set off, so a stride your head has called for is not made twice)
     if (E > 0.12 && i.pat) {
-      if (!S.anchor) S.anchor = { Lx: pL.x, Lz: L.m ? toS(L.m.fx, L.m.fz, _q).z : pL.z, Rx: pR.x, Rz: R.m ? Math.min(pR.z, toS(R.m.fx, R.m.fz, _q).z) : pR.z, pL: null, pR: null };
+      if (!S.anchor) S.anchor = { Lx: pL.x, Lz: L.m ? toS(L.m.fx, L.m.fz, _q).z : pL.z, Rx: pR.x, Rz: R.m ? Math.min(pR.z, toS(R.m.fx, R.m.fz, _q).z) : pR.z, pL: null, pR: null, done: false };
     }
     else if (E < 0.06) S.anchor = null;
 
@@ -121,12 +124,23 @@ export class Footwork {
     const tL = xz(_tL, Lx0, Lz0), tR = xz(_tR, Rx0, Rz0);
     let thrL = 0.05, thrR = 0.05;
     if (kneel > 0.5) {
-      // right down: the back leg trails (its knee goes down), the front foot a stride ahead of it
-      xz(tR, hx - F.kneelSide, hz + F.kneelBack); xz(tL, hx - F.kneelSide + 0.1, hz - F.kneelFront);
-      const kb = Rz0 - hz, kx = hx - Rx0;
-      if (kb > 0.3 && kb < 0.85 && kx > 0 && kx < 0.45) xz(tR, Rx0, Rz0);
-      if (hyp(tL.x - Lx0, tL.z - Lz0) < 0.15) xz(tL, Lx0, Lz0);
+      // right down: the back leg trails (its knee goes down), the front foot a stride ahead of it. A planted foot stays
+      // wherever a knee can still go down behind you / your head still be over the front one; a stepping one goes to where
+      // your head will be as it lands
+      const cx = i.to ? i.to.x : hx, cz = i.to ? i.to.z : hz;
+      const kb = Rz0 - cz, kx = cx - Rx0, ka = cz - Lz0, kl = cx - Lx0;
+      if (R.m || !(kb > F.kneelNear && kb < F.kneelFar && kx > -0.12 && kx < 0.45)) {
+        const l = i.to ? 0 : R.m ? (1 - R.m.k) * R.m.dur : F.stepMax;
+        xz(tR, cx + vx * l - F.kneelSide, cz + vz * l + F.kneelBack);
+      }
+      if (!L.m && ka > F.kneelStride) S.knelt = true;
+      if (S.anchor) S.anchor.done = true;       // (these are the stroke's feet: getting up from it they do not go to the ones it has standing)
+      if (L.m || !(ka > (S.knelt ? F.kneelOver : F.kneelStride) && ka < F.kneelAhead && kl > -0.15 && kl < 0.35)) {
+        const l = i.to ? 0 : L.m ? (1 - L.m.k) * L.m.dur : F.stepMax;
+        xz(tL, cx + vx * l - F.kneelSide + 0.1, cz + vz * l - F.kneelFront);
+      }
     } else {
+      S.knelt = false;
       const settle = i.quiet > F.settleAfter && E < 0.05 && (i.crouch || 0) < 0.14;
       // back foot: fine anywhere from just behind the head to a full lunge behind it
       // (on the move the back foot keeps up; standing tall the legs do not reach a lunge)
@@ -141,7 +155,7 @@ export class Footwork {
       // a stroke: the feet the shot has, from where they were, as far as the head allows.
       // Each foot goes there once (again only if the shot turned out to be another one; while it
       // is in the air it follows the shot): after that it stays planted until your head moves it.
-      if (S.anchor && i.pat && E > 0.12) {
+      if (S.anchor && !S.anchor.done && i.pat && E > 0.12) {
         const A = S.anchor, p = i.pat, pin = i.pin && i.pin.k > 0;
         const pl = hyp(p.Lx, p.Lz), pr = hyp(p.Rx, p.Rz);
         if (pr > 0.05 && !pin && b >= bLo && b <= bHi) {
@@ -178,8 +192,9 @@ export class Footwork {
       return this.out(out);
     }
     // ---- start a step: one foot at a time (the other may go once this one is most of the way, when you are moving)
-    S.cool = Math.max(0, S.cool - dt);
-    if (!busy(L, hurry) && !busy(R, hurry) && S.cool <= 0) {
+    const quick = hurry || kneel > 0.5;       // (or going right down)
+    S.cool = quick ? 0 : Math.max(0, S.cool - dt);
+    if (!busy(L, quick) && !busy(R, quick) && S.cool <= 0) {
       // (turned well past the way a planted foot points: it steps round, it does not spin on the spot)
       const nL = !L.m && eL > thrL ? eL / thrL : turnWant(L, E, th), nR = !R.m && eR > thrR ? eR / thrR : turnWant(R, E, th);
       if (nL > 0 || nR > 0) {
@@ -194,8 +209,10 @@ export class Footwork {
     // ---- move the stepping feet; planted feet do not move
     // (and as the stroke opens the hips, the back foot pivots round on its toe and the front foot opens)
     const open = Math.max(0, i.turn || 0);
-    const yawL = Math.min(F.yawMaxL, 0.3 + 0.55 * Math.max(0, pR.z - pL.z - 0.45) + (S.anchor && i.pat ? i.pat.yawL * E : 0) + Math.min(0.7, open * 0.45));
-    const yawR = Math.min(F.yawMaxR, -0.04 + (S.anchor && i.pat ? i.pat.yawR * E : 0) + Math.min(1.4, open * 0.85));
+    // (right down the front foot points more the way its knee goes, at the bowler)
+    const yawL = Math.min(F.yawMaxL, 0.3 + 0.55 * Math.max(0, pR.z - pL.z - 0.45) + 0.4 * kneel + (S.anchor && i.pat ? i.pat.yawL * E : 0) + Math.min(0.7, open * 0.45));
+    // (right down it is turned round on its toe by the kneel itself: BatterActor.kneelFoot)
+    const yawR = Math.min(F.yawMaxR, -0.04 + ((S.anchor && i.pat ? i.pat.yawR * E : 0) + Math.min(1.4, open * 0.85)) * (1 - Math.min(1, kneel * 2)));
     // (yaws from side-on in the stance; in the world, a stepping foot turns to the way you are turned, a planted
     // one keeps the way it landed: it only pivots for the stroke)
     for (let n = 0; n < 2; n++) {

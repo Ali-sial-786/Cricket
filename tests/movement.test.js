@@ -164,7 +164,7 @@ test('the non-striker\'s bat: leaning on it, walking, standing and leaning again
   assert.ok(worstBat < 0.08, `the bat jumped ${worstBat.toFixed(3)} m in a frame`);
 });
 
-test('a dive for the crease lands: the body on the turf, never held off it by the ground guard, and up again', { skip }, async () => {
+test('a dive for the crease lands: the body on the turf, never held off it by the ground guard, and up again; his fist stays round the handle', { skip }, async () => {
   const { actors, scene } = await load();
   const a = new actors.BatterActor(scene, { team: 'home', seed: 3 });
   const trunk = ['hips', 'spine', 'chest'].map((n) => a.h.boneList.indexOf(a.h.bones[n]));
@@ -172,7 +172,7 @@ test('a dive for the crease lands: the body on the turf, never held off it by th
   r.begin(0, { x: -0.4, z: -1.1 }, { x: 1.35, z: -18.75 });
   r.call();
   const dt = 1 / 60;
-  let t = 0, launched = null, up = null, maxLift = 0, minTrunk = Infinity;
+  let t = 0, launched = null, up = null, maxLift = 0, minTrunk = Infinity, batTurn = 0, grip = 0, knee = 1, was = null;
   const step = () => {
     r.update(dt); t += dt;
     const st = r.state(true);
@@ -188,12 +188,19 @@ test('a dive for the crease lands: the body on the turf, never held off it by th
       if (launched == null) launched = t;
       maxLift = Math.max(maxLift, a.h.guardLift || 0);
       minTrunk = Math.min(minTrunk, a.h.lowest(trunk));
+      // (the bat out in front in one go, the handle through his palm; the front of each thigh never turned away from the way he goes or the turf)
+      if (was) batTurn = Math.max(batTurn, a.bat.quaternion.angleTo(was)); was = a.bat.quaternion.clone();
+      a.bat.updateMatrixWorld(true); const g = a.bat.worldToLocal(a.h.worldPos('handR', new THREE.Vector3())); grip = Math.max(grip, Math.hypot(g.x, g.z), Math.abs(g.y - 0.075));
+      if (launched > t - 0.5) for (const s of ['L', 'R']) { const f = new THREE.Vector3(0, 0, 1).applyQuaternion(a.h.bones['hip' + s].getWorldQuaternion(new THREE.Quaternion())); knee = Math.min(knee, Math.max(f.x * Math.sin(st.heading) + f.z * Math.cos(st.heading), -f.y)); }
     } else if (launched != null && up == null) up = t;
   }
   assert.ok(launched != null, 'he dived');
   assert.ok(maxLift < 0.01, `the ground guard held him ${maxLift.toFixed(3)} m off the turf`);
   assert.ok(minTrunk < 0.06, `his trunk never got lower than ${minTrunk.toFixed(3)} m`);
   assert.ok(up != null && up - launched < 3, 'he got up');
+  assert.ok(batTurn < 0.6, `the bat turned ${(batTurn * 57.3).toFixed(0)} deg in a frame`);
+  assert.ok(grip < 0.03, `the handle ${(grip * 100).toFixed(1)} cm out of his palm`);
+  assert.ok(knee > 0, `a leg turned back to front (${knee.toFixed(2)})`);
 });
 
 test('a fielder\'s diving stop lies on the turf: no part through it, so nothing lifts the body off', { skip }, async () => {

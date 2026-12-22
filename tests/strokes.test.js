@@ -1,0 +1,217 @@
+// Every batting stroke, on the AI striker and on your own figure (headset, sweep button, mouse), kept to what the coaching footage
+// shows and a body can do: the bat stays out of him, he never turns past facing the bowler, his gloves stay on the handle, no
+// joint flips, and the bat drawn is where the ball is met. tools/strokes measures the same things and prints them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { SHOTS, shotTrack, gloveError } from './battingTracks.js';
+
+let THREE = null;
+try { THREE = await import('three'); } catch { THREE = null; }
+const skip = THREE ? false : 'three.js is not installed (npm install)';
+const DEG = 180 / Math.PI, V = () => new THREE.Vector3();
+const at = (h, j) => h.worldPos(j, V());
+const LIMBS = ['hips', 'spine', 'chest', 'neck', 'head', 'shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR', 'hipL', 'kneeL', 'hipR', 'kneeR'];
+
+let M = null;
+async function load() {
+  if (M) return M;
+  const lib = await import('../tools/strokes/lib.mjs'), own = await import('../tools/strokes/own.mjs');
+  M = { ...await lib.load(), lib, own, PlayerBodyView: (await import('../src/render/playerBody.js')).PlayerBodyView };
+  M.geom = new M.AIBatter().geom;
+  return M;
+}
+
+// What must hold of the AI striker in every frame, in order: keeps(what)({ h, bat, view, geom, d }) (d: s from contact).
+function keeps(m, what) {
+  const { lib } = m;
+  let prev = null;
+  return ({ h, bat, view, geom, d, moving = true }) => {
+    const D = lib.depths(m, h, bat, geom), worst = Object.entries(D).sort((a, b) => b[1] - a[1])[0];
+    assert.ok(worst[1] < 0.025, `${what}: the bat is ${(worst[1] * 100).toFixed(1)} cm into his ${worst[0]} ${d.toFixed(2)} s from contact`);
+    const chest = lib.facing(m, h, 'chest'), hips = lib.facing(m, h, 'hips');
+    assert.ok(chest > -50 && chest < 95 && hips > -25 && hips < 85, `${what}: chest ${chest.toFixed(0)}, hips ${hips.toFixed(0)} deg round ${d.toFixed(2)} s from contact`);
+    assert.ok((view.actor.gripErr || 0) < 0.01, `${what}: a glove ${(view.actor.gripErr * 100).toFixed(1)} cm off the handle`);
+    const now = { q: LIMBS.map((j) => h.bones[j].quaternion.clone()), hd: at(h, 'head') };
+    if (prev && moving) {
+      now.q.forEach((q, k) => { const a = q.angleTo(prev.q[k]) * DEG; assert.ok(a < 50, `${what}: ${LIMBS[k]} turns ${a.toFixed(0)} deg in a frame ${d.toFixed(2)} s from contact`); });
+      const s = now.hd.distanceTo(prev.hd); assert.ok(s < 0.11, `${what}: his head goes ${(s * 100).toFixed(0)} cm in a frame ${d.toFixed(2)} s from contact`);
+    }
+    prev = now;
+  };
+}
+
+test('the AI striker, every stroke: the bat clear of his body, chest never past the bowler, gloves on, no flips, the ball met by the bat you see', { skip }, async () => {
+  const m = await load();
+  for (const [name, list] of Object.entries(JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url))))) {
+    for (const [n, c] of list.entries()) {
+      const what = `${name} ${n}`, check = keeps(m, what);
+      let met = 0;
+      m.lib.play(m, c, ({ t, d, i, view, h, bat, ai, hit }) => {
+        check({ h, bat, view, geom: ai.geom, d, moving: i > 0 });
+        // (the ball where it was hit, against the bat drawn in the frame nearest to it, carried to that moment by its own speed)
+        if (hit && !met) {
+          met = 1;
+          const p = V().copy(hit.pos), off = Math.abs(t - hit.t);
+          bat.updateMatrixWorld(true); bat.worldToLocal(p);
+          const gap = Math.min(ai.geom.bladeSdf(p), ai.geom.handleSdf(p));
+          assert.ok(gap < 0.036 + 0.02 + 25 * off, `${what}: the ball is met ${((gap - 0.036) * 100).toFixed(1)} cm off the bat you see`);
+        }
+      });
+    }
+  }
+});
+
+test('waiting for the bowler: the bat down beside his back foot, clear of the pads, both knees over their toes', { skip }, async () => {
+  const m = await load(), ai = new m.AIBatter(), view = new m.BatterView(new THREE.Scene(), ai), h = view.actor.h;
+  ai.setDifficulty('hard'); view.show(true);
+  for (let i = -72 * 5; i < 0; i++) {
+    view.update(i / 72, 1 / 72, null); h.update();
+    if (i < -72 * 4) continue;
+    const D = m.lib.depths(m, h, view.actor.bat, ai.geom);
+    for (const s of ['L', 'R']) {
+      assert.ok(D['shin' + s] < -0.03 && D['thigh' + s] < -0.03, `the bat ${(-100 * Math.max(D['shin' + s], D['thigh' + s])).toFixed(1)} cm clear of the ${s} leg`);
+      const k = at(h, 'knee' + s), a = at(h, 'ankle' + s);
+      assert.ok(Math.abs(k.z - a.z) < 0.1 && k.x > a.x + 0.08, `${s} knee ${(k.z - a.z).toFixed(2)} m along the pitch from its foot, ${(k.x - a.x).toFixed(2)} in front of it`);
+    }
+  }
+});
+
+test("catching practice: whatever catch he hits you, he hits it with a stroke, at the ball", { skip }, async () => {
+  const m = await load(), { CatchPractice, CONTACT } = await import('../src/game/catchPractice.js');
+  for (const ang of [-2.4, -1.4, -1.25, -0.8, 0, 0.8, 1.4, 2.4]) for (const loft of [0.1, 0.4, 0.8, 1.2]) {
+    const ai = new m.AIBatter(), view = new m.BatterView(new THREE.Scene(), ai), h = view.actor.h, what = `a catch ${ang} rad round, ${loft} up`, check = keeps(m, what), v = 24;
+    ai.setDifficulty('hard'); view.show(true);
+    const ball = { vel: { x: v * Math.cos(loft) * Math.sin(ang), y: v * Math.sin(loft), z: -v * Math.cos(loft) * Math.cos(ang) } };
+    for (let i = -72 * 2; i < 72 * 1.3; i++) {
+      if (i === -115) CatchPractice.prototype.planSwing.call({ game: { aiBatter: ai }, ball }, 0);
+      view.update(i / 72, 1 / 72, null); h.update();
+      if (i > -72) check({ h, bat: view.actor.bat, view, geom: ai.geom, d: i / 72 });
+      if (i === 0) {
+        const p = V().copy(CONTACT); view.actor.bat.updateMatrixWorld(true); view.actor.bat.worldToLocal(p);
+        assert.ok(ai.geom.bladeSdf(p) < 0.046, `${what}: the ball ${((ai.geom.bladeSdf(p) - 0.036) * 100).toFixed(1)} cm off the bat you see`);
+      }
+    }
+  }
+});
+
+// Your own figure through a track: per frame what is measured below.
+function mine(m, trk, each) {
+  const { lib } = m, body = new m.PlayerBodyView(new THREE.Scene()), A = body.actor, h = A.h, bat = new THREE.Object3D();
+  h.root.scale.setScalar(h.baseScale * 1.62 / (A.headRestY * h.baseScale + 0.11));       // (eyes 1.62 m)
+  for (const e of trk) {
+    bat.position.copy(e.bp); bat.quaternion.copy(e.bq); bat.updateMatrixWorld(true);
+    body.update(e.dt, e.t, bat.position, bat.quaternion, null, e.head, e.extra, e.off, 0, e.drop == null ? null : { t: e.t, dt: e.dt, drop: e.drop }); h.update();
+    each({ t: e.t - trk[0].t, body, h, bat, D: lib.depths(m, h, bat, m.geom), chest: lib.facing(m, h, 'chest') });
+  }
+}
+test('your own figure, headset, sweep button and mouse: the bat clear of your body, never turned right round, gloves on, no flips', { skip }, async () => {
+  const m = await load(), { buttonTrack, mouseTrack } = m.own, all = {};
+  for (const n in SHOTS) if (n !== 'turn_round') all[n] = shotTrack(n);
+  for (const n of ['still', 'sweep', 'slog_sweep', 'reverse_sweep']) all['button ' + n] = buttonTrack(n);
+  for (const n of ['straight', 'off', 'leg', 'block', 'slow', 'straight_short', 'straight_sweep', 'leg_sweep', 'off_sweep', 'reverse_sweep']) all['mouse ' + n] = mouseTrack(n);
+  for (const [what, trk] of Object.entries(all)) {
+    let deep = 0, prev = null;
+    mine(m, trk, ({ t, h, bat, D, chest }) => {
+      const w = Object.entries(D).sort((a, b) => b[1] - a[1])[0];
+      if (w[1] > 0.01) deep++;
+      assert.ok(w[1] < 0.025, `${what}: the bat is ${(w[1] * 100).toFixed(1)} cm into your ${w[0]} at ${t.toFixed(2)} s`);
+      assert.ok(chest > -60 && chest < 125, `${what}: chest ${chest.toFixed(0)} deg round at ${t.toFixed(2)} s`);
+      const g = gloveError(h, bat.position, bat.quaternion);
+      assert.ok(g < 0.006, `${what}: a glove ${(g * 100).toFixed(1)} cm off the handle at ${t.toFixed(2)} s`);
+      const q = LIMBS.map((j) => h.bones[j].quaternion.clone());
+      if (prev && t > 0.06) q.forEach((x, k) => { const a = x.angleTo(prev[k]) * DEG; assert.ok(a < 75, `${what}: ${LIMBS[k]} turns ${a.toFixed(0)} deg in a frame at ${t.toFixed(2)} s`); });
+      prev = q;
+    });
+    assert.ok(deep <= 12, `${what}: the bat is over 1 cm into you in ${deep} frames`);
+  }
+});
+
+test('right down for a sweep, straight or reverse: the back shin along the turf behind its knee, the front one upright, the feet still', { skip }, async () => {
+  const m = await load(), { buttonTrack, mouseTrack } = m.own;
+  for (const [what, trk, tc] of [['button', buttonTrack('sweep'), 1.4], ['button, slog', buttonTrack('slog_sweep'), 1.4], ['button, reverse', buttonTrack('reverse_sweep'), 1.4], ['button, no stroke', buttonTrack('still'), 1.4],
+    ['mouse', mouseTrack('straight_sweep'), 1], ['mouse, reverse', mouseTrack('reverse_sweep'), 1]]) {
+    const feet = [];
+    mine(m, trk, ({ t, body, h }) => {
+      if (t < tc || t > tc + 0.35) return;
+      const kR = at(h, 'kneeR'), aR = at(h, 'ankleR'), kL = at(h, 'kneeL'), aL = at(h, 'ankleL'), hp = at(h, 'hips'), hd = at(h, 'head'), s = `${what} at ${t.toFixed(2)} s:`;
+      assert.ok(kR.y < 0.24 && aR.y < 0.27, `${s} back knee ${kR.y.toFixed(2)}, ankle ${aR.y.toFixed(2)} m up`);
+      assert.ok(aR.z - kR.z > 0.2 && hp.z - kR.z < 0.17, `${s} the back foot ${(aR.z - kR.z).toFixed(2)} m behind its knee, the hips ${(hp.z - kR.z).toFixed(2)}`);
+      assert.ok(Math.acos((kL.y - aL.y) / kL.distanceTo(aL)) * DEG < 38, `${s} front shin upright`);
+      assert.ok(aR.z - aL.z > 0.5 && Math.abs(hd.z - aL.z) < 0.35, `${s} front foot ${(aR.z - aL.z).toFixed(2)} m ahead, the head over it (${(hd.z - aL.z).toFixed(2)})`);
+      feet.push([body.feet.s.L.x, body.feet.s.L.z, body.feet.s.R.x, body.feet.s.R.z]);
+    });
+    for (const f of feet) assert.ok(f.every((v, k) => Math.abs(v - feet[0][k]) < 0.01), `${what}: no foot moves while the bat comes round`);
+  }
+});
+
+test('a sweep with the mouse: one stride of the front foot, the back foot stays at the crease', { skip }, async () => {
+  const m = await load();
+  for (const n of ['straight_sweep', 'reverse_sweep']) {
+    let first = null, steps = 0, was = null, back = 0;
+    mine(m, m.own.mouseTrack(n), ({ t, body }) => {
+      const f = body.feet.s;
+      if (t < 0.5) { first = [f.R.x, f.R.z]; return; }
+      if (t > 1.7) return;
+      back = Math.max(back, Math.hypot(f.R.x - first[0], f.R.z - first[1]));
+      if (f.L.m && !was) steps++;
+      was = !!f.L.m;
+    });
+    assert.ok(steps === 1 && back < 0.15, `${n}: ${steps} steps of the front foot, the back one moves ${(back * 100).toFixed(0)} cm`);
+  }
+});
+
+test('on a monitor he strides out to a full ball and back to a short one before the bat comes down', { skip }, async () => {
+  const m = await load(), apart = {};
+  for (const n of ['straight', 'straight_short']) mine(m, m.own.mouseTrack(n), ({ t, body }) => { if (t <= 1) apart[n] = { stride: body.feet.s.R.z - body.feet.s.L.z, back: body.feet.s.R.z, head: body.st.desk.z }; });
+  assert.ok(apart.straight.stride > 0.5, `to a full ball the feet are ${apart.straight.stride.toFixed(2)} m apart`);
+  assert.ok(apart.straight_short.back > apart.straight.back + 0.1 && apart.straight_short.head > apart.straight.head + 0.15, `to a short one he goes back: ${JSON.stringify(apart)}`);
+});
+
+// The bat's +Y (up the handle) and +Z (its face) from its quaternion.
+const up = (q) => ({ x: 2 * (q.x * q.y - q.w * q.z), y: 1 - 2 * (q.x * q.x + q.z * q.z), z: 2 * (q.y * q.z + q.w * q.x) });
+const face = (q) => ({ x: 2 * (q.x * q.z + q.w * q.y), y: 2 * (q.y * q.z - q.w * q.x), z: 1 - 2 * (q.x * q.x + q.y * q.y) });
+
+test('the mouse\'s bat: through the ball just as it always was; in the backlift and the finish the hands go up and round as a batter\'s do', { skip }, async () => {
+  const m = await load(), { D, R } = m.own.mouseBat(), H = D.batHand;
+  const pose = (nx, ny) => { D.sx = D.nx = nx; D.sy = D.ny = ny; D.batPose(R, 0); return R.gripPose; };
+  const q = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+  for (let a = -0.69; a <= 0.69; a += 0.06) for (const nx of [-1, -0.4, 0, 0.7, 1]) {
+    const P = pose(nx, -a / 2.15), b = nx * 0.6, f = Math.sin(a) * 0.18;
+    const want = V().set(H.x + nx * 0.3 + Math.sin(b) * f, H.y + Math.abs(Math.sin(a)) * 0.06, H.z - Math.cos(b) * f);
+    assert.ok(want.distanceTo(P.p) < 1e-9, `the hands ${a.toFixed(2)} rad from hanging down`);
+    q.setFromAxisAngle(Y, -b).multiply(new THREE.Quaternion().setFromAxisAngle(X, a)).multiply(new THREE.Quaternion(0, 1, 0, 0));
+    assert.ok(Math.abs(Math.abs(q.x * P.q.x + q.y * P.q.y + q.z * P.q.z + q.w * P.q.w) - 1) < 1e-9, `the bat ${a.toFixed(2)} rad from hanging down`);
+  }
+  const top = pose(0, 1).p.clone(), end = pose(0, -1).p.clone();
+  assert.ok(top.y - H.y > 0.1 && top.z - H.z > 0.2, `top of the backlift: ${JSON.stringify(top)}`);
+  assert.ok(end.y - H.y > 0.4 && H.z - end.z > 0.2, `finish: ${JSON.stringify(end)}`);
+});
+
+test('the sweep key: the mouse\'s bat comes round nearly level at the ball\'s height, out in front of the pad; from the off side it goes the other way', { skip }, async () => {
+  const m = await load();
+  for (const [what, nx, way] of [['sweep', 0, -1], ['reverse sweep', 0.9, 1]]) for (const ballY of [0.25, 0.45, 0.8]) {
+    const { D, R } = m.own.mouseBat(); D.ballY = ballY; D.nx = nx;
+    let last = null, met = null;
+    for (let i = 0; i <= 90; i++) {
+      const t = i / 90;
+      D.ny = t < 0.75 ? 1 : 1 - 2 * Math.min(1, (t - 0.75) / 0.22); D.batPose(R, t, t > 0.2);
+      const y = up(R.gripPose.q), p = R.gripPose.p, mid = { x: p.x - 0.5 * y.x, y: p.y - 0.5 * y.y, z: p.z - 0.5 * y.z };
+      const alpha = -D.sy * 2.15;
+      if (last && last.alpha < 0 && alpha >= 0) met = { ...mid, tilt: Math.asin(Math.abs(y.y)) * DEG, vx: (mid.x - last.x) * 90, face: face(R.gripPose.q) };
+      last = { ...mid, alpha };
+    }
+    assert.ok(met.tilt < 30, `${what}: the bat ${met.tilt.toFixed(0)} deg from level`);
+    assert.ok(Math.abs(met.y - ballY) < 0.15 && met.z < -1.7, `${what}: the middle of the bat at ${met.y.toFixed(2)} m to a ball at ${ballY}, ${(-met.z).toFixed(2)} m in front of the stumps`);
+    assert.ok(met.vx * way > 5 && met.face.x * way > 0.2, `${what}: going ${met.vx.toFixed(1)} m/s across, face ${met.face.x.toFixed(2)}`);
+    assert.equal(D.side, -way, what);
+  }
+});
+
+test('the sweep button after a bat lifted the other way: what looked like another stroke is let go and the sweep is read; a paddle counts', { skip }, async () => {
+  const m = await load(), read = (trk) => { const out = []; mine(m, trk, ({ t, body }) => out.push({ t, lead: body.st.out.leader, E: body.st.out.engage })); return out; };
+  const r = read(m.own.buttonTrack('reverse_sweep')).filter((o) => o.t > 1.3 && o.t < 2.2);
+  assert.ok(r.every((o) => o.lead === 'reverse_sweep') && Math.max(...r.map((o) => o.E)) > 0.8, `read as ${[...new Set(r.map((o) => o.lead))].join(', ')}, engaged ${Math.max(...r.map((o) => o.E)).toFixed(2)}`);
+  const s = read(m.own.buttonTrack('sweep')).filter((o) => o.t > 1.36 && o.t < 2.2);
+  assert.ok(s.every((o) => o.lead === 'sweep') && Math.max(...s.map((o) => o.E)) > 0.8, `read as ${[...new Set(s.map((o) => o.lead))].join(', ')}`);
+});

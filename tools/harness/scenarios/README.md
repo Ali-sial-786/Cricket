@@ -58,6 +58,17 @@ for a bigger picture. No variable set: all of them, case 0.
 measures the same deliveries without a browser: how deep the bat goes into his body, which way hips and chest face, the
 fastest any joint, the bat, the head and a planted foot move in a frame, and the gloves on the handle.
 
+## ownStrokes.mjs
+
+    TRACKS=pull,coach:sweep,mouse:leg,button:sweep AT=1.0,1.2,1.5 VIEWS=side,front SIZE=300x340 node tools/harness/run.mjs tools/harness/scenarios/ownStrokes.mjs <out>
+
+The same strips of your own figure (what replays, the view from behind and a monitor show), one file a track, driven by scripted
+players: a shot of `tests/battingTracks.js` by its name (none given: all of them); `coach:<stroke>`, the coaching video's batter as if
+he wore the headset (his tracked ears and wrists: noisy, and his hands often nearer his body than a real player's); `mouse:<swing>`, a
+flick of the mouse on a monitor (`straight`, `off`, `leg`, `block`, `slow`; `_short` after it for a short ball, `_sweep` with the sweep
+key held; `reverse_sweep`); `button:<sweep>`, a player who stays standing with the sweep button held (`still`, `sweep`, `slog_sweep`,
+`reverse_sweep`). They are made in `tools/strokes/own.mjs`. `AT`: seconds into the track (`coach:`, from contact); `VIEWS` as above.
+
 ## smoke.mjs
 
     node tools/harness/run.mjs tools/harness/scenarios/smoke.mjs <out>

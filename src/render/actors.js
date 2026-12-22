@@ -16,7 +16,7 @@ import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MAS
 import { shotFor, poseShot } from './shots.js';
 import { StrokeSolver, poseStroke, strokeGaze, offTurf } from './strokes.js';
 import { Pose } from '../physics/math.js';
-import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw } from './legs.js';
+import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw, liftPole, PAD_KNEE } from './legs.js';
 import { CONFIG } from '../config.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
 import { BatGeometry } from '../physics/bat.js';
@@ -1464,6 +1464,7 @@ const GRIP_ROLL = 0.8;              // how far a hand may roll round the handle 
 const POLE_RATE = 10;              // rad/s: your figure's elbow bend direction turns at most this fast (steadyPole)
 const TWIST_RATE = 24, ROLL_RATE = 8;   // rad/s: the forearm's share of the hand's turn, and the hand's roll round the handle, change at most this fast
 const MAX_STRIDE = 1.0;             // feet apart at most in a lunge (m)
+const KNEEL_TOE = 1.2, KNEEL_LEAN = [0.57, 0.82];   // your own kneel: the back heel up (rad), the way the trunk leans (off, to the bowler)
 const KNEEL_PAD = 0.12;             // knee joint above the turf when kneeling: the pad's knee roll rests on it
 
 export class BatterActor extends Actor {
@@ -1494,7 +1495,7 @@ export class BatterActor extends Actor {
     // and the others, has one shape and the code they share sees few)
     this._pSnap = undefined; this._legN = undefined; this._legM = undefined; this._legP = undefined; this._lk = undefined;
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
-    this._elbowUp = undefined;
+    this._elbowUp = undefined; this.kneelYaw = 0.5; this.kneelToe = 0.5;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
     this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
     // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
@@ -1771,7 +1772,13 @@ export class BatterActor extends Actor {
     const hipMin = mix(this.kneelHipY * sc + 0.1, 0.28, sw);
     let py = clamp(H.y - Math.sqrt(T * T - d * d), hipMin, hipTop);
     const hipMax = mix(hipTop, this.kneelHipY * sc, sw);
-    if (sw > 0) { py = Math.min(py, hipMax); px = mix(px, fr.x + (fl.x - fr.x) * 0.22, sw); pz = mix(pz, fr.z + (fl.z - fr.z) * 0.22, sw); }
+    if (sw > 0) {
+      py = Math.min(py, hipMax);
+      // (your own: behind the head as far as the trunk leans to it, the feet go to suit: Footwork; else over the back foot)
+      const far = Math.sqrt(Math.max(0, T * T - (H.y - py) * (H.y - py))), own = o.sweep.planted;
+      px = mix(px, own ? H.x - far * (s * KNEEL_LEAN[0] + c * KNEEL_LEAN[1]) : fr.x + (fl.x - fr.x) * 0.22, sw);
+      pz = mix(pz, own ? H.z - far * (c * KNEEL_LEAN[0] - s * KNEEL_LEAN[1]) : fr.z + (fl.z - fr.z) * 0.22, sw);
+    }
     const setHips = () => {
       const dx = px - this.pos.x, dz = pz - this.pos.z;
       h.bones.hips.position.set((dx * c - dz * s) / sc, py / sc, (dx * s + dz * c) / sc);
@@ -1812,7 +1819,8 @@ export class BatterActor extends Actor {
     }
     this.forward(_fwd);
     _left.set(_fwd.z, 0, -_fwd.x);
-    if (sw > 0.01) this.kneel(o.sweep, sw, o.sweep.planted ? o.yawL : undefined, o.yawR);
+    if (sw > 0.01 && o.sweep.planted) this.kneelOwn(sstep(0, 1, sw), o.yawL, o.yawR);
+    else if (sw > 0.01) this.kneel(o.sweep, sw);
     else this.plantFeetYaw(fl, fr, o.yawL ?? o.heading, o.yawR ?? o.heading, Math.max(o.heel > 0.01 ? 0.75 * o.heel : 0, o.toes || 0), o.toes || 0);
     // (the same knee poles as the feet were planted with: a foot a hair under the turf must not flick its knee about)
     if (sw <= 0.01) { h.update(); h.clearFoot('L', this._poleL); h.clearFoot('R', this._poleR); if (!o.noLegClear) this.legsClearOfBat(batPos, batQuat); }
@@ -1868,25 +1876,16 @@ export class BatterActor extends Actor {
   // Sweep: down on the back knee, front leg bent out in front. With the
   // capture: its legs (the back leg trailing well behind on the toe, the
   // front knee up over the front foot) at its height.
-  kneel(sweep, k, yawL, yawR) {
+  kneel(sweep, k) {
     const h = this.h, fl = this.footL, fr = this.footR, T = this.sweepTemplate();
     h.update();
     const sc = h.root.scale.y;
-    // Your figure (yawL given): the feet stay where they are planted and the
-    // legs go from standing to the kneel with k (knee poles and feet blended),
-    // so going down and getting up have no jump in them.
-    const own = yawL !== undefined, ks = own ? sstep(0, 1, k) : 1;
-    if (own) {
-      h.worldPos('kneeL', _kpL).add(_e.set(Math.sin(yawL) * 0.7, 0, Math.cos(yawL) * 0.7));
-      h.worldPos('kneeR', _kpR).add(_e.set(Math.sin(yawR) * 0.7, 0, Math.cos(yawR) * 0.7));
-    }
     // Front foot flat, knee over the ankle (pole: the capture's front knee).
     _ft.copy(fl); _ft.y += h.ankleHeight * sc;
     if (T) _pole.subVectors(T.kneeL, T.hipL).multiplyScalar(2).applyQuaternion(h.root.getWorldQuaternion(_q)).multiplyScalar(sc).add(h.worldPos('hipL', _a)).add(_b.set(0, 0.3, 0));
     else _pole.copy(h.worldPos('hipL', _a).lerp(_ft, 0.5).add(_b.set(0, 0.8, 0)).addScaledVector(_fwd, 0.5));
-    if (own) _pole.lerpVectors(_kpL, _pole, ks);
     h.ikLeg('L', _ft, _pole);
-    _kpL.copy(_pole); (this._poleL ||= new THREE.Vector3()).copy(_pole);
+    (this._poleL ||= new THREE.Vector3()).copy(_pole);
     // Back leg: knee down behind the hip, shin and foot trailing behind it.
     h.worldPos('hipR', _a);
     if (T) {
@@ -1894,23 +1893,17 @@ export class BatterActor extends Actor {
       // floor), so the knee still goes right down under the hip; the back
       // foot trails where the capture's does, halfway, on its toe.
       h.root.getWorldQuaternion(_q);
-      if (own) _ft.set(fr.x, fr.y + mix(h.ankleHeight * sc, 0.09, ks), fr.z);
-      else {
-        _c.subVectors(T.ankleR, T.hipR).applyQuaternion(_q).multiplyScalar(sc).add(_a);
-        _d.set(_a.x - _left.x * 0.42 - _fwd.x * 0.05, 0, _a.z - _left.z * 0.42 - _fwd.z * 0.05);
-        _c.set(mix(_d.x, _c.x, 0.5), 0.09, mix(_d.z, _c.z, 0.5));
-        _ft.set(mix(fr.x, _c.x, k), mix(fr.y + h.ankleHeight * sc, _c.y, k), mix(fr.z, _c.z, k));
-      }
+      _c.subVectors(T.ankleR, T.hipR).applyQuaternion(_q).multiplyScalar(sc).add(_a);
+      _d.set(_a.x - _left.x * 0.42 - _fwd.x * 0.05, 0, _a.z - _left.z * 0.42 - _fwd.z * 0.05);
+      _c.set(mix(_d.x, _c.x, 0.5), 0.09, mix(_d.z, _c.z, 0.5));
+      _ft.set(mix(fr.x, _c.x, k), mix(fr.y + h.ankleHeight * sc, _c.y, k), mix(fr.z, _c.z, k));
       _pole.set(_a.x - _left.x * 0.05, -0.6, _a.z - _left.z * 0.05);
-      if (own) _pole.lerpVectors(_kpR, _pole, ks);
       h.ikLeg('R', _ft, _pole);
-      _kpR.copy(_pole); (this._poleR ||= new THREE.Vector3()).copy(_pole);
+      (this._poleR ||= new THREE.Vector3()).copy(_pole);
       h.setWorldQuat('ankleL', _ql.copy(_q).multiply(T.qankleL).slerp(_q, 0.5));
-      if (own) h.setWorldQuat('ankleL', _qt.setFromAxisAngle(_up, yawL).slerp(_ql, ks));
       h.setWorldQuat('ankleR', _ql.copy(_q).multiply(T.qankleR));
-      if (own) h.setWorldQuat('ankleR', _qt.setFromAxisAngle(_up, yawR).slerp(_ql, ks));
       h.update();          // the trailing foot on its toe, not through the turf
-      if (own) { h.clearFoot('L', _kpL); h.clearFoot('R', _kpR); } else { h.clearFoot('L'); h.clearFoot('R'); }
+      h.clearFoot('L'); h.clearFoot('R');
       return;
     }
     _ft.set(mix(fr.x, _a.x - _left.x * 0.42 - _fwd.x * 0.05, k), mix(fr.y + h.ankleHeight * h.root.scale.y, 0.09, k), mix(fr.z, _a.z - _left.z * 0.42 - _fwd.z * 0.05, k));
@@ -1919,6 +1912,45 @@ export class BatterActor extends Actor {
     h.setWorldQuat('ankleL', _q);
     h.setWorldQuat('ankleR', _q.multiply(_toeDown));
     h.update(); h.clearFoot('L'); h.clearFoot('R');
+  }
+
+  // Your own figure's, from standing (k 0) to right down (1) on the feet it has (footL, footR, planted pointing yawL, yawR), so
+  // going down and getting up have no jump in them: the front foot flat and its knee up over it; the back one round on its toe
+  // to point at the front one, the shin back along the turf from a knee on the ground under the hip (a sweeper's, side on).
+  kneelOwn(k, yawL, yawR) {
+    const h = this.h, fl = this.footL, fr = this.footR;
+    h.update();
+    for (let n = 0; n < 2; n++) {
+      const side = n ? 'R' : 'L', yaw = n ? yawR : yawL, pole = (this[nm('_pole', side)] ||= new THREE.Vector3());
+      pole.copy(h.worldPos(nm('knee', side), _a)).add(_e.set(Math.sin(yaw) * 0.7, 0, Math.cos(yaw) * 0.7));
+      if (n) this.kneelFoot(fr, yaw, 0, k, _ft); else { _ft.copy(fl); _ft.y += h.ankleHeight * h.root.scale.y; }
+      pole.lerp(this.kneelPole(side, _ft, h.worldPos(nm('hip', side), _a), yaw, _b), k);
+      if (n) liftPole(h, side, _ft, pole, PAD_KNEE * h.root.scale.y * k);
+      h.ikLeg(side, _ft, pole);
+      h.setWorldQuat(nm('ankle', side), _q.setFromAxisAngle(_up, n ? this.kneelYaw : yaw));
+    }
+    h.addRot('ankleR', this.kneelToe, 0, 0);
+    h.update(); h.clearFoot('L', this._poleL); h.clearFoot('R', this._poleR, true);
+  }
+
+  // The back foot of a kneel (k 0..1), planted at f pointing yaw with its heel up by toe (rad): round on its toe to point at the
+  // front foot, the heel right up. out: where its ankle is; this.kneelYaw, kneelToe: how it is turned.
+  kneelFoot(f, yaw, toe, k, out) {
+    const h = this.h, sc = h.root.scale.y, len = h.toeLength * sc, up = h.ankleHeight * sc, L = this.footL;
+    const to = Math.atan2(L.x - f.x, L.z - f.z), y = this.kneelYaw = yaw + clamp(angDiff(yaw, to), -2, 2) * k, a = this.kneelToe = mix(toe, Math.max(toe, KNEEL_TOE), k);
+    const back = len * Math.cos(a) - up * Math.sin(a);        // (the ankle behind the toe, which stays where it is)
+    return out.set(f.x + Math.sin(yaw) * len - Math.sin(y) * back, f.y + up * Math.cos(a) + len * Math.sin(a), f.z + Math.cos(yaw) * len - Math.cos(y) * back);
+  }
+
+  // Which way a kneeling leg's knee goes: the front one up over its foot (with the hip over the foot too, as he goes down or gets up,
+  // the way the foot points: yaw), the back one onto the turf under the hip, a little to his off side.
+  kneelPole(side, ankle, hip, yaw, out) {
+    if (side === 'L') {
+      const f = 0.7 * (1 - sstep(0.1, 0.35, hyp(hip.x - ankle.x, hip.z - ankle.z)));
+      return out.set(ankle.x + Math.sin(yaw) * f, ankle.y + 1, ankle.z + Math.cos(yaw) * f);
+    }
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    return out.set(hip.x + s * 0.12, -0.6, hip.z + c * 0.12);
   }
 
   // Both hands on the handle the way a batter holds it: top (left) hand above
@@ -2254,6 +2286,8 @@ export class BatterActor extends Actor {
     if (g <= 0) { h.clearFoot('L'); h.clearFoot('R'); h.update(); h.clearHand('L'); h.clearHand('R'); h.update(); }
     // The bat: out in front of the right hand along the ground, toe on the
     // turf, face down; carried again as he gets up.
+    const k = g > 0 ? 1 - sstep(0.15, 0.6, g) : reach;
+    if (k < 1) this.placeCarriedBat();                                                     // (from / back to the way it is carried on the run)
     h.bones.handR.getWorldPosition(_a);
     this.forward(_fwd);
     const drop = Math.asin(clamp((_a.y - 0.03) / -BLADE_TOE, -0.2, 0.9));                  // enough tilt for the toe to touch
@@ -2261,18 +2295,9 @@ export class BatterActor extends Actor {
     _x.set(_fwd.z, 0, -_fwd.x);
     _z.crossVectors(_x, _y);                                                        // face down
     _q.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
-    if (reach < 1 || g > 0) {
-      // (from / back to the way it is carried on the run)
-      this.carry();
-      _ql.copy(this.bat.quaternion);
-      const k = g > 0 ? 1 - sstep(0.15, 0.6, g) : reach;
-      this.bat.quaternion.copy(_ql).slerp(_q, k);
-      h.bones.handR.getWorldPosition(_a);
-      this.bat.position.lerp(_a, k);
-    } else {
-      this.bat.quaternion.copy(_q);
-      this.bat.position.copy(_a);
-    }
+    this.bat.quaternion.slerp(_q, k);
+    this.bat.position.lerp(_a.addScaledVector(_y, -PALM), k);
+    this.gripHandle();
     // (the dive places the bat itself, continuous from and back to the carry)
     this._batFrom = null; this._batKey = this.poseKey; this.noteBat();
     this._armFrom = null; this._armKey = this.poseKey; this.noteArm();
@@ -2376,35 +2401,31 @@ export class BatterActor extends Actor {
     }
   }
 
-  // The bat is where the bat is (physics / your hands): if a pad is in it,
-  // swing that knee out of its way (the foot stays planted, the leg turns
-  // about the hip-ankle line).
+  // The bat is where the bat is (physics / your hands): a pad in its way gives,
+  // the knee turned aside about the line from the hip to the planted foot by the
+  // least that clears it (either way round), and only as a knee can: it stays on
+  // the side its foot points.
   legsClearOfBat(batPos, batQuat) {
-    const h = this.h, sc = h.root.scale.y;
+    const h = this.h, lim = LEG_CLEAR * h.root.scale.y;
     _by.set(0, 1, 0).applyQuaternion(batQuat);
+    h.update();
     for (const side of SIDES) {
-      for (let it = 0; it < 2; it++) {
-        h.update();
-        const hip = h.worldPos(nm('hip', side), _legSegs[0]), knee = h.worldPos(nm('knee', side), _legSegs[1]), ank = h.worldPos(nm('ankle', side), _legSegs[2]);
-        let worst = 0;
-        for (let i = 0; i <= 6; i++) {
-          _bx.copy(batPos).addScaledVector(_by, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
-          for (let g = 0; g < 2; g++) {                 // (thigh, shin)
-            const q = closestOnSeg(_bx, g ? knee : hip, g ? ank : knee, _bz), gap = LEG_CLEAR * sc - _bx.distanceTo(q);
-            if (gap > worst) { worst = gap; _xr.subVectors(q, _bx).setY(0); }
-          }
-        }
-        if (worst < 0.004 || _xr.lengthSq() < 1e-8) break;
-        h.bones[nm('ankle', side)].getWorldQuaternion(_qt);
-        _gy.copy(ank);
-        _gx.copy(knee).addScaledVector(_xr.normalize(), 0.5 + worst * 4);
-        // (the knee still bends the way its foot points: pushed aside, never bent backwards)
-        _bz.addVectors(hip, ank).multiplyScalar(0.5);
-        kneeWay(_gx.sub(_bz), footYaw(_qt), 0);
-        _gx.multiplyScalar(0.6).add(_bz);
-        h.ikLeg(side, _gy, _gx);
-        h.setWorldQuat(nm('ankle', side), _qt);
+      const hip = h.worldPos(nm('hip', side), _legSegs[0]), knee = h.worldPos(nm('knee', side), _legSegs[1]), ank = h.worldPos(nm('ankle', side), _legSegs[2]);
+      const g0 = lim - legToBat(hip, knee, ank, batPos, _by);
+      if (g0 < 0.004) continue;
+      const ax = _gx.subVectors(ank, hip).normalize(), c = _gy.copy(hip).addScaledVector(ax, _gz.subVectors(knee, hip).dot(ax)), out = _gz.subVectors(knee, c);
+      if (out.lengthSq() < 1e-8) continue;
+      let best = g0, turn = 0, wasP = g0, wasN = g0;
+      for (let i = 1; i <= 12 && best > 0; i++) for (let sg = 1; sg >= -1; sg -= 2) {
+        const g = lim - legToBat(hip, _xr.copy(out).applyAxisAngle(ax, sg * i * 0.1).add(c), ank, batPos, _by), was = sg > 0 ? wasP : wasN;
+        if (sg > 0) wasP = g; else wasN = g;
+        if (g < best - 1e-4) { best = g; turn = sg * 0.1 * (g <= 0 && was > 0 ? i - 1 + was / (was - g) : i); if (g <= 0) break; }
       }
+      h.bones[nm('ankle', side)].getWorldQuaternion(_qt);
+      kneeWay(out.applyAxisAngle(ax, turn).normalize(), footYaw(_qt), 0);
+      h.ikLeg(side, ank, _xr.copy(c).addScaledVector(out, 0.6));
+      h.setWorldQuat(nm('ankle', side), _qt);
+      h.update();
     }
   }
 
@@ -2487,7 +2508,6 @@ export class BatterActor extends Actor {
   }
 }
 const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new THREE.Vector3(), _e2v = new THREE.Vector3();
-const _kpL = new THREE.Vector3(), _kpR = new THREE.Vector3();
 const _bottomGrip = new THREE.Vector3(), _gripPole = new THREE.Vector3();
 const _H = new THREE.Vector3(), _iL = new THREE.Vector3(), _iR = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _top = new THREE.Vector3();
 const _gripAxis = new THREE.Vector3();
@@ -2502,6 +2522,15 @@ const BAT_GEO = new BatGeometry(CONFIG.bat);
 const LEG_CLEAR = 0.19;          // (legsClearOfBat) leg axis to the blade's centre line: the pad (to ~0.15 at the front) + a little
 const LEG_PAIRS = [[0, 1], [1, 2], [3, 4], [4, 5]];
 const _legSegs = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
+// How near a leg (hip, knee, ankle) comes to the middle line of a blade (the grip at `at`, `up` up the handle).
+function legToBat(hip, knee, ank, at, up) {
+  let d = 9;
+  for (let i = 0; i <= 6; i++) {
+    _bx.copy(at).addScaledVector(up, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
+    d = Math.min(d, _bx.distanceTo(closestOnSeg(_bx, hip, knee, _bz)), _bx.distanceTo(closestOnSeg(_bx, knee, ank, _bz)));
+  }
+  return d;
+}
 function closestOnSeg(p, a, b, out) {
   out.subVectors(b, a);
   const l2 = out.lengthSq();

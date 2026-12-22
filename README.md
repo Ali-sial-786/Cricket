@@ -234,7 +234,7 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Left button | — | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
 | `Space` / `Enter` | Next ball · call a run | — |
 | `Shift` | Stride down the pitch | — |
-| `S` | Sweep (hold) | — |
+| `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |
 | `G` / `V` | Turn back / dive | — |
 | Arrow keys | Move in the crease | Move the aim marker |
 | `R` (hold) | — | Run in |

@@ -1908,7 +1908,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _S = new THREE.Vector
   _T = new THREE.Vector3(), _dir = new THREE.Vector3(), _pv = new THREE.Vector3(), _end = new THREE.Vector3();
 const _pq = new THREE.Quaternion(), _eul = new THREE.Euler(), _bq = new THREE.Quaternion();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const FOOT_ONLY = {}, HAND_ONLY = {};
+const FOOT_ONLY = {}, BOOT_ONLY = {}, HAND_ONLY = {};
 // lowest(): the order the bones are tried in (where their joints usually are, lowest first)
 const LOW_NAMES = ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'handL', 'handR', 'hipL', 'hipR', 'hips', 'elbowL', 'elbowR', 'spine', 'head', 'neck', 'chest', 'shoulderL', 'shoulderR'];
 let LOW_ORDER = null;
@@ -2254,17 +2254,16 @@ export class Humanoid {
 
   // A swinging (not planted) foot that dips into the turf: bend that leg
   // (IK, same knee direction, same foot orientation) so the sole clears it.
-  // pole: the knee's IK pole to keep (default: out along the knee's current direction).
-  clearFoot(side, pole = null) {
+  // pole: the knee's IK pole to keep (default: the way the knee points now, also when the leg trails behind him).
+  // boot: the boot alone is looked at, not the shin (a kneeling leg: its pad lies on the turf, its knee is lifted for that: legs.js).
+  clearFoot(side, pole = null, boot = false) {
     const ia = RIG.index[nm('ankle', side)], ik = RIG.index[nm('knee', side)];
-    const low = this.lowest(FOOT_ONLY[side] || (FOOT_ONLY[side] = [ia, ik]));
+    const low = this.lowest(boot ? BOOT_ONLY[side] || (BOOT_ONLY[side] = [ia]) : FOOT_ONLY[side] || (FOOT_ONLY[side] = [ia, ik]));
     if (low >= 0) return 0;
     const ank = this.bones[nm('ankle', side)];
     ank.getWorldQuaternion(_bq);
     ank.getWorldPosition(_T); _T.y -= low;
-    this.bones[nm('knee', side)].getWorldPosition(_v);
-    this.bones[nm('hip', side)].getWorldPosition(_v2);
-    _v.add(_v.clone().sub(_v2).setY(0).multiplyScalar(2));       // pole: out along the knee's current direction
+    if (!pole) this.bones[nm('knee', side)].getWorldPosition(_v).add(_v2.set(0, 0, 1).applyQuaternion(this.bones[nm('hip', side)].getWorldQuaternion(_pq)));
     this.ikLeg(side, _T, pole || _v);
     this.setWorldQuat(nm('ankle', side), _bq);
     return -low;
