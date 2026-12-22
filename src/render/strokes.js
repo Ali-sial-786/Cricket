@@ -14,70 +14,72 @@ import * as THREE from 'three';
 import { clamp, mix, sstep, hyp, SIDES, nm } from './anim.js';
 
 const RAD = Math.PI / 180, HALF = Math.PI / 2;
-export const TRUNK = 0.475;              // pelvis to the middle of the shoulders (m)
-const STANCE_BODY = [6, -6, 16, 4, 0.5, 0.80];
+// The trunk (m), from the hips joint, which is behind it: up to the middle of the shoulders, and how far these are in
+// front of it (with the hips' turn, with the chest's).
+const TRUNK = 0.473, FRONT_HIPS = 0.057, FRONT_CHEST = 0.026;
+const STANCE_BODY = [6, -6, 6, 3, 0.5, 0.80];
 const HANDS_UP = 1.4;                       // his hands go no higher than about this with a cross bat (m)
 // When a stroke is drawn at its contact (m: AIBatter's plan.seen), and how far on the physics' swing is by then (s).
 const MISS_FAR = 0.07, MISS_BY = 0.045;     // a swing out by more than this is drawn out by this
 const drawnAt = (m) => m.hit ?? (m.miss != null && Math.abs(m.Tc - m.miss) > MISS_FAR ? m.miss + Math.sign(m.Tc - m.miss) * MISS_BY : m.Tc);
 const lagOf = (m) => (m.hit == null ? 0 : m.hit - m.Tc);
 
-// body rows: [d, hips, chest, lean to off (deg), lean to the bowler (deg), weight on the front foot, pelvis height (m)]
+// body rows: [d, hips, chest, the trunk's lean to off (deg), to the bowler (deg), weight on the front foot, pelvis height (m)]
 // hands at contact from the shoulders: `reach`; the row at d = 0 leans on top of what reaching the ball needs
 // bat rows:  [d, hands [off, up, bowler] from the shoulders, toe [off, up, bowler], roll about the handle (deg)]
 export const STROKES = {
   // Tendulkar / Kohli side-on: a long stride, head over the front knee, the hands drive through high beside the
   // face with the front elbow up, the blade still pointing out after the ball. The back heel comes up; he stays side-on.
   straight_drive: { foot: 'front', clear: 0.15, reach: [0.2, -0.46, 0.2], elbow: 1, heel: 0.75, turn: 0.55,
-    body: [[-0.34, 6, -14, 17, 4, 0.36, 0.81], [-0.17, 14, -10, 20, 12, 0.52, 0.79], [0, 32, 16, 19, 24, 0.7, 0.775], [0.12, 42, 34, 16, 22, 0.78, 0.785], [0.32, 48, 44, 10, 13, 0.88, 0.84], [0.75, 46, 42, 9, 10, 0.88, 0.85]],
+    body: [[-0.34, 6, -14, 7, 4, 0.36, 0.81], [-0.17, 14, -10, 11, 10, 0.52, 0.79], [0, 32, 16, 11, 20, 0.7, 0.775], [0.12, 42, 34, 9, 16, 0.78, 0.785], [0.32, 48, 44, 3, 6, 0.88, 0.84], [0.75, 46, 42, 2, 3, 0.88, 0.85]],
     slot: [[0.24, -0.35, 0.02], [0.1, 0.06, -1]], drag: 0.2,
     top: [[0.2, -0.17, -0.27], [0.16, 0.8, -0.55]],
-    bat: [[0.1, [0.17, -0.2, 0.46], [0.02, -0.56, 0.83], 0], [0.24, [0.16, 0.08, 0.42], [0.06, -0.5, 0.86], 0], [0.42, [0.15, 0.14, 0.36], [0.08, -0.72, 0.68], 0], [0.72, [0.16, 0.1, 0.36], [0.08, -0.8, 0.6], 0]] },
+    bat: [[0.1, [0.18, -0.2, 0.46], [0.02, -0.56, 0.83], 0], [0.24, [0.2, 0.06, 0.41], [0.05, -0.5, 0.86], 0], [0.42, [0.21, 0.1, 0.35], [0.06, -0.72, 0.68], 0], [0.72, [0.21, 0.06, 0.35], [0.07, -0.8, 0.6], 0]] },
   cover_drive: { foot: 'front', clear: 0.15, reach: [0.24, -0.44, 0.17], elbow: 1, heel: 0.8, turn: 0.55,
-    body: [[-0.34, 2, -18, 18, 4, 0.36, 0.81], [-0.17, 8, -16, 22, 12, 0.54, 0.785], [0, 22, 6, 24, 22, 0.72, 0.77], [0.12, 32, 24, 20, 20, 0.79, 0.78], [0.32, 40, 36, 12, 13, 0.88, 0.835], [0.75, 38, 34, 10, 10, 0.88, 0.845]],
+    body: [[-0.34, 2, -18, 9, 4, 0.36, 0.81], [-0.17, 8, -16, 13, 11, 0.54, 0.785], [0, 22, 6, 16, 19, 0.72, 0.77], [0.12, 32, 24, 12, 15, 0.79, 0.78], [0.32, 40, 36, 4, 7, 0.88, 0.835], [0.75, 38, 34, 2, 4, 0.88, 0.845]],
     slot: [[0.28, -0.33, 0.0], [0.18, 0.08, -0.98]], drag: 0.24,
     top: [[0.2, -0.16, -0.27], [0.14, 0.82, -0.55]],
     bat: [[0.1, [0.32, -0.18, 0.38], [0.36, -0.52, 0.77], 0], [0.24, [0.28, 0.1, 0.36], [0.46, -0.42, 0.78], 0], [0.42, [0.24, 0.17, 0.32], [0.42, -0.66, 0.62], 0], [0.72, [0.24, 0.12, 0.32], [0.38, -0.76, 0.52], 0]] },
   // Over the top: the same stride, then a full free swing, hips through, the bat round over the front shoulder.
   lofted_drive: { foot: 'front', clear: 0.17, reach: [0.2, -0.46, 0.22], elbow: 0.8, heel: 1, turn: 0.4,
-    body: [[-0.34, 4, -22, 15, 2, 0.34, 0.81], [-0.17, 16, -14, 17, 8, 0.5, 0.79], [0, 40, 24, 15, 14, 0.68, 0.785], [0.12, 58, 50, 11, 8, 0.78, 0.81], [0.32, 74, 78, 4, 2, 0.88, 0.86], [0.75, 74, 80, 4, 2, 0.88, 0.86]],
+    body: [[-0.34, 4, -22, 5, 2, 0.34, 0.81], [-0.17, 16, -14, 8, 6, 0.5, 0.79], [0, 40, 24, 7, 8, 0.68, 0.785], [0.12, 58, 50, 6, 0, 0.78, 0.81], [0.32, 74, 78, 1, -8, 0.88, 0.86], [0.75, 74, 80, 1, -8, 0.88, 0.86]],
     slot: [[0.24, -0.33, 0.0], [0.12, 0.1, -1]], drag: 0.26,
     top: [[0.18, -0.08, -0.3], [0.1, 0.9, -0.4]],
     bat: [[0.095, [0.1, -0.13, 0.5], [0.05, -0.02, 1], 0], [0.19, [0.0, 0.13, 0.46], [-0.1, 0.8, 0.6], 0], [0.32, [-0.15, 0.13, 0.29], [-0.42, 0.72, -0.55], 0], [0.52, [-0.18, 0.09, 0.25], [-0.45, 0.42, -0.79], 0], [0.78, [-0.17, 0.04, 0.28], [-0.45, 0.6, -0.65], 0]] },
   // Clipped off the pads: the front foot straight down the pitch, the wrists turn the bat over in front of him,
   // arms out, the blade finishing up in front of the front shoulder.
   flick: { foot: 'front', knee: 122, clear: 0.19, near: 0.2, reach: [0.3, -0.46, 0.36], elbow: 0.35, heel: 0.6, turn: 0.35,
-    body: [[-0.34, 6, -14, 17, 4, 0.38, 0.80], [-0.17, 20, -2, 20, 10, 0.52, 0.765], [0, 44, 34, 19, 20, 0.68, 0.745], [0.12, 56, 54, 16, 20, 0.74, 0.76], [0.32, 64, 68, 11, 15, 0.78, 0.79], [0.75, 62, 64, 10, 12, 0.76, 0.80]],
+    body: [[-0.34, 6, -14, 7, 4, 0.38, 0.80], [-0.17, 20, -2, 11, 7, 0.52, 0.765], [0, 44, 34, 12, 14, 0.68, 0.745], [0.12, 56, 54, 11, 12, 0.74, 0.76], [0.32, 64, 68, 7, 6, 0.78, 0.79], [0.75, 62, 64, 5, 3, 0.76, 0.80]],
     slot: [[0.28, -0.36, 0.05], [0.24, -0.4, -0.88]], mid: [[0.31, -0.38, 0.22], [0.27, -0.95, -0.12]], drag: 0.12,
     top: [[0.2, -0.17, -0.27], [0.16, 0.8, -0.55]],
     bat: [[0.095, [0.12, -0.27, 0.45], [-0.32, -0.3, 0.9], -25], [0.2, [0.02, -0.08, 0.5], [-0.62, 0.38, 0.68], -35], [0.34, [-0.06, 0.03, 0.46], [-0.5, 0.86, 0.1], -10], [0.72, [-0.05, -0.02, 0.44], [-0.45, 0.88, 0.12], 0]] },
   // The long stride, head over the ball, the bat angled down beside the front pad and held there.
-  forward_defence: { foot: 'front', clear: 0.17, high: 1.04, reach: [0.2, -0.33, 0.25], elbow: 1, heel: 0.5, turn: 0.5, hold: 0.5,
-    body: [[-0.34, 4, -14, 18, 5, 0.38, 0.80], [-0.17, 12, -8, 24, 16, 0.58, 0.745], [0, 24, 10, 28, 30, 0.72, 0.70], [0.12, 25, 12, 28, 30, 0.72, 0.70], [0.5, 25, 12, 26, 28, 0.71, 0.71], [0.75, 22, 8, 23, 22, 0.66, 0.74]],
+  forward_defence: { foot: 'front', clear: 0.17, high: 1.04, reach: [0.2, -0.36, 0.15], elbow: 1, heel: 0.5, turn: 0.5, hold: 0.5,
+    body: [[-0.34, 4, -14, 9, 5, 0.38, 0.80], [-0.17, 12, -8, 15, 15, 0.58, 0.745], [0, 24, 10, 20, 27, 0.72, 0.70], [0.12, 25, 12, 20, 27, 0.72, 0.70], [0.5, 25, 12, 18, 25, 0.71, 0.71], [0.75, 22, 8, 15, 19, 0.66, 0.74]],
     top: [[0.22, -0.24, -0.16], [0.18, 0.42, -0.88]], slot: [[0.24, -0.34, 0.1], [0.16, -0.62, -0.77]],
     bat: [] },
   back_defence: { foot: 'back', clear: 0.2, reach: [0.27, -0.2, 0.22], elbow: 1, heel: 0.1, turn: 0.25, hold: 0.5, feet: { R: [0.04, -0.2], L: [0.02, 0.2] },
-    body: [[-0.34, 2, -14, 15, 2, 0.42, 0.81], [-0.17, 4, -12, 14, 2, 0.34, 0.83], [0, 10, 6, 13, 8, 0.38, 0.845], [0.12, 11, 8, 13, 8, 0.4, 0.845], [0.5, 11, 8, 13, 7, 0.4, 0.84], [0.75, 10, 4, 14, 6, 0.44, 0.83]],
+    body: [[-0.34, 2, -14, 6, 2, 0.42, 0.81], [-0.17, 4, -12, 7, 2, 0.34, 0.83], [0, 10, 6, 8, 6, 0.38, 0.845], [0.12, 11, 8, 8, 6, 0.4, 0.845], [0.5, 11, 8, 8, 5, 0.4, 0.84], [0.75, 10, 4, 7, 4, 0.44, 0.83]],
     top: [[0.24, -0.14, -0.18], [0.18, 0.5, -0.85]], slot: [[0.29, -0.24, 0.06], [0.18, -0.6, -0.78]],
     bat: [] },
   // Rohit / Smith: back and across, the front leg opens out to leg, arms at full stretch in front of the chest,
   // which ends facing the bowler, no further; the bat up over the front shoulder.
   pull: { foot: 'back', cross: true, reach: [0.32, -0.26, 0.32], elbow: 0.1, heel: 0.3, turn: 0.55, feet: { R: [0.14, -0.27], L: [-0.1, 0.3] },
-    body: [[-0.34, 4, -18, 15, 2, 0.44, 0.80], [-0.17, 16, -10, 13, 0, 0.36, 0.80], [0, 46, 42, 11, 6, 0.44, 0.81], [0.1, 60, 66, 9, 5, 0.52, 0.82], [0.3, 70, 86, 5, 1, 0.62, 0.84], [0.75, 70, 84, 5, 1, 0.62, 0.84]],
+    body: [[-0.34, 4, -18, 5, 2, 0.44, 0.80], [-0.17, 16, -10, 3, -2, 0.36, 0.80], [0, 46, 42, 4, -1, 0.44, 0.81], [0.1, 60, 66, 4, -4, 0.52, 0.82], [0.3, 70, 86, 2, -9, 0.62, 0.84], [0.75, 70, 84, 2, -8, 0.62, 0.84]],
     top: [[0.24, -0.04, -0.22], [0.08, 0.92, -0.38]],
     bat: [[0.075, [0.03, -0.16, 0.5], [-0.8, 0.05, 0.6], 0], [0.15, [-0.12, -0.02, 0.44], [-0.94, 0.34, 0.0], 0], [0.28, [-0.18, 0.09, 0.32], [-0.52, 0.68, -0.52], 0], [0.5, [-0.16, 0.04, 0.32], [-0.32, 0.86, -0.4], 0], [0.78, [-0.1, -0.08, 0.36], [-0.3, 0.94, -0.1], 0]] },
   hook: { foot: 'back', cross: true, reach: [0.3, 0.02, 0.4], elbow: 0.1, heel: 0.45, turn: 0.6, feet: { R: [0.14, -0.27], L: [-0.1, 0.28] },
-    body: [[-0.34, 4, -20, 13, 0, 0.42, 0.81], [-0.17, 18, -10, 9, -3, 0.34, 0.82], [0, 50, 48, 6, -2, 0.42, 0.835], [0.1, 64, 72, 4, -3, 0.5, 0.845], [0.3, 74, 90, 2, -4, 0.6, 0.86], [0.75, 74, 88, 3, -2, 0.6, 0.86]],
+    body: [[-0.34, 4, -20, 3, 0, 0.42, 0.81], [-0.17, 18, -10, -1, -5, 0.34, 0.82], [0, 50, 48, 0, -10, 0.42, 0.835], [0.1, 64, 72, 0, -12, 0.5, 0.845], [0.3, 74, 90, 0, -14, 0.6, 0.86], [0.75, 74, 88, 1, -12, 0.6, 0.86]],
     top: [[0.24, 0.02, -0.2], [0.06, 0.94, -0.33]],
     bat: [[0.075, [0.03, 0.12, 0.47], [-0.8, 0.12, 0.59], 0], [0.15, [-0.13, 0.17, 0.4], [-0.92, 0.4, 0.0], 0], [0.28, [-0.19, 0.17, 0.3], [-0.52, 0.64, -0.57], 0], [0.5, [-0.17, 0.1, 0.32], [-0.36, 0.8, -0.48], 0], [0.78, [-0.1, -0.04, 0.36], [-0.3, 0.94, -0.12], 0]] },
   // Back and across, chest to point, arms thrown out at the ball, the bat finishing high over the front shoulder.
   square_cut: { foot: 'back', cross: true, reach: [0.42, -0.26, 0.17], elbow: 0.2, heel: 0.3, turn: 0.1, feet: { R: [0.06, -0.27], L: [0.0, 0.3] },
-    body: [[-0.34, 0, -22, 16, 0, 0.42, 0.80], [-0.17, -4, -30, 17, -2, 0.36, 0.785], [0, 6, 2, 19, 0, 0.4, 0.775], [0.1, 14, 20, 17, 2, 0.46, 0.785], [0.3, 22, 36, 11, 3, 0.54, 0.82], [0.75, 22, 36, 11, 3, 0.54, 0.82]],
+    body: [[-0.34, 0, -22, 8, 1, 0.42, 0.80], [-0.17, -4, -30, 14, -1, 0.36, 0.785], [0, 6, 2, 20, -1, 0.4, 0.775], [0.1, 14, 20, 17, -1, 0.46, 0.785], [0.3, 22, 36, 8, -1, 0.54, 0.82], [0.75, 22, 36, 7, -1, 0.54, 0.82]],
     top: [[0.24, 0.02, -0.22], [0.1, 0.88, -0.46]],
     bat: [[0.085, [0.48, -0.12, 0.2], [0.86, 0.08, 0.5], 0], [0.17, [0.36, 0.08, 0.36], [0.4, 0.55, 0.73], 0], [0.3, [0.2, 0.17, 0.4], [-0.25, 0.92, 0.28], 0], [0.5, [0.17, 0.14, 0.38], [-0.38, 0.9, -0.12], 0], [0.78, [0.2, 0.0, 0.38], [-0.25, 0.95, 0.1], 0]] },
   // Let come on, run down with soft hands; the blade follows the ball round to third man and stops.
   late_cut: { foot: 'back', cross: true, reach: [0.4, -0.3, 0.16], elbow: 0.2, heel: 0.2, turn: 0.05, feet: { R: [0.06, -0.26], L: [0.0, 0.28] },
-    body: [[-0.34, 0, -20, 17, 0, 0.44, 0.79], [-0.17, -6, -28, 20, -2, 0.4, 0.765], [0, -4, -12, 23, -2, 0.42, 0.75], [0.1, -2, -6, 23, -2, 0.42, 0.75], [0.35, 0, -2, 20, -1, 0.44, 0.765], [0.75, 2, -2, 18, 0, 0.46, 0.78]],
+    body: [[-0.34, 0, -20, 9, 1, 0.44, 0.79], [-0.17, -6, -28, 16, 0, 0.4, 0.765], [0, -4, -12, 22, -1, 0.42, 0.75], [0.1, -2, -6, 22, -2, 0.42, 0.75], [0.35, 0, -2, 18, -1, 0.44, 0.765], [0.75, 2, -2, 12, 0, 0.46, 0.78]],
     top: [[0.25, -0.04, -0.2], [0.12, 0.84, -0.53]],
     bat: [[0.09, [0.45, -0.28, 0.18], [0.72, -0.35, 0.05], 0], [0.22, [0.42, -0.26, 0.24], [0.8, -0.3, 0.35], 0], [0.5, [0.4, -0.27, 0.26], [0.78, -0.38, 0.38], 0], [0.78, [0.36, -0.32, 0.24], [0.5, -0.75, 0.25], 0]] },
 };
@@ -85,16 +87,16 @@ export const STROKES = {
 // chest, the blade up out of the way. `late`: half forward to it, then pulled up. Sway: head and shoulders back out of its
 // line, the hands dropped. Duck: right down over his knees, eyes on the ball, the bat low across the off side.
 STROKES.leave = { foot: 'none', reach: null, elbow: 0.6, heel: 0.1, turn: 0.35, step: { L: [0.05, 0.22], R: [0.07, 0.02] },
-  body: [[-0.3, 4, -14, 16, 4, 0.46, 0.80], [-0.12, 6, -14, 14, 6, 0.52, 0.80], [0.05, 8, -10, 12, 6, 0.54, 0.805], [0.5, 8, -10, 12, 5, 0.54, 0.81], [0.75, 7, -10, 13, 5, 0.52, 0.81]],
+  body: [[-0.3, 4, -14, 6, 4, 0.46, 0.80], [-0.12, 6, -14, 4, 6, 0.52, 0.80], [0.05, 8, -10, 2, 5, 0.54, 0.805], [0.5, 8, -10, 2, 4, 0.54, 0.81], [0.75, 7, -10, 3, 4, 0.52, 0.81]],
   bat: [[-0.13, [0.24, -0.06, -0.12], [0.1, 0.84, -0.52], 0], [0.02, [0.22, 0.08, -0.1], [-0.02, 0.93, -0.36], 0], [0.4, [0.22, 0.1, -0.09], [-0.04, 0.94, -0.33], 0], [0.7, [0.23, 0.0, -0.1], [0.06, 0.88, -0.46], 0]] };
 STROKES.leave_late = { ...STROKES.leave, step: { L: [0.09, 0.34], R: [0.07, 0.02] },
-  body: [[-0.3, 4, -14, 17, 5, 0.46, 0.80], [-0.12, 12, -6, 20, 15, 0.6, 0.775], [0.05, 10, -8, 14, 9, 0.56, 0.795], [0.5, 8, -10, 12, 5, 0.54, 0.81], [0.75, 7, -10, 13, 5, 0.52, 0.81]],
+  body: [[-0.3, 4, -14, 7, 5, 0.46, 0.80], [-0.12, 12, -6, 11, 13, 0.6, 0.775], [0.05, 10, -8, 4, 8, 0.56, 0.795], [0.5, 8, -10, 2, 4, 0.54, 0.81], [0.75, 7, -10, 3, 4, 0.52, 0.81]],
   bat: [[-0.14, [0.26, -0.3, 0.02], [0.14, -0.05, -0.98], 0], [0.02, [0.25, -0.02, -0.02], [0.06, 0.8, -0.58], 0], [0.2, [0.22, 0.09, -0.08], [-0.03, 0.94, -0.34], 0], [0.45, [0.22, 0.1, -0.09], [-0.04, 0.94, -0.33], 0], [0.7, [0.23, 0.0, -0.1], [0.06, 0.88, -0.46], 0]] };
 STROKES.sway = { foot: 'none', reach: null, elbow: 0, heel: 0, turn: 0.1, step: { L: [0.0, 0.04], R: [-0.06, -0.08] },
-  body: [[-0.3, 4, -14, 14, 0, 0.42, 0.81], [-0.1, 4, -10, 0, -16, 0.26, 0.80], [0.02, 6, -6, -10, -24, 0.2, 0.795], [0.25, 6, -6, -9, -22, 0.2, 0.795], [0.7, 6, -10, 8, -4, 0.42, 0.81]],
+  body: [[-0.3, 4, -14, 4, 0, 0.42, 0.81], [-0.1, 4, -10, -10, -16, 0.26, 0.80], [0.02, 6, -6, -19, -25, 0.2, 0.795], [0.25, 6, -6, -18, -23, 0.2, 0.795], [0.7, 6, -10, -2, -5, 0.42, 0.81]],
   bat: [[-0.12, [0.26, -0.38, 0.02], [0.3, 0.05, -0.95], 0], [0.03, [0.31, -0.42, 0.06], [0.5, -0.4, -0.78], 0], [0.35, [0.31, -0.42, 0.06], [0.5, -0.4, -0.78], 0], [0.75, [0.25, -0.34, -0.02], [0.2, 0.3, -0.93], 0]] };
 STROKES.duck = { foot: 'none', reach: null, elbow: 0, heel: 0.7, turn: 0.3, step: { L: [0.02, 0.1], R: [0.02, -0.04] },
-  body: [[-0.3, 4, -14, 18, 4, 0.48, 0.78], [-0.1, 8, -6, 38, 10, 0.5, 0.6], [0.02, 10, 0, 44, 12, 0.52, 0.52], [0.28, 10, 0, 44, 12, 0.52, 0.52], [0.75, 6, -10, 20, 5, 0.5, 0.76]],
+  body: [[-0.3, 4, -14, 9, 4, 0.48, 0.78], [-0.1, 8, -6, 31, 9, 0.5, 0.6], [0.02, 10, 0, 38, 11, 0.52, 0.52], [0.28, 10, 0, 38, 11, 0.52, 0.52], [0.75, 6, -10, 11, 4, 0.5, 0.76]],
   bat: [[-0.12, [0.27, -0.27, 0.02], [0.4, 0.2, -0.9], 0], [0.03, [0.27, -0.27, 0.03], [0.5, 0.06, -0.87], 0], [0.32, [0.27, -0.27, 0.03], [0.5, 0.06, -0.87], 0], [0.75, [0.25, -0.33, -0.04], [0.25, 0.4, -0.88], 0]] };
 STROKES.push = { ...STROKES.forward_defence, hold: 0,
   bat: [[0.12, [0.21, -0.33, 0.36], [0.03, -0.9, 0.36], 0], [0.3, [0.21, -0.3, 0.38], [0.03, -0.88, 0.45], 0], [0.6, [0.21, -0.32, 0.34], [0.03, -0.93, 0.35], 0]] };
@@ -142,23 +144,24 @@ export function offTurf(p, q) {
   p.x += 2 * (q.x * q.y - q.z * q.w) * k; p.y += low; p.z += 2 * (q.y * q.z + q.x * q.w) * k;
 }
 const facingYaw = (deg) => HALF + deg * RAD;
-// A part of the trunk facing f (deg), tilted `share` of the way the trunk leans (P hips, S shoulders).
+// A part of the trunk facing f (deg), tilted with the trunk's line A: `share` of its lean, all of it leaning back.
 const _tx = V(), _tq = Q();
-function trunkQuat(P, S, f, share, out) {
-  _tx.subVectors(S, P).normalize();
-  const tilt = Math.acos(clamp(_tx.y, -1, 1)) * share;
-  _tx.set(_tx.z, 0, -_tx.x); if (_tx.lengthSq() < 1e-8) _tx.set(1, 0, 0); _tx.normalize();
-  return out.setFromAxisAngle(_tx, tilt).multiply(_tq.setFromAxisAngle(UP, facingYaw(f)));
+function trunkQuat(A, f, share, out) {
+  const l = hyp(A.x, A.z), a = l > 1e-6 ? Math.acos(clamp(A.y, -1, 1)) / l : 0, c = Math.cos(f * RAD), s = -Math.sin(f * RAD);
+  const back = Math.min(0, A.x * c + A.z * s) * (1 - share), x = A.x * share + c * back, z = A.z * share + s * back, n = hyp(x, z);
+  if (n > 1e-6) out.setFromAxisAngle(_tx.set(z / n, 0, -x / n), n * a); else out.identity();
+  return out.multiply(_tq.setFromAxisAngle(UP, facingYaw(f)));
 }
 const THIGH = 0.427, SHIN = 0.42, ANKLE = 0.071, TOES = 0.218;                  // the batter's leg (m)
 const SHOULDER = 0.182, GRIPS = 0.105, ARM = 0.6;       // half his shoulders, his hands' spacing on the handle, a shoulder to the bat in that hand
-const WIDE_AT = [-0.17, -0.13, -0.1, -0.08, -0.062, -0.046, -0.03, -0.014, 0], _w = [];
+// (the downswing's detour round the back leg, StrokeSolver.guard: worked out at these times, at most this far (m))
+const WIDE_AT = [-0.17, -0.13, -0.1, -0.08, -0.062, -0.046, -0.03, -0.014, 0], WIDEST = [0, 0.22, 0.22, 0.22, 0.19, 0.15, 0.1, 0.05, 0], _w = [];
 const _h = V(), _k = V(), _f = V(), _u = V(), _p = V(), _o = { p: V(), q: Q() }, _now = [];
 
 // Works a plan's stroke out at any time. One per figure: all storage is its own.
 export class StrokeSolver {
   constructor() {
-    this.S = V(); this.P = V(); this.H = V(); this.S0 = V(); this.q0 = Q(); this.lean = [0, 0]; this.shift = V();
+    this.S = V(); this.P = V(); this.A = V(); this.H = V(); this.S0 = V(); this.q0 = Q(); this.lean = [0, 0]; this.shift = V();
     this.fL = V(); this.fR = V(); this.fF = { L: [0, 0], R: [0, 0] };
     this.keys = []; this.nk = 0; this.body = []; this.read = V(); this.pivot = [0, 0]; this.was = [];
     this.bat = { p: V(), q: Q() };
@@ -190,7 +193,7 @@ export class StrokeSolver {
     now[0] = plan.t0; now[1] = this.Tc; now[2] = this.Tp; now[3] = this.inside; now[4] = advNow; now[5] = plan.blendStart; now[6] = this.read.x; now[7] = this.read.y; now[8] = this.name;
     for (let i = 0; i < 9; i++) if (now[i] !== was[i]) { same = false; was[i] = now[i]; }
     if (same) return true;
-    this.slide = this.off = this.turn = 0;
+    this.slide = this.off = this.turn = this.aside = 0;
     if (this.leave) {
       this.lean[0] = this.lean[1] = 0; this.shift.set(0, 0, 0); this.ready = plan.tCommit - this.Tc;
       for (const s of SIDES) { this.fF[s][0] = stance[s][0] + D.step[s][0]; this.fF[s][1] = stance[s][1] - D.step[s][1]; }
@@ -229,45 +232,56 @@ export class StrokeSolver {
       const l = hyp(ux, uz), k = Math.min(0.25, e / Math.max(0.35, l)) / Math.max(1e-3, l); S0.x += ux * k; S0.z += uz * k;
     }
     this.bake();
+    // (late on it, the bat would come through his back thigh as he meets the ball: he stays to leg of it)
+    if (D.slot) for (let i = 0; i < 2; i++) {
+      let e = 0; for (let d = 0; d < 0.03; d += 0.007) e = Math.max(e, this.legRoom(d));
+      if (e < 0.01) break;
+      e = Math.min(e + 0.01, 0.16); this.aside += e; S0.x -= e; this.plant(S0); this.bake();
+    }
     return true;
   }
 
   // The feet and the body for shoulders at S0 as the ball is met.
   plant(S0) {
     const D = this.def, plan = this.plan, adv = this.adv, Q0 = this.q0;
-    const r = curve(D.body, 0), base = [r[3], r[4], r[6], r[5]]; let sx = S0.x;
+    const r = curve(D.body, 0), base = [r[3], r[4], r[6], r[5]], fh = r[1], fc = r[2]; let sx = S0.x;
     if (D.foot === 'front') {
-      for (const s of SIDES) { this.fF[s][0] = plan.feet[s][0]; this.fF[s][1] = plan.feet[s][1] - adv; }
+      for (const s of SIDES) { this.fF[s][0] = plan.feet[s][0] - this.aside; this.fF[s][1] = plan.feet[s][1] - adv; }
       // the front foot lands inside the line of the bat, which comes through beside the pad
       // (a ball that beats the inside edge finds the pad where the AI has it: there the bat goes outside it)
       const x = this.H.x - this.off + 0.55 * 2 * (Q0.z * Q0.w - Q0.x * Q0.y);
-      const past = this.xPass != null && this.xPass < x ? this.inside : 0, over = Math.max(0, this.fF.L[0] - (x - D.clear));
+      const past = this.xPass != null && this.xPass < x ? this.inside : 0, over = Math.max(0, this.fF.L[0] - (x - D.clear - (D.near ? 0 : 0.3 * Math.max(0, -(plan.shot.ang || 0)))));
       this.fF.L[0] -= over * (1 - past); this.fF.L[1] += (D.near || 0) * (1 - past);
       const off = Math.min(0.2, over * past); this.H.x += off - this.off; S0.x += off - this.off; sx = S0.x; this.off = off;
       // (no longer a stride than he can stand up out of: the back foot comes up after it)
       const L = this.fF.L, B = this.fF.R, dx = B[0] - L[0], dz = B[1] - L[1], l = hyp(dx, dz), most = D.hold || !D.drag ? 0.88 : 0.74;
       if (l > most) { B[0] = L[0] + dx * most / l; B[1] = L[1] + dz * most / l; }
       for (let pass = 0; ; pass++) {
-        this.shift.set(0, 0, 0);
         this.pelvisAt(1, base[3], base[2], this.P);
-        // lean to put the shoulders where the arms meet the bat
-        _b.subVectors(S0, this.P);
+        // the shoulders where the arms meet the bat: his hips go part of the way (they go back as he leans out over the ball) ..
+        this.shoulders(this.P, base[0], base[1], fh, fc, _c);
+        const hx = clamp(0.6 * (S0.x - _c.x), -0.14, 0.05), hz = clamp(0.6 * (S0.z - _c.z), -0.1, 0.14);
+        this.P.x += hx; this.P.z += hz;
+        // .. and he leans the rest
+        this.shoulders(this.P, 0, 0, fh, fc, _b).sub(this.P); _b.set(S0.x - this.P.x - _b.x, S0.y - this.P.y, S0.z - this.P.z - _b.z);
         const up = Math.max(0.2, _b.y);
         this.lean[0] = clamp(Math.atan2(_b.x, up) / RAD - base[0], -22, 26);
         this.lean[1] = clamp(Math.atan2(-_b.z, up) / RAD - base[1], -24, 26);
         // (what a lean cannot reach, the hips go to: a little)
-        this.shoulders(this.P, base[0] + this.lean[0], base[1] + this.lean[1], _c);
+        this.shoulders(this.P, base[0] + this.lean[0], base[1] + this.lean[1], fh, fc, _c);
         this.shift.subVectors(S0, _c); this.shift.y = clamp(this.shift.y, -0.1, 0.05);
-        const m = hyp(this.shift.x, this.shift.z), k = m > 0.16 ? 0.16 / m : 1, left = this.shift.z * (1 - k); this.shift.x *= k; this.shift.z *= k;
-        // (hands too near for a stride that long -- a yorker at his feet, or met late in the swing: he stays back on the crease)
-        if (pass || left < 0.02) break;
-        L[1] += Math.min(0.45, left / base[3]); B[1] = Math.max(B[1], Math.min(-0.62, B[1] + left * 0.5));
+        const m = hyp(this.shift.x, this.shift.z), k = m > 0.1 ? 0.1 / m : 1, left = this.shift.z * (1 - k), far = this.shift.z + hz + 0.06; this.shift.x = this.shift.x * k + hx; this.shift.z = this.shift.z * k + hz;
+        // (hands too near for a stride that long -- a yorker at his feet, or met late in the swing: he stays back on the crease;
+        // the ball met well in front of him: he goes further out to it, not down over his front foot)
+        if (pass || (left < 0.02 && far > -0.02)) break;
+        if (far < 0) { const more = Math.max(-0.3, far); L[1] += more; B[1] += more; }
+        else { L[1] += Math.min(0.45, left / base[3]); B[1] = Math.max(B[1], Math.min(-0.62, B[1] + left * 0.5)); }
       }
     } else {
       // back foot: he gets his whole body to where the arms reach; the feet go under it
-      this.shoulders(_b.set(0, 0, 0), base[0], base[1], _c);
-      this.lean[0] = -18 * clamp((S0.y - _c.y - 0.95) / 0.25, 0, 1); this.lean[1] = 0;      // (over his head: his head goes away from it)
-      this.shoulders(_b, base[0] + this.lean[0], base[1], _c);
+      this.shoulders(_b.set(0, 0, 0), base[0], base[1], fh, fc, _c);
+      this.lean[0] = D.cross ? -16 * sstep(1.38, 1.58, this.H.y) : 0; this.lean[1] = 0;      // (over his head: his head goes away from it)
+      this.shoulders(_b, base[0] + this.lean[0], base[1], fh, fc, _c);
       const px = clamp(sx - _c.x, -0.8, 0.27), pz = clamp(S0.z - _c.z, -1.45, -0.78);
       const sy = S0.y - _c.y;                    // (the pelvis height that would put the hands right)
       this.shift.set(0, clamp(sy - base[2], -0.12, 0.93 - base[2]), 0);
@@ -281,7 +295,7 @@ export class StrokeSolver {
   // How far (m) the further hand is out of its arm's reach with the bat at p, q, the body as bodyAt left it; _u: from that
   // shoulder to that hand (a unit vector).
   over(p, q) {
-    trunkQuat(this.P, this.S, this.body[2], TILT.chest, _q2); _h.set(SHOULDER, 0, 0).applyQuaternion(_q2);
+    trunkQuat(this.A, this.body[2], TILT.chest, _q2); _h.set(SHOULDER, 0, 0).applyQuaternion(_q2);
     const yx = 2 * (q.x * q.y - q.z * q.w), yy = upY(q), yz = 2 * (q.y * q.z + q.x * q.w), S = this.S;
     _k.set(p.x - S.x + _h.x, p.y - S.y + _h.y, p.z - S.z + _h.z);                                                  // the bottom hand from the back shoulder
     _u.set(p.x + yx * GRIPS - S.x - _h.x, p.y + yy * GRIPS - S.y - _h.y, p.z + yz * GRIPS - S.z - _h.z);           // the top hand from the front one
@@ -290,9 +304,12 @@ export class StrokeSolver {
     return Math.max(a, b) - ARM;
   }
 
-  shoulders(P, off, bow, out) {
-    const x = Math.tan(off * RAD), z = -Math.tan(bow * RAD), l = TRUNK / Math.sqrt(1 + x * x + z * z);
-    return out.set(P.x + x * l, P.y + l, P.z + z * l);
+  // The middle of the shoulders, the hips at P, the trunk leaning off / bow, hips and chest facing fh, fc (deg). A: its line.
+  shoulders(P, off, bow, fh, fc, out) {
+    const x = Math.tan(off * RAD), z = -Math.tan(bow * RAD), n = 1 / Math.sqrt(1 + x * x + z * z), A = this.A.set(x * n, n, z * n), m = (fh + fc) / 2;
+    const fx = FRONT_HIPS * Math.cos(fh * RAD) + FRONT_CHEST * Math.cos(m * RAD), fz = -FRONT_HIPS * Math.sin(fh * RAD) - FRONT_CHEST * Math.sin(m * RAD);
+    const k = fx * A.x + fz * A.z;               // (square to its line)
+    return out.set(P.x + A.x * (TRUNK - k) + fx, P.y + A.y * (TRUNK - k), P.z + A.z * (TRUNK - k) + fz);
   }
   // The pelvis over the feet as they are at step k (0 stance, 1 planted).
   pelvisAt(k, w, y, out) {
@@ -316,7 +333,7 @@ export class StrokeSolver {
     const u = g * (1 - back);
     r[3] += this.lean[0] * u; r[4] += this.lean[1] * u;
     this.pelvisAt(this.stride(d) * (1 - back), r[5], r[6], this.P).addScaledVector(this.shift, u);
-    this.shoulders(this.P, r[3], r[4], this.S);
+    this.shoulders(this.P, r[3], r[4], r[1], r[2], this.S);
     return r;
   }
 
@@ -419,12 +436,13 @@ export class StrokeSolver {
       const e = this.legRoom(d); if (e <= 0) continue;
       for (let j = 1; j < n - 1; j++) if (d > W[j - 1][0] && d < W[j + 1][0]) { W[j][1] = Math.max(W[j][1], e); any = 1; }
     }
+    if (any) for (let j = n - 2; j > 0; j--) W[j][1] = Math.min(WIDEST[j], Math.max(W[j][1], 0.6 * W[j + 1][1]));      // (into it and out of it without a jerk)
     this.nw = any;
   }
   // How far the bat at d has to move to the off side to be clear of the back leg.
   legRoom(d) {
     const f = this.bodyAt(d)[1], a = THIGH, b = SHIN, H = _h, most = (a + b) * 0.992;
-    trunkQuat(this.P, this.S, f, TILT.hips, _q2);
+    trunkQuat(this.A, f, TILT.hips, _q2);
     let y = 0;                                    // (as low as his legs' reach makes him sit)
     for (const s of SIDES) {
       legAt(this, s, d, ANKLE, TOES, _f, _k);
@@ -486,7 +504,7 @@ function spline(rows, t) {
 
 // ------------------------------------------------------------------ the figure
 const hip = V(), sh = V(), poleL = V(), poleR = V(), footL = V(), footR = V(), want = V(), have = V(), gaze = V(), ax = V();
-const TILT = { hips: 0.4, spine: 0.85, chest: 1.12 };
+const TILT = { hips: 0.5, spine: 1.2, chest: 1.35 };
 
 // Where a foot is at d: its spot, its lift, its yaw and how far the heel is off the ground.
 function footAt(so, side, d, out) {
@@ -547,7 +565,7 @@ export function poseStroke(a, so, t, mid) {
   const place = () => { h.bones.hips.parent.worldToLocal(h.bones.hips.position.copy(hip)); h.update(); };
   for (const b in TILT) {
     const f = b === 'hips' ? r[1] : b === 'chest' ? r[2] : (r[1] + r[2]) / 2;
-    h.setWorldQuat(b, trunkQuat(hip, sh, f, TILT[b], _q));
+    h.setWorldQuat(b, trunkQuat(so.A, f, TILT[b], _q));
     h.bones[b].updateMatrixWorld(true);
   }
   place();
