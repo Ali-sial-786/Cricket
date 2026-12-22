@@ -62,6 +62,21 @@ test('the AI striker, every stroke: the bat clear of his body, chest never past 
   }
 });
 
+test('the drives: hit leaning into the ball off a long stride, and he stays in them as the bat finishes; over the top he rises after it', { skip }, async () => {
+  const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
+  for (const name of ['straight_drive', 'cover_drive', 'lofted_drive', 'charge']) for (const [k, c] of C[name].entries()) {
+    const L = {}, S = {};
+    m.lib.play(m, c, ({ d, h }) => {
+      const a = at(h, 'hips'), b = at(h, 'neck'), l = at(h, 'ankleL'), r = at(h, 'ankleR');
+      for (const x of [0, 0.32, 0.6]) if (L[x] == null && d >= x) { L[x] = Math.atan2(a.z - b.z, b.y - a.y) * DEG; S[x] = Math.hypot(l.x - r.x, l.z - r.z); }
+    }, { tEnd: 0.62 });
+    const s = `${name} ${k}: leaning ${Object.values(L).map((x) => x.toFixed(0)).join(', ')} deg to the bowler 0, 0.32 and 0.6 s after contact, his feet ${(S[0] * 100).toFixed(0)} cm apart`;
+    assert.ok(L[0] > 8 && L[0] < 45 && S[0] > 0.6, s);
+    if (name === 'straight_drive' || name === 'cover_drive') assert.ok(L[0.32] > 12 && L[0.6] > 8, s);
+    else if (name === 'lofted_drive') assert.ok(L[0.6] < 5 && L[0.6] > -15, s);        // (down the pitch he plays either)
+  }
+});
+
 // Per frame of play(): what may not happen to him or his bat between one frame and the next, whatever he goes on to do.
 function steady(m, what, most) {
   let prev = null;
