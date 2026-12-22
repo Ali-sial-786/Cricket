@@ -81,3 +81,17 @@ export function buttonTrack(name, { hz = 72, t0 = 40, on = 0.95, off = 2.4 } = {
   for (const e of trk) { const t = e.t - t0, d = DOWN * ease((t - on) / 0.22) * (1 - ease((t - off) / 0.3)); for (const p of [e.bp, e.head.p, e.off]) p.y += DOWN - d; e.drop = d; }
   return trk;
 }
+
+// The same track while the game carries you: how = out (down the pitch before the ball is met at tc (s into the track) and back a
+// while after it), side / legside (a shuffle across the crease). As the game does it: the headset's rig takes your head and hands along; on a
+// monitor bodyState().moved says how far; going, ahead: how fast, and how much further down the pitch.
+export function movedTrack(trk, how, tc) {
+  let x = 0, z = 0;
+  return trk.map((e) => {
+    const t = e.t - trk[0].t - tc, go = (v, to, sp) => v + Math.max(-sp * e.dt, Math.min(sp * e.dt, to - v)), at = (p) => ({ ...p, x: p.x + x, z: p.z + z });
+    const x0 = x, z0 = z, end = t > -0.62 && t < 0.72 ? -1.6 : 0;
+    if (how === 'out') z = go(z, end, t < 0.72 ? 3.6 : 1.6); else x = go(x, t > -0.9 ? (how === 'side' ? 0.6 : -0.6) : 0, 1.3);
+    const going = { x: (x - x0) / e.dt, z: z === end ? 0 : (z - z0) / e.dt };
+    return { ...e, bp: at(e.bp), head: e.head && { ...e.head, p: at(e.head.p) }, off: e.off && at(e.off), extra: { ...e.extra, moved: { x, z }, going, ahead: how === 'out' ? (t > -0.62 && t < 0 ? 1.6 : 0) + z : 0 } };
+  });
+}

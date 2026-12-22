@@ -1,5 +1,8 @@
 # Handoff: batting body overhaul (branch wt-bat2)
 
+_The strokes themselves were rebuilt after this (DECISIONS.md ST1-ST10, `src/render/strokes.js`): where this file says
+capture, `strokeBody`, `mocapBody` or `captureTime`, read that first. The solver, feet, knees and replay parts still hold._
+
 ## Current status (second engineer, keep this section up to date)
 Work is complete as reported; this section is for whoever continues.
 - `npm test`: 209 pass (new: shotSense 8, footwork 11, playerBody 8 on the real rig, aiStriker 1). Smoke (final.mjs, 4 modes) clean.

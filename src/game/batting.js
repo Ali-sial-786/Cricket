@@ -90,7 +90,7 @@ export function runControls(input, off) {
 // the machine counts down) rather than in the frame the ball leaves the hand: the ball exactly as
 // world.launch will set it up (BallState.reset, then the delivery's position, velocity, spin, swing,
 // seam), and predict() is deterministic (no random seam: rng null), so the result is the same.
-// Returns { d, cT, cY, length, sweepY, crease } (times from the release).
+// Returns { d, cT, cY, length, sweepY, crease, pred } (times from the release; pred: the path itself).
 const _relBall = new BallState();
 export function releasePath(d) {
   const b = _relBall.reset();
@@ -99,7 +99,7 @@ export function releasePath(d) {
   b.swing = d.swing ?? 0; b.seamDeg = d.seamDeg ?? 0; b.seamRandomScale = 1; b.active = true;
   const pred = predict(b, { maxTime: 3, h: 1 / 240, stop: (bb) => bb.pos.z > 0.5 });
   const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ), f = crossingAtZ(pred, SWEEP_AT);
-  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, sweepY: f ? f.y : null, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null };
+  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, sweepY: f ? f.y : null, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null, pred };
 }
 
 export class BattingSession {
@@ -241,6 +241,7 @@ export class BattingSession {
   handleInput(input) {
     const g = this.game, L = input.left, R = input.right, B = CONFIG.bat, dt = g.realDt || 0.016;
     const preBall = this.state === 'cue' || this.state === 'runup' || (this.state === 'live' && !this.hit && !this.byes && !g.world.ball.padded);
+    const x0 = this.crease.x, z0 = this.crease.z, a0 = this.advance, go = this.going || (this.going = { x: 0, z: 0 });
     // Move in the crease with the left stick.
     // Stick forward = the way your left controller points (you stand side-on).
     if (Math.abs(L.stick.x) > 0.15 || Math.abs(L.stick.y) > 0.15) {
@@ -254,10 +255,19 @@ export class BattingSession {
       this.crease.z = clamp(this.crease.z + mz * B.creaseMoveSpeed * dt, -B.creaseBox[1], B.creaseBox[1]);
     }
     // Stride down the pitch while the trigger is held.
-    const want = preBall && R.buttons.trigger.pressed ? B.advanceDistance : 0;
+    const want = this.advanceTo = preBall && R.buttons.trigger.pressed ? B.advanceDistance : 0;
     if (want > 0 && this.advance === 0) g.say('charge');
-    this.advance += clamp(want - this.advance, -B.advanceSpeed * dt, B.advanceSpeed * dt);
+    // (once you have hit it you stay where you met it through the follow-through, then walk back; else back as fast as you came)
+    const back = !this.hit ? B.advanceSpeed : g.simTime - this.hit.t < B.advanceStay ? 0 : B.advanceReturn;
+    this.advance += clamp(want - this.advance, -back * dt, B.advanceSpeed * dt);
     g.setRigOffset(this.crease.x, this.crease.z - this.advance);
+    // (how fast that takes you along, m/s, and goes on to: nothing once you are there)
+    go.x = (this.crease.x - x0) / dt; go.z = (this.crease.z - z0 - (this.advance === want ? 0 : this.advance - a0)) / dt;
+    // (a monitor's sweep further down the pitch meets the ball where it is lower, or higher, by then)
+    if (!input.xr && this.incoming && this.state === 'live' && !this.hit && Math.abs(g.rigOffset.z - this.sweepFrom) > 0.1) {
+      const c = crossingAtZ(this.incoming, SWEEP_AT + (this.sweepFrom = g.rigOffset.z));
+      if (c) input.desktop.ballY = c.y;
+    }
     const f = this.advance / B.advanceDistance;
     g.playerBat.mods = { faceLed: B.faceLed, power: 1 + B.advancePower * f, sigmaScale: 1 - B.advanceSweetShrink * f, loftPower: 0.2 * f };
 
@@ -466,7 +476,7 @@ export class BattingSession {
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
     this.planned = null;
-    this.relPath = null;
+    this.relPath = this.incoming = null;
     this.announced = false;
     this.settingsUsed = settings;
     this.hit = null; this.byes = null; this.firstBounce = null; this.wide = false; this.crossedCrease = false; this.padPending = null; this.padDone = false; this.shortChecked = false; this.bouncerNote = '';
@@ -512,6 +522,7 @@ export class BattingSession {
       this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: P.cT != null ? t + P.cT : null, y: P.cY, length: P.length };
       this.atCrease = P.crease;   // (the height it would have passed you at)
       if (!g.input.xr && P.sweepY != null) g.input.desktop.ballY = P.sweepY;     // (the mouse says nothing of height: its sweep goes to the ball's)
+      this.incoming = P.pred; this.sweepFrom = 0;
     }
     this.guardX = this.body().x;     // where you took guard: moving across neither makes nor saves a wide
     g.sample('whoosh', { gain: 0.5 }) || g.sfx.whoosh(d.vel.length() * 0.4);
@@ -808,6 +819,9 @@ export class BattingSession {
       hit: this.hit ? { t: this.hit.t, launch: this.hit.launch, name: this.shotName, dir: this.hit.dir } : null,
       // your real back foot (world z, headset only) and how far the figure's is held on it
       crease: this.footZ != null ? { z: this.footZ, pin: this.creasePin } : null,
+      // how far the game has carried you, across the crease or down the pitch (m), how fast it does now (m/s), and how much
+      // further down the pitch it is taking you (m; -: back)
+      moved: this.game.rigOffset, going: this.going, ahead: (this.advanceTo || 0) - this.advance,
     };
   }
 
@@ -819,7 +833,7 @@ export class BattingSession {
   // stride. On a monitor, where your legs are (body()).
   ground() {
     const g = this.game, xr = !!g.input.xr;
-    const bat = xr && g.input.right.connected ? g.batToe(_toe) : null;   // (the desktop bat doesn't come down the pitch with you)
+    const bat = xr && g.input.right.connected ? g.batToe(_toe) : null;   // (a monitor's bat hangs where the mouse has it: never grounded for you)
     const r = creaseShort({ xr, headZ: xr ? g.input.headPose.p.z : 0, rigZ: g.rigOffset ? g.rigOffset.z : 0, foot: this.backFoot, legsZ: this.body().z, bat });
     this.footZ = r.footZ; this.groundBy = r.by;
     return r;

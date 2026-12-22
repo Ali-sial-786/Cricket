@@ -254,9 +254,9 @@ export class FieldController {
     this.pred = pred;
     this.delivering = false;
     // When you bat, a runner in your kit sets off from where you are standing.
-    const hp = g.input.headPose.p;
+    const hp = g.input.headPose.p, o = g.rigOffset;
     const striker = g.batterView.runnerOnly
-      ? (g.input.xr ? new Vec3(hp.x, 0, hp.z) : new Vec3(-0.4, 0, -1.1))
+      ? (g.input.xr ? new Vec3(hp.x, 0, hp.z) : new Vec3(-0.4 + (o ? o.x : 0), 0, -1.1 + (o ? o.z : 0)))
       : new Vec3(g.batterView.actor.pos.x, 0, g.batterView.actor.pos.z);
     this.runs.begin(t, striker, g.nonStrikerView.visible ? g.nonStrikerView.actor.pos : null);
     if (!this.playerBatting) {

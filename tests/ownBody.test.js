@@ -101,3 +101,17 @@ test('your arm\'s close is drawn round the upper arm\'s own centre line, not off
   assert.ok(c.distanceTo(old) > 0.05, 'the shoulder-hand line is off the arm (why the bend is needed)');
   assert.ok(humanoid.FP_DOME * a.length() < 0.6 * 0.045, 'the close is a low dome, not a cone');
 });
+
+test('two looks through your eyes: the headset\'s, and a monitor\'s with whole arms; off again it is everyone\'s material', { skip }, async () => {
+  const { humanoid } = await load();
+  const h = new humanoid.Humanoid({ team: 'home', headgear: 'helmet', pads: true, gloves: true, playerGrip: true }), everyones = h.mesh.material;
+  const has = () => ['FP_BODY', 'FP_DESK'].map((d) => !!(h.mesh.material.defines || {})[d]);
+  h.setGhost(true);
+  assert.notEqual(h.mesh.material, everyones); assert.deepEqual(has(), [true, false], 'headset');
+  h.setGhost(true, true);
+  assert.deepEqual(has(), [true, true], 'monitor');
+  h.setGhost(true);
+  assert.deepEqual(has(), [true, false], 'and back');
+  h.setGhost(true, true); h.setGhost(false, true);
+  assert.equal(h.mesh.material, everyones); assert.deepEqual(has(), [false, false], 'off');
+});

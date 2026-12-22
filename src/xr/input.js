@@ -392,8 +392,9 @@ export class DesktopControls {
       swing += r * S.round * this.sw * (1 - this.sw);
       const yaw = S.yaw[0] + (S.yaw[1] - S.yaw[0]) * r;
       roll = s * S.roll * (1 + (1.35 * r - 0.5) * back) * kq; turn = s * (yaw + S.wrap * thru) * kq;
-      const x = this.batHand.x + across + swept(0, r, back, thru) - s * Math.sin(yaw) * along;
-      const y = clamp(this.low, S.low[0], S.low[1]) + swept(1, r, back, thru) + S.clear * (1 - s * s), z = swept(2, r, back, thru) - Math.cos(yaw) * along;
+      // (however wide to leg he reached for it, his hands finish by the shoulder)
+      const bk = smoothstep(S.from, ARC.to, -alpha), x = this.batHand.x + across * (1 - thru * (1 - r)) + swept(0, r, bk, thru) - s * Math.sin(yaw) * along;
+      const y = clamp(this.low, S.low[0], S.low[1]) + swept(1, r, bk, thru) + S.clear * (1 - s * s), z = swept(2, r, bk, thru) - Math.cos(yaw) * along;
       p.x += (x - p.x) * kp; p.y += (y - p.y) * kp; p.z += (z - p.z) * kp;
     } else this.side = this.sd = null;
     // face toward the bowler: 180° about Y; then swing about X; then plane yaw.
@@ -429,9 +430,9 @@ const ARC = { from: 0.7, to: 2.05, back: [0.1, 0.15], thru: [0.42, 0.14] };
 // The mouse's sweep, to leg and (the second of each pair) the other way round, a reverse sweep: the plane of the swing rolled over
 // (rad) so that the blade comes round nearly level, meeting the ball out in front of the pad with its face the way it goes (yaw, rad),
 // and wrapping round (wrap) at the end. Hands: [m to the off side of guard, m above the ball, z] as they meet it, and from there to
-// the top of the backlift and to the finish: beside the front shoulder, or the back one.
+// the top of the backlift (from: rad, coming down out of it a little longer than for a straight bat) and to the finish: beside the front shoulder, or the back one.
 const SWEPT = { roll: 1.22, yaw: [0.55, 0.95], wrap: 1, at: [[-0.43, 0.2, -1.8], [0.06, 0.2, -1.75]], back: [[0.35, 0.35, 0.55], [-0.28, 0.35, 0]], thru: [[-0.42, 0.36, 0.34], [0.05, 0.36, 0.35]],
-  low: [0.2, 0.85], ballY: 0.45, reverse: 0.75, round: 5.6, clear: 0.5, flip: 14, rate: [4.5, 3.5] };      // (reverse: the pointer this far to the off side; flip, rate: 1/s, the turn to it, and down into a sweep and up as the figure goes: batting.js SWEEP_IN, SWEEP_OUT)
+  from: 0.45, low: [0.2, 0.85], ballY: 0.45, reverse: 0.75, round: 5.6, clear: 0.5, flip: 14, rate: [4.5, 3.5] };      // (reverse: the pointer this far to the off side; flip, rate: 1/s, the turn to it, and down into a sweep and up as the figure goes: batting.js SWEEP_IN, SWEEP_OUT)
 // Where the hands are in it, one axis of the three: r 0 to leg .. 1 the other way, back, thru 0..1.
 function swept(i, r, back, thru) {
   const f = (p) => p[0][i] + (p[1][i] - p[0][i]) * r;

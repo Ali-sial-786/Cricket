@@ -58,7 +58,7 @@ bat's speed is always measured in real time.
 | Input | What it does |
 |---|---|
 | Swing | The **bat face angle at contact** decides ground or air: a straight/closed face keeps it down, an open face lofts it. **Power comes from your backlift and your bat speed**: the further back and higher you take the bat before the downswing, and the faster you bring it through, the harder the ball goes. A full backlift and a fast swing is the most you can hit it (six territory off the middle); a short backlift or a slow push is a controlled shot that stays in the ring; a gentle block is a dead bat that takes the pace off the ball. Off the middle of the bat you lose some power and the ball goes a bit wider, not most of it. After each hit the panel shows the exit speed, the launch angle, your **bat speed** (the middle of your bat, real m/s), your **backlift %** and how close to the middle you hit it. |
-| Hold **right trigger** | Stride down the pitch (about 1.6 m). The sweet spot shrinks, but a clean hit goes up to 32% harder and carries further. Miss and the keeper can stump you. |
+| Hold **right trigger** | Come down the pitch (about 1.6 m, three quick steps). The sweet spot shrinks, but a clean hit goes up to 32% harder and carries further. After the hit you stay there for a moment, then walk back. Miss and the keeper can stump you. |
 | Hold **right grip** (side button) | Sweep: your view drops to a kneeling sweeper's height (about 0.2 s; if you are crouched already it drops only the rest of the way, and your own head still moves the view while you hold it; Settings → Sweep view drop turns it off) and your player goes down on the back knee with the front leg bent out in front, for as long as you hold it, whatever you are doing yourself. Let go and you come back up. Swing toward the leg side for a sweep, toward the off side for a **reverse sweep**: the ball goes where your bat sends it, helped into a sweeper's arc, as hard as your swing (and backlift) hit it. |
 | **Trigger + grip** | Come down the pitch and slog-sweep (lofted, in front of square). |
 | Get **down low yourself** | Crouch right down (your eyes at about two thirds of your standing height or lower) with the bat low across the line, or swing at the ball from down there, and it is a sweep, exactly as if you held the grip (no extra view drop). A batting crouch, a lunge, ducking under a bouncer with the bat out of the way, or crouching to ground the bat are not sweeps. |
@@ -233,7 +233,7 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Mouse move | Up lifts the bat (backlift), a fast flick down swings it. Left/right moves your hands and turns the swing plane (right = off side). | Arm angle of a virtual overarm action |
 | Left button | — | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
 | `Space` / `Enter` | Next ball · call a run | — |
-| `Shift` | Stride down the pitch | — |
+| `Shift` (hold) | Come down the pitch, bat and all: you meet the ball up to 1.6 m earlier, so swing sooner | — |
 | `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |
 | `G` / `V` | Turn back / dive | — |
 | Arrow keys | Move in the crease | Move the aim marker |
@@ -243,7 +243,7 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | `Q` / `E` (+ `F`) | — | Wrist roll clockwise / anticlockwise (`F` = back of the hand) |
 | `Z` / `X` | Review (`Z`) | Next / previous delivery (by feel: seam out / in) · throw to keeper / bowler's end · after the ball: appeal (`X`), review (`Z`) |
 | `Esc` or `M` | Menu (click buttons with the mouse) | Menu |
-| `C` / `T` | Cycle cameras / toggle ball trail | |
+| `C` / `T` | Cycle cameras (the second is your own eyes, with your arms and gloves on the bat; it goes down with you for a sweep) / toggle ball trail | |
 | `Space` / `Enter` during a replay | Skip it | Skip it |
 | `X` between balls | Watch the last ball again | Watch the last ball again (after the appeal window) |
 | `N` once the ball is dead | Skip to the next ball (as the left trigger) | Skip to your next ball |

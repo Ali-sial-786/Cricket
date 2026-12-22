@@ -439,13 +439,17 @@ export class StrokeSolver {
     if (!slot) this.phys(this.a1);
     const hit = this.keys[i0].q;
     if (mid) this.hold(mid, D.mid[0], hit, D.mid[1], 0);
-    if (slot) this.hold(slot, D.slot[0], hit, D.slot[1], 0);
+    if (slot) {
+      this.hold(slot, D.slot[0], hit, D.slot[1], 0);
+      // (blocking a ball that has got up, the hands ride up with it, not all at once at the last moment)
+      if (D.hold) slot.row[2] += 0.75 * Math.max(0, this.keys[i0].row[2] - this.S.y);
+    }
     this.hold(top, D.top[0], slot ? slot.q : hit, D.top[1], 0);
     // the follow-through, turned part of the way after the ball (the cover drive's table already goes to the off side)
     const swing = D.foot === 'front' && !D.hold ? turn * 0.5 - (this.name === 'cover_drive' ? 0.175 : 0) : 0, c = Math.cos(swing), s = Math.sin(swing);
     const spun = (v, o) => { o[0] = v[0] * c + v[2] * s; o[1] = v[1]; o[2] = v[2] * c - v[0] * s; return o; };
     let from = this.keys[this.nk - 1].q;
-    if (D.hold) { this.phys(D.hold * 0.4); from = this.phys(D.hold).q; }
+    if (D.hold) { this.phys(0.04); this.phys(D.hold * 0.4); from = this.phys(D.hold).q; }      // (stopped there: not swung on up)
     for (const [d, h, v, roll] of D.bat) if (d >= this.a1 + 0.03) from = this.hold(this.key(d), spun(h, _sp), from, spun(v, _sv), roll).q;
     // back to guard: the bat comes down in front of him
     const up = D.bat.length > 0 && D.bat[D.bat.length - 1][2][1] > 0;

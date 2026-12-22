@@ -1462,6 +1462,14 @@ const AI_KNEES = 0.11, AI_TOES = 0.12;
 const FOOT_FRONT = 0.2, FOOT_BACK = 0.26;      // your feet: front foot ahead of your head, back foot behind it             // bottom hand to top hand, up the handle
 const GRIP_ROLL = 0.8;              // how far a hand may roll round the handle from the textbook grip (rad)
 const POLE_RATE = 10;              // rad/s: your figure's elbow bend direction turns at most this fast (steadyPole)
+const EASE_LEAN = 3.2, EASE_SHIFT = 1;      // rad/s, m/s: how fast its trunk leans, its pelvis goes, after a bat beyond its reach (reachLean, reachShift)
+const _lean = new THREE.Vector3(), _botA = new THREE.Vector3(), _topA = new THREE.Vector3(), _qw = [new THREE.Quaternion(), new THREE.Quaternion()];
+const hyp3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
+// Three numbers of E, from the i-th, toward the vector v by at most `most`.
+function easeTo(E, i, v, most) {
+  const x = v.x - E[i], y = v.y - E[i + 1], z = v.z - E[i + 2], d = hyp3(x, y, z), k = d > most ? most / d : 1;
+  E[i] += x * k; E[i + 1] += y * k; E[i + 2] += z * k;
+}
 const TWIST_RATE = 24, ROLL_RATE = 8;   // rad/s: the forearm's share of the hand's turn, and the hand's roll round the handle, change at most this fast
 const MAX_STRIDE = 1.0;             // feet apart at most in a lunge (m)
 const KNEEL_TOE = 1.2, KNEEL_LEAN = [0.57, 0.82];   // your own kneel: the back heel up (rad), the way the trunk leans (off, to the bowler)
@@ -1500,7 +1508,7 @@ export class BatterActor extends Actor {
     this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
     // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
     // (and what your figure's body (playerBody.js) gives it)
-    this.leanMax = undefined; this.reachLimit = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
+    this.leanMax = undefined; this.reachLimit = undefined; this.reachEase = undefined; this.reachAhead = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
   set visible(v) { if (v && !this._vis) this.cut(); this._vis = v; if (this.h) this.h.visible = v; if (this.bat) this.bat.visible = v; }
   cut() { super.cut(); this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
@@ -2124,41 +2132,56 @@ export class BatterActor extends Actor {
 
   // The bat beyond the arms' reach: lean the trunk (spine and chest) toward it,
   // up to ~40 deg, so that both shoulders come within reach of their hand.
+  // (your own figure: begun for where the hands will be in a moment, and no faster than a trunk leans: reachEase)
   reachLean(bot, top) {
-    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 0.97;
+    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 0.97, E = this.reachEase, lean = E && _lean.set(0, 0, 0);
+    if (E) { for (let i = 0; i < 2; i++) _qw[i].copy(h.bones[TRUNK_SHARE2[i][0]].quaternion); bot = _botA.copy(bot).add(this.reachAhead); top = _topA.copy(top).add(this.reachAhead); }
     for (let pass = 0; pass < 2; pass++) {
       h.update();
       const over = Math.max(h.worldPos('shoulderR', _a).distanceTo(bot), h.worldPos('shoulderL', _b).distanceTo(top)) - reach;
-      if (over <= 0.002) return;
+      if (over <= 0.002) break;
       const sp = h.worldPos('spine', _v1), shm = _v2.addVectors(_a, _b).multiplyScalar(0.5);
       _x.subVectors(shm, sp); const L = _x.length(); _x.normalize();
       _y.addVectors(bot, top).multiplyScalar(0.5).sub(sp).normalize();
       const full = Math.acos(clamp(_x.dot(_y), -1, 1));
-      if (full < 1e-3) return;
+      if (full < 1e-3) break;
       const ang = Math.min(full, over / Math.max(0.2, L) * 1.1, this.leanMax ? this.leanMax[pass] : pass ? 0.35 : 0.4);
       _q.setFromUnitVectors(_x, _y);
       _ql.identity().slerp(_q, ang / full);
-      for (const [b, f] of TRUNK_SHARE2) {
-        h.bones[b].getWorldQuaternion(_qt);
-        h.setWorldQuat(b, _qt.premultiply(_q.identity().slerp(_ql, f)));
-      }
+      if (E) lean.addScaledVector(_x.cross(_y).normalize(), ang);
+      this.leanTrunk(_ql);
+    }
+    if (!E) return;
+    for (let i = 0; i < 2; i++) h.bones[TRUNK_SHARE2[i][0]].quaternion.copy(_qw[i]);
+    easeTo(E, 0, lean, EASE_LEAN * this.easeDt());
+    const a = _x.fromArray(E, 0).length();
+    if (a > 1e-4) this.leanTrunk(_ql.setFromAxisAngle(_x.divideScalar(a), a));
+  }
+  leanTrunk(q) {
+    const h = this.h;
+    for (const [b, f] of TRUNK_SHARE2) {
+      h.bones[b].getWorldQuaternion(_qt);
+      h.setWorldQuat(b, _qt.premultiply(_q.identity().slerp(q, f)));
     }
   }
+  easeDt() { return Math.min(this._gdt ?? 1 / 72, 0.05); }
 
   // Still well out of reach after leaning (your figure down on its knee for a
   // sweep while you stand, a stride that left your hands behind): the pelvis
   // goes toward the bat (up to 0.45 m), the feet staying where they are.
   reachShift(bot, top) {
-    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 1.04;
+    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 1.04, E = this.reachEase;
     h.update();
+    if (E) { bot = _botA.copy(bot).add(this.reachAhead); top = _topA.copy(top).add(this.reachAhead); }
     const over = Math.max(h.worldPos('shoulderR', _a).distanceTo(bot), h.worldPos('shoulderL', _b).distanceTo(top)) - reach;
-    if (over <= 0) return;
+    if (over <= 0 && !(E && hyp3(E[3], E[4], E[5]) > 1e-4)) { if (E) E[3] = E[4] = E[5] = 0; return; }
     const S = this._rs || (this._rs = { aL: new THREE.Vector3(), aR: new THREE.Vector3(), kL: new THREE.Vector3(), kR: new THREE.Vector3(), qL: new THREE.Quaternion(), qR: new THREE.Quaternion(), d: new THREE.Vector3() });
     for (const sd of SIDES) { h.worldPos(nm('ankle', sd), S[nm('a', sd)]); h.worldPos(nm('knee', sd), S[nm('k', sd)]); h.bones[nm('ankle', sd)].getWorldQuaternion(S[nm('q', sd)]); }
-    S.d.addVectors(bot, top).multiplyScalar(0.5).sub(_v1.addVectors(_a, _b).multiplyScalar(0.5)).normalize().multiplyScalar(Math.min(0.45, over));
+    S.d.addVectors(bot, top).multiplyScalar(0.5).sub(_v1.addVectors(_a, _b).multiplyScalar(0.5)).normalize().multiplyScalar(clamp(over, 0, 0.45));
     // (your own figure: only so far along the ground, and hardly down: it does not crouch after a bat you let hang)
     const lim = this.reachLimit;
     if (lim) { const l = hyp(S.d.x, S.d.z); if (l > lim.along) { S.d.x *= lim.along / l; S.d.z *= lim.along / l; } S.d.y = Math.max(S.d.y, -lim.down); }
+    if (E) { easeTo(E, 3, S.d, EASE_SHIFT * this.easeDt()); S.d.fromArray(E, 3); }
     const hips = h.bones.hips;
     hips.getWorldPosition(_v1).add(S.d);
     hips.position.copy(hips.parent.worldToLocal(_v1));

@@ -41,9 +41,11 @@ const EYES = 0.11;                 // m: the eyes above the figure's head joint
 const SOFT = 0.03;                 // m: the knees are never quite locked (the head joint this far under standing height)
 const KNEEL_BAND = [0.11, 0.01];   // m: the head joint this far below an upright kneel's -> right down on the back knee; above (+) -> up
 const KNEEL_RATE = 11;             // 1/s: how quickly the kneel follows your head (critically damped)
+const SIT_BY = 0.3;                // that far down it is a kneel's legs that bend, not the hips that come down to the feet
+const ON_FOOT = 0.8, UP_IN = 0.14, DOWN_IN = 0.2;    // m/s: carried by the game faster than this he is on his feet, not on a knee; s: how long getting up for it, and going down after it, takes
 // Blade from its shoulder to its toe, along the bat's +Y from the grip point (m); leg axis to the blade's centre line at least.
 const BLADE_TOP = CONFIG.bat.gripFromHandleTop - CONFIG.bat.handleLength, BLADE_TOE = BLADE_TOP - CONFIG.bat.bladeLength, LEG_CLEAR = 0.19;
-const YIELD = 0.5, YIELD_RATE = 6;                 // m: a knee's pole gives this far at most, m/s
+const YIELD = 0.7, YIELD_RATE = 9;                 // m: a knee's pole gives this far at most, m/s
 const YIELD_AHEAD = 0.05, YIELD_PATH = 4;          // s: for the bat's way this far ahead, looked at in so many places
 const HIP_DOWN = 2.5;              // the pelvis moving down costs this many times moving along the ground (reachBoth)
 const HAND_TOP = 0.105;            // m up the handle from the bottom hand to the top hand (actors.js HAND_GAP)
@@ -62,7 +64,8 @@ const LOOK_RATE = 7;               // rad/s: the head turns (and nods) at most t
 
 const HALF_PI = Math.PI / 2, TAU = Math.PI * 2;
 const BACK_FOOT = new Set(['back_defence', 'back_foot_punch', 'square_cut', 'late_cut', 'pull', 'hook']);
-const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 };
+const REACH_AHEAD = 0.03;          // s: the trunk leans, and the pelvis goes, for hands that will be out of reach this soon
+const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 }, _ahead = new THREE.Vector3();
 const RAD = Math.PI / 180;
 // Which way hips and chest may face (deg: 0 side-on, 90 chest on to the bowler) and how fast they get there. However the bat goes
 // round, he ends facing the bowler or midwicket, never with his back to the off side.
@@ -134,7 +137,7 @@ const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, 
 const logEntry = () => ({
   t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null, arm: null,
   _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(), _arm: [0.5, 0.5],
-  _extra: { sweep: null, hit: null, crease: null, live: null, step: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
+  _extra: { sweep: null, hit: null, crease: null, live: null, step: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
 });
 const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
 const xyz = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; return o; };
@@ -170,7 +173,7 @@ export class PlayerBodyView {
   // Everything the solver remembers (plain data).
   reset() {
     this.sense.reset(); this.feet.reset();
-    this.st = { u: {}, kneel: 0, kneelK: 0, kneelD: 0, kneelV: 0, kd: { L: null, R: null }, row: null, turn: 0, look: 0, lookP: 0, lookN: 0, desk: null, n: 0, out: null, yield: { L: [0, 0, 0, 0], R: [0, 0, 0, 0] }, batWas: null };
+    this.st = { u: {}, kneel: 0, kneelK: 0, down: [0, 0], duck: [0, 0], tall: 0.8, kd: { L: null, R: null }, row: null, turn: 0, look: 0, lookP: 0, lookN: 0, desk: null, n: 0, out: null, yield: { L: [0, 0, 0, 0], R: [0, 0, 0, 0] }, batWas: null, walk: 0, reach: [0, 0, 0, 0, 0, 0] };
     this.actor._tw = null; this.actor._eb = null; this.actor._roll = null;
     this.log.length = 0;
     this.gen = (this.gen || 0) + 1;     // (a replay re-solve begun before this has nothing left to make)
@@ -256,6 +259,8 @@ export class PlayerBodyView {
       x.crease = extra.crease ? (e._crease = copyInto(e._crease, extra.crease)) : null;
       x.live = extra.ball ? !!extra.ball.live : extra.live ?? null;
       x.step = head ? 0 : deskStep(extra.ball, t);
+      const m = extra.moved, go = extra.going;
+      x.mx = m ? m.x : 0; x.mz = m ? m.z : 0; x.vx = go ? go.x : 0; x.vz = go ? go.z : 0; x.left = extra.ahead || 0;
       e.extra = x;
     } else e.extra = null;
     e.sc = h.root.scale.x; e.turn = turn || 0; e.arm = null;
@@ -386,16 +391,17 @@ export class PlayerBodyView {
       if (was) for (let i = 0; i < FAMILIES.length; i++) step += was.weights[i] * was.engage * (BACK_FOOT.has(FAMILIES[i]) ? -1 : 1);
       step = by + (1 - Math.abs(by)) * step;
       const S = e.extra && e.extra.sweep, sw = S ? S.k : 0, W = DESK.sweep;      // (a sweep goes round in front of him, and he goes to it)
+      const mx = (e.extra && e.extra.mx) || 0, mz = (e.extra && e.extra.mz) || 0;  // (how far you have moved in the crease, or come down the pitch: all of it goes with you)
       const F = Math.max(sw, step), B = Math.max(0, -step) * (1 - sw);
-      const tx = clamp(DESK.x + (W[0] + (S && S.reverse ? DESK.across : 0)) * sw + mix(DESK.followX, W[2], sw) * clamp(bp.x, -0.2, 0.45), -0.75, 0.2);
-      const tz = clamp(DESK.z + DESK.followZ * (bp.z + 1.25), -1.6, -0.8) + W[1] * sw - DESK.fwd * F + DESK.back * B;
+      const tx = clamp(DESK.x + (W[0] + (S && S.reverse ? DESK.across : 0)) * sw + mix(DESK.followX, W[2], sw) * clamp(bp.x - mx, -0.2, 0.45), -0.75, 0.2);
+      const tz = clamp(DESK.z + DESK.followZ * (bp.z - mz + 1.25), -1.6, -0.8) + W[1] * sw - DESK.fwd * F + DESK.back * B;
       // (lower as his feet go apart)
       const f = this.feet.s, ty = DESK.y - (f.init ? DESK.down * sstep(0.45, 0.8, hyp(f.L.x - f.R.x, f.L.z - f.R.z)) : 0);
       const D = st.desk || (st.desk = { x: tx, y: ty, z: tz, sw: 0 }), k = Math.min(1, dt / DESK.tau);
       D.x += (tx - D.x) * k; D.y += (ty - D.y) * k; D.z += (tz - D.z) * k;
-      hp = { x: D.x, y: standJ + EYES + D.y, z: D.z };
+      hp = { x: D.x + mx, y: standJ + EYES + D.y, z: D.z + mz };
       // (going down into a sweep: where he is going, all the way)
-      if (sw > 0 && sw >= D.sw) { to = this._to || (this._to = { x: 0, z: 0 }); to.x = tx; to.z = tz + (1 - sw) * (W[1] - DESK.fwd); }
+      if (sw > 0 && sw >= D.sw) { to = this._to || (this._to = { x: 0, z: 0 }); to.x = tx + mx; to.z = tz + mz + (1 - sw) * (W[1] - DESK.fwd); }
       D.sw = sw;
     }
     _ax.set(0, 1, 0).applyQuaternion(bq);
@@ -423,16 +429,19 @@ export class PlayerBodyView {
     // ---- right down: onto the back knee as far as your head is below what an upright kneel reaches
     // (getting up begins as soon as a kneeling body could no longer have its head where yours is),
     // and whenever the sweep button is held, however you are standing yourself
-    const btn = ex && ex.sweep ? ex.sweep.k : 0;
+    // (coming down the pitch to slog-sweep, or walking back: on his feet as long as he is carried along, down as he gets there)
+    const vx = (ex && ex.vx) || 0, vz = (ex && ex.vz) || 0, carried = hyp(vx, vz) > ON_FOOT;
+    st.walk = clamp((st.walk || 0) + (carried ? dt / UP_IN : -dt / DOWN_IN), 0, 1);
+    const down = 1 - sstep(0, 1, st.walk), btn = (ex && ex.sweep ? ex.sweep.k : 0) * down;
     const kneelTop = (A.kneelHipY + A.spineLen) * sc + KNEEL_BAND[1];
-    st.kneel = Math.max(sstep(kneelTop, kneelTop - KNEEL_BAND[0], Hj.y), btn);
-    // (critically damped; the button's own hold - already a smooth ramp - is followed at once going down)
-    { const om = KNEEL_RATE, acc = om * om * (st.kneel - st.kneelD) - 2 * om * st.kneelV; st.kneelV += acc * dt; st.kneelD = clamp(st.kneelD + st.kneelV * dt, 0, 1); }
-    st.kneelK = Math.max(st.kneelD, btn);
+    st.kneel = Math.max(sstep(kneelTop, kneelTop - KNEEL_BAND[0], Hj.y) * down, btn);
+    // (the button's own hold - already a smooth ramp - is followed at once going down)
+    st.kneelK = Math.max(damped(st.down, st.kneel, dt), btn);
     // (held the button: the head the body is solved to comes down with the kneel to a sweeper's - the
-    // figure's head goes below yours, the gloves stay on your bat; let go and it comes back up to yours)
-    const bk = Math.min(btn, st.kneelK);
-    if (bk > 0) { const hy = (A.kneelHipY + A.spineLen * (ex.sweep.slog ? 0.9 : 0.8)) * sc; if (hy < Hj.y) Hj.y += (hy - Hj.y) * bk; }
+    // figure's head goes below yours, the gloves stay on your bat; let go and it comes back up to yours as he gets up)
+    const bk = Math.max(damped(st.duck, btn, dt), btn);
+    if (ex && ex.sweep) st.tall = ex.sweep.slog ? 0.9 : 0.8;
+    if (bk > 0) { const hy = (A.kneelHipY + A.spineLen * st.tall) * sc; if (hy < Hj.y) Hj.y += (hy - Hj.y) * bk; }
     const crouch = Math.max(0, standJ - Hj.y);
     // ---- the strokes in play: each at the time in it that matches the bat's phase
     const list = this._list || (this._list = []), pool = this._pool || (this._pool = FAMILIES.map(() => ({ u: 0, w: 0, name: '' })));
@@ -472,7 +481,7 @@ export class PlayerBodyView {
     const maxStride = 2 * Math.sqrt(Math.max(0, legLen * legLen - hipUp * hipUp));
     const FI = this._fi || (this._fi = { pinAt: { z: 0, k: 0 } }), pinned = cr && cr.z != null && cr.pin > 0;     // (the footwork's inputs and answer: the same objects every frame)
     FI.hx = Hj.x; FI.hz = Hj.z; FI.crouch = crouch; FI.quiet = o.quiet; FI.engage = Math.max(Eb, Math.abs(step)); FI.pat = pat || (step ? this.deskFeet(step, sc) : null); FI.turn = list.length ? st.turn * Eb : 0; FI.heading = th;
-    FI.kneel = st.kneelK; FI.to = to; FI.maxStride = maxStride; FI.pin = pinned ? FI.pinAt : null; FI.stumpsZ = PITCH.battingStumpsZ;
+    FI.kneel = st.kneelK; FI.carried = carried; FI.vx = vx; FI.vz = vz; FI.left = (ex && ex.left) || 0; FI.low = (ex && ex.sweep && ex.sweep.k) || 0; FI.to = to; FI.maxStride = maxStride; FI.pin = pinned ? FI.pinAt : null; FI.stumpsZ = PITCH.battingStumpsZ;
     if (pinned) { FI.pinAt.z = cr.z; FI.pinAt.k = cr.pin; }
     const F = this.feet.update(dt, FI, this._fo || (this._fo = Footwork.outObject()));
     // ---- no stroke: the stance, from the feet, your head and your hands
@@ -486,17 +495,21 @@ export class PlayerBodyView {
     if (e.off && o.offOn < 0.5) _yp.lerp(_a.set(e.off.x, e.off.y, e.off.z), 0.3 * (1 - 2 * o.offOn));
     const yawL = HALF_PI + F.L.yaw, yawR = HALF_PI + F.R.yaw;
     A.solveBody({ heading, weight, head: Hj, batPos: bp, batQuat: bq, elbowUp: 0, heel: 0, sweep: st.kneelK > 0.01 ? { k: st.kneelK, planted: true } : null, t: mt, yawL, yawR, noGrip: true, noLegClear: true, yawPoint: _yp, closed: -0.75 });
-    // (a leg that cannot reach its foot, e.g. you stood up out of a lunge before the foot has come back: sit until it does)
-    if (st.kneelK < 0.01) {
+    // (a leg that cannot reach its foot, e.g. you stood up out of a lunge before the foot has come back: sit until it does;
+    // getting up off the knee, more and more)
+    const sit = 1 - sstep(0, SIT_BY, st.kneelK);
+    if (sit > 0) {
       h.update();
       let drop = 0;
       for (const sd of SIDES) {
         const hj = h.worldPos(nm('hip', sd), _a), f = sd === 'L' ? F.L : F.R, T = _b.set(f.x, f.y + h.ankleHeight * sc, f.z);
         const d = hj.distanceTo(T), over = d - legLen * 0.995;
-        if (over > 0) drop = Math.max(drop, over * d / Math.max(0.3, hj.y - T.y));
+        if (over > 0) drop = Math.max(drop, over * d / Math.max(0.3, hj.y - T.y) * sit);
       }
       if (drop > 0) { h.bones.hips.position.y -= Math.min(drop, 0.3) / sc; A.plantFeetYaw(A.footL, A.footR, yawL, yawR); h.update(); h.clearFoot('L', A._poleL); h.clearFoot('R', A._poleR); }
     }
+    // (right down, a kneeler's trunk leans to where yours has its head, as his stroke's will)
+    if (st.kneelK > 0.01) this.leanTo(Hj, 0.4 * st.kneelK);
     // ---- a stroke: its body (strokes.js) at the bat's phase, on your head and your feet
     let elbowUp = 0, poleL = A._poleL, poleR = A._poleR;
     if (list.length) {
@@ -535,7 +548,12 @@ export class PlayerBodyView {
       // front elbow up and leading through an upright-bat front-foot stroke
       elbowUp = Eb * upright * sstep(1, 1.8, o.phase) * (1 - 0.6 * sstep(2, 2.8, o.phase));
     }
-    this.yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt);
+    // (the hands a moment from now, for the trunk that goes after them: your own way with them, not the game's with you)
+    const mx = (ex && ex.mx) || 0, mz = (ex && ex.mz) || 0, w = st.batWas;
+    if (w && dt > 1e-4 && dt < 0.05) { _ahead.set(bp.x - mx - w[0], bp.y - w[1], bp.z - mz - w[2]).multiplyScalar(REACH_AHEAD / dt); if (_ahead.length() > 0.15) _ahead.setLength(0.15); }
+    else { _ahead.set(0, 0, 0); st.reach.fill(0); }
+    A.reachEase = st.reach; A.reachAhead = _ahead;
+    this.yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt, mx, mz);
     A._gframe = st.n; A._gdt = dt;          // (gripBat's hand roll / forearm twist limits are per second, from last frame's)
     if (this.debug) { h.update(); this.debug.pre = h.worldPos('head', _a).distanceTo(Hj); }
     // ---- the gloves on the handle; the head looking where you look
@@ -549,7 +567,7 @@ export class PlayerBodyView {
     // (lifted clear of the turf: the gloves go back on the handle; the arms only, the trunk has leant already)
     if (h.guardLift > 0.002) {
       const lm = A.leanMax, rl = A.reachLimit;
-      A.leanMax = NO_LEAN; A.reachLimit = NO_SHIFT;
+      A.leanMax = NO_LEAN; A.reachLimit = NO_SHIFT; A.reachEase = undefined;
       A.gripBat(bp, bq, elbowUp, gripAcross);
       A.leanMax = lm; A.reachLimit = rl;
     }
@@ -753,7 +771,8 @@ export class PlayerBodyView {
   // moment at the speed it has, and moves at a limited speed) and only as a
   // knee can: it stays on the side its foot points. A blade deeper in than
   // that goes through the pad.
-  yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt) {
+  // (mx, mz: how far the game has carried you, legs and bat alike: the bat's way is taken against your body)
+  yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt, mx, mz) {
     const h = this.actor.h, sc = h.root.scale.y, st = this.st, Y = st.yield, B = this._path || (this._path = Array.from({ length: YIELD_PATH }, () => ({ p: v3(), a: v3() })));
     h.update();
     // (the bat now and along its way over the next YIELD_AHEAD s)
@@ -763,13 +782,13 @@ export class PlayerBodyView {
       _d.set(_q.x, _q.y, _q.z);
       const s = _d.length(), turn = Math.min(1.2, 2 * Math.atan2(s, _q.w) * on);
       if (s > 1e-7) _d.divideScalar(s); else _d.set(0, 1, 0);
-      _e.set(bp.x - w[0], bp.y - w[1], bp.z - w[2]).multiplyScalar(on); if (_e.length() > 0.4) _e.setLength(0.4);
+      _e.set(bp.x - mx - w[0], bp.y - w[1], bp.z - mz - w[2]).multiplyScalar(on); if (_e.length() > 0.4) _e.setLength(0.4);
       for (let i = 0; i < YIELD_PATH; i++) {
         const k = i / (YIELD_PATH - 1);
         B[i].p.copy(bp).addScaledVector(_e, k); B[i].a.set(0, 1, 0).applyQuaternion(bq).applyAxisAngle(_d, turn * k);
       }
     } else { B[0].p.copy(bp); B[0].a.set(0, 1, 0).applyQuaternion(bq); }
-    if (w) { w[0] = bp.x; w[1] = bp.y; w[2] = bp.z; w[3] = bq.x; w[4] = bq.y; w[5] = bq.z; w[6] = bq.w; } else st.batWas = [bp.x, bp.y, bp.z, bq.x, bq.y, bq.z, bq.w];
+    if (w) { w[0] = bp.x - mx; w[1] = bp.y; w[2] = bp.z - mz; w[3] = bq.x; w[4] = bq.y; w[5] = bq.z; w[6] = bq.w; } else st.batWas = [bp.x - mx, bp.y, bp.z - mz, bq.x, bq.y, bq.z, bq.w];
     for (const sd of SIDES) {
       const hip = h.worldPos(nm('hip', sd), _a), knee = h.worldPos(nm('knee', sd), _b), ank = h.worldPos(nm('ankle', sd), _c);
       let worst = 0, px = 0, pz = 0, at = 0;
@@ -856,6 +875,11 @@ export class PlayerBodyView {
       head.quaternion.premultiply(_q.invert());
     }
   }
+}
+// A value going after `to`, critically damped (KNEEL_RATE): s: [value, 1/s].
+function damped(s, to, dt) {
+  s[1] += (KNEEL_RATE * KNEEL_RATE * (to - s[0]) - 2 * KNEEL_RATE * s[1]) * dt;
+  return (s[0] = clamp(s[0] + s[1] * dt, 0, 1));
 }
 // On a monitor: how far the batter has strided to the ball on its way (ball: { arrive, y } of the batting session's bodyState()):
 // 0 not yet .. 1 forward to a full one, -1 back to a short one.

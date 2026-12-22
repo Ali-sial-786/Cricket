@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after the eleventh pass (batting shots from video motion capture)._
+_Last updated after the strokes from footage (every batting stroke rebuilt)._
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -243,6 +243,27 @@ several static cameras. `tools/video_shots/` turns it into the batting shots (`a
   a little further back); coming back from a catch and back to your bowling mark, the view fades in.
 - "Hitting the stumps" in the bowling result line was the line as bowled, not the outcome: now "on the stumps".
 
+## Strokes from footage (every batting stroke rebuilt)
+The strokes did not look like cricket: the bat went 9-15 cm through the batter, he turned right round, the hands were
+wrong. Rebuilt from frames of real batters (YouTube) and held to it by `tests/strokes.test.js`; the decisions are
+ST1-ST10 in DECISIONS.md.
+- **The AI striker** (`src/render/strokes.js`): forward and back defence, push, straight / cover / lofted drive, charge,
+  back-foot punch, flick, square and late cut, pull, hook, the leaves, each with its own feet, trunk and path of the
+  hands. The bat round contact is the physics' own; `aiBatter.js` and the contact physics are unchanged.
+- **Your figure** (seen looking down, in replays, on a monitor) takes trunk, feet and heels from the same strokes; head,
+  hands and bat stay yours. A sweep is a sweeper's kneel: back shin along the turf, front one upright.
+- **On a monitor** the hands go up and round in the backlift and the finish, and the sweep key (S) swings a level bat;
+  with the pointer well to the off side it is a reverse sweep. It meets the ball further in front of you than before.
+  The own-eyes camera (`C`) shows your arms and gloves on the bat and goes down for a sweep.
+- **On the move** (stick / arrow keys in the crease, trigger / Shift down the pitch): bat and figure go along on a
+  monitor too, on real steps; for a slog-sweep he kneels only when he gets there; after a hit you stay 0.7 s where you
+  met it, then are walked back.
+- Also: the waiting stance (back knee over its toes), the bat's way back to guard round the front knee, the dive for the
+  crease (fist round the handle, no backward knee), catching practice's striker (drives and heaves instead of a pull).
+- Measuring: `node tools/strokes/audit.mjs`; pictures: `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
+- Not used any more, left in place: `src/render/coverDrive.js`, `src/render/swingProfile.js`, `tools/build_swing.mjs`,
+  the captures `assets/anim/shots.*` (still loaded).
+
 ## Known issues / not verified
 - **Not tested on a real headset.** All XR paths ran only under Meta's IWER emulator in headless Chromium
   (no pose velocities, haptics, hit-test or passthrough there). Haptics, `updateTargetFrameRate`, pose velocities
@@ -268,11 +289,11 @@ several static cameras. `tools/video_shots/` turns it into the batting shots (`a
   the clips used are general athletic motion.
 - The walk lifts the knees high at walk-in speed, the throw's follow-through bends deep, trousers are roomy at the
   thigh, and trouser stripes and the shirt yoke disappear on distant figures.
-- Grip/stance pass: compared with the reference in headless renders only. The AI's backlift is lower and its drive
-  stride shorter than in the reference; a VR player who stands tall with the hands high will still show bent elbows.
-- Mocap shots: the flick still crosses the legs (the plan puts the front foot behind the back foot's line); wrists
-  still bend over 45 deg in much of the pull; no clean cut, back-foot defence, slog or reverse sweep in the capture.
-- The AI batter defending a chest-high ball still lifts his hands above the helmet.
+- Grip/stance pass: compared with the reference in headless renders only. A VR player who stands tall with the hands
+  high will still show bent elbows.
+- Strokes from footage: the references were still frames (the videos themselves could not be played there), so the timing
+  within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
+  bat is there too. The AI striker does not sweep.
 - Batters running between the wickets still stop dead at the line and turn on the spot; fielders' throw and pick-up
   were not reworked in this pass.
 - Only the pads have a collider (for LBW). The ball passes through the rest of a body.
