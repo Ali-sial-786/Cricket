@@ -219,7 +219,7 @@ export class AIBatter {
     this._pose = new Pose(); this._pre = new Pose(); this._sw = new Pose();
     this._p1 = new Pose(); this._p2 = new Pose();
     this._q = new Quat(); this._q2 = new Quat();
-    this._v = new Vec3(); this._cTmp = new Vec3();
+    this._v = new Vec3(); this._cTmp = new Vec3(); this._on = new Vec3();
   }
 
   setDifficulty(d) { this.skill = this.cfg.ai[d] || this.cfg.ai.medium; }
@@ -289,7 +289,7 @@ export class AIBatter {
     rel.expect = exp;
     // (intent: a better batter backs himself to go after the ball he can hit)
     const shot = chooseShot(rel, this.skill, clamp(this.aggression + (this.skill.intent || 0), 0, 1), r);
-    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0 };
+    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0, seen: null };
     if (shot.type === 'leave') {
       plan.leavePose = shot.duck ? DUCK_POSE : LEAVE_POSE;
       plan.tSwingStart = plan.tCommit + 0.25;
@@ -342,6 +342,7 @@ export class AIBatter {
     const Tc = t0 + c.t + gauss() * this.skill.timingSigma * (halfVolley ? HALF_VOLLEY_POS : 1) + ex.dt;
     this.buildSwing(plan, T, shot, C, Tc, Cp);
     this.plan = plan;
+    this.seen(this._true.pred, t0);
     return plan;
   }
 
@@ -377,7 +378,7 @@ export class AIBatter {
   misplay(info, shot, speed, r, plan, rel = info) {
     const ex = plan.ex = { kind: null, dx: 0, dy: 0, dt: 0 };
     if (shot.type === 'leave') return ex;
-    const tr = analyzeDelivery(info.state, 1, this.cfg);
+    const tr = this._true = analyzeDelivery(info.state, 1, this.cfg);
     const misread = Math.hypot(tr.xb - info.xb, 0.5 * (tr.yb - info.yb));
     const H = AIBatter.hardness(rel, speed, misread, this.cfg);
     const attacking = shot.type === 'drive' || shot.type === 'pull' || shot.type === 'cut' || shot.charge;
@@ -541,9 +542,13 @@ export class AIBatter {
   adjust(state, tState, tApply = tState + this.cfg.ai.bounceReaction) {
     const p = this.plan;
     const t = tApply;
-    if (!p || p.shot.type === 'leave' || p.adjusted || t > p.Tc - 0.02) return;
-    p.adjusted = true;
+    if (!p || p.shot.type === 'leave' || p.adjusted) return;
     const info = analyzeDelivery(state, 1, this.cfg);
+    if (t <= p.Tc - 0.02) this.correct(p, info, tState, t);
+    if (!state.batted) this.seen(info.pred, tState);
+  }
+  correct(p, info, tState, t) {
+    p.adjusted = true;
     const c = crossingAtZ(info.pred, p.C.z);
     if (!c) return;
     const k = this.skill.adjust;
@@ -555,6 +560,29 @@ export class AIBatter {
     p.TcFrom = this.currentTc(t);
     p.TcTo = p.TcFrom + ((tState + c.t + ex.dt) - p.TcFrom) * k;
     p.blendStart = t;
+  }
+
+  // How the bat, as he is going to swing it, meets the ball of this prediction (pred, from time t). plan.seen: { t, Tc:
+  // when he means to, hit: when it does (null: it does not), on: where on the bat (its own frame), miss, x: when and where
+  // it then goes past, was: the one before }. For the picture only (render/strokes.js times the stroke by it): the swing
+  // is as it was.
+  seen(pred, t) {
+    const p = this.plan, was = p.seen, hit = this.meetTime(pred, t), c = hit == null ? crossingAtZ(pred, p.C.z) : null;
+    if (was) was.was = null;
+    p.seen = { t, Tc: p.TcTo, hit, on: hit == null ? null : this._on.clone(), miss: c ? t + c.t : null, x: c ? c.x : null, was };
+  }
+  meetTime(pred, t0) {
+    const S = pred.samples, Tc = this.plan.TcTo, a = new Vec3(), l0 = new Vec3(), l1 = new Vec3();
+    for (let i = 1; i < S.length; i++) {
+      const tA = t0 + S[i - 1].t, tB = t0 + S[i].t;
+      if (tB < Tc - 0.15) continue;
+      if (tA > Tc + 0.2) break;
+      this.poseAt(tA, this._p1).toLocal(l0, a.set(S[i - 1].x, S[i - 1].y, S[i - 1].z));
+      this.poseAt(tB, this._p2).toLocal(l1, a.set(S[i].x, S[i].y, S[i].z));
+      const s = this.geom.sweep(l0, l1, this.R);
+      if (s >= 0) { this._on.lerpVectors(l0, l1, s); return tA + s * (tB - tA); }
+    }
+    return null;
   }
 
   // The ball has gone past: get back in the crease (after coming down the pitch).

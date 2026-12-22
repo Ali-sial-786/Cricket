@@ -487,7 +487,7 @@ export class PlayerBodyView {
     _yp.copy(bp);
     if (e.off && o.offOn < 0.5) _yp.lerp(_a.set(e.off.x, e.off.y, e.off.z), 0.3 * (1 - 2 * o.offOn));
     const yawL = HALF_PI + F.L.yaw, yawR = HALF_PI + F.R.yaw;
-    A.solveBody({ heading, weight, head: Hj, batPos: bp, batQuat: bq, elbowUp: 0, heel: 0, sweep: st.kneelK > 0.01 ? { k: st.kneelK, planted: true } : null, swing: null, t: mt, yawL, yawR, noGrip: true, noLegClear: true, yawPoint: _yp });
+    A.solveBody({ heading, weight, head: Hj, batPos: bp, batQuat: bq, elbowUp: 0, heel: 0, sweep: st.kneelK > 0.01 ? { k: st.kneelK, planted: true } : null, t: mt, yawL, yawR, noGrip: true, noLegClear: true, yawPoint: _yp });
     // (a leg that cannot reach its foot, e.g. you stood up out of a lunge before the foot has come back: sit until it does)
     if (st.kneelK < 0.01) {
       h.update();

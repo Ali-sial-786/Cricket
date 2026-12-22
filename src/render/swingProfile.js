@@ -1,3 +1,4 @@
+// NOT USED: the AI striker's trunk and feet follow the tables in strokes.js now (DECISIONS.md, "Strokes from footage").
 // Body mechanics of a real bat swing, measured from motion capture by
 // tools/build_swing.mjs (do not edit by hand). Each curve is sampled 30 times a
 // second starting 1.00 s before contact:

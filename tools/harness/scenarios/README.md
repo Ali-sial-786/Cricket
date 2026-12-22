@@ -38,12 +38,25 @@ for impact and `side1110.jpg` for the finish. Set `SEQUENCE=side` for 60 fps fro
 recovery or `SEQUENCE=front` for 120 fps around contact. These are capture rates on a simulated clock.
 
 Watch the plant before contact, the eyes staying down and the hands extending before the bat
-finishes over the shoulder. References for those cues include [Sikana's cover drive lesson](https://www.sikana.tv/en/sport/cricket/cover-drive),
+finishes high beside the face. References for those cues include [Sikana's cover drive lesson](https://www.sikana.tv/en/sport/cricket/cover-drive),
 the YouTube footage in [UCF101](https://www.crcv.ucf.edu/data/UCF101.php)
 (`CricketShot_g22_c02` and `CricketShot_g22_c05`, around 4 s) and the gameplay trailers for
 [Cricket 22](https://store.steampowered.com/app/1701380/Cricket_22/) and
 [Cricket 24](https://store.steampowered.com/app/2358260/Cricket_24/).
-The rotation of the trunk comes from the existing cover drive in `assets/anim/shots.bin`.
+
+## strokes.mjs
+
+    STROKES=pull,hook CASE=0 AT=-0.16,0,0.32 VIEWS=side,front node tools/harness/run.mjs tools/harness/scenarios/strokes.mjs <out>
+
+Every stroke of the AI striker as a strip of pictures, one file a delivery (`<stroke>_<case>.jpg`): real deliveries
+that bring it out (`tools/strokes/cases.json`, found by `tools/strokes/find.mjs`), the game's physics and views, the time
+from contact on each picture. `VIEWS`: `side`, `front`, `back`, and `hands` / `grip` close up on the gloves. `SIZE=460x460`
+for a bigger picture. No variable set: all of them, case 0.
+
+    node tools/strokes/audit.mjs [pull,hook] [-v]
+
+measures the same deliveries without a browser: how deep the bat goes into his body, which way hips and chest face, the
+fastest any joint, the bat, the head and a planted foot move in a frame, and the gloves on the handle.
 
 ## smoke.mjs
 
