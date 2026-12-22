@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { Humanoid, ANIM_LOD, poseEvery } from './humanoid.js';
 import { buildBatMesh } from './objects.js';
 import { battingGripAngle } from './gear.js';
-import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp } from './anim.js';
+import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
 import { shotFor, poseShot } from './shots.js';
 import { StrokeSolver, poseStroke, strokeGaze, offTurf } from './strokes.js';
@@ -60,7 +60,7 @@ export class Actor {
     this.seed = (opts && opts.seed) || Math.floor(this.idleOff * 1000);
     this._gs = gestureStore();                 // (gestures.js: arms under a gesture, the head's last turn)
     // (what the frame code sets later, declared now: one shape per kind of figure)
-    this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0;
+    this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0; this._sides = [];
     this._react = null; this._moodW = 0; this._mood = null; this._idleK = 1; this.folded = 0;
     this.far = false; this.off = null; this._dlv = 0; this.ready = 0; this.kCrouch = null; this._hw = 0; this._hkind = null; this.task = undefined;
     // (pose LOD: the keyposes either side of this frame and their times, what he carries on his root at each;
@@ -99,6 +99,14 @@ export class Actor {
     // world (-dx, -dz) into the root's frame (rotation about +Y by heading)
     const lx = (-dx * c + dz * s) / sc, lz = (-dx * s - dz * c) / sc;
     for (const S of [this._raw, this._shown, this._from]) if (S && S.hipsP) { S.hipsP.x += lx; S.hipsP.z += lz; }
+  }
+  // A pose S (a snapshot) taken with the root somewhere else, turned another way (from: { x, z, heading }): the same pose in the world from where it is now.
+  rebaseTo(S, from) {
+    const r = this.h.root, sc = r.scale.x || 1, dh = angDiff(r.rotation.y, from.heading), c = Math.cos(dh), s = Math.sin(dh), x = S.hipsP.x, z = S.hipsP.z;
+    const dx = from.x - r.position.x, dz = from.z - r.position.z, C = Math.cos(r.rotation.y), N = Math.sin(r.rotation.y);
+    S.hipsP.x = x * c + z * s + (dx * C - dz * N) / sc; S.hipsP.z = z * c - x * s + (dx * N + dz * C) / sc;
+    const i = this.h.boneList.indexOf(this.h.bones.hips);
+    S.q[i].premultiply(_q2.setFromAxisAngle(_up, dh));
   }
   place(x, z, heading = this.heading) { this.pos.set(x, 0, z); this.heading = heading; this.apply(); }
   turnToward(target, dt, rate = 8) {
@@ -199,7 +207,7 @@ export class Actor {
       let c = 1;
       for (let i = 0, L = h.boneList; i < L.length; i++) { const d = Math.abs(L[i].quaternion.dot(raw.q[i])); if (d < c) c = d; }
       const jump = 2 * Math.acos(c);
-      if (jump > Math.max(0.7, 25 * jdt) || (switched && jump > 0.02)) { this._from = copySnap((this._sameShown ? raw : this._shown) || raw, this._from || undefined); this._bt = 0; this._fd = this.slowNext || dur; this.slowNext = 0; }
+      if (jump > Math.max(0.7, 25 * jdt) || (switched && jump > 0.02)) { this._from = copySnap((this._sameShown ? raw : this._shown) || raw, this._from || undefined); for (let i = 0; i < this._sides.length; i++) sameSide(this._sides[i]); this._bt = 0; this._fd = this.slowNext || dur; this.slowNext = 0; }
     }
     this._raw = h.snapshot(this._raw || undefined);
     if (this._from) {
@@ -207,7 +215,7 @@ export class Actor {
       const w = sstep(0, 1, this._bt / (this._fd || dur));       // (slowNext: a change of pose that takes its time, e.g. standing up out of a stance)
       // (A cross-fade between two grounded poses can put a foot under the
       // turf half-way, e.g. legs straightening before the hips rise: re-land it.)
-      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w); h.update(); settle(h); h.update(); }
+      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h); h.update(); }
     }
     // (what is shown: the raw pose unless a cross-fade is under way, then kept apart)
     if (this._from) { this._shown = h.snapshot(this._shown || undefined); this._sameShown = false; } else this._sameShown = true;
@@ -1450,6 +1458,7 @@ const _mi = new THREE.Matrix4(), _zAxis = new THREE.Vector3(0, 0, 1);
 const ARM_STRETCH = 1;
 const ARM_BONES = ['elbowL', 'handL', 'elbowR', 'handR'];       // (the bones an arm's stretch moves)                 // (the arms are adult length in the asset now)
 const PALM = 0.075;                 // wrist to the middle of the palm (where a handle sits)
+const HALF_ROLL = new THREE.Quaternion(0, 1, 0, 0);       // half a turn about the bat's own length: its back where its face was
 const HAND_GAP = 0.105;
 // The batting stance (a crouch with the head out over the toes, cf. the classic side-on stance).
 const ELBOW_FWD = 0.2;               // elbows out in front of the shoulders, over the hands
@@ -1505,40 +1514,84 @@ export class BatterActor extends Actor {
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
     this._elbowUp = undefined; this.kneelYaw = 0.5; this.kneelToe = 0.5;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
-    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
+    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._held = undefined; this.batBack = false; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
     // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
     // (and what your figure's body (playerBody.js) gives it)
     this.leanMax = undefined; this.reachLimit = undefined; this.reachEase = undefined; this.reachAhead = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
   set visible(v) { if (v && !this._vis) this.cut(); this._vis = v; if (this.h) this.h.visible = v; if (this.bat) this.bat.visible = v; }
-  cut() { super.cut(); this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
+  cut() { super.cut(); this.batBack = false; this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
   // (the bat too: it swings round from where it was to where it is carried)
   handover() {
     super.handover();
     this.restArms();
-    this._batFrom = { p: this.bat.position.clone(), q: this.bat.quaternion.clone(), t: 0 };
-    this._batKey = undefined; this.noteBat();
+    this.h.update(); this.noteBat(); this.noteHold();
+    this._batFrom = this.batFrom();
+    this._batKey = undefined;
     this._armFrom = null; this._armKey = undefined;
+    const H = this._held;
+    if (H.on) (this._grip ||= new THREE.Vector3()).set(0, -1, 0).applyQuaternion(this.h.bones.handR.getWorldQuaternion(_q));
   }
+  // Where it starts from (hold: in his right hand; up: he was leaning on it).
+  batFrom(up = false) { const S = this._batShown, H = this._held; return { p: S.p.clone(), q: S.q.clone(), t: 0, w: 0, up, side: null, handSide: null, hold: H && H.on ? { p: H.p.clone(), q: H.q.clone() } : null }; }
   // Call after the bat has been placed for the frame (and before the hand
   // grips it). Whenever the way the bat is held changes (carried on the move,
   // leaning on it, held standing) it swings over from where it was last
   // shown instead of jumping there; so does it after a handover().
   batSmooth(dt, dur = 0.28) {
-    const key = this.poseKey;
-    if (this._batKey !== undefined && key !== this._batKey && this._batShown) this._batFrom = { p: this._batShown.p.clone(), q: this._batShown.q.clone(), t: 0 };
-    this._batKey = key;
-    const B = this._batFrom;
+    const B = this.batClock(dt, dur);
     if (B) {
-      B.t += dt;
-      const w = sstep(0, 1, B.t / (B.dur || dur));
-      if (w >= 1) this._batFrom = null;
-      else {
-        this.bat.position.lerpVectors(B.p, this.bat.position, w);
-        _q.copy(this.bat.quaternion); this.bat.quaternion.copy(B.q).slerp(_q, w);
-      }
+      this.bat.position.lerpVectors(B.p, this.bat.position, B.w);
+      _q.copy(this.bat.quaternion); slerpOn(this.bat.quaternion, B.q, _q, B.w, B.side ||= sameSide());
     }
     this.noteBat();
+  }
+  // Is it still on its way over (w: how far)? null once it is there.
+  batClock(dt, dur) {
+    const key = this.poseKey;
+    if (this._batKey !== undefined && key !== this._batKey && this._batShown) this._batFrom = this.batFrom(this._batKey === 'lean');
+    this._batKey = key;
+    const B = this._batFrom;
+    if (!B) return null;
+    B.t += dt; B.w = sstep(0, 1, B.t / (B.dur || dur));
+    if (B.w >= 1) this._batFrom = null;
+    return this._batFrom;
+  }
+  // From the way it lay in his hand to the way he carries it (placed and gripped: as this leaves them once it is there).
+  // It goes with his hand out of a shot, straight up off the turf where he was leaning on it; the hand turns on the
+  // handle meanwhile from the one hold to the other, and the bat stays out of his legs.
+  carryOver(B) {
+    const h = this.h, R = h.bones.handR, q = this.bat.quaternion, p = this.bat.position, at = B.at || (B.at = new THREE.Vector3());
+    h.update(); R.getWorldPosition(at);
+    if (!B.lay) {                                  // (the hand on it and the wrist behind it, seen from the bat)
+      B.lay = B.hold.q.clone().invert(); B.off = B.hold.p.clone().applyQuaternion(B.lay);
+      this._grip = null;
+    }
+    if (!B.up) R.getWorldQuaternion(B.q).multiply(B.hold.q);
+    this.placeCarriedBat(); this.gripHandle();
+    // (he carries it whichever way round the face already is: no need to twirl it)
+    if (!B.side && Math.abs(_q.copy(q).multiply(HALF_ROLL).dot(B.q)) > Math.abs(q.dot(B.q))) { this.batBack = !this.batBack; q.copy(_q); }
+    _q2.copy(q).invert();
+    const off = _v2.copy(p).sub(at).applyQuaternion(_q2).lerp(B.off, 1 - B.w);
+    const lay = slerpOn(_ql, B.lay, _q2.multiply(R.getWorldQuaternion(_ql)), B.w, B.handSide ||= sameSide());
+    slerpOn(q, B.q, _q.copy(q), B.w, B.side ||= sameSide());
+    p.copy(off).applyQuaternion(q).add(at);
+    this.batClearOfLegs();
+    p.copy(off).applyQuaternion(q).add(at);
+    h.setWorldQuat('handR', _q.copy(q).multiply(lay));
+  }
+  // His hand comes round to the new hold as the bat does (from: which way it was turned, world).
+  turnHand(B, from) {
+    this.h.bones.handR.getWorldQuaternion(_qt);
+    this.h.setWorldQuat('handR', slerpOn(_ql, from, _qt, B.w, B.handSide ||= sameSide()));
+  }
+  // How the bat lies in his right hand (in the hand's frame; on: his hand is on it).
+  noteHold() {
+    const R = this.h.bones.handR, H = this._held || (this._held = { p: new THREE.Vector3(), q: new THREE.Quaternion(), on: false });
+    R.getWorldQuaternion(H.q).invert();
+    H.p.copy(this.bat.position).sub(R.getWorldPosition(_hold));
+    H.on = H.p.length() < 0.16;
+    H.p.applyQuaternion(H.q); H.q.multiply(this.bat.quaternion);
   }
   // The bat arm swings over too when the way the bat is held changes (the
   // lean's arm on the grounded bat, the carry's arm by the side): the body's
@@ -1559,6 +1612,7 @@ export class BatterActor extends Actor {
   noteArm() {
     const S = this._armShown || (this._armShown = ARM_J.map(() => new THREE.Quaternion()));
     ARM_J.forEach((b, i) => S[i].copy(this.h.bones[b].quaternion));
+    this.h.update(); this.noteHold();
   }
   // The bat as shown this frame (where the next change of hold starts from).
   noteBat() {
@@ -1568,7 +1622,7 @@ export class BatterActor extends Actor {
   get visible() { return this._vis; }
 
   // Batting: pose the body around a bat pose.
-  // opts: { t, plan (AIBatter plan or null), adv (m down the pitch), ball, poseAt (the AI's bat at a time) }
+  // opts: { t, plan (AIBatter plan or null), adv (m down the pitch), ball, poseAt (the AI's bat at a time), tap (the bat lifted back off the ground, rad) }
   // The AI's strokes come from src/render/strokes.js: his body and the bat's path round it, authored from
   // footage, the physics' bat as it is through contact. The stance, a leave and the way back to guard are
   // procedural, and so is all of your controller-driven figure.
@@ -1579,19 +1633,31 @@ export class BatterActor extends Actor {
     offTurf(batPos, batQuat);
     if (!opts.head && p && opts.poseAt && (p.feet || p.shot.type === 'leave')) {
       so = this._so || (this._so = new StrokeSolver());
-      if (t < p.t0 || !so.begin(p, opts.poseAt, this._sp || (this._sp = new Pose()), STANCE_AT, t, opts.adv || 0) || t - so.Tc > 2) so = null;
+      if (t < p.t0 || !so.begin(p, opts.poseAt, this._sp || (this._sp = new Pose()), STANCE_AT, t, opts.adv || 0)) so = null;
       else {
-        const d = t - so.Tc;
-        // (down the pitch and turning back for his ground: the walk back is the procedural figure's)
-        const home = p.adv > 0 && d > 0 ? 1 - sstep(0.02, 0.25, p.adv - (opts.adv || 0)) : 1;
-        w = sstep(p.t0 - 0.02, p.t0 + 0.2, t) * (1 - sstep(0.95, 1.38, d)) * home;
-        if (w > 0) { this._gframe = t; this._gdt = dt; }
-        so.batAt(d);           // (his bat all the way back to guard)
+        const d = so.phase(t - so.Tc);
+        w = sstep(p.t0 - 0.02, p.t0 + 0.2, t) * (1 - sstep(p.adv > 0 ? 1.3 : 0.95, 1.38, d));
+        so.batAt(d);           // (his bat all the way back to guard, and there: the physics' may still be finishing its swing)
         batPos = so.bat.p; batQuat = so.bat.q;
       }
     }
+    // On guard: how long he has been, and tapping his bat.
+    this.guardT = so && !so.done(t - so.Tc) ? 0 : (this.guardT ?? 1) + dt;
+    if (opts.tap) batQuat.premultiply(_qt.setFromAxisAngle(_v1.set(1, 0, 0), -opts.tap * sstep(0, 0.6, this.guardT)));
+    this._gframe = t; this._gdt = dt;
     if (w < 1) this.batProcedural(dt, batPos, batQuat, opts);
-    if (w <= 0) { this.steadyLegs(dt); return; }
+    if (w > 0) this.batStroke(so, t, w, batPos, batQuat);
+    // (one hold on the bat for all of it: a change of hold is a twitch of the hands)
+    this.gripBat(batPos, batQuat, w > 0 ? this._elbowUp * w : 0, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
+    if (w > 0) strokeGaze(this, so, t, opts.ball);
+    else if (opts.ball) this.h.lookAt(opts.ball, 1, 1.7);
+    else this.h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
+    this._gframe = this._gdt = undefined;
+    this.steadyLegs(dt);
+  }
+
+  // Stroke `so` at t, w of it over the procedural pose he is in (0..1).
+  batStroke(so, t, w, batPos, batQuat) {
     const h = this.h;
     let snap = null;
     if (w < 1) {
@@ -1611,10 +1677,6 @@ export class BatterActor extends Actor {
       legsBlend(h, this._legN, this._legM, w, P);
       h.update(); h.clearFoot('L', P.L); h.clearFoot('R', P.R);          // (the blend of two grounded poses can dip a toe)
     }
-    this.gripBat(batPos, batQuat, this._elbowUp * w, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
-    strokeGaze(this, so, t, opts.ball);
-    this._gframe = this._gdt = undefined;
-    this.steadyLegs(dt);
   }
 
   // The legs last (src/render/legs.js): a knee's bend direction turns no faster
@@ -1652,7 +1714,7 @@ export class BatterActor extends Actor {
     h.syncShadow();
   }
 
-  // The stance (and the walk back to it down the pitch); your figure's body without its captures.
+  // The stance; your figure's body without its captures.
   batProcedural(dt, batPos, batQuat, opts) {
     const h = this.h, t = opts.t;
     this.mode = 'bat';
@@ -1664,11 +1726,7 @@ export class BatterActor extends Actor {
     const hipsDrop = ai ? AI_KNEES : STANCE_KNEES, lean = STANCE_LEAN;
     let weight = 0.5, open = FRONT_OPEN;
     const adv = opts.adv || 0;
-    if (adv > 0.001) {                               // skipping down the pitch (and scrambling back)
-      const ph = adv / 0.55 * Math.PI * 2;
-      fl.z -= adv + 0.1 * Math.max(0, Math.sin(ph)); fr.z -= adv - 0.1 * Math.max(0, Math.sin(ph));
-      fl.y += 0.06 * Math.max(0, Math.sin(ph)); fr.y += 0.06 * Math.max(0, -Math.sin(ph));
-    }
+    fl.z -= adv; fr.z -= adv;                        // (setting off down the pitch, and home again: his strokes have the steps)
     let heading = Math.PI / 2;
     const H = _H, sc = h.root.scale.x;
     if (opts.head) {
@@ -1709,7 +1767,8 @@ export class BatterActor extends Actor {
       H.y = Math.min(H.y, mix(H.y, hy, k));
     }
     this.footL.copy(fl); this.footR.copy(fr);
-    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp: 0, heel: 0, sweep, t, yawL: heading + open, yawR: heading - 0.04, toes: ai ? AI_TOES : 0 });
+    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp: 0, heel: 0, sweep, t, yawL: heading + open, yawR: heading - 0.04, toes: ai ? AI_TOES : 0, noGrip: ai });
+    if (ai) return;                                  // (hands and eyes: updateBatting)
     if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
     else h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
     h.syncShadow();
@@ -2236,9 +2295,11 @@ export class BatterActor extends Actor {
     // (the batting side has won: both arms up, the bat raised in the right hand -- the carried bat follows the forearm)
     if (joy > 0.001) { this.forward(_fwd); poseArms(h, _fwd, 'arms', joy, t, this._gs); }
     this.armBlend(dt);
-    this.placeCarriedBat();
-    this.batSmooth(dt);
-    this.gripHandle();
+    if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
+      const B = this.batClock(dt, 0.28);
+      if (B) this.carryOver(B); else this.carry();
+      this.noteBat();
+    } else { this.placeCarriedBat(); this.batSmooth(dt); this.gripHandle(); }
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the hand round the handle)
     h.syncShadow();
@@ -2346,6 +2407,7 @@ export class BatterActor extends Actor {
     _z.normalize();
     _x.crossVectors(_y, _z);
     this.bat.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+    if (this.batBack) this.bat.quaternion.multiply(HALF_ROLL);
     this.bat.position.copy(_a).addScaledVector(_f, PALM);
     this.batClearOfLegs();
   }
@@ -2508,10 +2570,22 @@ export class BatterActor extends Actor {
     h.update();
     _y.set(0, 1, 0).applyQuaternion(this.bat.quaternion);
     const wrist = _hold.copy(this.bat.position).addScaledVector(_y, PALM);
-    const poleR = h.worldPos('shoulderR', _pole).add(_v2.set(0, -0.5, 0)).addScaledVector(_left, -0.4);
-    h.ikArm('R', wrist, poleR);
-    this.armBlend(dt);
+    const poleR = h.worldPos('shoulderR', _pole).add(_v2.set(0, -0.5, 0)).addScaledVector(_left, -0.4), B = this._batFrom;
+    if (B && B.hold) {
+      // (from the way it held the bat before, out of his stance: the wrist, the elbow and the forearm's twist go
+      // over to this hold with the bat, the hand on it all the way)
+      const E = h.bones.elbowR.quaternion;
+      _q2.copy(this.bat.quaternion).multiply(_ql.copy(B.hold.q).invert());                       // (the hand as it lay on the bat)
+      wrist.lerp(_v1.copy(B.hold.p).applyQuaternion(_q2).negate().add(this.bat.position), 1 - B.w);
+      poleR.lerp(h.worldPos('elbowR', _v1), 1 - B.w);
+      _qt.copy(E);
+      h.ikArm('R', wrist, poleR);
+      if (!B.fore) B.fore = _ql.copy(E).invert().multiply(_qt).clone();
+      E.multiply(_qt.identity().slerp(B.fore, 1 - B.w));
+      this._armFrom = null; this._armKey = this.poseKey;
+    } else { h.ikArm('R', wrist, poleR); this.armBlend(dt); }
     this.gripHandle();
+    if (B && B.hold) this.turnHand(B, _q2.copy(this.bat.quaternion).multiply(_ql.copy(B.hold.q).invert()));
     if (both > 0.001) {
       // the top hand on the handle above the bottom one
       const Q = this._gs.q, B = h.bones;

@@ -82,5 +82,9 @@
     {"pace":145,"len":10.73,"line":0.47,"aggr":0.84,"seed":199,"charge":0},
     {"pace":140,"len":9.69,"line":0.44,"aggr":0.48,"seed":214,"charge":0},
     {"pace":86,"len":8.99,"line":0.48,"aggr":0.91,"seed":318,"charge":1}
+  ],
+  "charge_beaten": [
+    {"pace":90,"len":5.2,"line":0.23,"aggr":0.95,"seed":4,"charge":1},
+    {"pace":82,"len":6.2,"line":0.16,"aggr":0.95,"seed":27,"charge":1}
   ]
 }

@@ -205,6 +205,17 @@ const hermite = (p0, m0, p1, m1, s) => {
 };
 const _Y = new Vec3(0, 1, 0);
 
+const GROUND = 0.5;           // m: how far down the pitch his back foot or his bat still reaches the crease
+// Down the pitch he hits it, finishes the shot and, unless he runs, steps back to his ground at a walk: from
+// `after` s on, `perM` s a metre (`least` s at least). Beaten he does not wait: AIBatter.retreat.
+const WALK = { after: 1.05, perM: 1, least: 1 };
+// Where f, rising over 0..1, crosses zero.
+function solve01(f) {
+  let a = 0, b = 1;
+  for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (f(m) < 0) a = m; else b = m; }
+  return b;
+}
+
 export class AIBatter {
   constructor(cfg = CONFIG) {
     this.cfg = cfg;
@@ -461,6 +472,7 @@ export class AIBatter {
     const omega = speed / Math.max(0.2, r.length());
     const adv = plan.adv || 0;
     plan.Tc = Tc; plan.TcFrom = Tc; plan.TcTo = Tc;
+    if (adv > 0) { plan.tBack = Tc + WALK.after; plan.backT = Math.max(WALK.least, adv * WALK.perM); }
     plan.C = C.clone(); plan.Cfrom = C.clone(); plan.Cto = C.clone(); plan.Cp = Cp.clone();
     plan.blendStart = -1; plan.blendDur = 0.08;
     plan.qc = qc; plan.Hc = Hc; plan.A = A; plan.omega = omega;
@@ -585,16 +597,25 @@ export class AIBatter {
     return null;
   }
 
-  // The ball has gone past: get back in the crease (after coming down the pitch).
-  retreat(t) { const p = this.plan; if (p && p.adv > 0 && p.tBack === Infinity) p.tBack = t + 0.3; }
+  // The ball has gone past: get back in the crease (after coming down the pitch). When he is back in his ground
+  // (GROUND m short of where he stands will do), and when he is well in, is as three metres a second from 0.3 s
+  // on would have it; he gathers speed and pulls up on the way, as a man does.
+  retreat(t) {
+    const p = this.plan;
+    if (!p || !(p.adv > 0) || p.beaten) return;
+    const at = (m) => t + 0.3 + solve01((u) => 3 * u * smoothstep(0, 0.25, u) - Math.max(0, p.adv - m));
+    p.beaten = true; p.tSafe = at(0.2);
+    p.backT = 0.45 + 0.25 * p.adv;
+    p.tBack = at(GROUND) - p.backT * solve01((u) => smoothstep(0, 1, u) - Math.max(0, 1 - GROUND / p.adv));
+  }
+  // He never left it, or is well back in it: nothing there for the keeper.
+  safe(t) { const p = this.plan; return !p || !(p.adv > 0) || (!!p.beaten && t >= p.tSafe); }
 
   // How far down the pitch the batter is (m) at time t.
   advanceAt(t) {
     const p = this.plan;
     if (!p || !p.adv) return 0;
-    const out = p.adv * smoothstep(p.t0 + 0.06, Math.max(p.t0 + 0.3, p.Tc - 0.14), t);
-    if (t <= p.tBack) return out;
-    return Math.max(0, out - 3.0 * (t - p.tBack) * smoothstep(0, 0.25, t - p.tBack));
+    return p.adv * smoothstep(p.t0 + 0.06, Math.max(p.t0 + 0.3, p.Tc - 0.14), t) * (1 - smoothstep(p.tBack, p.tBack + p.backT, t));
   }
 
   blendK(t) {
@@ -714,5 +735,5 @@ export class AIBatter {
   }
 
   // Out of the ground (for stumpings / run-outs at the batting end)?
-  outOfGround(t) { return this.advanceAt(t) > 0.5; }
+  outOfGround(t) { return this.advanceAt(t) > GROUND; }
 }

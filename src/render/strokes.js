@@ -31,18 +31,18 @@ export const STROKES = {
   // Tendulkar / Kohli side-on: a long stride, head over the front knee, the hands drive through high beside the
   // face with the front elbow up, the blade still pointing out after the ball. The back heel comes up; he stays side-on.
   straight_drive: { foot: 'front', clear: 0.15, reach: [0.2, -0.46, 0.2], elbow: 1, heel: 0.75, turn: 0.55,
-    body: [[-0.34, 6, -14, 7, 4, 0.36, 0.81], [-0.17, 14, -10, 11, 10, 0.52, 0.79], [0, 32, 16, 11, 20, 0.7, 0.775], [0.12, 42, 34, 9, 16, 0.78, 0.785], [0.32, 48, 44, 3, 6, 0.88, 0.84], [0.75, 46, 42, 2, 3, 0.88, 0.85]],
+    body: [[-0.34, 6, -14, 7, 4, 0.36, 0.81], [-0.17, 14, -10, 11, 10, 0.52, 0.79], [0, 32, 16, 11, 20, 0.7, 0.775], [0.12, 41, 31, 11, 26, 0.8, 0.785], [0.32, 45, 37, 8, 27, 0.88, 0.815], [0.75, 43, 34, 6, 21, 0.88, 0.825]],
     slot: [[0.24, -0.35, 0.02], [0.1, 0.06, -1]], drag: 0.2,
     top: [[0.2, -0.17, -0.27], [0.16, 0.8, -0.55]],
     bat: [[0.1, [0.18, -0.2, 0.46], [0.02, -0.56, 0.83], 0], [0.24, [0.2, 0.06, 0.41], [0.05, -0.5, 0.86], 0], [0.42, [0.21, 0.1, 0.35], [0.06, -0.72, 0.68], 0], [0.72, [0.21, 0.06, 0.35], [0.07, -0.8, 0.6], 0]] },
   cover_drive: { foot: 'front', clear: 0.15, reach: [0.24, -0.44, 0.17], elbow: 1, heel: 0.8, turn: 0.55,
-    body: [[-0.34, 2, -18, 9, 4, 0.36, 0.81], [-0.17, 8, -16, 13, 11, 0.54, 0.785], [0, 22, 6, 16, 19, 0.72, 0.77], [0.12, 32, 24, 12, 15, 0.79, 0.78], [0.32, 40, 36, 4, 7, 0.88, 0.835], [0.75, 38, 34, 2, 4, 0.88, 0.845]],
+    body: [[-0.34, 2, -18, 9, 4, 0.36, 0.81], [-0.17, 8, -16, 13, 11, 0.54, 0.785], [0, 22, 6, 16, 19, 0.72, 0.77], [0.12, 31, 21, 15, 24, 0.8, 0.78], [0.32, 37, 29, 12, 25, 0.88, 0.81], [0.75, 35, 26, 9, 19, 0.88, 0.82]],
     slot: [[0.28, -0.33, 0.0], [0.18, 0.08, -0.98]], drag: 0.24,
     top: [[0.2, -0.16, -0.27], [0.14, 0.82, -0.55]],
     bat: [[0.1, [0.32, -0.18, 0.38], [0.36, -0.52, 0.77], 0], [0.24, [0.28, 0.1, 0.36], [0.46, -0.42, 0.78], 0], [0.42, [0.24, 0.17, 0.32], [0.42, -0.66, 0.62], 0], [0.72, [0.24, 0.12, 0.32], [0.38, -0.76, 0.52], 0]] },
   // Over the top: the same stride, then a full free swing, hips through, the bat round over the front shoulder.
-  lofted_drive: { foot: 'front', clear: 0.17, reach: [0.2, -0.46, 0.22], elbow: 0.8, heel: 1, turn: 0.4,
-    body: [[-0.34, 4, -22, 5, 2, 0.34, 0.81], [-0.17, 16, -14, 8, 6, 0.5, 0.79], [0, 40, 24, 7, 8, 0.68, 0.785], [0.12, 58, 50, 6, 0, 0.78, 0.81], [0.32, 74, 78, 1, -8, 0.88, 0.86], [0.75, 74, 80, 1, -8, 0.88, 0.86]],
+  lofted_drive: { foot: 'front', clear: 0.17, reach: [0.2, -0.46, 0.22], elbow: 0.8, heel: 1, turn: 0.4, least: 9,
+    body: [[-0.34, 4, -22, 6, 3, 0.35, 0.81], [-0.17, 14, -16, 10, 10, 0.52, 0.785], [0, 36, 20, 10, 17, 0.71, 0.77], [0.12, 54, 46, 7, 11, 0.8, 0.79], [0.32, 74, 78, 1, -5, 0.88, 0.85], [0.75, 74, 80, 1, -7, 0.88, 0.86]],
     slot: [[0.24, -0.33, 0.0], [0.12, 0.1, -1]], drag: 0.26,
     top: [[0.18, -0.08, -0.3], [0.1, 0.9, -0.4]],
     bat: [[0.095, [0.1, -0.13, 0.5], [0.05, -0.02, 1], 0], [0.19, [0.0, 0.13, 0.46], [-0.1, 0.8, 0.6], 0], [0.32, [-0.15, 0.13, 0.29], [-0.42, 0.72, -0.55], 0], [0.52, [-0.18, 0.09, 0.25], [-0.45, 0.42, -0.79], 0], [0.78, [-0.17, 0.04, 0.28], [-0.45, 0.6, -0.65], 0]] },
@@ -194,6 +194,7 @@ const THIGH = 0.427, SHIN = 0.42, ANKLE = 0.071, TOES = 0.218;                  
 const SHOULDER = 0.182, GRIPS = 0.105, ARM = 0.6;       // half his shoulders, his hands' spacing on the handle, a shoulder to the bat in that hand
 // (the downswing's detour round the back leg, StrokeSolver.guard: worked out at these times, at most this far (m))
 const WIDE_AT = [-0.17, -0.13, -0.1, -0.08, -0.062, -0.046, -0.03, -0.014, 0], WIDEST = [0, 0.22, 0.22, 0.22, 0.19, 0.15, 0.1, 0.05, 0], _w = [];
+const GUARD = 1.38, RECOVERED = 2.25, _ph = [];      // the tables' last row: on guard again; when that is, from contact (s)
 const _h = V(), _k = V(), _f = V(), _u = V(), _p = V(), _o = { p: V(), q: Q() }, _now = [];
 
 // Works a plan's stroke out at any time. One per figure: all storage is its own.
@@ -204,6 +205,7 @@ export class StrokeSolver {
     this.keys = []; this.nk = 0; this.body = []; this.read = V(); this.pivot = [0, 0]; this.was = [];
     this.bat = { p: V(), q: Q() };
     this.wide = WIDE_AT.map((d) => [d, 0]);
+    this.way = 0; this.home = V(); this.steps = 2; this.tail = [[-1, -1], [0, 0], [0, 0], [0, 0], [0, 0]];
   }
 
   // plan: the AI's (aiBatter.js); poseAt(t, out): the physics' bat, `pose` an `out` for it; stance: the stance's feet;
@@ -213,7 +215,9 @@ export class StrokeSolver {
     this.name = strokeName(plan); this.def = STROKES[this.name];
     const D = this.def; if (!D) return false;
     const adv = plan.adv || 0;
-    this.adv = adv; this.advNow = advNow; this.leave = D.foot === 'none';
+    this.adv = adv; this.leave = D.foot === 'none';
+    // (how much of the way home from down the pitch he has done)
+    this.way = adv > 0 && t > plan.tBack ? clamp(1 - advNow / adv, 0, 1) : 0;
     // Contact. Drawn at Tc: when the ball will meet the bat -- or, a swing that misses by a long way (the bat coming down
     // after the stumps are hit), just early or late. Tp: the time that is on the physics' bat. `inside` 1: the ball goes past
     // the inside edge (at xPass) -- the pad where it finds it, the bat outside it. What the bounce changes comes in over a moment.
@@ -221,6 +225,7 @@ export class StrokeSolver {
     const M = this.leave ? null : plan.seen, W = M && M.was, aim = plan.TcTo ?? plan.Tc, beaten = (m) => (m.x != null && (m.was || (plan.ex && plan.ex.kind)) ? 1 : 0);
     const k = W ? sstep(M.t, M.t + clamp(drawnAt(M) - M.t - 0.05, 0.02, 0.2), t) : 1, blend = (f) => (W ? mix(f(W), f(M), k) : f(M));
     this.Tc = this.leave ? plan.tPass : M ? blend(drawnAt) : aim; this.Tp = this.leave ? this.Tc : M ? aim + blend(lagOf) : aim;
+    this.recover();
     this.inside = M ? blend(beaten) : 0; this.xPass = M ? M.x ?? (W ? W.x : null) : null; this.read.set(0, 0, 0);
     if (!this.leave && plan.blendStart >= 0) {
       const a = plan.blendStart, b = a + plan.blendDur, k = sstep(a, b, t) - sstep(a, b, this.Tp), F = plan.Cfrom, C = plan.Cto;
@@ -228,7 +233,7 @@ export class StrokeSolver {
     }
     // (worked out again only when something in it changes)
     const now = _now, was = this.was; let same = true;
-    now[0] = plan.t0; now[1] = this.Tc; now[2] = this.Tp; now[3] = this.inside; now[4] = advNow; now[5] = plan.blendStart; now[6] = this.read.x; now[7] = this.read.y; now[8] = this.name;
+    now[0] = plan.t0; now[1] = this.Tc; now[2] = this.Tp; now[3] = this.inside; now[4] = adv; now[5] = plan.blendStart; now[6] = this.read.x; now[7] = this.read.y; now[8] = this.name;
     for (let i = 0; i < 9; i++) if (now[i] !== was[i]) { same = false; was[i] = now[i]; }
     if (same) return true;
     this.slide = this.off = this.turn = this.aside = 0;
@@ -269,14 +274,37 @@ export class StrokeSolver {
       if (e < 0.004) break;
       const l = hyp(ux, uz), k = Math.min(0.25, e / Math.max(0.35, l)) / Math.max(1e-3, l); S0.x += ux * k; S0.z += uz * k;
     }
-    this.bake();
+    this.goHome(); this.bake();
     // (late on it, the bat would come through his back thigh as he meets the ball: he stays to leg of it)
     if (D.slot) for (let i = 0; i < 2; i++) {
       let e = 0; for (let d = 0; d < 0.03; d += 0.007) e = Math.max(e, this.legRoom(d));
       if (e < 0.01) break;
-      e = Math.min(e + 0.01, 0.16); this.aside += e; S0.x -= e; this.plant(S0); this.bake();
+      e = Math.min(e + 0.01, 0.16); this.aside += e; S0.x -= e; this.plant(S0); this.goHome(); this.bake();
     }
     return true;
+  }
+
+  // The stroke's tables run in real time through the finish; then he gets up out of it in his own time. Down the pitch he
+  // turns for home at plan.tBack (having hit it: held till then; beaten: as soon as the bat has gone through) and is back in
+  // his stance as he gets there. tail: [s from contact, where that is in the tables].
+  recover() {
+    const T = this.tail, p = this.plan, a = p.tBack - this.Tc, on = 0.6;
+    let from = on, out = on + 0.4, at = 0.8, end = RECOVERED;
+    if (this.adv > 0) {
+      end = a + p.backT;
+      if (a > on) { out = a; at = 0.76; } else { from = Math.min(Math.max(a, 0.2), 0.3); out = mix(from, end, 0.3); at = 0.7; }
+    }
+    T[2][0] = T[2][1] = from; T[3][0] = out; T[3][1] = at; T[4][0] = end; T[4][1] = GUARD;
+  }
+  phase(d) { return d <= this.tail[2][0] ? d : curve(this.tail, d, _ph)[1]; }
+  // Back on guard at d.
+  done(d) { return d >= this.tail[4][0]; }
+  // The way home from down the pitch: where it takes him, and how many steps of the front foot that is (one less of the back one).
+  goHome() {
+    const S = this.st, F = this.fF;
+    if (!(this.adv > 0)) return;
+    this.home.set((S.L[0] + S.R[0] - F.L[0] - F.R[0]) / 2, 0, (S.L[1] + S.R[1] - F.L[1] - F.R[1]) / 2);
+    this.steps = Math.max(2, Math.round((S.L[1] - F.L[1]) / 0.6));
   }
 
   // The feet and the body for shoulders at S0 as the ball is met.
@@ -304,7 +332,7 @@ export class StrokeSolver {
         this.shoulders(this.P, 0, 0, fh, fc, _b).sub(this.P); _b.set(S0.x - this.P.x - _b.x, S0.y - this.P.y, S0.z - this.P.z - _b.z);
         const up = Math.max(0.2, _b.y);
         this.lean[0] = clamp(Math.atan2(_b.x, up) / RAD - base[0], -22, 26);
-        this.lean[1] = clamp(Math.atan2(-_b.z, up) / RAD - base[1], -24, 26);
+        this.lean[1] = clamp(Math.atan2(-_b.z, up) / RAD - base[1], Math.max(-24, (D.least ?? -90) - base[1]), 26);
         // (what a lean cannot reach, the hips go to: a little)
         this.shoulders(this.P, base[0] + this.lean[0], base[1] + this.lean[1], fh, fc, _c);
         this.shift.subVectors(S0, _c); this.shift.y = clamp(this.shift.y, -0.1, 0.05);
@@ -361,7 +389,7 @@ export class StrokeSolver {
     const a = this.adv > 0 ? t0 + 0.05 : Math.max(t0 + 0.06, land - (front ? 0.33 : 0.3));
     return sstep(a, land, d);
   }
-  back(d) { return this.adv > 0 ? 0 : sstep(0.78, 1.32, d); }
+  back(d) { return sstep(0.78, 1.32, d); }
 
   // Body row at d into this.body, pelvis into P, middle of the shoulders into S.
   bodyAt(d) {
@@ -370,7 +398,7 @@ export class StrokeSolver {
     const g = d < 0 ? sstep(-0.24, -0.02, d) : 1 - 0.7 * sstep(0.1, 0.45, d) * (this.def.hold ? 0 : 1);
     const u = g * (1 - back);
     r[3] += this.lean[0] * u; r[4] += this.lean[1] * u;
-    this.pelvisAt(this.stride(d) * (1 - back), r[5], r[6], this.P).addScaledVector(this.shift, u);
+    this.pelvisAt(this.stride(d) * (this.adv > 0 ? 1 : 1 - back), r[5], r[6], this.P).addScaledVector(this.shift, u);
     this.shoulders(this.P, r[3], r[4], r[1], r[2], this.S);
     return r;
   }
@@ -425,7 +453,7 @@ export class StrokeSolver {
       this.a0 = 9; this.a1 = -9;
       let from = this.phys(this.ready).q;
       for (const [d, h, v, roll] of D.bat) if (d >= this.ready + 0.06) from = this.hold(this.key(d), h, from, v, roll).q;
-      this.phys(1.38); this.seal();
+      this.phys(GUARD); this.seal();
       return;
     }
     const ready = Math.min(p.tCommit - this.Tc, -0.24);
@@ -455,7 +483,8 @@ export class StrokeSolver {
     const up = D.bat.length > 0 && D.bat[D.bat.length - 1][2][1] > 0;
     from = this.hold(this.key(1.0), up ? BACK_UP : BACK_DOWN, from, up ? BACK_UP_TOE : BACK_DOWN_TOE, 0).q;
     this.hold(this.key(1.19), up ? BACK_MID : BACK_LOW, from, up ? BACK_MID_TOE : BACK_LOW_TOE, 0);          // (round his front knee)
-    this.poseAt(this.Tp + 9, this.out); offTurf(this.out.p, this.out.q); this.key(1.38, this.out.p, this.out.q).row[3] -= this.advNow;
+    this.poseAt(this.Tp + 9, this.out); offTurf(this.out.p, this.out.q); const g = this.key(GUARD, this.out.p, this.out.q);
+    if (this.adv > 0) { g.row[1] -= this.home.x; g.row[3] -= this.home.z; }        // (down the pitch: his path is worked out on the spot, and goes home with him)
     this.seal();
     this.guard();
   }
@@ -509,9 +538,9 @@ export class StrokeSolver {
     return Math.min(0.22, e);
   }
 
-  // The bat drawn at d.
+  // The bat drawn at d (in the tables' time: phase).
   batAt(d, out = this.bat) {
-    if (d <= this.ready || (this.leave && d >= 1.38) || (d >= this.a0 && d <= this.a1)) {
+    if (d <= this.ready || (this.leave && d >= GUARD) || (d >= this.a0 && d <= this.a1)) {
       this.at(d);
       out.p.set(this.out.p.x, this.out.p.y, this.out.p.z + (d <= this.ready ? this.carry(d) : 0)); out.q.set(this.out.q.x, this.out.q.y, this.out.q.z, this.out.q.w);
       return out;
@@ -521,6 +550,7 @@ export class StrokeSolver {
     const r = spline(R, d);
     out.p.set(r[1], r[2], r[3]); out.q.set(r[4], r[5], r[6], r[7]).normalize();
     if (this.nw && d < 0) out.p.x += curve(this.wide, d, _w)[1];
+    if (this.way > 0) out.p.addScaledVector(this.home, this.way);
     offTurf(out.p, out.q);
     return out;
   }
@@ -548,6 +578,17 @@ function spline(rows, t) {
 // ------------------------------------------------------------------ the figure
 const hip = V(), sh = V(), poleL = V(), poleR = V(), footL = V(), footR = V(), want = V(), have = V(), gaze = V(), ax = V();
 
+// Down the pitch (or home from there) side-on, s of the way: the front foot, then the back one up to it, turn about, n steps of
+// the front one and one less of the back one. How far foot `side` has gone (0..1); _up: how high it is in its step (0..1).
+let _up = 0;
+function tread(side, s, n) {
+  const M = 2 * n - 1, w = s * M, O = 0.25; let g = 0, k = 0; _up = 0;
+  for (let i = side === 'L' ? 0 : 1; i < M; i += 2, k++) {
+    const a = i ? i - O : 0, b = i < M - 1 ? i + 1 + O : M, u = clamp((w - a) / (b - a), 0, 1);
+    g += u * u * (3 - 2 * u); _up = Math.max(_up, Math.sin(Math.PI * u));
+  }
+  return g / k;
+}
 // Where a foot is at d: its spot, its lift, its yaw and how far the heel is off the ground.
 function footAt(so, side, d, out) {
   const D = so.def, p = so.plan, st = so.st[side], F = so.fF[side], front = D.foot === 'front', lead = (side === 'L') === front;
@@ -555,14 +596,9 @@ function footAt(so, side, d, out) {
   let k, lift = 0, x, z;
   const far = hyp(F[0] - st[0], F[1] - st[1]);
   if (so.adv > 0) {
-    // down the pitch: front foot, the back one up past it, and the stride into the shot
-    const T0 = t0 + 0.05, T = land - T0, u = (d - T0) / T;
-    if (side === 'L') {
-      const m = 0.52, a = sstep(0, 0.34, u), b = sstep(0.62, 1, u);
-      const mx = mix(st[0], F[0], m), mz = mix(st[1], F[1], m);
-      x = mix(mix(st[0], mx, a), F[0], b); z = mix(mix(st[1], mz, a), F[1], b);
-      lift = 0.1 * Math.max(Math.sin(Math.PI * a), Math.sin(Math.PI * b)); k = b;
-    } else { k = sstep(0.28, 0.68, u); x = mix(st[0], F[0], k) - 0.05 * Math.sin(Math.PI * k); z = mix(st[1], F[1], k); lift = 0.1 * Math.sin(Math.PI * k); }
+    // down the pitch on his feet, the last step the stride into the shot; and home again
+    k = tread(side, so.stride(d), so.steps); lift = 0.09 * _up;
+    x = mix(st[0], F[0], k); z = mix(st[1], F[1], k);
   } else {
     if (lead) k = so.stride(d);
     else if (front) k = sstep(Math.max(t0, land - 0.42), land - 0.2, d);
@@ -572,8 +608,15 @@ function footAt(so, side, d, out) {
     lift = Math.min(1, far / 0.3) * (lead ? 0.085 : 0.05) * Math.sin(Math.PI * k);
   }
   // the back toe drags up after the weight as it goes through
-  if (D.drag && side === 'R') { const g = D.drag * sstep(0.02, 0.36, d) * (1 - sstep(1.0, 1.4, d)); x += (so.fF.L[0] - F[0]) * g; z += (so.fF.L[1] - F[1]) * g; lift += 0.02 * Math.sin(Math.PI * sstep(0.02, 0.36, d)); }
-  const rec = 1 - back, open = sstep(-0.2, 0.25, d) * rec;
+  if (D.drag && side === 'R') { const g = D.drag * sstep(0.02, 0.36, d) * (so.adv > 0 ? 1 : 1 - sstep(1.0, 1.4, d)); x += (so.fF.L[0] - F[0]) * g; z += (so.fF.L[1] - F[1]) * g; lift += 0.02 * Math.sin(Math.PI * sstep(0.02, 0.36, d)); }
+  let rec = 1 - back;
+  if (so.adv > 0) {
+    const g = tread(side, so.way, so.steps);
+    x = mix(x, st[0], g); z = mix(z, st[1], g); lift = Math.max(lift, 0.09 * _up);
+    k *= 1 - g;
+    rec = 1 - sstep(0, 1, so.way * (2 * so.steps - 1));       // (its heel comes down as he goes back onto it)
+  }
+  const open = sstep(-0.2, 0.25, d) * rec;
   let roll = 0, yaw;
   if (side === 'L') yaw = facingYaw(24) + k * D.turn * 0.95 * (front ? 1 : 0.9);
   else {
@@ -599,8 +642,9 @@ function legAt(so, s, d, ank, toe, F, P) {
 
 // Poses actor `a` (BatterActor) in stroke `so` at time t, the bat already placed. mid: the middle of the stance.
 export function poseStroke(a, so, t, mid) {
-  const h = a.h, sc = h.root.scale.x, d = t - so.Tc, D = so.def, r = so.bodyAt(d);
+  const h = a.h, sc = h.root.scale.x, d = so.phase(t - so.Tc), D = so.def, r = so.bodyAt(d);
   hip.copy(so.P); sh.copy(so.S);
+  if (so.way > 0) { hip.addScaledVector(so.home, so.way); sh.addScaledVector(so.home, so.way); }
   a.mode = 'bat'; a.heading = HALF; a.pos.set(mid[0], 0, mid[1]);
   h.reset(); a.apply(); h.update();
   // the trunk: each part turned its own way, tilted its share of the lean

@@ -11,7 +11,7 @@
 // The model's bind pose is an A-pose; the skeleton's inverse bind matrices
 // carry the difference, so animation never needs to know.
 import * as THREE from 'three';
-import { nm, hyp, hyp3 } from './anim.js';
+import { nm, hyp, hyp3, sameSide, slerpOn } from './anim.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGear } from './gear.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
@@ -2468,9 +2468,13 @@ export class Humanoid {
     return out;
   }
   // current = lerp(snapshot, current, w)
-  blendFrom(snap, w) {
+  // sides (one per joint, kept through a blend; started afresh as it begins): each goes on turning the way it set out (anim.js slerpOn).
+  blendFrom(snap, w, sides = null) {
     if (w >= 1) return;
-    for (let i = 0, L = this.boneList; i < L.length; i++) { const q = L[i].quaternion; _bq.copy(q); q.slerpQuaternions(snap.q[i], _bq, w); }
+    for (let i = 0, L = this.boneList; i < L.length; i++) {
+      const q = L[i].quaternion; _bq.copy(q);
+      if (sides) slerpOn(q, snap.q[i], _bq, w, sides[i] ||= sameSide()); else q.slerpQuaternions(snap.q[i], _bq, w);
+    }
     this.bones.hips.position.lerpVectors(snap.hipsP, this.bones.hips.position, w);
   }
 

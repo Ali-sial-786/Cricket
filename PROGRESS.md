@@ -246,10 +246,13 @@ several static cameras. `tools/video_shots/` turns it into the batting shots (`a
 ## Strokes from footage (every batting stroke rebuilt)
 The strokes did not look like cricket: the bat went 9-15 cm through the batter, he turned right round, the hands were
 wrong. Rebuilt from frames of real batters (YouTube) and held to it by `tests/strokes.test.js`; the decisions are
-ST1-ST10 in DECISIONS.md.
+ST1-ST15 in DECISIONS.md.
 - **The AI striker** (`src/render/strokes.js`): forward and back defence, push, straight / cover / lofted drive, charge,
   back-foot punch, flick, square and late cut, pull, hook, the leaves, each with its own feet, trunk and path of the
-  hands. The bat round contact is the physics' own; `aiBatter.js` and the contact physics are unchanged.
+  hands. The bat round contact is the physics' own; how the AI chooses and hits, and the contact physics, are unchanged.
+- **After his shot** he finishes it: he keeps leaning into a drive, sets off for a run 0.3-0.4 s after the hit instead of
+  at once, gets back on guard on his own feet (he used to be spun round to walk to his mark), walks back when he has come
+  down the pitch, hurries when he is beaten there, walks off only once the shot is over. The bat stays in his hand all along.
 - **Your figure** (seen looking down, in replays, on a monitor) takes trunk, feet and heels from the same strokes; head,
   hands and bat stay yours. A sweep is a sweeper's kneel: back shin along the turf, front one upright.
 - **On a monitor** the hands go up and round in the backlift and the finish, and the sweep key (S) swings a level bat;
@@ -260,7 +263,8 @@ ST1-ST10 in DECISIONS.md.
   met it, then are walked back.
 - Also: the waiting stance (back knee over its toes), the bat's way back to guard round the front knee, the dive for the
   crease (fist round the handle, no backward knee), catching practice's striker (drives and heaves instead of a pull).
-- Measuring: `node tools/strokes/audit.mjs`; pictures: `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
+- Measuring: `node tools/strokes/audit.mjs` (the strokes) and `after.mjs run|off|dot` (what follows); pictures:
+  `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
 - Not used any more, left in place: `src/render/coverDrive.js`, `src/render/swingProfile.js`, `tools/build_swing.mjs`,
   the captures `assets/anim/shots.*` (still loaded).
 

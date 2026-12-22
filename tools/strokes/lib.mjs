@@ -15,7 +15,8 @@ export async function load(root = new URL('../../', import.meta.url).href) {
   await humanoid.loadAthlete(root + 'assets/models/'); await clips.loadClips(root + 'assets/anim/'); await shots.loadShots(root + 'assets/anim/');
   return { THREE, makeRng: (await at('src/physics/math.js')).makeRng, PhysicsWorld: (await at('src/physics/world.js')).PhysicsWorld,
     machineDelivery: (await at('src/physics/bowlingMachine.js')).machineDelivery, AIBatter: (await at('src/game/aiBatter.js')).AIBatter,
-    CONFIG: (await at('src/config.js')).CONFIG, BatterView: (await at('src/render/people.js')).BatterView, strokeName: (await at('src/render/strokes.js')).strokeName };
+    CONFIG: (await at('src/config.js')).CONFIG, BatterView: (await at('src/render/people.js')).BatterView, strokeName: (await at('src/render/strokes.js')).strokeName,
+    Runs: (await at('src/game/running.js')).Runs, walkTask: (await at('src/render/crew.js')).walkTask, stepWalk: (await at('src/render/crew.js')).stepWalk };
 }
 
 export function start(M, c) {
@@ -29,10 +30,11 @@ export function start(M, c) {
 
 const v3 = (THREE) => new THREE.Vector3();
 // Steps the figure through case c; each(frame) with frame = { t, d (s from contact), view, h, bat, ai, world, hit }.
-export function play(M, c, each, { hz = 72, t0 = -0.7, tEnd = 1.5 } = {}) {
+// before(frame): called ahead of his pose for the frame (what the game does to him then: after() below); true: it has posed him.
+export function play(M, c, each, { hz = 72, t0 = -0.7, tEnd = 2.7, before = null } = {}) {
   const s = start(M, c), { world, ai } = s, view = new M.BatterView(new M.THREE.Scene(), ai);
   view.show(true);
-  let bounced = false, hit = null;
+  let bounced = false, hit = null, Tc = null;
   for (let i = Math.round(t0 * hz); ; i++) {
     const t = i / hz;
     if (t >= -0.38) ai.setReady(-0.38);
@@ -43,14 +45,44 @@ export function play(M, c, each, { hz = 72, t0 = -0.7, tEnd = 1.5 } = {}) {
         if (e.type === 'bounce' && !bounced) { bounced = true; ai.adjust(world.ball.clone(), world.time); }
         if (e.type === 'bat' && !hit) hit = { t: e.t, part: e.part, pos: { ...e.pos } };
       }
+      const p = ai.plan; if (p && p.adv && p.C && !world.ball.batted && world.ball.pos.z > p.C.z + 0.35) ai.retreat(t);      // (beaten down the pitch: bowling.js)
     }
-    view.update(t, 1 / hz, i >= 0 ? world.ball.pos : null);
+    if (!before || !before({ t, d: Tc == null ? -9 : t - Tc, i, dt: 1 / hz, view, ai, world, hit })) view.update(t, 1 / hz, i >= 0 ? world.ball.pos : null);
     view.actor.h.update();
-    const p = ai.plan, so = view.actor._so, d = p && so && so.def ? t - so.Tc : -9;
+    const so = view.actor._so;
+    if (ai.plan && so && so.def) Tc = so.Tc;
+    const d = Tc == null ? -9 : t - Tc;
     each({ t, d, i, view, h: view.actor.h, bat: view.actor.bat, ai, world, hit });
     if (d > tEnd) break;
   }
   return { ai, hit };
+}
+
+// What the game does with him once he has played his shot, as a before() for play(): 'run', he sets off for a run
+// (fieldController.js goAt); 'off', he is out and walks off (crew.js); 'dot', no run: he stands up between balls, and NEXT s
+// from contact the next one is coming.
+export const NEXT = 3.8;
+export function after(M, how) {
+  const F = M.CONFIG.field;
+  let runs = null, walking = false;
+  return ({ t, d, dt, view, ai }) => {
+    const a = view.actor, s = ai.plan && ai.plan.shot;
+    if (how === 'dot') { view.between = d > 0.5 && d < NEXT; if (d >= NEXT && ai.plan) ai.reset(); return false; }
+    if (how === 'run') {
+      if (d < 0 || (!runs && d < (s.push || s.type === 'defend' || s.type === 'backdef' ? F.setOffSoft : F.setOff))) return false;
+      if (!runs) { runs = new M.Runs(); runs.begin(t, { x: a.pos.x, z: a.pos.z }, { x: -1.35, z: -18.4 }); runs.call(); }
+      runs.update(dt); view.running = runs.state(true);
+      return false;
+    }
+    if (!walking) {
+      if (d < 0.05 || view.finishing(t)) return false;
+      walking = true;
+      if (view.leaveStance(0.8)) a.rebase(a.h.root.position.x, a.h.root.position.z);
+      a.task = M.walkTask({ x: 74, z: -2 }, null, { kind: 'off', speed: 2.1, tol: 0.6 });
+    }
+    M.stepWalk(a, dt, []); a.updateMoving(dt, t, null, false, 0);
+    return true;
+  };
 }
 
 // His body as capsules: [from, to, radius (m, clothed), extra beyond the end]. Radii are measured off the mesh.

@@ -147,7 +147,7 @@ export class BatterCrew {
     const a = bv.actor;
     if (bv.runnerOnly) {
       if (bv.shown) { a.task = null; a.h.setFade(0); bv.show(false); }
-    } else if (a.task || bv.blend) {
+    } else if (a.task || bv.blend || bv.playing) {
       const k = a.task;
       a.task = null; a.cut(); a.speed = 0;
       if (k) a.place(k.to.x, k.to.z, k.face ?? a.heading);
@@ -179,7 +179,7 @@ export class BatterCrew {
   settled() {
     const g = this.g, bv = g.batterView, ns = g.nonStrikerView;
     if (this.pending) return false;
-    if (bv.shown && bv.actor.task) return false;
+    if (bv.shown && (bv.actor.task || bv.playing)) return false;
     if (ns.visible && (ns.actor.task || ns.moving)) return false;
     for (const a of this.leaving) if (Math.abs(a.pos.x) < 9 && a.pos.z > -24 && a.pos.z < 5) return false;
     return true;
@@ -237,6 +237,7 @@ export class BatterCrew {
     const prevS = bv.actor, prevN = ns.actor;
     // ---- off to the pavilion
     if (out) {
+      if (out === S && bv.leaveStance(0.8)) out.rebase(out.h.root.position.x, out.h.root.position.z);
       out.task = walkTask(GATE, null, { kind: 'off', speed: 2.1, tol: 0.6 });
       out.h.setFade(1);
       this.leaving.push(out);
@@ -259,7 +260,8 @@ export class BatterCrew {
       }
     } else {
       if (!stA) stA = this.comeIn(STRIKER_SPOT, Math.PI / 2);
-      else if (stA !== prevS || hyp(stA.pos.x - STRIKER_SPOT.x, stA.pos.z - STRIKER_SPOT.z) > 0.25) stA.task = walkTask(STRIKER_SPOT, Math.PI / 2, { speed: WALK });
+      // (still in his shot he is on his way back to guard: turned round to walk there, he spun in the middle of it)
+      else if (stA !== prevS || (!bv.playing && hyp(stA.pos.x - STRIKER_SPOT.x, stA.pos.z - STRIKER_SPOT.z) > 0.25)) stA.task = walkTask(STRIKER_SPOT, Math.PI / 2, { speed: WALK });
       if (stA) { bv.actor = stA; stA.visible = true; bv.shown = true; }
     }
     void prevN;
@@ -285,8 +287,9 @@ export class BatterCrew {
     const g = this.g, r = g.runs;
     if (this.pending) {
       this.pending.wait += dt;
-      // (the batters finish what they were doing first: the run, the slide, getting up)
-      if (!r.active || (!r.running && r.down <= 0) || this.pending.wait > 6) { const p = this.pending; this.pending = null; this.resolve(p); }
+      // (the batters finish what they were doing first: the run, the slide, getting up; and a man who is out, his shot)
+      const p = this.pending, still = (r.active && (r.running || r.down > 0)) || (p.wicket && g.batterView.finishing(t));
+      if (!still || p.wait > 6) { this.pending = null; this.resolve(p); }
     }
     this.advanceLeaving(dt);
     for (const a of this.leaving) {
@@ -316,8 +319,9 @@ export class BatterCrew {
   // recording shows is drawn solid.
   duringReplay(dt) {
     const g = this.g;
-    // (he only leaves the field in live play: the replay puts every figure's visibility back when it ends)
-    for (const a of this.leaving) if (hyp(GATE.x - a.pos.x, GATE.z - a.pos.z) > 6) stepWalk(a, dt, this.obstacles(a));
+    // (he only leaves the field in live play: the replay puts every figure's visibility back when it ends; his
+    // shot, still being cross-faded out of when it began, is long over when it does)
+    for (const a of this.leaving) { a.cut(); a.slowNext = 0; if (hyp(GATE.x - a.pos.x, GATE.z - a.pos.z) > 6) stepWalk(a, dt, this.obstacles(a)); }
     for (const a of [g.batterView.actor, g.nonStrikerView.actor]) {
       if (a.task && a.task.kind === 'in') stepWalk(a, dt, this.obstacles(a));
     }

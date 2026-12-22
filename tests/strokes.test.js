@@ -62,6 +62,95 @@ test('the AI striker, every stroke: the bat clear of his body, chest never past 
   }
 });
 
+// Per frame of play(): what may not happen to him or his bat between one frame and the next, whatever he goes on to do.
+function steady(m, what, most) {
+  let prev = null;
+  return ({ d, h, bat, ai }) => {
+    if (d < 0.02) return;
+    const D = Object.entries(m.lib.depths(m, h, bat, ai.geom)).sort((a, b) => b[1] - a[1])[0], s = `${what}, ${d.toFixed(2)} s after contact:`;
+    assert.ok(D[1] < 0.01, `${s} the bat is ${(D[1] * 100).toFixed(1)} cm into his ${D[0]}`);
+    const hand = at(h, 'handR').distanceTo(bat.position);
+    assert.ok(hand < 0.1, `${s} the bat is ${(hand * 100).toFixed(0)} cm from his right hand`);
+    const now = { q: LIMBS.map((j) => (j === 'hips' ? h.bones[j].getWorldQuaternion(new THREE.Quaternion()) : h.bones[j].quaternion.clone())), b: bat.quaternion.clone(), hd: at(h, 'head'), f: m.lib.facing(m, h, 'hips') };
+    if (prev && d > 0.12) {
+      now.q.forEach((q, k) => { const a = q.angleTo(prev.q[k]) * DEG; assert.ok(a < most.joint, `${s} ${LIMBS[k]} turns ${a.toFixed(0)} deg in a frame`); });
+      const b = now.b.angleTo(prev.b) * DEG, r = Math.abs(((now.f - prev.f + 540) % 360) - 180), g = now.hd.distanceTo(prev.hd) * 100;
+      assert.ok(b < 30 && r < 10 && g < most.head, `${s} in a frame the bat turns ${b.toFixed(0)} deg, his hips ${r.toFixed(0)}, his head goes ${g.toFixed(0)} cm`);
+    }
+    prev = now;
+  };
+}
+
+test('his shot played, he runs, walks off or stands up between balls and takes guard again: the bat in his hand and out of him, nothing whipping round', { skip }, async () => {
+  const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
+  for (const [how, tEnd] of [['run', 1.4], ['off', 2.4], ['dot', 4.6]]) for (const [name, list] of Object.entries(C)) {
+    if (how === 'run' && (name === 'charge_beaten' || /^leave|duck/.test(name))) continue;      // (no run off those)
+    m.lib.play(m, list[0], steady(m, `${name}, ${how}`, { joint: 35, head: 11 }), { tEnd, before: m.lib.after(m, how) });
+  }
+});
+
+test('the ball over, no run: he gets back on guard himself, not turned round and walked there; out, he finishes his shot and then walks', { skip }, async () => {
+  const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
+  const { BatterCrew } = await import('../src/render/crew.js'), nobody = { visible: false }, far = { visible: false, task: null, pos: V(), h: { setTeam() {} } };
+  for (const [name, how] of [['forward_defence', null], ['cover_drive', null], ['charge_beaten', null], ['cover_drive', 'bowled'], ['pull', 'caught']]) {
+    let crew = null, man = null, off = null, held = 0;
+    m.lib.play(m, C[name][0], ({ d, view, h }) => {
+      if (view.actor === man && !off && d > 0) { const f = m.lib.facing(m, h, 'hips'); assert.ok(f > -30 && f < 90, `${name} ${how || 'dot'}: hips ${f.toFixed(0)} deg round ${d.toFixed(2)} s after contact`); }
+    }, { tEnd: 3, before: ({ t, d, dt, view, ai, world }) => {
+      if (!crew) {
+        man = view.actor;
+        crew = view.crew = new BatterCrew({ batterView: view, nonStrikerView: { visible: false, actor: far }, runs: new m.Runs(), aiBatter: ai, session: null, fieldView: nobody, umpires: nobody, figures: { bowler: { actor: nobody } } }, new THREE.Scene());
+      }
+      if (d > 0.1 && !held) { held = 1; crew.ballDead({ wicket: how }); }
+      crew.update(dt, t); view.between = d > 0.1;
+      assert.ok(how || !man.task, `${name}: sent for a walk ${d.toFixed(2)} s after contact`);
+      if (off == null && crew.leaving.includes(man)) {
+        off = d; assert.ok(d > 1, `${name}, ${how}: walks off ${d.toFixed(2)} s after contact`);
+        assert.ok(at(man.h, 'handR').distanceTo(man.bat.position) < 0.1, 'with his bat');
+      }
+    } });
+    assert.ok(how ? off < 1.6 : off == null, `${name}, ${how || 'dot'}: off ${off == null ? 'nowhere' : off.toFixed(2) + ' s after contact'}`);
+  }
+});
+
+test('crossing from one pose to another a joint goes on round the way it set out, when half a turn between them makes the other way the shorter', { skip }, async () => {
+  const { slerpOn, sameSide } = await import('../src/render/anim.js'), Q = () => new THREE.Quaternion();
+  for (const axis of [[0, 1, 0], [0.6, 0, -0.8]]) {
+    const n = V().set(...axis), S = sameSide(); let prev = null, a = null, out = null;
+    for (let i = 0; i <= 60; i++) {
+      a = Q().setFromAxisAngle(V().set(1, 0, 0), i * 0.01);
+      const b = a.clone().multiply(Q().setFromAxisAngle(n, (150 + i) / DEG));
+      if (i % 5 < 2) b.set(-b.x, -b.y, -b.z, -b.w);                   // (the same turn, written the other way)
+      out = slerpOn(Q(), a, b, 0.5, S);
+      if (prev) assert.ok(out.angleTo(prev) * DEG < 2, `${150 + i} deg between them: jumps ${(out.angleTo(prev) * DEG).toFixed(0)} deg`);
+      prev = out;
+    }
+    assert.ok(Math.abs(a.angleTo(out) * DEG - 105) < 0.1, 'half way there, the long way by now');
+  }
+});
+
+test('down the pitch: he walks back to his ground, one foot planted at a time, his hips level; beaten, he hurries, upright', { skip }, async () => {
+  const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
+  for (const [name, c] of [...C.charge.map((c) => ['charge', c]), ...C.charge_beaten.map((c) => ['beaten', c])]) {
+    const beaten = name === 'beaten'; let prev = null, low = 9, high = 0, fast = 0, slip = 0, lean = 0, steps = 0, up = null;
+    const { ai } = m.lib.play(m, c, ({ d, h }) => {
+      const f = { d, hips: at(h, 'hips'), L: at(h, 'ankleL'), R: at(h, 'ankleR') }, nk = at(h, 'neck');
+      if (prev && d > (beaten ? 0.3 : 0.7)) {
+        const l = f.L.distanceTo(prev.L), r = f.R.distanceTo(prev.R), go = l > 0.03 && l > r ? 'L' : r > 0.03 ? 'R' : null;
+        low = Math.min(low, f.hips.y); high = Math.max(high, f.hips.y); fast = Math.max(fast, f.hips.distanceTo(prev.hips) * 72); slip = Math.max(slip, Math.min(l, r));
+        lean = Math.max(lean, Math.acos((nk.y - f.hips.y) / nk.distanceTo(f.hips)) * DEG);
+        if (go && go !== up) { steps++; up = go; }
+      }
+      prev = f;
+    }, { tEnd: 3 });
+    assert.ok(ai.plan.adv > 1, 'he came down the pitch');
+    assert.ok(steps >= 4 && (beaten || slip < 0.034), `${name}: ${steps} steps, both feet going at once ${(slip * 100).toFixed(1)} cm in a frame`);
+    assert.ok(high - low < (beaten ? 0.18 : 0.09) && lean < 36, `${name}: his hips between ${low.toFixed(2)} and ${high.toFixed(2)} m up, bent ${lean.toFixed(0)} deg`);
+    assert.ok(beaten ? fast > 3 : fast < 2.6, `${name}: back at up to ${fast.toFixed(1)} m/s`);
+    assert.ok(Math.abs(prev.hips.z + 1.18) < 0.06, `${name}: his hips at ${prev.hips.z.toFixed(2)} m, on guard`);
+  }
+});
+
 test('a block stops where it meets the ball: the hands ride up with a ball that gets up, never swung on above it', { skip }, async () => {
   const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
   const chest = { pace: 132.7, len: 10.12, line: -0.351, aggr: 0.19, seed: 251, charge: 0 };      // (met 1.27 m up)

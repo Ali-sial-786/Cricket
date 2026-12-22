@@ -58,6 +58,12 @@ for a bigger picture. No variable set: all of them, case 0.
 measures the same deliveries without a browser: how deep the bat goes into his body, which way hips and chest face, the
 fastest any joint, the bat, the head and a planted foot move in a frame, and the gloves on the handle.
 
+    node tools/strokes/after.mjs [run|off|dot] [pull,hook]
+
+goes on from contact into what follows: he sets off for a `run`, is out and walks `off`, or there is no run (`dot`: back on
+guard, standing up between balls, into his stance for the next one). How deep the bat goes into his body, how far it is from
+his right hand, and the fastest his joints, bat, head and hips move in a frame.
+
 ## ownStrokes.mjs
 
     TRACKS=pull,coach:sweep,mouse:leg,button:sweep AT=1.0,1.2,1.5 VIEWS=side,front SIZE=300x340 node tools/harness/run.mjs tools/harness/scenarios/ownStrokes.mjs <out>

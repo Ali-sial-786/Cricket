@@ -222,6 +222,8 @@ export const CONFIG = {
     stretchPickupExtra: 0.45,// s extra when the stop was a stretch/dive
     runFirst: 3.4,           // s to complete the first run
     runNext: 2.9,            // s for each additional run
+    setOff: 0.42,            // s after he has hit it before an AI striker is off: he finishes the shot first …
+    setOffSoft: 0.3,         // … a block or a push is soon done
     runSafetyMargin: 0.35,
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…

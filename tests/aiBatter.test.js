@@ -131,3 +131,24 @@ test('pads: by the ball he plays at, never off to leg of his stance', () => {
   assert.ok(Math.abs(padX({ C: { x: 0.3 } }) - 0.16) < 1e-9);
   assert.equal(padX({ C: { x: -0.7 } }), padX(null), 'a ball down leg goes past his legs');
 });
+
+test('beaten down the pitch he is back in his ground when he always was; there and back he gathers speed and pulls up, never flung', () => {
+  for (const adv of [0.3, 0.6, 1, 1.5, 2.2, 3]) for (const passed of [0.7, 0.95]) {
+    const ai = new AIBatter(), p = ai.plan = { adv, t0: 0.1, Tc: 0.7, tBack: 1.75, backT: Math.max(1, adv) };
+    ai.retreat(passed); ai.retreat(passed + 0.2);                     // (told every frame from then on: the first counts)
+    // (the time he is given to get back: three metres a second from 0.3 s after the ball has gone by)
+    const from = passed + 0.3, was = (t) => adv - 3 * Math.max(0, t - from) * Math.min(1, Math.max(0, (t - from) / 0.25)) ** 2 * (3 - 2 * Math.min(1, Math.max(0, (t - from) / 0.25)));
+    let prev = ai.advanceAt(0), fast = 0, jerk = 0, v0 = null, inAt = null, wasIn = null, safeAt = null, wasSafe = null;
+    for (let t = 0; t < 4; t += 1 / 240) {
+      const x = ai.advanceAt(t), v = (x - prev) * 240; prev = x;
+      if (t > passed) fast = Math.max(fast, -v);
+      if (v0 != null && t > passed) jerk = Math.max(jerk, Math.abs(v - v0) * 240); v0 = v;
+      if (t > passed) { if (inAt == null && !ai.outOfGround(t)) inAt = t; if (wasIn == null && was(t) <= 0.5) wasIn = t; if (safeAt == null && ai.safe(t)) safeAt = t; if (wasSafe == null && was(t) <= 0.2) wasSafe = t; }
+    }
+    const s = `${adv} m down, the ball by at ${passed} s:`;
+    assert.ok(Math.abs(inAt - wasIn) < 0.012 && Math.abs(safeAt - wasSafe) < 0.012, `${s} in his ground at ${inAt.toFixed(2)} s (${wasIn.toFixed(2)}), safe at ${safeAt.toFixed(2)} (${wasSafe.toFixed(2)})`);
+    assert.ok(fast < 1.3 + adv && jerk < 16, `${s} at up to ${fast.toFixed(1)} m/s, ${jerk.toFixed(0)} m/s2`);
+    assert.ok(ai.advanceAt(4) === 0, `${s} back in his stance`);
+    assert.ok(p.beaten);
+  }
+});
