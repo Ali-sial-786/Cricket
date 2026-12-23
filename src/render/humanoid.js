@@ -701,14 +701,14 @@ function tuckWrists(g) {
   }
 }
 // Your own figure as you see it through your own eyes (setGhost): the same vertices, only the triangles that show
-// (hide: the bone of a bare hand that is not drawn, -1 none; desk: a monitor's view of your arms, FP_DESK).
-function ownGeometryFor(o, lod, desk, hide) {
-  const full = geometryFor(o, lod), key = `own|${desk ? 1 : 0}|${hide}`, C = full.userData.own || (full.userData.own = new Map());
+// (desk: a monitor's view of your arms, FP_DESK; arm: nothing but your right arm).
+function ownGeometryFor(o, lod, desk, arm) {
+  const full = geometryFor(o, lod), key = `own|${desk ? 1 : 0}|${arm ? 1 : 0}`, C = full.userData.own || (full.userData.own = new Map());
   let g = C.get(key);
   if (!g) {
     g = new THREE.BufferGeometry();
     for (const k in full.attributes) g.setAttribute(k, full.attributes[k]);
-    g.setIndex(seenIndex(full, RIG, { gloves: o.gloves, lod, own: true, desk, hide }));
+    g.setIndex(seenIndex(full, RIG, { gloves: o.gloves, lod, own: true, desk, arm }));
     if (!desk) g.userData.limbs = outlineOf(g, RIG);
     C.set(key, g);
   }
@@ -925,8 +925,7 @@ function figureValues() {
     uShades: { value: 0 },         // 1: sunglasses (geometry near, painted far)
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uHideHand: { value: -1 },
-    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
+    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -1058,8 +1057,8 @@ function kitMaterial(fig = null, kind = '') {
         float k = kit.x;
         vec4 uLook = FIG(8);
         vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = uLook.zw;
-        float uGloved = 0.0, uHideHand = -1.0;            // (only a skin vertex reads them)
-        if (k > 4.5 && k < 5.5) { uGloved = FIG(4).w; uHideHand = FIG(5).w; }
+        float uGloved = 0.0;                              // (only a skin vertex reads it)
+        if (k > 4.5 && k < 5.5) uGloved = FIG(4).w;
         float trunkW = 0.0, upperW = 0.0, foreW = 0.0;
         vKA = kit;
         vHeadW = 0.0; vLegW = 0.0; vSeg = vec3(0.0); vHandW = 0.0;
@@ -1075,7 +1074,7 @@ function kitMaterial(fig = null, kind = '') {
             if (abs(b - uTrunkBones.z) < 0.5 || abs(b - uTrunkBones.w) < 0.5) upperW += w;
             if (abs(b - uArmBones.x) < 0.5 || abs(b - uArmBones.y) < 0.5) foreW += w;
             // Skin on a gloved hand: fold it into the 'hidden' weight.
-            if (kit.x > 4.5 && kit.x < 5.5 && ((uGloved > 0.5 && (abs(b - uHandBones.x) < 0.5 || abs(b - uHandBones.y) < 0.5)) || abs(b - uHideHand) < 0.5)) vHeadW += 2.0 * skinWeight[i];
+            if (kit.x > 4.5 && kit.x < 5.5 && uGloved > 0.5 && (abs(b - uHandBones.x) < 0.5 || abs(b - uHandBones.y) < 0.5)) vHeadW += 2.0 * skinWeight[i];
           }
         #endif
         vArmW = upperW + foreW;
@@ -1565,7 +1564,7 @@ function kitMaterial(fig = null, kind = '') {
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
           #if defined(FP_BODY) && !defined(FP_DESK)
-            if (at.x < 0.6) {
+            if (at.x < 0.6 && vLookZW.x < 0.5) {      // (a long sleeve has no hem there)
               c = mix(uKit1, uKit2, smoothstep(${f4(FP_ELBOW + FP_CAP + 0.006)}, ${f4(FP_ELBOW + FP_CAP + 0.014)}, at.x));
               c = mix(c, FIG(4).rgb, hemSk); gSSS = hemSk; gWrap = mix(0.25, 0.45, hemSk);
             }
@@ -1975,7 +1974,7 @@ function kitMaterial(fig = null, kind = '') {
     const strip = (src) => '#if defined(FP_CUT) || defined(FP_DESK)\n#define FP_CUTS\n#endif\n' + consts + src.replace(new RegExp(`uniform\\s+\\w+\\s+(${CONST_UNIFORMS.join('|')})\\s*;`, 'g'), '');
     sh.vertexShader = strip(sh.vertexShader); sh.fragmentShader = strip(sh.fragmentShader);
   };
-  mat.customProgramCacheKey = () => 'cricket-kit-v15';
+  mat.customProgramCacheKey = () => 'cricket-kit-v16';
   mat.userData.uniforms = uniforms;
   return mat;
 }
@@ -1986,6 +1985,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _S = new THREE.Vector
 const _pq = new THREE.Quaternion(), _eul = new THREE.Euler(), _bq = new THREE.Quaternion();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FOOT_ONLY = {}, BOOT_ONLY = {}, HAND_ONLY = {};
+const LOOK_U = ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody'];
 // lowest(): the order the bones are tried in (where their joints usually are, lowest first)
 const LOW_NAMES = ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'handL', 'handR', 'hipL', 'hipR', 'hips', 'elbowL', 'elbowR', 'spine', 'head', 'neck', 'chest', 'shoulderL', 'shoulderR'];
 let LOW_ORDER = null;
@@ -2068,7 +2068,8 @@ export class Humanoid {
     this.armLength = RIG.J.shoulderL.distanceTo(RIG.J.elbowL) + RIG.J.elbowL.distanceTo(RIG.J.handL);
     // (everything set on a figure later, declared now in one order: every figure has the same
     // shape, so the per-frame code that reads and writes them stays monomorphic and boxes nothing)
-    this.guardLift = 0; this.lowBone = -1; this.ghost = false; this.fade = 1;
+    this.guardLift = 0; this.lowBone = -1; this.ghost = this.ghostDesk = this.ghostArm = false; this.fade = 1;
+    this.arms = [1, 1];                           // (how far each arm is lengthened, left and right: setArms)
     this.replayVisible = undefined; this.lodNear = undefined; this.extras = null;
     this._hullGeo = null; this._hull = null; this._low = 0.5; this._lowV = -1; this._lowB = -1; this._lowOut = 0.5;
     this._clipRig = null; this._shotLeg = null; this._lieIdx = null; this._kneeIdx = null; this._diveIdx = null; this._shinIx = null;
@@ -2177,30 +2178,27 @@ export class Humanoid {
   }
 
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
+  // o: him, or the likeness kept of one.
   copyLook(o) {
-    const u = this.u, v = o.u;
-    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody']) u[k].value.copy(v[k].value);
+    const u = this.u, v = o.u, cap = u.uLook4.value.z;
+    for (const k of LOOK_U) u[k].value.copy(v[k].value);
+    u.uLook4.value.z = cap;                        // (what is on his own head stays)
     this.lookChanged();
     this.setNumber(o.number);
     this.setName(o.name);
     if (this.opts.shades !== o.opts.shades) { this.opts.shades = o.opts.shades; u.uShades.value = v.uShades.value; this.useGeometry(); }
   }
 
+  likeness() { const u = {}; for (const k of LOOK_U) u[k] = { value: this.u[k].value.clone() }; return { u, number: this.number, name: this.name, opts: { shades: this.opts.shades } }; }
+
   // What is drawn of him: his whole figure, or what you see of yourself through your own eyes.
-  useGeometry() { this.mesh.geometry = this.ghost ? ownGeometryFor(this.opts, this.lod, this.ghostDesk, this.u.uHideHand.value) : geometryFor(this.opts, this.lod); }
+  useGeometry() { this.mesh.geometry = this.ghost ? ownGeometryFor(this.opts, this.lod, this.ghostDesk, this.ghostArm) : geometryFor(this.opts, this.lod); }
   // 0 = full detail, 1 = distant.
   setLod(lod) {
     if (lod === this.lod) return;
     this.lod = lod;
     this.useGeometry();
     this.u.uLod.value = lod;
-    this.lookChanged();
-  }
-  // The bare hand not drawn (bone index, -1 none): your bowling hand while it has its own model (viewModes.js).
-  setHideHand(i) {
-    if (this.u.uHideHand.value === i) return;
-    this.u.uHideHand.value = i;
-    this.useGeometry();
     this.lookChanged();
   }
   // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
@@ -2234,10 +2232,11 @@ export class Humanoid {
   // desk: on a monitor, whose fixed camera stands a little behind your figure's eyes: your arms whole, in
   // their sleeves, out of the bottom of the picture (fpShift: how far under your eyes the shoulders are
   // drawn); ended above the elbow as in the headset, the ends would hang in front of you (FP_DESK)
-  setGhost(on, desk = false) {
-    on = !!on; desk = on && !!desk;
-    if (!!this.ghost === on && !!this.ghostDesk === desk) return;
-    this.ghost = on; this.ghostDesk = desk; this.cut = true;     // (until seeThrough knows better)
+  // arm: nothing but your right arm, the one you bowl with (Settings: no body of your own)
+  setGhost(on, desk = false, arm = false) {
+    on = !!on; desk = on && !!desk; arm = on && !!arm;
+    if (!!this.ghost === on && !!this.ghostDesk === desk && !!this.ghostArm === arm) return;
+    this.ghost = on; this.ghostDesk = desk; this.ghostArm = arm; this.cut = true;     // (until seeThrough knows better)
     this.fade = 1;
     if (!on) { this.u.uFpBall.value.w = 0; this.u.uFpB0.value.w = 0; }
     this.useGeometry(); this.useMaterial();
@@ -2297,6 +2296,7 @@ export class Humanoid {
   // The contact shadow under the hips (the matrices fresh).
   placeShadow() {
     if (!this.root.visible) return;
+    if (this.ghostArm) { ShadowPool.set(this.shadowSlot, 0, 0, false); return; }     // (an arm alone throws none)
     this.update();
     _v.setFromMatrixPosition(this.bones.hips.matrixWorld);
     ShadowPool.set(this.shadowSlot, _v.x, _v.z, true, this.root.scale.x * (0.8 + 0.4 * Math.min(1, (_v.y - this.root.position.y) / 1.0)) * (this.ghost ? 1 : this.fade ?? 1));
@@ -2461,7 +2461,7 @@ export class Humanoid {
     const c3 = (i, c, w) => { const k = o + i * 4; M[k] = c.r; M[k + 1] = c.g; M[k + 2] = c.b; M[k + 3] = w; };
     const v4 = (i, v) => { const k = o + i * 4; M[k] = v.x; M[k + 1] = v.y; M[k + 2] = v.z; M[k + 3] = v.w; };
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, 0);
-    c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, u.uHideHand.value); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
+    c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, 0); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
@@ -2570,12 +2570,7 @@ export class Humanoid {
   gripBall(out) {
     this.update();
     const G = RIG.grip, g = this.u.uGrip.value;
-    if (!RIG.gripBall) {
-      const c = Math.cos(-HAND.cock), sn = Math.sin(-HAND.cock), t = KNUCKLE, n = HAND.y + HAND.r;
-      RIG.gripBall = G.o.clone().addScaledVector(G.a, t * c - n * sn).addScaledVector(G.n, t * sn + n * c)
-        .addScaledVector(new THREE.Vector3().crossVectors(G.a, G.n), HAND.ballZ);
-    }
-    out.copy(G.o).addScaledVector(G.a, 0.06).lerp(RIG.gripBall, g);
+    out.copy(G.o).addScaledVector(G.a, 0.06).lerp(gripPoint(), g);
     return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
   // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
@@ -2583,7 +2578,7 @@ export class Humanoid {
   gripOut(out) {
     this.update();
     const G = RIG.grip;
-    if (!RIG.gripOutB) { this.gripBall(_v); const d = RIG.gripBall.clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
+    if (!RIG.gripOutB) { const d = gripPoint().clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
     return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
@@ -2593,6 +2588,34 @@ export class Humanoid {
     const G = RIG.grip;
     _v.crossVectors(G.a, G.n).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
     return q.setFromUnitVectors(_v2.set(0, 1, 0), _v);
+  }
+
+  // How a hand must be turned (world, into q) for its fingers to point along a and its palm to face n (unit, square to
+  // each other).
+  handTurn(side, a, n, q) {
+    const T = RIG.handTurn || (RIG.handTurn = { L: handFrame('L'), R: handFrame('R') });
+    return q.setFromRotationMatrix(_wl.makeBasis(a, n, _v.crossVectors(a, n))).multiply(T[side]);
+  }
+  // Where a point t m along that hand from its wrist joint, n out of its palm and z to its thumb's side is from the joint
+  // (world, into out), as large as he is; and the same for the ball's middle in the right hand's grip.
+  handPoint(a, n, t, m, z, out) { return out.crossVectors(a, n).multiplyScalar(z).addScaledVector(a, t).addScaledVector(n, m).multiplyScalar(this.root.scale.x); }
+  ballPoint(a, n, out) {
+    const G = RIG.grip; _v2.copy(gripPoint()).sub(G.o);
+    const t = _v2.dot(G.a), m = _v2.dot(G.n), z = _v2.dot(_v.crossVectors(G.a, G.n));
+    return this.handPoint(a, n, t, m, z, out);
+  }
+
+  // The arms lengthened (1: their own length), upper arm and forearm by the same share: a figure's arms are not yours, and
+  // its hands belong where yours are. The replay's tape keeps it.
+  setArms(l, r) {
+    const A = this.arms;
+    if (A[0] === l && A[1] === r) return;
+    A[0] = l; A[1] = r;
+    const R = RIG.armRest || (RIG.armRest = SIDES.map((s) => ['shoulder', 'elbow', 'hand'].map((n) => RIG.canon[n + s]).map((c, i, p) => (i ? c.clone().sub(p[i - 1]) : c)).slice(1)));
+    for (let i = 0; i < 2; i++) {
+      this.bones[nm('elbow', SIDES[i])].position.copy(R[i][0]).multiplyScalar(A[i]);
+      this.bones[nm('hand', SIDES[i])].position.copy(R[i][1]).multiplyScalar(A[i]);
+    }
   }
 
   // Two-bone IK: limb = 'L' | 'R' arm, or 'legL' | 'legR'.
@@ -2623,6 +2646,22 @@ function aimBone(bone, dirWorld) {
   bone.parent.getWorldQuaternion(_pq).invert();
   _v2.copy(dirWorld).applyQuaternion(_pq).normalize();
   bone.quaternion.setFromUnitVectors(DOWN, _v2);
+}
+
+// The middle of the ball in the right hand's grip (bind space): between the first two fingers and the thumb (HAND).
+function gripPoint() {
+  if (!RIG.gripBall) {
+    const G = RIG.grip, c = Math.cos(-HAND.cock), sn = Math.sin(-HAND.cock), t = KNUCKLE, n = HAND.y + HAND.r;
+    RIG.gripBall = G.o.clone().addScaledVector(G.a, t * c - n * sn).addScaledVector(G.n, t * sn + n * c).addScaledVector(new THREE.Vector3().crossVectors(G.a, G.n), HAND.ballZ);
+  }
+  return RIG.gripBall;
+}
+// From the frame (along the fingers, out of the palm, their cross) to a hand bone's own (the left hand is the right one mirrored).
+function handFrame(side) {
+  const m = side === 'R' ? 1 : -1, G = RIG.grip, I = RIG.inverses[RIG.index[nm('hand', side)]];
+  const a = new THREE.Vector3(G.a.x * m, G.a.y, G.a.z).transformDirection(I), n = new THREE.Vector3(G.n.x * m, G.n.y, G.n.z).transformDirection(I);
+  n.addScaledVector(a, -n.dot(a)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, n, new THREE.Vector3().crossVectors(a, n))).invert();
 }
 
 // Analytic two-bone IK in world space. `pole` is a world point the middle

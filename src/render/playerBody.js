@@ -33,7 +33,7 @@ import { ShotSense, FAMILIES, bodyPhase, leadElbow, SENSE } from './shotSense.js
 import { Footwork } from './footwork.js';
 import { liftPole, steadyKnees, kneeWay, PAD_KNEE } from './legs.js';
 import { strokeRow, phaseTime, ownFeet, trunkQuat, TILT, ROW } from './strokes.js';
-import { sstep, clamp, mix, nm, SIDES, hyp } from './anim.js';
+import { sstep, clamp, mix, nm, SIDES, hyp, angDiff } from './anim.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 
@@ -62,7 +62,7 @@ const SNAP_EVERY = 12;             // frames between saved solver states in the 
 const LOG_SECONDS = 24, LOG_MAX = 3200;   // the log covers what the replay tape does (24 s of game time; 120 Hz frames)
 const LOOK_RATE = 7;               // rad/s: the head turns (and nods) at most this fast
 
-const HALF_PI = Math.PI / 2, TAU = Math.PI * 2;
+const HALF_PI = Math.PI / 2;
 const BACK_FOOT = new Set(['back_defence', 'back_foot_punch', 'square_cut', 'late_cut', 'pull', 'hook']);
 const REACH_AHEAD = 0.03;          // s: the trunk leans, and the pelvis goes, for hands that will be out of reach this soon
 const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 }, _ahead = new THREE.Vector3();
@@ -84,7 +84,6 @@ const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _up = new THREE
 const _P = new THREE.Vector3(), _yp = new THREE.Vector3(), _hf = new THREE.Vector3();
 const _sg = new THREE.Vector3(), _so = new THREE.Vector3(), _hd = new THREE.Vector3(), _qt = new THREE.Quaternion();
 const _dh = new THREE.Vector3(), _dg = new THREE.Vector3(), _do = new THREE.Vector3();
-const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
 const v3 = () => new THREE.Vector3(), q4 = () => new THREE.Quaternion();
 
 // Plain data (objects, arrays, numbers, strings, booleans, null) copied into dst, reusing dst's objects and
@@ -135,8 +134,8 @@ function copyInto(dst, src) {
 // collector's long pauses.)
 const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, z: 0.5, w: 0.5 });
 const logEntry = () => ({
-  t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null, arm: null,
-  _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(), _arm: [0.5, 0.5],
+  t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null,
+  _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(),
   _extra: { sweep: null, hit: null, crease: null, live: null, step: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
 });
 const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
@@ -263,13 +262,12 @@ export class PlayerBodyView {
       x.mx = m ? m.x : 0; x.mz = m ? m.z : 0; x.vx = go ? go.x : 0; x.vz = go ? go.z : 0; x.left = extra.ahead || 0;
       e.extra = x;
     } else e.extra = null;
-    e.sc = h.root.scale.x; e.turn = turn || 0; e.arm = null;
+    e.sc = h.root.scale.x; e.turn = turn || 0;
     if (this.st.n % SNAP_EVERY === 0 || !L.length) {
       e.state = this.saveStateInto(this._states[this._si]);
       this._si = (this._si + 1) % STATE_POOL;
     } else e.state = null;
     this.solve(e);
-    e.arm = this.armsNow(e._arm);
     L.push(e);
     while (L.length > LOG_MAX || (L.length && t - L[0].t > LOG_SECONDS)) L.shift();
     this.actor.bat.visible = false;
@@ -298,7 +296,7 @@ export class PlayerBodyView {
     let i0 = -1;
     for (let i = 0; i < L.length && L[i].t <= t1; i++) if (L[i].state && (L[i].t <= t0 || i0 < 0)) i0 = i;
     if (i0 < 0) return null;
-    const saved = { state: this.saveState(), snap: h.snapshot(), pos: A.pos.clone(), heading: A.heading, footL: A.footL.clone(), footR: A.footR.clone(), root: h.root.position.clone(), rq: h.root.quaternion.clone(), sc: h.root.scale.x, arms: this.armsNow() };
+    const saved = { state: this.saveState(), snap: h.snapshot(), pos: A.pos.clone(), heading: A.heading, footL: A.footL.clone(), footR: A.footR.clone(), root: h.root.position.clone(), rq: h.root.quaternion.clone(), sc: h.root.scale.x, arms: [...h.arms] };
     this.loadState(L[i0].state);
     // (the log is the live one: the re-solve must not log again or shift it)
     return { t0, t1, i: i0, t: -Infinity, n: 0, done: false, saved, gen: this.gen };
@@ -331,47 +329,12 @@ export class PlayerBodyView {
     if (!saved) return;
     job.done = true; job.saved = null;
     this.loadState(saved.state);
-    this.setArms(saved.arms);
+    h.setArms(...saved.arms);
     A.pos.copy(saved.pos); A.heading = saved.heading; A.footL.copy(saved.footL); A.footR.copy(saved.footR);
     h.root.scale.setScalar(saved.sc);
     h.root.position.copy(saved.root); h.root.quaternion.copy(saved.rq);
     h.blendFrom(saved.snap, 0);
     h.update();
-  }
-
-  // How far each arm is lengthened (the gloves on a bat out of the figure's
-  // reach): [left, right], 1 = its own length. Logged every frame, because a
-  // replay poses joints only. out: an array of two to fill instead of a new one.
-  armsNow(out = null) {
-    const A = this.actor, h = A.h;
-    if (!A._stretched) return null;
-    const a = out || [0, 0];
-    a[0] = h.bones.elbowL.position.length() / A.armRest.elbowL.length(); a[1] = h.bones.elbowR.position.length() / A.armRest.elbowR.length();
-    return a;
-  }
-  setArms(k) {
-    const A = this.actor, h = A.h;
-    A.restArms();
-    if (!k) return;
-    for (const [i, sd] of [[0, 'L'], [1, 'R']]) {
-      if (Math.abs(k[i] - 1) < 1e-6) continue;
-      h.bones[nm('elbow', sd)].position.copy(A.armRest[nm('elbow', sd)]).multiplyScalar(k[i]);
-      h.bones[nm('hand', sd)].position.copy(A.armRest[nm('hand', sd)]).multiplyScalar(k[i]);
-      A._stretched = true;
-    }
-  }
-  // The arms as long as they were at game time t, from the log (between the
-  // two entries either side of t; an entry at exactly t is that one). The
-  // replay keeps its own copy per recorded frame (Replay.apply); this is for
-  // anything else that poses the figure from the log.
-  replayArms(t) {
-    const L = this.log;
-    let lo = 0, hi = L.length - 1;
-    if (hi < 0 || t < L[0].t) { this.setArms(null); return; }
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (L[mid].t <= t) lo = mid; else hi = mid - 1; }
-    const a = L[lo], b = L[Math.min(L.length - 1, lo + 1)], k = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0;
-    const ka = a.arm || [1, 1], kb = b.arm || [1, 1];
-    this.setArms([mix(ka[0], kb[0], k), mix(ka[1], kb[1], k)]);
   }
 
   // The solver: one frame's inputs -> the pose. Live and replay both come through here.

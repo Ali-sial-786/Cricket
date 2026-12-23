@@ -27,6 +27,7 @@ export class Controller {
     this.hand = hand;
     this.connected = false;
     this.tracked = true;           // false while the runtime has no pose (e.g. blurred session)
+    this.seen = true;              // false until it has had a pose since it was connected
     this.source = null;            // XRInputSource
     this.gripPose = new Pose();    // world
     this.gripRef = new Pose();     // reference space (before rig)
@@ -148,9 +149,16 @@ export class InputManager {
     this.headPose.p.set(_p.x, _p.y, _p.z);
     this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
     for (const c of [this.left, this.right]) {
-      if (!c.connected || !c.tracked) continue;
+      if (!c.connected || !c.seen) continue;
       const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
       if (!slot) continue;
+      if (!c.tracked) {              // (the headset has lost sight of it: it goes on with you, held where it was last)
+        _p.set(c.gripRef.p.x, c.gripRef.p.y, c.gripRef.p.z).applyMatrix4(this.rig.matrixWorld);
+        _q.set(c.gripRef.q.x, c.gripRef.q.y, c.gripRef.q.z, c.gripRef.q.w).premultiply(_rq);
+        c.gripPose.p.set(_p.x, _p.y, _p.z);
+        c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
+        continue;
+      }
       slot.grip.matrixWorld.decompose(_p, _q, _s);
       c.gripPose.p.set(_p.x, _p.y, _p.z);
       c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
@@ -210,12 +218,13 @@ export class InputManager {
         c.connected = false; c.source = null;
         continue;
       }
-      if (!c.connected) c.resetMotion();
+      if (!c.connected) { c.resetMotion(); c.seen = false; }
       c.connected = true;
       c.source = slot.source;
       // three hides the grip group when the runtime has no grip pose.
       c.tracked = slot.grip.visible !== false;
       if (!c.tracked) { c.linVel.set(0, 0, 0); c.angVel.set(0, 0, 0); c.hasXRVel = false; c.resetMotion(); c.releaseButtons(); continue; }
+      c.seen = true;
       slot.grip.matrixWorld.decompose(_p, _q, _s);
       c.gripPose.p.set(_p.x, _p.y, _p.z);
       c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
@@ -330,7 +339,7 @@ export class DesktopControls {
 
   update(t, input) {
     const R = input.right, L = input.left;
-    R.connected = true; L.connected = true;
+    R.connected = L.connected = R.tracked = L.tracked = R.seen = L.seen = true;
     R.source = null; L.source = null;
     // Left "controller" = mouse pointer for menus.
     // Keyboard stand-ins for the controller buttons (see README).

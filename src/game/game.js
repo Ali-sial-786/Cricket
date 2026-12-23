@@ -111,7 +111,8 @@ export class Game {
     this.drs = new DRSView(scene);
     this.contacts = new ContactLog(CONFIG).attach(this.world);   // what the ball touched each delivery (edgeTrack.js: Snicko, Hot Spot)
     this.playerBody = new PlayerBodyView(scene);
-    this.playerBowler = new PlayerBowlerActor(scene);   // your body when you bowl (third person / replays)
+    this.playerBowler = new PlayerBowlerActor(scene);   // your body when you bowl (your own arms and legs, third person, replays)
+    this.playerBowler.h.copyLook(this.playerBody.actor.h);   // (the same you)
     this.particles = new Particles(scene);
     // The headset camera hangs off its own rig so it can sit behind your
     // player while the controllers (and the game) stay at the crease.
@@ -908,7 +909,6 @@ export class Game {
       this.applyView();
       this.updateEye();
       this.playerBody.actor.h.setGhost(false); this.playerBowler.h.setGhost(false);   // (Replay.apply poses the joints and your figure's arm lengths)
-      if (this.playerBowler.showHand) this.playerBowler.showHand(null);
       if (this.session && this.session.field) this.crew.duringReplay(realDt);   // (a batter walking off / in keeps going)
       this.replay.placeOverlays(this.eye, realDt);
       this.ballView.faceTrail(this.eye.p, this.replay.trailDt ?? realDt);   // (the trail on the tape's clock: Replay.trailDt)
@@ -1259,12 +1259,12 @@ export class Game {
       const bowling = !!(this.session && this.session.isBowling);
       if (bowling) {
         const R = this.input.right, L = this.input.left;
-        this.playerBowler.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected ? R.gripPose.p : null, L.connected && this.input.xr ? L.gripPose.p : null, lookBall);
+        this.playerBowler.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected && R.seen ? R.gripPose : null, L.connected && L.seen && this.input.xr ? L.gripPose : null, lookBall, this.input.xr, this.session.handShift || 0);
       }
-      // Bowling through your own eyes: the same faint body, so you can see your
-      // feet against the crease as you land.
-      const bGhost = bowling && this.input.xr && !behind && !this.viewOverride && this.settings.ownBody !== false;
-      this.playerBowler.h.setGhost(bGhost);
+      // Bowling through your own eyes: the same body, so you can see your feet against the crease
+      // as you land, and your hand round the ball (that arm alone, with your own body switched off).
+      const bGhost = bowling && this.input.xr && !behind && !this.viewOverride;
+      this.playerBowler.h.setGhost(bGhost, false, this.settings.ownBody === false);
       if (bGhost) this.playerBowler.h.seeThrough(null, null, null, 0, this.eye.p);
       this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (this.desktopView % 4) === 3));
       this.playerBowler.h.replayVisible = bowling;

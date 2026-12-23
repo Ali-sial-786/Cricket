@@ -146,7 +146,7 @@ export const CONFIG = {
     swingAmount: 0.75,       // swing value when inswing/outswing is chosen
     naturalSeamDeg: 0.8,
     ballHoldOffset: [0, -0.02, -0.06], // ball position in grip space while held
-    heldBallFade: [0.2, 0.34], // m from the eyes: the ball in your hand is hidden nearer than [0], fully drawn beyond [1]
+    heldBallFade: [0.12, 0.2], // m from the eyes: the ball in your hand is hidden nearer than [0], fully drawn beyond [1] (as your arms are: humanoid.js)
     nonStriker: [-2.4, -19.4], // x, z where the non-striker stands while YOU bowl: wide and level with you, so
                                // backing up (1.6 m) keeps him ~58° to your right at the crease, out of the way
     // With the aim marker on, the fullest lengths are not exact (bowlingInput.js yorkerMiss): the length's

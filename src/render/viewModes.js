@@ -1,13 +1,15 @@
 // How you see yourself: first person (optionally from behind a helmet grille)
 // or from just behind your player. Plus the pieces that need:
 //   buildHelmetGrille()   head-locked peak + grille bars, placed at the eyes each frame
-//   PlayerBowlerActor     a body for you when you bowl (arms follow the controllers)
+//   PlayerBowlerActor     a body for you when you bowl (its hands on your controllers, the ball in its fingers)
 //   NearCull              hides any body (or bat) that would be inside your head
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Actor } from './actors.js';
 import { Humanoid } from './humanoid.js';
-import { plantFeet, heelFor, clamp, mix, hyp } from './anim.js';
+import { heelFor, clamp, sstep, hyp, nm, angDiff } from './anim.js';
+import { GRIP_BETA } from './gear.js';
+import { CONFIG } from '../config.js';
 
 // ---------------------------------------------------------------- helmet
 // Built in eye space: x right, y up, -z forward, metres from the point
@@ -86,134 +88,220 @@ function liningTexture() {
 }
 
 // ---------------------------------------------------------------- your bowler
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
-const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _w = new THREE.Vector3(), _p = new THREE.Vector3(), _al = new THREE.Vector3(), _pm = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _hq = new THREE.Quaternion(), _e = new THREE.Euler(), _M = new THREE.Matrix4();
+const FIST = [0.075, 0.025];       // m: the middle of a closed hand from its wrist joint, along it and out of the palm
+const HAND_LEN = 0.19, WRIST_Y = 0.04;   // m: wrist joint to fingertips; the wrist's own thickness
+const EYES = [0.11, 0.1];          // m: your eyes above and in front of your head's joint
+const LEAN = 0.08, SAG = 0.05;     // rad: how far forward a run's trunk leans; m his head may ride lower than yours on the run (a run bobs, your headset does not)
+const TRUNK = 0.66, SHOULDER = [0.182, -0.184, 0.006];   // m (model units): hips to the head's joint; that joint to a shoulder (across, up, ahead)
+const REACH = 0.545, TURN = [0.06, 0.12], TURN_MOST = [1.4, 0.4], TURN_RATE = 9;   // m an arm reaches before its shoulder goes with it (model units); what turning and tipping the shoulders 1 rad costs against it (m); the most (rad); rad/s
+const STANCE = [[0.14, 0.04], [-0.14, 0]];   // m: where you stand, left foot and right (to your left, ahead)
+const STEP = { off: 0.13, turn: 0.55, t: 0.26, up: 0.05 };   // a foot steps back under you from so far off (m, rad), in t s, so high
+const BEND = { side: 0.3, flex: 0.9, turn: 1.0, hang: 0.35 };   // what an elbow gives way to: the wrist bent sideways, bent, the forearm twisted (rad that cost 1 each), and hanging
+
+// Which way a controller's hand points: along the fingers (a) and out of the palm (n), world. In a headset (WebXR's grip
+// space) the hand is a fist round a rod: the thumb's end of it to -Z, the arm to +Y, the back of the right hand to +X (the
+// left's to -X), and a rod lies askew across a palm (GRIP_BETA). On a monitor (input.js bowlPose) the arm runs up +Y and
+// the palm faces +Z.
+export function handAxes(q, side, xr, a, n) {
+  if (xr) { a.set(0, -Math.sin(GRIP_BETA), -Math.cos(GRIP_BETA)); n.set(side === 'R' ? -1 : 1, 0, 0); } else { a.set(0, 1, 0); n.set(0, 0, 1); }
+  _hq.set(q.x, q.y, q.z, q.w); a.applyQuaternion(_hq); n.applyQuaternion(_hq);
+}
+
+// You, bowling: a body under your head, its arms and hands on your controllers, the ball in the fingers of the right one.
 export class PlayerBowlerActor extends Actor {
   constructor(scene) {
     super(scene, { team: 'home', seed: 9, headgear: 'bare' });
     this.visible = false;
     this.prev = null;
-    // Through your own eyes the ball you hold is in a hand of its own: a solid
-    // hand in the controller's grip space, fingers along the seam and the
-    // thumb under the ball, its wrist meeting your figure's forearm (whose own
-    // bare hand is not drawn meanwhile: Humanoid uHideHand).
-    this.hand = buildHeldHand();
-    scene.add(this.hand);
+    this.held = false; this.grip = 0;             // the ball is in your hand; how far your fingers are round it (0..1)
+    this.foot = [0, 1].map(() => ({ p: new THREE.Vector3(), a: 0, p0: new THREE.Vector3(), a0: 0, k: 1 }));
+    this.down = false;                            // (the feet stand where they are put, on)
+    this.wrist = [new THREE.Vector3(), new THREE.Vector3()]; this.turn = new THREE.Vector2();      // where your wrists are, left and right; the shoulders' turn and tip (rad)
+    this._gframe = 0; this._gdt = 1 / 72; this._tw = undefined; this._eb = undefined;
   }
-  // pose: {p, q} grip pose in the world (null hides it); alpha: 0..1 (below ~0.5 the hand is not drawn);
-  // dz: m to add along the pitch (the run-up moved the rig after the controllers were read).
-  showHand(pose, alpha = 1, dz = 0) {
-    const m = this.hand, u = this.h.u;
-    m.visible = !!pose && alpha > 0.5;
-    this.h.setHideHand(m.visible && this.h.ghost ? this.h.boneList.indexOf(this.h.bones.handR) : -1);
-    if (!m.visible) return;
-    m.position.set(pose.p.x, pose.p.y, pose.p.z + dz);
-    m.quaternion.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
-    m.userData.mat.color.copy(u.uSkin.value);
+  // The ball in your fingers, or gone from them.
+  hold(on) { this.held = !!on; }
+  // How it lies in them with the hand turned as handQ (into q): the seam along the first two fingers, turned by `cant` rad
+  // to swing it; across them for a spinner. (The seam's plane is the ball mesh's XZ.)
+  seam(handQ, xr, spinner, cant, q) {
+    handAxes(handQ, 'R', xr, _al, _pm); _c.crossVectors(_al, _pm);
+    q.setFromRotationMatrix(spinner ? _M.makeBasis(_c, _al, _pm) : _M.makeBasis(_al, _c.negate(), _pm));
+    if (cant) q.premultiply(_hq.setFromAxisAngle(_al, cant));
   }
-  // head: {p, q} world; hands: world positions (or null); t: seconds.
-  update(dt, t, head, right, left, look) {
+  // head, right, left: poses {p, q} in the world (or null: no such controller); t: seconds; xr: in a headset; dz: m the
+  // hands go on along the pitch (on a monitor, where the run-up moves you after they were read).
+  update(dt, t, head, right, left, look, xr = true, dz = 0) {
     const h = this.h;
-    // Where the body is: under the head, a little behind the eyes.
     _q.set(head.q.x, head.q.y, head.q.z, head.q.w);
-    _e.setFromQuaternion(_q, 'YXZ');
-    const yaw = _e.y + Math.PI;                       // headset looks down -Z; the figure faces +Z at heading 0
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    // (your eyes are in front of your head's joint: the body that far behind them, so you look down at your chest, not down your collar)
-    const x = head.p.x - fx * 0.16, z = head.p.z - fz * 0.16;
+    const yaw = _e.setFromQuaternion(_q, 'YXZ').y + Math.PI;                       // headset looks down -Z; the figure faces +Z at heading 0
+    const J = this._neck || (this._neck = new THREE.Vector3());
+    J.set(0, -EYES[0], EYES[1]).applyQuaternion(_q).add(head.p);
     if (this.prev && dt > 0) {
-      const v = hyp(x - this.prev.x, z - this.prev.z) / dt;
+      const v = hyp(J.x - this.prev.x, J.z - this.prev.z) / dt;
       this.speed += (Math.min(7, v) - this.speed) * Math.min(1, dt * 8);
-    }
-    this.prev = { x, z };
-    this.pos.set(x, 0, z);
+    } else { this.down = false; this.prev = new THREE.Vector3(); this.turn.set(0, 0); }
+    this.prev.copy(J);
+    this.pos.set(J.x, 0, J.z);
     // (the chest does not turn with every look: looking round, it stays put until the head is well
     // off it (it follows a little behind); moving, it turns your way)
-    const off = Math.atan2(Math.sin(yaw - this.heading), Math.cos(yaw - this.heading));
-    const want = this.speed > 0.6 ? yaw : Math.abs(off) > 0.7 ? yaw - Math.sign(off) * 0.7 : this.heading;
-    this.turnToward(want, dt, this.speed > 0.6 ? 9 : 4);
+    const go = this.speed > 0.35, off = angDiff(this.heading, yaw);
+    this.turnToward(this.speed > 0.6 ? yaw : Math.abs(off) > 0.7 ? yaw - Math.sign(off) * 0.7 : this.heading, dt, this.speed > 0.6 ? 9 : 4);
     this.gait(dt);
+    // (his fingers close round the ball and open as it goes, as the other side's bowler's do: people.js BowlerView)
+    this.grip = this.held ? Math.min(1, this.grip + dt / 0.3) : Math.max(0, this.grip - dt / 0.1);
+    h.setGrip(this.grip);
+    this.restArms();
     h.reset();
-    if (this.speed > 0.35) this.locomote(t);
-    else this.idle(t);
-    // Crouch with the player.
-    // (on the move the body only crouches so far: legs that run can't fold
-    // much further, and a deeper drop would put the knees in the turf)
-    const drop = clamp(1.62 - head.p.y, 0, this.speed > 0.35 ? mix(0.5, 0.16, clamp((this.speed - 0.35) / 1.5, 0, 1)) : 0.5);
-    h.bones.hips.position.y -= drop / h.root.scale.y * 0.9;
-    if (drop > 0.05) h.rot('spine', 0.2 + drop * 0.8, 0, 0);
+    if (go) this.locomote(t); else this.idle(t);
+    this.poseKey = go ? 'go' : 'stand';
     this.apply();
-    if (this.speed <= 0.35) {                      // (feet stay down when you crouch: up on the toes when it is deep)
-      this.footWorld(_a, 0.14, 0.04); this.footWorld(_b, -0.14, 0);
-      plantFeet(h, _a, _b, this.forward(_c).multiplyScalar(0.6), heelFor(h));
-    } else if (drop > 0.01) {                       // moving and crouching: the knees bend, the feet stay on the turf
-      h.update(); h.clearFoot('L'); h.clearFoot('R');
-    }
-    h.update();
-    const fw = this.forward(_d);
-    // (a controller down at the floor: the hand stops on the turf, not in it)
-    const hy = HAND_MIN_Y * h.root.scale.y;
-    if (right) h.ikArm('R', _a.set(right.x, Math.max(hy, right.y), right.z), h.worldPos('shoulderR', _b).addScaledVector(fw, -0.4).add(_c.set(0, -0.5, 0)));
-    if (left) { h.update(); h.ikArm('L', _a.set(left.x, Math.max(hy, left.y), left.z), h.worldPos('shoulderL', _b).addScaledVector(fw, -0.4).add(_c.set(0, -0.5, 0))); }
-    if (look) h.lookAt(look, 0.8);
+    this.smooth(dt, 0.25);
+    if (right) this.wristAt('R', right, xr, dz, this.wrist[1]);
+    if (left) this.wristAt('L', left, xr, dz, this.wrist[0]);
+    this.underHead(J, go, dt, xr ? _p.set(0, 0, -9).applyQuaternion(_q.set(head.q.x, head.q.y, head.q.z, head.q.w)).add(head.p) : look, !!left, !!right);
+    if (go) this.down = false; else this.standOn(dt);
+    this._gframe++; this._gdt = Math.max(dt, 1 / 144);        // (the arms' rates: your hands move on through a pause and slow motion)
+    if (right) this.reach('R', right, xr);
+    if (left) this.reach('L', left, xr);
     h.syncShadow();
   }
-}
-
-// Grip space (WebXR): x right, y up, -z out along the controller. The ball
-// sits at CONFIG.bowling.ballHoldOffset = (0, -0.02, -0.06): the palm behind
-// it, index and middle fingers over the top along the seam, the ring and
-// little fingers curled at the side, the thumb underneath.
-const HAND_MIN_Y = 0.09;           // wrist above the turf with the hand flat on it (model units)
-function buildHeldHand() {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xc89a7a });
-  const C = new THREE.Vector3(0, -0.02, -0.06), RB = 0.036;
-  const parts = [];
-  // a finger: an arc round the ball at x, from angle a0 to a1 (0 = behind the ball, PI/2 = on top), tapering
-  const finger = (x, a0, a1, r0, r1, lift = 0.0095) => {
-    const pts = [];
-    for (let k = 0; k <= 8; k++) {
-      const a = a0 + (a1 - a0) * k / 8, R = RB + lift;
-      pts.push(new THREE.Vector3(C.x + x, C.y + Math.sin(a) * R, C.z + Math.cos(a) * R));
+  // Your head is where the headset is, turned as yours is, and the body hangs from it: the trunk upright (bent over when you
+  // are down low), the shoulders square but for what your hands need of them, the hips up or down for the rest with the
+  // feet staying where the stride has them. J: your head's joint; go: on the move; look: a point ahead of your eyes.
+  underHead(J, go, dt, look, hasL, hasR) {
+    const h = this.h, sc = h.root.scale.y, B = h.bones, T = this.turn;
+    h.update();
+    for (let i = 0; i < 2; i++) { const s = i ? 'R' : 'L'; h.worldPos(nm('ankle', s), _ank[i]); B[nm('ankle', s)].getWorldQuaternion(_anq[i]); }
+    // (down low: a third of the way by bending over, the rest in the knees)
+    const lean = Math.max(go ? LEAN : 0, Math.acos(clamp(1 - Math.max(0, STAND_J * sc - J.y) / (3 * TRUNK * sc), 0.5, 1)));
+    this.shoulders(J, lean, dt, hasL, hasR);
+    B.hips.quaternion.slerp(_q.setFromEuler(_e.set(lean / 2, 0.35 * T.x, 0, 'YXZ')), 0.6);
+    B.chest.getWorldQuaternion(_hq).slerp(_tq.setFromEuler(_e.set(lean, this.heading + T.x, T.y, 'YXZ')), 0.85);
+    h.setWorldQuat('spine', B.hips.getWorldQuaternion(_q).slerp(_hq, 0.5)); h.setWorldQuat('chest', _hq);
+    if (look) h.lookAt(look, 1);
+    h.update(); h.worldPos('head', _a);
+    const up = J.y - _a.y, dx = J.x - _a.x, dz = J.z - _a.z;
+    B.hips.position.y += (go ? Math.max(Math.min(up, 0), Math.min(up - SAG, 0.16)) : clamp(up, -0.55, 0.14)) / sc;
+    h.root.position.x += dx; h.root.position.z += dz;
+    if (!go) return;
+    h.update();
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 'R' : 'L'; _ank[i].x += dx; _ank[i].z += dz;
+      // (a leg reaching for the turf is never locked straight)
+      const hip = h.worldPos(nm('hip', s), _b), far = hip.distanceTo(_ank[i]), most = LEG * sc; if (far > most) _ank[i].lerp(hip, 1 - most / far);
+      h.ikLeg(s, _ank[i], h.worldPos(nm('knee', s), _p).addScaledVector(this.forward(_c), 0.6));
+      h.setWorldQuat(nm('ankle', s), _anq[i]);
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const g = new THREE.TubeGeometry(curve, 12, (r0 + r1) / 2, 8, false);
-    // taper along the finger
-    const P = g.attributes.position, N = g.attributes.normal;
-    for (let i = 0; i < P.count; i++) {
-      const seg = Math.floor(i / 9) / 12, c = curve.getPointAt(Math.min(1, seg)), rr = r0 + (r1 - r0) * seg;
-      const d = new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)).sub(c), l = d.length() || 1;
-      d.multiplyScalar(rr / l).add(c); P.setXYZ(i, d.x, d.y, d.z);
+    h.update(); h.clearFoot('L'); h.clearFoot('R');
+  }
+  // The shoulders turned (this.turn.x, rad to the left) and tipped (.y, the right one up) as little as brings your hands
+  // within an arm's length of them: side on with one hand up at the batter and the ball behind you, the bowling shoulder
+  // up as the arm comes over. (A few steps of least squares from where they were, no faster than a trunk turns.)
+  shoulders(J, lean, dt, hasL, hasR) {
+    const T = this.turn, m = TURN_RATE * dt, e = 0.04, L = _over[0], Y = _over[1], R = _over[2], ky = TURN[0] * TURN[0], kr = TURN[1] * TURN[1];
+    let y = T.x, r = T.y;
+    for (let n = 0; n < 3; n++) {
+      this.overreach(J, lean, y, r, hasL, hasR, L); this.overreach(J, lean, y + e, r, hasL, hasR, Y); this.overreach(J, lean, y, r + e, hasL, hasR, R);
+      let a = ky, b = 0, c = kr, g = ky * y, f = kr * r;
+      for (let i = 0; i < 2; i++) { const u = (Y[i] - L[i]) / e, v = (R[i] - L[i]) / e; a += u * u; b += u * v; c += v * v; g += L[i] * u; f += L[i] * v; }
+      const det = a * c - b * b;
+      y = clamp(y - (c * g - b * f) / det, -TURN_MOST[0], TURN_MOST[0]); r = clamp(r - (a * f - b * g) / det, -TURN_MOST[1], TURN_MOST[1]);
     }
-    g.computeVertexNormals();
-    parts.push(g);
-    const tip = new THREE.SphereGeometry(r1, 8, 6); const e = curve.getPointAt(1); tip.translate(e.x, e.y, e.z); parts.push(tip);
-    void N;
-  };
-  finger(-0.011, 0.55, 2.35, 0.0095, 0.0078);       // index
-  finger(0.0105, 0.55, 2.45, 0.0098, 0.008);        // middle
-  finger(0.029, 0.6, 1.95, 0.009, 0.0074, 0.008);   // ring
-  finger(0.045, 0.7, 1.55, 0.0078, 0.0066, 0.004);  // little
-  // the palm and the back of the hand, behind and above the ball
-  const palm = new THREE.SphereGeometry(1, 14, 10);
-  palm.scale(0.043, 0.022, 0.042).rotateX(-0.75).translate(0.012, 0.012, -0.005);
-  parts.push(palm);
-  // the thumb, from the heel of the hand round under the ball
-  const th = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.03, -0.005, 0.0), new THREE.Vector3(-0.038, -0.03, -0.035), new THREE.Vector3(-0.022, -0.058, -0.06), new THREE.Vector3(-0.004, -0.062, -0.075)]);
-  parts.push(new THREE.TubeGeometry(th, 10, 0.0105, 8, false));
-  const tt = new THREE.SphereGeometry(0.0098, 8, 6); tt.translate(-0.004, -0.062, -0.075); parts.push(tt);
-  // the wrist, back to where your figure's forearm takes over
-  const wr = new THREE.CylinderGeometry(0.025, 0.027, 0.075, 12, 1, true);
-  wr.rotateX(Math.PI / 2 - 0.35).translate(0.006, 0.02, 0.05);
-  parts.push(wr);
-  const geo = mergeGeometries(parts.map((g) => { const q = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(q.attributes)) if (k !== 'position' && k !== 'normal') q.deleteAttribute(k); return q; }));
-  const m = new THREE.Mesh(geo, mat);
-  m.name = 'heldHand';
-  m.userData.mat = mat;
-  m.frustumCulled = false;
-  m.visible = false;
-  return m;
+    T.set(T.x + clamp(y - T.x, -m, m), T.y + clamp(r - T.y, -m, m));
+  }
+  // How far each hand (out: left, right; m) is beyond its arm with the shoulders turned y and tipped r.
+  overreach(J, lean, y, r, hasL, hasR, out) {
+    const sc = this.h.root.scale.y;
+    _tq.setFromEuler(_e.set(lean, this.heading + y, r, 'YXZ'));
+    for (let i = 0; i < 2; i++) {
+      _a.set(i ? -SHOULDER[0] : SHOULDER[0], SHOULDER[1], SHOULDER[2]).multiplyScalar(sc).applyQuaternion(_tq).add(J);
+      out[i] = (i ? hasR : hasL) ? Math.max(0, _a.distanceTo(this.wrist[i]) - REACH * sc) : 0;
+    }
+  }
+  // Standing: each foot stays where it is on the turf as you lean and look about, and steps back under you, one at a time,
+  // when you have moved off it. (They stay down as you crouch: up on the toes when it is deep.)
+  standOn(dt) {
+    const h = this.h, F = this.foot, sc = h.root.scale.y, heel = heelFor(h);
+    h.update();
+    for (let i = 0; i < 2; i++) {
+      const o = F[i], side = i ? 'R' : 'L', at = this.footWorld(_a, STANCE[i][0], STANCE[i][1]);
+      // (from a run: the foot that is down stays, the other steps to its place)
+      if (!this.down) { h.worldPos(nm('ankle', side), o.p).y = 0; o.a = this.heading; o.k = 1; }
+      if (o.k >= 1 && F[1 - i].k >= 1 && (hyp(at.x - o.p.x, at.z - o.p.z) > STEP.off || Math.abs(angDiff(o.a, this.heading)) > STEP.turn)) { o.k = 0; o.p0.copy(o.p); o.a0 = o.a; }
+      let up = 0;
+      if (o.k < 1) {
+        o.k = Math.min(1, o.k + dt / STEP.t);
+        const w = sstep(0, 1, o.k); o.p.lerpVectors(o.p0, at, w); o.a = o.a0 + angDiff(o.a0, this.heading) * w; up = STEP.up * Math.sin(Math.PI * o.k);
+      }
+      // (the knee over the toes: ahead, and up when you squat)
+      _w.set(o.p.x, (h.ankleHeight + heel) * sc + up, o.p.z);
+      h.ikLeg(side, _w, _p.set(o.p.x + Math.sin(o.a), _w.y + 1.4, o.p.z + Math.cos(o.a)));
+      _hq.setFromAxisAngle(_up, o.a);
+      if (heel > 0) _hq.multiply(_q.setFromAxisAngle(_side, Math.asin(Math.min(0.9, heel / h.toeLength))));
+      h.setWorldQuat(nm('ankle', side), _hq);
+    }
+    this.down = true;
+  }
+  // Where a hand's wrist is (out): the hand turned as yours is and closed where your fist is, or, with the ball in it, where
+  // the ball is in its fingers.
+  wristAt(side, pose, xr, dz, out) {
+    const h = this.h, sc = h.root.scale.y;
+    handAxes(pose.q, side, xr, _al, _pm);
+    out.set(pose.p.x, pose.p.y, pose.p.z + dz).sub(h.handPoint(_al, _pm, FIST[0], FIST[1], 0, _d));
+    if (side === 'R' && this.grip > 0) {
+      const o = CONFIG.bowling.ballHoldOffset;
+      _p.set(o[0], o[1], o[2]).applyQuaternion(_q.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w)).add(pose.p); _p.z += dz;
+      out.lerp(_p.sub(h.ballPoint(_al, _pm, _d)), this.grip);
+    }
+    // (a controller down at the floor: the hand stops on the turf, not in it)
+    out.y = Math.max(out.y, Math.max(WRIST_Y, 0.015 - _al.y * HAND_LEN) * sc);
+  }
+  // ... and its arm to it.
+  reach(side, pose, xr) {
+    const h = this.h, w = this.wrist[side === 'L' ? 0 : 1];
+    h.update();
+    handAxes(pose.q, side, xr, _al, _pm);
+    const sh = h.worldPos(nm('shoulder', side), _b);
+    this.elbowFor(side, sh, w, _p);
+    this.steadyPole(side, sh, w, _p);
+    h.ikArm(side, w, _p);
+    this.stretchTo(side, w, _p, 1.5);
+    this.setHand(side, h.handTurn(side, _al, _pm, _hq));
+  }
+  // Which way the elbow points (out: a point off the arm that way), for the hand held as it is (_al along the fingers, _pm
+  // out of the palm): round the line from shoulder to wrist, where the wrist bends least, sideways least of all, and the
+  // forearm twists least (bent, a forearm folds toward its thumb), and hanging rather than up.
+  elbowFor(side, sh, at, out) {
+    const h = this.h, sc = h.root.scale.y, a = ARM_L[0] * sc, b = ARM_L[1] * sc;
+    const D = _d.subVectors(at, sh), len = Math.max(D.length(), 1e-4), d = clamp(len, Math.abs(a - b) + 0.01, (a + b) * 0.998); D.multiplyScalar(1 / len);
+    const x = (a * a - b * b + d * d) / (2 * d), r = Math.sqrt(Math.max(0, a * a - x * x));   // (the elbow's circle: this far along the line, this far off it)
+    _th.crossVectors(_al, _pm); if (side === 'L') _th.negate();                                // the thumb
+    // (two directions across the line)
+    _u.set(0, -1, 0).addScaledVector(D, D.y); if (_u.lengthSq() < 1e-3) _u.set(0, 0, -1).addScaledVector(D, D.z); _u.normalize(); _v.crossVectors(D, _u);
+    let best = 1e9, bi = 0;
+    for (let i = 0; i < ELBOWS; i++) { const c = _cost[i] = this.elbowCost(ROUND[i][0], ROUND[i][1], d - x, r, b); if (c < best) { best = c; bi = i; } }
+    // (between the samples: the least of the parabola through the best and its neighbours)
+    const p = _cost[(bi + ELBOWS - 1) % ELBOWS], n = _cost[(bi + 1) % ELBOWS], den = p - 2 * best + n, k = (bi + (den > 1e-9 ? 0.5 * (p - n) / den : 0)) * 2 * Math.PI / ELBOWS;
+    out.copy(sh).addScaledVector(D, x).addScaledVector(_u, Math.cos(k) * 0.5).addScaledVector(_v, Math.sin(k) * 0.5);
+  }
+  elbowCost(c, s, along, r, b) {
+    // (o: from the line out to this elbow; f: its forearm; t: the thumb across it, against the way the forearm folds)
+    const D = _d, ox = _u.x * c + _v.x * s, oy = _u.y * c + _v.y * s, oz = _u.z * c + _v.z * s;
+    const fx = (D.x * along - ox * r) / b, fy = (D.y * along - oy * r) / b, fz = (D.z * along - oz * r) / b;
+    const sd = fx * _th.x + fy * _th.y + fz * _th.z, fl = Math.atan2(fx * _pm.x + fy * _pm.y + fz * _pm.z, fx * _al.x + fy * _al.y + fz * _al.z);
+    const of = ox * fx + oy * fy + oz * fz, tx = _th.x - sd * fx, ty = _th.y - sd * fy, tz = _th.z - sd * fz;
+    const tw = Math.acos(clamp(-((ox - of * fx) * tx + (oy - of * fy) * ty + (oz - of * fz) * tz) / Math.max(1e-6, Math.sqrt((1 - of * of) * (1 - sd * sd))), -1, 1));
+    const A = Math.asin(clamp(sd, -1, 1)) / BEND.side, F = fl / BEND.flex, T = tw / BEND.turn;
+    return A * A + F * F + T * T + BEND.hang * (1 + oy);
+  }
 }
+const ELBOWS = 20, ROUND = Array.from({ length: ELBOWS }, (_, i) => [Math.cos(i * 2 * Math.PI / ELBOWS), Math.sin(i * 2 * Math.PI / ELBOWS)]), _cost = new Float64Array(ELBOWS);
+const ARM_L = [0.3, 0.262], LEG = 0.833, STAND_J = 1.572;   // m: the figure's upper arm and forearm; its leg with the knee 20 deg bent; its head's joint, standing (model units)
+const _over = [new Float64Array(2), new Float64Array(2), new Float64Array(2)], _tq = new THREE.Quaternion();
+const _u = new THREE.Vector3(), _v = new THREE.Vector3(), _th = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _side = new THREE.Vector3(1, 0, 0);
+const _ank = [new THREE.Vector3(), new THREE.Vector3()], _anq = [new THREE.Quaternion(), new THREE.Quaternion()];
 
 // ---------------------------------------------------------------- near cull
 // Anything within `radius` of your eyes is moved to a camera layer nobody

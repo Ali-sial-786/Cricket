@@ -43,7 +43,7 @@ const SECONDS = 24;              // ring buffer length (a ball can be live for 2
 const CAP = RATE * SECONDS;
 const KEYS = 32;                 // the ball's exact moments (bat, bounce, stumps) kept beside the frames
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
-const _cam = {}, _arms = [1, 1], _o = { x: 0, y: 0, z: 0 };
+const _cam = {}, _o = { x: 0, y: 0, z: 0 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FADE_IN = 0.22;            // real seconds the view takes to come in from dark after it was moved
 const PLAN_STEPS = 2;            // steps of the plan (replayDirector.js directing, ~0.1-0.3 ms each) a frame before the replay starts
@@ -82,14 +82,9 @@ export class Replay {
     for (const h of this.humans) for (const x of h.extras || []) this.extras.push(x);
     this.pieces = [...g.stumps.batting.pieces, ...g.stumps.bowling.pieces].map((p) => p.mesh);
     this.nb = this.humans[0].boneList.length;
-    this.hStride = 1 + 3 + 4 + 1 + 3 + this.nb * 4;
+    this.hStride = 1 + 3 + 4 + 1 + 3 + this.nb * 4 + 3;     // (seen, root, its size, hips, joints; the bowler's fingers round the ball, how far each arm is lengthened)
     this.stride = 7 + 9 + 8 + this.humans.length * this.hStride + this.extras.length * 8 + this.pieces.length * 7;
     this.buf = new Float32Array(CAP * this.stride);
-    // your figure's arm lengths (its arms lengthen to keep the gloves on a bat out of its reach), per frame:
-    // the joints alone would put the gloves off the handle
-    const pb = g.playerBody;
-    this.armK = pb && pb.armsNow ? this.humans.indexOf(pb.actor.h) : -1;
-    this.arms = new Float32Array(CAP * 2).fill(1);
     this.head = 0; this.count = 0;                     // (frames in the old layout can't be read any more)
   }
 
@@ -170,30 +165,28 @@ export class Replay {
       // (THREE.Quaternion's own fields, not its x/y/z/w getters: ~2000 reads a frame, each a call
       // while this runs below the top tier)
       for (let i = 0; i < bl.length; i++) { const q = bl[i].quaternion; B[o++] = q._x; B[o++] = q._y; B[o++] = q._z; B[o++] = q._w; }
+      o = putHands(B, o, h);
     }
     for (let k = 0; k < this.extras.length; k++) { const x = this.extras[k]; o = put(B, o, x.position, x.quaternion); B[o++] = x.visible ? 1 : 0; }
     for (let k = 0; k < this.pieces.length; k++) { const m = this.pieces[k]; o = put(B, o, m.position, m.quaternion); }
-    this.putArms(slot, this.armK >= 0 ? g.playerBody.armsNow() : null);
   }
-  putArms(slot, a) { this.arms[slot * 2] = a ? a[0] : 1; this.arms[slot * 2 + 1] = a ? a[1] : 1; }
 
   // Replace figure k's pose in the recorded frame of game time t (Game.frame
   // poses the figures and then records the frame, so a frame holds the pose
   // made at its own time). Only a frame recorded at exactly t is written: a
   // pose made for a frame that was not recorded (frames over RATE are
-  // skipped) is not moved into a neighbouring one. arms: your figure's arm
-  // lengths for that pose ([left, right], null = their own length).
-  overwrite(k, t, h, arms = null) {
+  // skipped) is not moved into a neighbouring one.
+  overwrite(k, t, h) {
     const i = this.find(t);
     if (i < 0 || Math.abs(this.timeAt(i) - t) > 1e-6) return;
     const B = this.buf;
-    if (k === this.armK) this.putArms(this.slotAt(i), arms);
     let o = this.slotAt(i) * this.stride + 7 + 9 + 8 + k * this.hStride;
     o += 1;                                                 // (visibility as recorded)
     const r = h.root;
     o = put(B, o, r.position, r.quaternion); B[o++] = r.scale.x;
     const hp = h.bones.hips.position; B[o++] = hp.x; B[o++] = hp.y; B[o++] = hp.z;
     for (const b of h.boneList) { const q = b.quaternion; B[o++] = q.x; B[o++] = q.y; B[o++] = q.z; B[o++] = q.w; }
+    putHands(B, o, h);
   }
 
   // Frame slots in time order.
@@ -634,7 +627,7 @@ export class Replay {
   stepJob() {
     const J = this.job;
     if (!J) return;
-    const pb = this.g.playerBody, write = J.write || (J.write = (t, h) => this.overwrite(J.k, t, h, pb.armsNow()));   // (made once a replay)
+    const pb = this.g.playerBody, write = J.write || (J.write = (t, h) => this.overwrite(J.k, t, h));   // (made once a replay)
     let done = pb.resolveStep(J.job, 4, write), extra = 12;
     while (!done && extra-- > 0 && J.job.t >= J.job.t0 - 0.05 && J.job.t < this.rt + 0.15) done = pb.resolveStep(J.job, 1, write);
     if (done) { pb.resolveEnd(J.job); this.job = null; }
@@ -660,7 +653,6 @@ export class Replay {
     a += 9; b += 9;
     lerpTo(B, a, b, k, g.batMesh.position, g.batMesh.quaternion); g.batMesh.visible = B[a + 7] > 0.5;
     a += 8; b += 8;
-    const sa = this.slotAt(i0) * 2, sb = this.slotAt(i1) * 2, A = this.arms;
     for (let n = 0; n < this.humans.length; n++) {
       const h = this.humans[n], vis = B[a] > 0.5;
       h.visible = vis;
@@ -676,8 +668,7 @@ export class Replay {
           bl[j].quaternion.slerpQuaternions(_q, _q2, k);
           o += 4; p += 4;
         }
-        // (your figure's arms as long as they were, between the same two frames as its joints)
-        if (n === this.armK) { _arms[0] = mix(A[sa], A[sb], k); _arms[1] = mix(A[sa + 1], A[sb + 1], k); g.playerBody.setArms(_arms); }
+        h.setGrip(mix(B[o], B[p], k)); h.setArms(mix(B[o + 1], B[p + 1], k), mix(B[o + 2], B[p + 2], k));
         r.updateMatrixWorld(true);
         h.syncShadow();
       }
@@ -867,6 +858,7 @@ function put(B, o, p, q) {
   B[o++] = p.x; B[o++] = p.y; B[o++] = p.z; B[o++] = q.x; B[o++] = q.y; B[o++] = q.z; B[o++] = q.w;
   return o;
 }
+function putHands(B, o, h) { B[o++] = h.u.uGrip.value; B[o++] = h.arms[0]; B[o++] = h.arms[1]; return o; }
 function mix(a, b, k) { return a + (b - a) * k; }
 function lerpTo(B, a, b, k, pos, quat) {
   pos.set(mix(B[a], B[b], k), mix(B[a + 1], B[b + 1], k), mix(B[a + 2], B[b + 2], k));

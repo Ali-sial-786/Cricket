@@ -38,7 +38,7 @@ export class BatterView {
     this.wasBat = false;
   }
   // (your runner starts out not drawn: he fades in as he leaves you)
-  show(v) { if (v && !this.shown && this.runnerOnly) this.actor.h.setFade(0); this.shown = v; this.actor.visible = v; if (!v) this.actor.h.replayVisible = false; }
+  show(v) { if (v && !this.shown && this.runnerOnly) { this.actor.h.setFade(0); if (this.crew) this.crew.asYou(this.actor); } this.shown = v; this.actor.visible = v; if (!v) this.actor.h.replayVisible = false; }
   setTeam(team) { this.actor.h.setTeam(team); }
   obstacles(a) { return this.crew ? this.crew.obstacles(a) : NO_OBS; }
   // The AI striker is still in his shot: playing it, finishing it, getting back on guard ...

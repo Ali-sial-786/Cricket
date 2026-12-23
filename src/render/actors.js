@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { Humanoid, ANIM_LOD, poseEvery } from './humanoid.js';
 import { buildBatMesh } from './objects.js';
 import { battingGripAngle } from './gear.js';
-import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn } from './anim.js';
+import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn, angDiff } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
 import { shotFor, poseShot } from './shots.js';
 import { StrokeSolver, poseStroke, strokeGaze, offTurf } from './strokes.js';
@@ -44,7 +44,6 @@ function copySnap(src, out = { q: [], hipsY: 0, hipsP: new THREE.Vector3() }) {
   return out;
 }
 
-function angDiff(a, b) { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; }
 
 export class Actor {
   constructor(scene, opts) {
@@ -286,6 +285,88 @@ export class Actor {
     this.h.update();
     this.h.worldPos(nm('hand', side), out);
     return out.add(_d.set(0, -0.06 * this.h.root.scale.y, 0).applyQuaternion(this.h.bones[nm('hand', side)].getWorldQuaternion(_q)));
+  }
+
+  // ---- arms whose hands are put somewhere: on a bat, round your ball
+  // A value that may change at most `rate` per second from what it was last
+  // frame (S[side]; S[nm('b', side)] keeps last frame's while gripBat runs more
+  // than once in a frame). The frame and its length come from _gframe / _gdt
+  // when the caller sets them, else each call is a 72 Hz frame.
+  limitStep(S, side, v, rate) {
+    const fr = this._gframe ?? null, dt = this._gdt ?? 1 / 72, bk = nm('b', side);
+    if (fr == null || S.f !== fr) { S.bL = S.L; S.bR = S.R; S.f = fr; }
+    const base = fr == null ? S[side] : S[bk];
+    if (base != null) { const m = rate * Math.min(dt, 0.05); v = base + clamp(v - base, -m, m); }
+    S[side] = v;
+    return v;
+  }
+
+  // The elbow's pole, kept continuous: when the hand passes through the line
+  // from the shoulder to the pole (hands low in front: the stance, every
+  // downswing) the bend plane is undefined and the elbow would flip to the
+  // other side in one frame. The bend direction (the pole across the
+  // shoulder-hand line) turns at most ~0.3 rad a frame.
+  steadyPole(side, sh, at, pole) {
+    const S = this._eb || (this._eb = { L: new THREE.Vector3(), R: new THREE.Vector3(), okL: false, okR: false });
+    const D = _v1.subVectors(at, sh); if (D.lengthSq() < 1e-8) return; D.normalize();
+    const n = _v2.subVectors(pole, sh), len = n.length();
+    n.addScaledVector(D, -n.dot(D));
+    // With a frame time, turn at most POLE_RATE a second however often gripBat runs.
+    // Otherwise turn at most 0.3 rad from the last call's bend direction.
+    const fr = this._gframe ?? null;
+    if (fr != null && S.pf !== fr) { (S.pbL ||= new THREE.Vector3()).copy(S.L); (S.pbR ||= new THREE.Vector3()).copy(S.R); S.pokL = S.okL; S.pokR = S.okR; S.pf = fr; }
+    const prev = fr != null ? _v3.copy(S[nm('pb', side)]) : S[side], step = fr != null ? POLE_RATE * Math.min(this._gdt ?? 1 / 72, 0.05) : 0.3;
+    let have = fr != null ? S[nm('pok', side)] : S[nm('ok', side)];
+    if (have) { prev.addScaledVector(D, -prev.dot(D)); have = prev.lengthSq() > 1e-6; if (have) prev.normalize(); }
+    if (n.lengthSq() < 1e-6 * len * len) { if (!have) return; n.copy(prev); } else n.normalize();
+    if (have) {
+      const a = Math.acos(clamp(prev.dot(n), -1, 1));
+      if (a > step) {
+        // turn prev toward n by `step` rad about D (n and prev are both across D)
+        _x.crossVectors(prev, n); if (_x.lengthSq() < 1e-8) _x.copy(D); else _x.normalize();
+        n.copy(prev).applyAxisAngle(_x, step);
+      }
+    }
+    S[side].copy(n); S[nm('ok', side)] = true;
+    pole.copy(sh).addScaledVector(D, 0.3).addScaledVector(n, Math.max(0.3, len));
+  }
+
+  // The arms back to their own length (after stretchTo).
+  restArms() { this.h.setArms(1, 1); }
+  // Still out of reach after the IK: lengthen the upper arm and forearm (same
+  // share each), to `most` times their length.
+  stretchTo(side, target, pole, most) {
+    const h = this.h;
+    h.update();
+    if (h.worldPos(nm('hand', side), _el).distanceTo(target) < 0.002) return;
+    const sh = h.worldPos(nm('shoulder', side), _a), d = sh.distanceTo(target);
+    const L = h.worldPos(nm('elbow', side), _b).distanceTo(sh) + _b.distanceTo(_el);
+    if (d <= L * 0.999) return;                          // (in reach: nothing to stretch)
+    const k = Math.min(most, d / L * 1.0005);
+    h.setArms(side === 'L' ? k : h.arms[0], side === 'R' ? k : h.arms[1]);
+    h.ikArm(side, target, pole);
+  }
+  // The hand turned to q (world), and half of its turn about the forearm's length shared with the forearm, the way a
+  // forearm twists.
+  setHand(side, q) {
+    const h = this.h, fore = h.bones[nm('elbow', side)], hand = nm('hand', side);
+    h.setWorldQuat(hand, q);
+    fore.getWorldQuaternion(_ql);
+    _v1.set(1, 0, 0).applyQuaternion(_ql);                                 // forearm's X
+    _v2.set(0, 1, 0).applyQuaternion(_ql);                                 // forearm's axis
+    _x.set(1, 0, 0).applyQuaternion(q); _x.addScaledVector(_v2, -_x.dot(_v2));
+    if (_x.lengthSq() < 1e-6) return;
+    _x.normalize();
+    let tw = Math.atan2(_y.crossVectors(_v1, _x).dot(_v2), _v1.dot(_x));
+    // (continuous from the last frame: across +-180 deg half of it would flip the forearm over)
+    const tws = this._tw || (this._tw = { L: 0, R: 0, bL: null, bR: null, f: null }), prev = tws[side];
+    if (tw - prev > Math.PI) tw -= TAU; else if (tw - prev < -Math.PI) tw += TAU;
+    if (Math.abs(tw) > 1.4 * Math.PI) tw -= Math.sign(tw) * TAU;
+    // (and never in one frame: wound past that the forearm turns back over a few frames, the hand stays where it is)
+    tw = this.limitStep(tws, side, tw, TWIST_RATE);
+    fore.quaternion.multiply(_qt.setFromAxisAngle(_up, tw * 0.5));
+    fore.updateMatrixWorld(true);
+    h.setWorldQuat(hand, q);
   }
 }
 
@@ -1455,8 +1536,6 @@ const STANCE = { footL: [-0.31, -1.40], footR: [-0.34, -0.99] };
 const STANCE_MID = [(STANCE.footL[0] + STANCE.footR[0]) / 2, (STANCE.footL[1] + STANCE.footR[1]) / 2];
 const STANCE_AT = { L: STANCE.footL, R: STANCE.footR };
 const _mi = new THREE.Matrix4(), _zAxis = new THREE.Vector3(0, 0, 1);
-const ARM_STRETCH = 1;
-const ARM_BONES = ['elbowL', 'handL', 'elbowR', 'handR'];       // (the bones an arm's stretch moves)                 // (the arms are adult length in the asset now)
 const PALM = 0.075;                 // wrist to the middle of the palm (where a handle sits)
 const HALF_ROLL = new THREE.Quaternion(0, 1, 0, 0);       // half a turn about the bat's own length: its back where its face was
 const HAND_GAP = 0.105;
@@ -1493,9 +1572,6 @@ export class BatterActor extends Actor {
     this.batPose = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
     this.footL = new THREE.Vector3(); this.footR = new THREE.Vector3();
     this.mode = 'bat';        // 'bat' (driven by a bat pose) | 'run' | 'idle'
-    // The model's arms are short for holding a bat out in front: lengthen them a little.
-    for (const b of ARM_BONES) this.h.bones[b].position.multiplyScalar(ARM_STRETCH);
-    this.armRest = Object.fromEntries(ARM_BONES.map((b) => [b, this.h.bones[b].position.clone()]));
     this.stretchArms = false;     // your figure: the arms may lengthen so the gloves are always on your bat (gripBat)
     this.h.update();
     this.armLen = this.h.worldPos('shoulderR', new THREE.Vector3()).distanceTo(this.h.worldPos('elbowR', new THREE.Vector3()))
@@ -1507,15 +1583,15 @@ export class BatterActor extends Actor {
     this.headRestY = hd0.y / this.armScale0;
     this.spineRest = hd0.clone().sub(hp0).normalize();
     this.kneelHipY = (this.h.worldPos('hipR', new THREE.Vector3()).distanceTo(this.h.worldPos('kneeR', new THREE.Vector3())) * 0.93 + KNEEL_PAD) / this.armScale0;
-    this.carryBat = false;
+    this.carryBat = false; this.was = null;       // (was: how he looks himself, kept while he looks like you: crew.js asYou)
     // (what the frame code sets later, declared now as it was -- unset -- so that every batter figure, yours
     // and the others, has one shape and the code they share sees few)
     this._pSnap = undefined; this._legN = undefined; this._legM = undefined; this._legP = undefined; this._lk = undefined;
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
     this._elbowUp = undefined; this.kneelYaw = 0.5; this.kneelToe = 0.5;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
-    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._held = undefined; this.batBack = false; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
-    // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
+    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._held = undefined; this.batBack = false; this._eb = undefined; this._rs = undefined;
+    // (gripErr, written each frame and read by the tests alone, starts at 0 so that it is held as a number in place)
     // (and what your figure's body (playerBody.js) gives it)
     this.leanMax = undefined; this.reachLimit = undefined; this.reachEase = undefined; this.reachAhead = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
@@ -2094,7 +2170,7 @@ export class BatterActor extends Actor {
         if (gripAcross) this.steadyPole(side, sh, _wr, _pole.copy(_gripPole));
         h.ikArm(side, _wr, _pole);
         if (pass) {
-          if (this.stretchArms || gripAcross) this.stretchTo(side, _wr, _pole);
+          if (this.stretchArms || gripAcross) this.stretchTo(side, _wr, _pole, this.stretchArms ? 1.5 : 1.18);     // (a smaller correction for the AI than for tracked hands)
           if (gripAcross) {
             // When the wrist passes close to the shoulder the arm axis can
             // turn sharply in a few millimetres. Preserve the upper arm's
@@ -2114,79 +2190,10 @@ export class BatterActor extends Actor {
         const rs = this._roll || (this._roll = { L: null, R: null, bL: null, bR: null, f: null });
         roll = this.limitStep(rs, side, roll, ROLL_RATE);
       }
-      h.setWorldQuat(nm('hand', side), _q.setFromRotationMatrix(_m.makeBasis(_gx, _gy, _gz)));
+      this.setHand(side, _q.setFromRotationMatrix(_m.makeBasis(_gx, _gy, _gz)));
       err = Math.max(err, h.worldPos(nm('hand', side), _el).distanceTo(_wr));
-      // Share the hand's turn with the forearm.
-      const fore = h.bones[nm('elbow', side)];
-      fore.getWorldQuaternion(_ql);
-      _v1.set(1, 0, 0).applyQuaternion(_ql);                                 // forearm's X
-      _v2.set(0, 1, 0).applyQuaternion(_ql);                                 // forearm's axis
-      _x.copy(_gx).addScaledVector(_v2, -_gx.dot(_v2));
-      if (_x.lengthSq() > 1e-6) {
-        _x.normalize();
-        let tw = Math.atan2(_y.crossVectors(_v1, _x).dot(_v2), _v1.dot(_x));
-        // (continuous from the last frame: across +-180 deg half of it would flip the forearm over)
-        const tws = this._tw || (this._tw = { L: 0, R: 0, bL: null, bR: null, f: null }), prev = tws[side];
-        if (tw - prev > Math.PI) tw -= TAU; else if (tw - prev < -Math.PI) tw += TAU;
-        if (Math.abs(tw) > 1.4 * Math.PI) tw -= Math.sign(tw) * TAU;
-        // (and never in one frame: wound past that the forearm turns back over a few frames, the hand stays on the handle)
-        tw = this.limitStep(tws, side, tw, TWIST_RATE);
-        fore.quaternion.multiply(_qt.setFromAxisAngle(_up, tw * 0.5));
-        fore.updateMatrixWorld(true);
-        h.setWorldQuat(nm('hand', side), _q);
-      }
     }
     this.gripErr = err;
-  }
-
-  // A value that may change at most `rate` per second from what it was last
-  // frame (S[side]; S[nm('b', side)] keeps last frame's while gripBat runs more
-  // than once in a frame). The frame and its length come from _gframe / _gdt
-  // when the caller sets them, else each call is a 72 Hz frame.
-  limitStep(S, side, v, rate) {
-    const fr = this._gframe ?? null, dt = this._gdt ?? 1 / 72, bk = nm('b', side);
-    if (fr == null || S.f !== fr) { S.bL = S.L; S.bR = S.R; S.f = fr; }
-    const base = fr == null ? S[side] : S[bk];
-    if (base != null) { const m = rate * Math.min(dt, 0.05); v = base + clamp(v - base, -m, m); }
-    S[side] = v;
-    return v;
-  }
-
-  // The elbow's pole, kept continuous: when the hand passes through the line
-  // from the shoulder to the pole (hands low in front: the stance, every
-  // downswing) the bend plane is undefined and the elbow would flip to the
-  // other side in one frame. The bend direction (the pole across the
-  // shoulder-hand line) turns at most ~0.3 rad a frame.
-  steadyPole(side, sh, at, pole) {
-    const S = this._eb || (this._eb = { L: new THREE.Vector3(), R: new THREE.Vector3(), okL: false, okR: false });
-    const D = _v1.subVectors(at, sh); if (D.lengthSq() < 1e-8) return; D.normalize();
-    const n = _v2.subVectors(pole, sh), len = n.length();
-    n.addScaledVector(D, -n.dot(D));
-    // With a frame time, turn at most POLE_RATE a second however often gripBat runs.
-    // Otherwise turn at most 0.3 rad from the last call's bend direction.
-    const fr = this._gframe ?? null;
-    if (fr != null && S.pf !== fr) { (S.pbL ||= new THREE.Vector3()).copy(S.L); (S.pbR ||= new THREE.Vector3()).copy(S.R); S.pokL = S.okL; S.pokR = S.okR; S.pf = fr; }
-    const prev = fr != null ? _v3.copy(S[nm('pb', side)]) : S[side], step = fr != null ? POLE_RATE * Math.min(this._gdt ?? 1 / 72, 0.05) : 0.3;
-    let have = fr != null ? S[nm('pok', side)] : S[nm('ok', side)];
-    if (have) { prev.addScaledVector(D, -prev.dot(D)); have = prev.lengthSq() > 1e-6; if (have) prev.normalize(); }
-    if (n.lengthSq() < 1e-6 * len * len) { if (!have) return; n.copy(prev); } else n.normalize();
-    if (have) {
-      const a = Math.acos(clamp(prev.dot(n), -1, 1));
-      if (a > step) {
-        // turn prev toward n by `step` rad about D (n and prev are both across D)
-        _x.crossVectors(prev, n); if (_x.lengthSq() < 1e-8) _x.copy(D); else _x.normalize();
-        n.copy(prev).applyAxisAngle(_x, step);
-      }
-    }
-    S[side].copy(n); S[nm('ok', side)] = true;
-    pole.copy(sh).addScaledVector(D, 0.3).addScaledVector(n, Math.max(0.3, len));
-  }
-
-  // Arm bones back to their own length (after stretchTo).
-  restArms() {
-    if (!this._stretched) return;
-    for (let i = 0; i < ARM_BONES.length; i++) this.h.bones[ARM_BONES[i]].position.copy(this.armRest[ARM_BONES[i]]);
-    this._stretched = false;
   }
 
   // The bat beyond the arms' reach: lean the trunk (spine and chest) toward it,
@@ -2249,22 +2256,6 @@ export class BatterActor extends Actor {
       h.ikLeg(sd, S[nm('a', sd)], S[nm('k', sd)].add(S.d));
       h.setWorldQuat(nm('ankle', sd), S[nm('q', sd)]);
     }
-  }
-
-  // Still out of reach after the IK: lengthen the upper arm and forearm (same
-  // share each). Allow a smaller correction for AI than for tracked hands.
-  stretchTo(side, target, pole) {
-    const h = this.h;
-    h.update();
-    if (h.worldPos(nm('hand', side), _el).distanceTo(target) < 0.002) return;
-    const sh = h.worldPos(nm('shoulder', side), _a), d = sh.distanceTo(target);
-    const L = h.worldPos(nm('elbow', side), _b).distanceTo(sh) + _b.distanceTo(_el);
-    if (d <= L * 0.999) return;                          // (in reach: nothing to stretch)
-    const k = Math.min(this.stretchArms ? 1.5 : 1.18, d / L * 1.0005);
-    h.bones[nm('elbow', side)].position.copy(this.armRest[nm('elbow', side)]).multiplyScalar(k);
-    h.bones[nm('hand', side)].position.copy(this.armRest[nm('hand', side)]).multiplyScalar(k);
-    this._stretched = true;
-    h.ikArm(side, target, pole);
   }
 
   // Generic locomotion (running between the wickets / walking), carrying the bat.

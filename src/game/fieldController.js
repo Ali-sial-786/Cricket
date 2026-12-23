@@ -208,6 +208,7 @@ export class FieldController {
     if (g.crew) {
       if (this.runs.active && !g.crew.pending) g.crew.ballDead({});
       if (g.crew.pending) { const p = g.crew.pending; g.crew.pending = null; g.crew.resolve(p); }
+      g.crew.asThemselves();
     } else this.clearRunners();
   }
   // Everyone stood where he starts (a session beginning or ending: nobody is watching).

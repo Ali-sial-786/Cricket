@@ -17,11 +17,8 @@ import { BatterActor } from './actors.js';
 import { steerAmong, STUMP_CLEAR } from '../game/fielding.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
-import { sstep, clamp, hyp } from './anim.js';
+import { sstep, clamp, hyp, angDiff } from './anim.js';
 import { EYE_CLEAR } from '../game/playerSpace.js';
-
-const TAU = Math.PI * 2;
-const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
 
 // The pavilion gate in the boundary boards (off side, square of the pitch).
 export const GATE = { x: CONFIG.field.boundaryRadius - 1.5, z: PITCH.centerZ + 2.5 };
@@ -115,13 +112,25 @@ export class BatterCrew {
   get pool() { return this.all; }
   setTeam(team) { this.team = team; for (const a of this.pool) a.h.setTeam(team); }
 
+  // Your runner is you: he sets off looking as you do. By the next ball he is the other batter: he looks as the man who
+  // ran to your end, and became you, did (and one still on his way off, or into you, stays as he is till he has gone).
+  asYou(a) { a.was ||= a.h.likeness(); a.h.copyLook(this.g.playerBody.actor.h); }
+  asThemselves() {
+    const g = this.g, bv = g.batterView, r = bv.actor;
+    for (const a of this.pool) {
+      if (!a.was || this.leaving.includes(a) || (bv.shown && (a === r || a === g.nonStrikerView.actor))) continue;
+      if (a === g.nonStrikerView.actor && !r.was) { a.h.copyLook(r.h); r.h.copyLook(a.was); } else a.h.copyLook(a.was);
+      a.was = null;
+    }
+  }
+
   // A session starts or ends: nobody is walking anywhere.
   reset() {
     const g = this.g;
     this.pending = null;
     for (const a of this.leaving) { a.task = null; a.visible = false; a.h.setFade(1); }
     this.leaving.length = 0;
-    for (const a of this.pool) { a.task = null; a.h.setFade(1); if (a !== g.batterView.actor && a !== g.nonStrikerView.actor) { a.visible = false; a.h.replayVisible = false; } }
+    for (const a of this.pool) { a.task = null; a.h.setFade(1); if (a !== g.batterView.actor && a !== g.nonStrikerView.actor) { a.visible = false; a.h.replayVisible = false; } if (a.was) { a.h.copyLook(a.was); a.was = null; } }
     g.batterView.blend = null;
   }
 

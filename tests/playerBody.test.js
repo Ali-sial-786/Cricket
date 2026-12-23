@@ -158,7 +158,7 @@ test('replay: the sliced re-solve gives exactly the body you had, and the gloves
       last = t; made++;
       hh.boneList.forEach((b, k) => { rep = Math.max(rep, b.quaternion.angleTo(f.q[k])); });
       pos = Math.max(pos, hh.bones.hips.position.distanceTo(f.hp), hh.root.position.distanceTo(f.rp));
-      poses.push({ t, q: hh.boneList.map((b) => b.quaternion.clone()), hp: hh.bones.hips.position.clone(), rp: hh.root.position.clone(), rq: hh.root.quaternion.clone() });
+      poses.push({ t, q: hh.boneList.map((b) => b.quaternion.clone()), hp: hh.bones.hips.position.clone(), rp: hh.root.position.clone(), rq: hh.root.quaternion.clone(), arms: [...hh.arms] });
     };
     while (!done) {
       const n0 = made;
@@ -172,13 +172,13 @@ test('replay: the sliced re-solve gives exactly the body you had, and the gloves
     // the live figure is put back as it was
     h.boneList.forEach((b, k) => assert.ok(same(b.quaternion, before[k]), 'live pose restored: ' + b.name));
     assert.ok(h.root.position.distanceTo(rp) < 1e-9);
-    // as the replay shows it: the recorded joints, the arms as long as they were then (replayArms)
+    // as the replay shows it: the recorded joints, the arms as long as they were then
     let rg = 0;
     const bp = V(), bq = new THREE.Quaternion();
     for (const p of poses) {
       const e = trk.find((x) => x.t === p.t);
       h.boneList.forEach((b, k) => b.quaternion.copy(p.q[k])); h.bones.hips.position.copy(p.hp); h.root.position.copy(p.rp); h.root.quaternion.copy(p.rq);
-      body.replayArms(p.t); h.update();            // (at the exact time of the pose: that entry's arms)
+      h.setArms(...p.arms); h.update();
       bp.set(e.bp.x, e.bp.y, e.bp.z); bq.set(e.bq.x, e.bq.y, e.bq.z, e.bq.w);
       rg = Math.max(rg, gloveError(h, bp, bq));
     }
@@ -262,7 +262,7 @@ test('replay tape: record -> re-solve -> overwrite -> apply keeps your gloves on
   const job = body.resolveBegin(clip[0] + 0.3, clip[1]);
   assert.ok(job, 'the clip is in the log');
   let written = 0;
-  while (!body.resolveStep(job, 4, (t, hh) => { R.overwrite(R.humans.indexOf(h), t, hh, body.armsNow()); written++; }));
+  while (!body.resolveStep(job, 4, (t, hh) => { R.overwrite(R.humans.indexOf(h), t, hh); written++; }));
   body.resolveEnd(job);
   assert.ok(written > 100);
   const gloves = (from, to, mid) => {

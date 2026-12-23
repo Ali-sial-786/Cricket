@@ -280,6 +280,15 @@ Measured, not guessed, but on a computer: nobody has timed it on a headset yet. 
 - Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`; costs against another tree:
   `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>`.
 
+## Bowling with your own hand
+Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the scripted bowler of `tests/bowlingTracks.js`.
+- Your hand round the ball is now your player's own hand, with a seam grip, on an arm and shoulder that follow the
+  action; it was a stand-in made of tubes. The ball lies in the fingers where the game lets go of it.
+- In the headset the ball ran up to 8 cm ahead of the hand during the run-up: put right.
+- Bowling, batting and running you are the same person now.
+- Not done: your bowling figure still runs through the release (its legs have no delivery stride of their own); you see
+  it only from behind and in replays.
+
 ## Known issues / not verified
 - **Not tested on a real headset.** All XR paths ran only under Meta's IWER emulator in headless Chromium
   (no pose velocities, haptics, hit-test or passthrough there). Haptics, `updateTargetFrameRate`, pose velocities

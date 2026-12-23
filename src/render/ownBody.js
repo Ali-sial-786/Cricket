@@ -21,9 +21,8 @@ export const FP_DOME = 0.032, FP_DOME_FORE = 0.12;
 // (Near, the hands go with every triangle they have a corner of: the forearms end in the mouths of the gloves' cuffs, not
 // in rags inside the fists.) Your own body's nearest parts come first, so that the chip can leave out what they hide:
 // gloves and arms, then thighs, then what is below them.
-//   gloves: he wears them; own: your own body (desk: as a monitor draws it, whole arms); hide: the bone of a bare hand
-//   that is not drawn (-1 none).
-export function seenIndex(geo, RIG, { gloves = false, lod = 0, own = false, desk = false, hide = -1 } = {}) {
+//   gloves: he wears them; own: your own body (desk: as a monitor draws it, whole arms; arm: nothing of it but the right arm).
+export function seenIndex(geo, RIG, { gloves = false, lod = 0, own = false, desk = false, arm: only = false } = {}) {
   const A = geo.attributes, P = A.position, K = A.kit, C = A.color, SI = A.skinIndex, SW = A.skinWeight, B = RIG.index, J = RIG.J, n = P.count, gone = new Uint8Array(n), rank = new Uint8Array(n);
   const armOf = (s) => { const o = J['shoulder' + s], d = J['hand' + s].clone().sub(o); return { o, d, l2: d.lengthSq() }; }, aL = armOf('L'), aR = armOf('R');
   const thigh = J.kneeL.clone().sub(J.hipL), t2 = thigh.lengthSq();
@@ -34,7 +33,6 @@ export function seenIndex(geo, RIG, { gloves = false, lod = 0, own = false, desk
     for (let j = 0; j < 4; j++) {
       const b = SI.getComponent(v, j), w = SW.getComponent(v, j);
       if (b === B.handL || b === B.handR) { hand += w; if (skin && gloves) bare += 2 * w; }
-      if (skin && b === hide) bare += 2 * w;
       if (b === B.shoulderL || b === B.shoulderR || b === B.elbowL || b === B.elbowR) arm += w;
       if (b >= legLo && b <= legHi) leg += w;
       if (b === B.hipL || b === B.hipR) hip += w;
@@ -50,6 +48,7 @@ export function seenIndex(geo, RIG, { gloves = false, lod = 0, own = false, desk
         u = (t - FP_THIGH[0]) / FP_THIGH[1]; isThigh = close = true; leg = Math.max(leg, 1);
       }
       if (u <= 0 || (!isThigh && arm + hand + leg < 0.5) || (close && arm > 0.5 && k > 0.5 && k < 2.5)) g |= 2;     // (past a close, the trunk, or the sleeve: the close is on the bare arm below it)
+      if (only && (arm + hand < 0.5 || x > 0)) g |= 2;
       rank[v] = arm + hand > 0.5 ? 0 : y > J.kneeL.y ? 1 : 2;
     }
     gone[v] = g;

@@ -42,8 +42,7 @@ export default async function ({ page, shot }) {
         body.update(dt, t, g.batMesh.position, g.batMesh.quaternion, null, { p: hp, q: { x: -0.38, y: 0, z: 0, w: 0.92 } }, info);
         h.update();
         const e = Math.max(gloveError(h, pos, q), A.gripErr || 0);
-        const st = A.armRest ? h.bones.elbowR.position.length() / A.armRest.elbowR.length() : 1;
-        out.maxStretch = Math.max(out.maxStretch, st, A.armRest ? h.bones.elbowL.position.length() / A.armRest.elbowL.length() : 1);
+        out.maxStretch = Math.max(out.maxStretch, ...h.arms);
         out.frames++;
         if (e > 0.02) out.over2++;
         if (e > out.max) { out.max = e; out.maxAt = [rep, +(t - Tc).toFixed(3), +pos.distanceTo(sh).toFixed(2)]; }
