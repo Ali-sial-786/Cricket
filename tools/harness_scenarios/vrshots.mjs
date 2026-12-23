@@ -52,12 +52,21 @@ export function coachingFrames(take, mode = 'real') {
     const mid = hand.map((v, i) => (v + top[i]) / 2);
     frames.push({ head, hand: mid, ax: axisAt(take, f / 30), ankY: Math.min(C[f][15][1], C[f][16][1]) });
   }
+  // (where a headset on him would be and look: his eyes, in front of his ears the way his nose points)
+  const nose = Array.from({ length: n }, (_, f) => W(sm(f, 0)).map((v, a) => v - frames[f].head[a]));
+  frames.forEach((F, f) => {
+    const d = [0, 0, 0]; for (let k = -2; k <= 2; k++) nose[Math.min(n - 1, Math.max(0, f + k))].forEach((v, a) => { d[a] += v; });
+    const flat = Math.hypot(d[0], d[2]), yaw = Math.atan2(-d[0], -d[2]), pitch = Math.min(0.5, Math.max(-1, Math.atan2(d[1], flat) + 0.2)), cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
+    F.look = { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp };
+    const up = 0.025, on = 0.085, l = on * Math.cos(pitch) - up * Math.sin(pitch);
+    F.eyes = [F.head[0] - Math.sin(yaw) * l, F.head[1] + up * Math.cos(pitch) + on * Math.sin(pitch), F.head[2] - Math.cos(yaw) * l];
+  });
   const s0 = frames.slice(0, 5);
   const ankY = Math.min(...s0.map((f) => f.ankY));
   const h0 = [0, 1, 2].map((a) => s0.reduce((s, f) => s + f.head[a], 0) / s0.length);
   const off = [-0.42 - h0[0], 0.08 - ankY, -1.05 - h0[2]];
   for (const f of frames) {
-    for (const k of ['head', 'hand']) f[k] = f[k].map((v, i) => v + off[i]);
+    for (const k of ['head', 'hand', 'eyes']) f[k] = f[k].map((v, i) => v + off[i]);
     if (mode === 'still') f.head = f.head.map((v, i) => i === 1 ? v : h0[i] + off[i] + (v - h0[i] - off[i]) * 0.25);
   }
   return frames;

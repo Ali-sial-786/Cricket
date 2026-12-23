@@ -46,8 +46,9 @@ export function basisQuat(y, z) {
   return new Quat().setFromBasis(X, Y, Z);
 }
 
-// Stance: toe grounded by the back foot, hands by the front thigh.
-const STANCE_POSE = new Pose(new Vec3(-0.05, 0.66, -1.2), basisQuat(new Vec3(-0.04, 0.71, -0.2), new Vec3(0, 0, -1)));
+// Stance: the arms hang, hands in front of the front thigh, the bat sloping back (36 degrees) to its toe on the turf behind the
+// back foot, the face a little open.
+const STANCE_POSE = new Pose(new Vec3(0, 0.69, -1.3), basisQuat(new Vec3(0, 0.809, -0.588), new Vec3(0.3, 0, -1)));
 // Backlift as the bowler delivers: hands by the back hip, the toe of the bat
 // lifted up toward second slip (about 45 degrees), face opened toward gully.
 const READY_POSE = new Pose(new Vec3(0.02, 1.05, -1.0), basisQuat(new Vec3(-0.22, -0.7, -0.68), new Vec3(0.92, -0.15, -0.15)));

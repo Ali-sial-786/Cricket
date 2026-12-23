@@ -39,8 +39,8 @@ export default async function ({ page, log, outDir }) {
   const AT = process.env.AT && process.env.AT.split(',').map(Number);
   for (const full of want) {
     const [n, how] = full.split('+'), c = n.startsWith('coach:') ? coach[n.slice(6)] : null, m = n.startsWith('mouse:'), b = n.startsWith('button:');
-    let trk = c ? c.trk : m ? mouseTrack(n.slice(6)) : b ? buttonTrack(n.slice(7)) : shotTrack(n);
-    if (how) trk = movedTrack(trk, how, c ? c.contact - trk[0].t : m ? 1 : 1.4);
+    let trk = c ? c.trk : m ? mouseTrack(n.slice(6), { how }) : b ? buttonTrack(n.slice(7)) : shotTrack(n);
+    if (how && !m) trk = movedTrack(trk, how, c ? c.contact - trk[0].t : 1.4);
     const at = AT || (c ? [-0.5, -0.25, -0.1, 0, 0.1, 0.25, 0.5, 1] : m ? [0.3, 0.88, 0.96, 1, 1.04, 1.08, 1.14, 1.6] : (b ? SHOTS.sweep : SHOTS[n]).marks);
     fs.writeFileSync(path.join(outDir, `${full.replace(':', '_')}.jpg`), Buffer.from(await page.evaluate(([t, eye, at, t0, q]) => window.__own(t, eye, at, t0, q), [trk, c ? c.eye : 1.62, at, c ? c.contact : trk[0].t, views.map((v) => cams[v])]), 'base64')); log(full);
   }

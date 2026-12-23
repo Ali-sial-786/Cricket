@@ -204,7 +204,6 @@ export const HAND = { rest: 0.3, r: 0.05, tight: 0.028, L: 0.065, y: 0.028, ball
 // (as HAND.rest), the palm's edges raised `hollow` m toward the palm side, the thumb turned in (rad).
 export const CUP = { far: 0.27, near: 0.17, curl: 0.95, hollow: 0.009, thumb: 0.55 };
 const f4 = (x) => x.toFixed(4);
-// m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
 // The upper arm's centre line (shoulder to elbow) as an offset from the shoulder-hand line, per unit of the
 // shoulder-hand fraction t: the point on it is shoulder + (hand - shoulder) * t + armBend * t.
 export function armBend(J, s) {
@@ -997,7 +996,11 @@ function kitMaterial(fig = null, kind = '') {
           // was made over the few centimetres round the elbow, and tore a bent one's skin)
           if (vArmW > 0.5) {
             vec4 a = position.x > 0.0 ? uArmL : uArmR;
+            #ifdef FP_DESK      // (on a monitor evenly to the wrist: the front elbow, up by your chin in a drive, would stand in the picture with no hand to it)
+            fpUp = clamp(1.0 - dot(position - (position.x > 0.0 ? uShoulderL : uShoulderR), a.xyz) / (a.w * a.w), 0.0, 1.0);
+            #else
             fpUp = clamp(1.0 - dot(position - (position.x > 0.0 ? uShoulderL : uShoulderR), a.xyz) / (0.54 * a.w * a.w), 0.0, 1.0);
+            #endif
           }
           transformed += uFpShift * fpUp;
           // Your arm ends above the elbow (FP_ELBOW) and your thigh above the pad (FP_THIGH) in a rounded
@@ -1189,6 +1192,25 @@ function kitMaterial(fig = null, kind = '') {
           vColor.rgb = kc;
         #endif
         vSlot = k; vMat = mt;`)
+      // The shoulder's skin and the shirt over it swing with the arm but do not turn with it: the turn of an upper arm about its
+      // own length (armTurn, worked out with the pose) comes in down it, all of it at the elbow. Turned rigidly with the bone the
+      // sleeve wrung and folded into the chest whenever an elbow came up high.
+      .replace('#include <skinbase_vertex>', `#include <skinbase_vertex>
+        #ifdef USE_SKINNING
+        if (upperW > 0.0) {
+          bool lf = position.x > 0.0;
+          vec4 a = lf ? uArmL : uArmR; vec3 sh = lf ? uShoulderL : uShoulderR, ax = a.xyz + (lf ? uArmBendL : uArmBendR);
+          float L = length(ax), tw = texelFetch(boneTexture, ivec2(4, 4), 0)[lf ? 0 : 1]; ax /= L;
+          float th = tw * (smoothstep(0.0, 1.0, dot(position - sh, ax) / (L * ${f4(armElbow())})) - 1.0), c = cos(th), n = sin(th), idx = lf ? uTrunkBones.z : uTrunkBones.w;
+          vec3 k = ax * (1.0 - c);
+          mat3 R = mat3(k.x * ax.x + c, k.x * ax.y + n * ax.z, k.x * ax.z - n * ax.y, k.y * ax.x - n * ax.z, k.y * ax.y + c, k.y * ax.z + n * ax.x, k.z * ax.x + n * ax.y, k.z * ax.y - n * ax.x, k.z * ax.z + c);
+          mat4 T = mat4(vec4(R[0], 0.0), vec4(R[1], 0.0), vec4(R[2], 0.0), vec4(sh - R * sh, 1.0));
+          if (abs(skinIndex.x - idx) < 0.5) boneMatX = boneMatX * T;
+          if (abs(skinIndex.y - idx) < 0.5) boneMatY = boneMatY * T;
+          if (abs(skinIndex.z - idx) < 0.5) boneMatZ = boneMatZ * T;
+          if (abs(skinIndex.w - idx) < 0.5) boneMatW = boneMatW * T;
+        }
+        #endif`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         #ifdef FP_BODY
           // (your arm's and thighs' rounded closes, made in project_vertex: their normals turn up the limb
@@ -2500,7 +2522,8 @@ export class Humanoid {
       for (let i = 0; i < B.length; i++) R[i].multiplyMatrices(_rw, B[i].matrixWorld);
       return R;
     };
-    // (the bone texture made here, 16 x 16: the bones' 68 texels at its head, the figure's look at its tail)
+    // (the bone texture made here, 16 x 16: the bones' 68 texels at its head, the turn of both upper arms
+    // (armTurn) in the one after them, the figure's look at its tail)
     sk.boneMatrices = new Float32Array(16 * 16 * 4);
     sk.boneTexture = new THREE.DataTexture(sk.boneMatrices, 16, 16, THREE.RGBAFormat, THREE.FloatType);
     let sv = -1;
@@ -2514,6 +2537,7 @@ export class Humanoid {
         rel();
         const I = sk.boneInverses;
         for (let i = 0; i < R.length; i++) _om.multiplyMatrices(R[i], I[i]).toArray(M, i * 16);
+        M[272] = armTurn(this.bones.shoulderL.quaternion, 1); M[273] = armTurn(this.bones.shoulderR.quaternion, -1);
       }
       if (look) { this._blockV = this._lookV; this.writeLook(M); }
       sk.boneTexture.needsUpdate = true;
@@ -2647,6 +2671,27 @@ function aimBone(bone, dirWorld) {
   _v2.copy(dirWorld).applyQuaternion(_pq).normalize();
   bone.quaternion.setFromUnitVectors(DOWN, _v2);
 }
+
+// How far (rad) an upper arm, turned q from hanging straight down (sg 1 the left one, -1 the right), is turned about its own
+// length: against the way it goes there by itself, the short way from where it hangs by way of straight in front of him and
+// a little out (nowhere near it: right behind him and across his back).
+const AHEAD = [0.5, -0.1, 0.86];
+export function armTurn(q, sg) {
+  // a: where the arm points; k = the short way from down to `ahead`, m from there to a; the turn is what q has more than m k
+  const ax = 2 * (q.w * q.z - q.x * q.y), ay = 2 * (q.x * q.x + q.z * q.z) - 1, az = -2 * (q.y * q.z + q.w * q.x);
+  const l = Math.sqrt(AHEAD[0] * AHEAD[0] + AHEAD[1] * AHEAD[1] + AHEAD[2] * AHEAD[2]), rx = sg * AHEAD[0] / l, ry = AHEAD[1] / l, rz = AHEAD[2] / l;
+  // (down x ahead, 1 + down . ahead)
+  let kx = -rz, kz = rx, kw = 1 - ry; const kn = 1 / Math.sqrt(kx * kx + kz * kz + kw * kw); kx *= kn; kz *= kn; kw *= kn;
+  let mx = ry * az - rz * ay, my = rz * ax - rx * az, mz = rx * ay - ry * ax, mw = 1 + rx * ax + ry * ay + rz * az;
+  const mn = 1 / Math.sqrt(Math.max(1e-9, mx * mx + my * my + mz * mz + mw * mw)); mx *= mn; my *= mn; mz *= mn; mw *= mn;
+  // (m k) conjugated, times q: a turn about -y
+  const px = mw * kx + mx * kw + my * kz, py = my * kw - mx * kz + mz * kx, pz = mw * kz - my * kx + mz * kw, pw = mw * kw - mx * kx - mz * kz;
+  const y = pw * q.y + px * q.z - py * q.w - pz * q.x, w = pw * q.w + px * q.x + py * q.y + pz * q.z;
+  const t = 2 * Math.atan2(-y, w);
+  return t > Math.PI ? t - 2 * Math.PI : t < -Math.PI ? t + 2 * Math.PI : t;
+}
+// The elbow's place along the upper arm's centre line, in armBend's units (a share of the shoulder-hand line).
+function armElbow() { const J = RIG.J, d = J.handL.clone().sub(J.shoulderL), e = J.elbowL.clone().sub(J.shoulderL); return e.dot(d) / d.lengthSq(); }
 
 // The middle of the ball in the right hand's grip (bind space): between the first two fingers and the thumb (HAND).
 function gripPoint() {

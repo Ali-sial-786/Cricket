@@ -28,8 +28,7 @@ const STEEL_M = { m: 30 }, PAD_M = { m: 31 }, LENS_M = { m: 32 };
 const PALM = 0.075, HANDLE_R = 0.017;
 // The handle's angle across the palm (90 deg would be a hammer grip, straight across).
 export const GRIP_BETA = 62 * Math.PI / 180;
-export function battingGripAngle(side, playerGrip) {
-  if (!playerGrip) return GRIP_BETA;
+export function battingGripAngle(side) {
   return (side === 'L' ? 45 : 55) * Math.PI / 180;
 }
 const WHITE = 0xece9e2, PAD_WHITE = 0xe9e5dc, LEATHER = 0xd8d1c0, STEEL = 0xaeb6bf, STRAP = 0x24272c, TAN = 0xc9b48e;
@@ -484,7 +483,7 @@ function battingGlove(P, part, s, S, lod, playerGrip) {
   };
   // The fist is built round a straight-across handle (along Z at y = -G) and
   // then turned about the palm so it wraps the diagonal one.
-  const tilt = Math.PI / 2 - battingGripAngle(s, playerGrip);
+  const tilt = Math.PI / 2 - battingGripAngle(s);
   const fist = (geo) => geo.translate(0, G, 0).rotateX(tilt).translate(0, -G, 0);
   const ct = Math.cos(tilt), st = Math.sin(tilt);
   const unturn = (f) => (typeof f !== 'function' ? f : (x, y, z) => { const yy = y + G; return f(x, yy * ct + z * st - G, -yy * st + z * ct); });

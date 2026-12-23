@@ -29,6 +29,7 @@ export const FEET = {
   backMin: 0.12,                 // m: the head nearer than this to the back foot (or behind it): the back foot goes back
   frontMin: -0.05, frontSlack: 0.27,  // m: the front foot at least this far ahead of the head (-: the head out over it); at most its place + this
   xLo: 0.0, xHi: 0.42,           // m: the head this far to the off side of the ankles is fine (it is out over the toes)
+  sway: 0.18,                    // m: and in a stroke this much further to leg of them (half of it to off)
   maxStride: 1.0,                // m between the feet at most
   minApart: 0.24,                // m between the feet at least
   stepMin: 0.15, stepMax: 0.32,  // s a step takes (longer for a longer one)
@@ -146,11 +147,11 @@ export class Footwork {
     let thrL = 0.05, thrR = 0.05;
     if (kneel > 0.5) {
       // right down: the back leg trails (its knee goes down), the front foot a stride ahead of it. A planted foot stays
-      // wherever a knee can still go down behind you / your head still be over the front one; a stepping one goes to where
-      // your head will be as it lands
+      // wherever a knee can still go down behind you (to leg of it you may be further: that is where you kneel to sweep) / your
+      // head still be over the front one; a stepping one goes to where your head will be as it lands
       const cx = i.to ? i.to.x : hx, cz = i.to ? i.to.z : hz;
       const kb = Rz0 - cz, kx = cx - Rx0, ka = cz - Lz0, kl = cx - Lx0;
-      if (R.m || !(kb > F.kneelNear && kb < F.kneelFar && kx > -0.12 && kx < 0.45)) {
+      if (R.m || !(kb > F.kneelNear && kb < F.kneelFar && kx > -0.3 && kx < 0.45)) {
         const l = i.to ? 0 : R.m ? (1 - R.m.k) * R.m.dur : F.stepMax;
         xz(tR, cx + vx * l - F.kneelSide, cz + vz * l + F.kneelBack);
       }
@@ -169,11 +170,13 @@ export class Footwork {
       const b = Rz0 - hz - oz, bLo = settle ? 0.19 : F.backMin, bHi = Math.max(F.back + 0.1, Math.min(settle ? 0.42 : hurry ? 0.62 : F.reach, maxStride - 0.08));
       const offR = hx + ox - Rx0, offL = hx + ox - Lx0;
       const xLo = settle ? ax - 0.1 : F.xLo, xHi = settle ? ax + 0.1 : F.xHi;
-      if (b < bLo || b > bHi || offR < xLo || offR > xHi) xz(tR, hx - ax + vx * lR, hz + F.back + vz * lR);
+      // (in a stroke of his own he sways over feet that stay where the stroke has them: they are not lifted and put back, over and over)
+      const sway = !go && S.anchor && !S.anchor.done && i.pat && E > 0.12 ? F.sway : 0;
+      if (b < bLo || b > bHi || offR < xLo - sway || offR > xHi + sway / 2) xz(tR, hx - ax + vx * lR, hz + F.back + vz * lR);
       // front foot: ahead of the head, further the more the head leads the back foot
       const want = F.front + F.lunge * lungeOf(tR.z, hz), a = hz + oz - Lz0;
       const aLo = settle ? F.front - 0.08 : F.frontMin, aHi = settle ? want + 0.1 : want + F.frontSlack;
-      if (a < aLo || a > aHi || offL < xLo - 0.03 || offL > xHi + 0.03) xz(tL, hx - ax + 0.03 + vx * lL, hz - want + vz * lL);
+      if (a < aLo || a > aHi || offL < xLo - 0.03 - sway || offL > xHi + 0.03 + sway / 2) xz(tL, hx - ax + 0.03 + vx * lL, hz - want + vz * lL);
       // a stroke: the feet the shot has, from where they were, as far as the head allows.
       // Each foot goes there once (again only if the shot turned out to be another one; while it
       // is in the air it follows the shot): after that it stays planted until your head moves it.

@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after the frame-rate round (your own body, stutters)._
+_Last updated after the hands-and-grip round (how everybody holds the bat)._
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -246,7 +246,7 @@ several static cameras. `tools/video_shots/` turns it into the batting shots (`a
 ## Strokes from footage (every batting stroke rebuilt)
 The strokes did not look like cricket: the bat went 9-15 cm through the batter, he turned right round, the hands were
 wrong. Rebuilt from frames of real batters (YouTube) and held to it by `tests/strokes.test.js`; the decisions are
-ST1-ST15 in DECISIONS.md.
+ST1-ST16 in DECISIONS.md.
 - **The AI striker** (`src/render/strokes.js`): forward and back defence, push, straight / cover / lofted drive, charge,
   back-foot punch, flick, square and late cut, pull, hook, the leaves, each with its own feet, trunk and path of the
   hands. The bat round contact is the physics' own; how the AI chooses and hits, and the contact physics, are unchanged.
@@ -267,6 +267,23 @@ ST1-ST15 in DECISIONS.md.
   `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
 - Not used any more, left in place: `src/render/coverDrive.js`, `src/render/swingProfile.js`, `tools/build_swing.mjs`,
   the captures `assets/anim/shots.*` (still loaded).
+
+## Hands and grip (every stroke, everybody who bats)
+Your picture of the mouse's leg-side shot was right: nobody holds a bat like that. Both hands were on the wrong side of the
+handle, the wrists bent further than wrists go and the front elbow hung under his hands across his chest, in every stroke and
+on every figure. Worked out afresh from photographs of real batters; decisions ST17-ST22 (and ST6) in DECISIONS.md.
+- **The hold** (`src/render/arms.js`): both V's down the back of the handle, the bottom hand loose; wrists, forearms and
+  shoulders go as far as a person's do, arms keep out of the ribs and the helmet, elbows never jump.
+- **The front elbow leads a straight bat**, up beside his face; in pulls, hooks and cuts both arms go out straight. All
+  fifteen strokes, the stance and the way back to guard were refitted for it: chest more open, hands well out in front.
+- **On a monitor** hands and body go to the ball together (forward to a full one, back to a short one), the hands go out
+  after the ball and up into a finish, the bat slows down like a bat, the feet stay where the stroke put them; the sweeps
+  have paths of their own.
+- **Your own figure in the headset** sits right under your eyes and has a batter's arms round your bat; through your own eyes
+  the front elbow stays out of your face.
+- `tests/grip.test.js` holds all of it to this. Measuring: `node tools/strokes/arms.mjs [names]`; after changing a stroke's
+  table `node tools/strokes/elbows.mjs --write`; the mouse's paths are fitted by `tools/strokes/mouse.mjs`.
+- Not tried on a real headset yet: whether the arms feel like your own there is the first thing to look at (TESTING.md).
 
 ## Frame rate (your own body, stutters)
 Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P23 in DECISIONS.md.

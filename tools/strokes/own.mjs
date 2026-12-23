@@ -4,20 +4,21 @@ import fs from 'node:fs';
 import { batQuat, buildTrack, SHOTS } from '../../tests/battingTracks.js';
 import { coachingFrames } from '../harness_scenarios/vrshots.mjs';
 import { DesktopControls } from '../../src/xr/input.js';
+import { strideTo } from '../../src/game/stride.js';
 
 // label (spaces as _) -> { trk, contact (s, on the track's clock), eye (m, standing), ev }
 export function coachTracks({ hz = 72, t0 = 40, tail = 1.2 } = {}) {
   const { fps, takes } = JSON.parse(fs.readFileSync(new URL('../video_shots/takes.json', import.meta.url))), out = {};
   for (const take of takes) {
     const F = coachingFrames(take), ev = take.events, trk = [], end = (F.length - 1) / fps, sweepy = /sweep/.test(take.label);
-    const eye = F.slice(0, 5).reduce((s, f) => s + f.head[1], 0) / 5 + 0.08;
+    const eye = F.slice(0, 5).reduce((s, f) => s + f.eyes[1], 0) / 5 + 0.08;
     for (let i = 0; i / hz <= end + tail; i++) {
       const t = i / hz, x = Math.min(F.length - 1.001, t * fps), j = Math.floor(x), k = x - j, L = (n) => F[j][n].map((v, a) => v + (F[j + 1][n][a] - v) * k);
-      const head = L('head'), hand = L('hand'), ax = L('ax'), l = Math.hypot(...ax); for (let a = 0; a < 3; a++) ax[a] /= l;
+      const eyes = L('eyes'), look = F[j].look, hand = L('hand'), ax = L('ax'), l = Math.hypot(...ax); for (let a = 0; a < 3; a++) ax[a] /= l;
       const s = sweepy ? Math.min(1, Math.max(0, (t - ev.top + 0.35) / 0.2)) * (1 - Math.min(1, Math.max(0, (t - ev.finish - 0.5) / 0.3))) : 0;
       const sweep = s > 0.01 ? { k: s * s * (3 - 2 * s), slog: /slog/.test(take.label), reverse: /reverse/.test(take.label) } : null;
       trk.push({ t: t0 + t, dt: 1 / hz, bp: { x: hand[0], y: hand[1], z: hand[2] }, bq: batQuat([-ax[0], -ax[1], -ax[2]], Math.abs(ax[2]) > 0.98 ? [1, 0, 0] : [0, 0, -1]),
-        head: { p: { x: head[0], y: head[1], z: head[2] }, q: { x: 0, y: 0, z: 0, w: 1 } }, off: null, extra: { sweep, hit: t >= ev.contact ? { t: t0 + ev.contact } : null, crease: null, live: t < ev.contact + 0.02 } });
+        head: { p: { x: eyes[0], y: eyes[1], z: eyes[2] }, q: { ...look } }, off: null, extra: { sweep, hit: t >= ev.contact ? { t: t0 + ev.contact } : null, crease: null, live: t < ev.contact + 0.02 } });
     }
     out[take.label.replace(/ /g, '_')] = { trk, contact: t0 + ev.contact, eye, ev };
   }
@@ -41,16 +42,19 @@ export function mouseBat(guardX = -0.05) {
   D.batHand.set(guardX + 0.04, 1.02, -1.25);      // (Game.placeDesktopCamera)
   return { D, R: { gripPose: { p: D.batHand.clone(), q: D._q.clone() } } };
 }
-export function mouseTrack(name, { hz = 72, t0 = 40, guardX = -0.05, ballY = /_short/.test(name) ? 1.15 : 0.65 } = {}) {
-  const sweepy = /_sweep/.test(name), K = MOUSE[name.replace(/_.*/, '')], { D, R } = mouseBat(guardX), trk = [];
+// (how: with the game taking you along meanwhile, movedTrack)
+export function mouseTrack(name, { hz = 72, t0 = 40, guardX = -0.05, ballY = /_short/.test(name) ? 1.15 : 0.65, how = null } = {}) {
+  const sweepy = /_sweep/.test(name), K = MOUSE[name.replace(/_.*/, '')], { D, R } = mouseBat(guardX), trk = [], took = how && taken(how);
   for (let i = 0; i / hz <= K[K.length - 1][0]; i++) {
     const t = i / hz; let j = 0; while (j < K.length - 2 && t > K[j + 1][0]) j++;
     const A = K[j], B = K[j + 1], u = Math.min(1, (t - A[0]) / (B[0] - A[0])), k = u * u * (3 - 2 * u);
-    D.nx = A[1] + (B[1] - A[1]) * k; D.ny = A[2] + (B[2] - A[2]) * k; D.batPose(R, t, sweepy && t > 0.55 && t < 1.8);
+    const ball = { live: t < 1.02, arrive: t0 + 1, y: ballY };
+    strideTo(ball, t0 + t, D.stride); D.gone = t > 1.02; if (took) D.walk = took(t - 1, 1 / hz).going.x;      // (BattingSession.handleInput)
+    D.nx = A[1] + (B[1] - A[1]) * k; D.ny = A[2] + (B[2] - A[2]) * k; D.batPose(R, t, D.sweepKey(sweepy && t > 0.55 && t < 1.8));
     const { p, q } = R.gripPose, sw = sweepy ? Math.min(1, Math.max(0, (t - 0.55) / 0.22)) * (1 - Math.min(1, Math.max(0, (t - 1.8) / 0.35))) : 0;
-    trk.push({ t: t0 + t, dt: 1 / hz, bp: { x: p.x, y: p.y, z: p.z }, bq: { x: q.x, y: q.y, z: q.z, w: q.w }, head: null, off: null, extra: { sweep: sw > 0.01 ? { k: sw * sw * (3 - 2 * sw), slog: false, reverse: D.side < 0 } : null, hit: t >= 1 ? { t: t0 + 1 } : null, crease: null, ball: { live: t < 1.02, arrive: t0 + 1, y: ballY } } });
+    trk.push({ t: t0 + t, dt: 1 / hz, swung: D.swing, swept: sweepy ? D.sw : 1, bp: { x: p.x, y: p.y, z: p.z }, bq: { x: q.x, y: q.y, z: q.z, w: q.w }, head: null, off: null, extra: { lifting: D.lifting, sweep: sw > 0.01 ? { k: sw * sw * (3 - 2 * sw), slog: false, reverse: D.side < 0 } : null, hit: t >= 1 ? { t: t0 + 1 } : null, crease: null, ball, aim: D.aim } });
   }
-  return trk;
+  return how ? movedTrack(trk, how, 1) : trk;
 }
 
 // The sweep button held by a player who stays standing, their head coming forward only a little: the game takes the view (so
@@ -66,13 +70,16 @@ const REVERSE = [      // (hands in front of the chest, the bat from over the fr
   { t: 1.25, head: [-0.23, 1.12, -1.2], look: [0, -0.3], hand: [-0.32, 0.74, -1.62], toe: [-0.9, 0.05, -0.2], face: [0, 0.3, -0.95] },
   { t: 1.4, head: [-0.23, 1.1, -1.22], look: [-0.1, -0.35], hand: [-0.14, 0.6, -1.7], toe: [-0.5, -0.35, -0.8], face: [0.8, 0, -0.6] },
   { t: 1.52, head: [-0.23, 1.1, -1.22], hand: [0.12, 0.66, -1.6], toe: [0.6, -0.1, -0.8], face: [0.8, 0, 0.6] },
-  { t: 1.7, head: [-0.23, 1.12, -1.22], look: [-0.8, -0.1], hand: [0.24, 0.84, -1.42], toe: [0.85, 0.35, 0.4], face: [0.4, 0, -0.9] },
-  { t: 2.3, head: [-0.23, 1.12, -1.22], look: [-0.8, -0.1], hand: [0.24, 0.84, -1.42], toe: [0.85, 0.35, 0.4], face: [0.4, 0, -0.9] }];
+  { t: 1.6, head: [-0.23, 1.11, -1.22], look: [-0.6, -0.1], hand: [0.2, 0.76, -1.5], toe: [0.5, 0.5, -0.7], face: [0.85, -0.4, 0.25] },
+  { t: 1.72, head: [-0.23, 1.12, -1.22], look: [-0.8, -0.1], hand: [0.25, 0.86, -1.4], toe: [0.4, 0.88, 0.2], face: [0.65, -0.1, -0.75] },
+  { t: 2.3, head: [-0.23, 1.12, -1.22], look: [-0.8, -0.1], hand: [0.25, 0.86, -1.4], toe: [0.4, 0.88, 0.2], face: [0.65, -0.1, -0.75] },
+  { t: 2.5, head: [-0.23, 1.12, -1.2], look: [-0.4, -0.1], hand: [0.2, 0.78, -1.5], toe: [0.5, 0.45, -0.74], face: [0.8, -0.2, 0.4] },          // (and down to guard the way it came, round in front of him)
+  { t: 2.75, head: [HX, 1.12, -1.12], look: [0, -0.1], hand: [0.06, 0.74, -1.55], toe: [0.3, -0.6, -0.74], face: [0.6, 0.65, -0.3] }];
 export function buttonTrack(name, { hz = 72, t0 = 40, on = 0.95, off = 2.4 } = {}) {
   const near = (k) => { const z = HZ + (k.head[2] - HZ) * 0.35; return { ...k, head: [HX, 1.12, z], hand: [k.hand[0], k.hand[1], k.hand[2] + z - k.head[2]] }; };
   const mid = name === 'still' ? [] : name === 'reverse_sweep' ? REVERSE : [...SHOTS.sweep.keys.filter((k) => k.t > 0.7 && k.t < 2.5).map(near), ROUND];
   let k = 0, last = null;
-  const trk = buildTrack([{ t: 0, ...GUARD }, { t: 0.6, ...GUARD }, ...mid, ...(mid.length ? [BACK] : []), { t: 3.2, ...GUARD }, { t: 4, ...GUARD }], { hz, t0, extra: (t) => {
+  const trk = buildTrack([{ t: 0, ...GUARD }, { t: 0.6, ...GUARD }, ...mid, ...(mid.length && name !== 'reverse_sweep' ? [BACK] : []), { t: 3.2, ...GUARD }, { t: 4, ...GUARD }], { hz, t0, extra: (t) => {
     const dt = last == null ? 0 : t - last; last = t; k = Math.min(1, Math.max(0, k + (t >= on && t < off ? 4.5 : -3.5) * dt));
     return { sweep: k > 0.01 ? { k: k * k * (3 - 2 * k), slog: name === 'slog_sweep', reverse: name === 'reverse_sweep' } : null, hit: mid.length && t >= 1.4 ? { t: t0 + 1.4 } : null, crease: null, live: t < 1.42 };
   } });
@@ -86,12 +93,18 @@ export function buttonTrack(name, { hz = 72, t0 = 40, on = 0.95, off = 2.4 } = {
 // while after it), side / legside (a shuffle across the crease). As the game does it: the headset's rig takes your head and hands along; on a
 // monitor bodyState().moved says how far; going, ahead: how fast, and how much further down the pitch.
 export function movedTrack(trk, how, tc) {
-  let x = 0, z = 0;
+  const took = taken(how);
   return trk.map((e) => {
-    const t = e.t - trk[0].t - tc, go = (v, to, sp) => v + Math.max(-sp * e.dt, Math.min(sp * e.dt, to - v)), at = (p) => ({ ...p, x: p.x + x, z: p.z + z });
-    const x0 = x, z0 = z, end = t > -0.62 && t < 0.72 ? -1.6 : 0;
-    if (how === 'out') z = go(z, end, t < 0.72 ? 3.6 : 1.6); else x = go(x, t > -0.9 ? (how === 'side' ? 0.6 : -0.6) : 0, 1.3);
-    const going = { x: (x - x0) / e.dt, z: z === end ? 0 : (z - z0) / e.dt };
+    const t = e.t - trk[0].t - tc, { x, z, going } = took(t, e.dt), at = (p) => ({ ...p, x: p.x + x, z: p.z + z });
     return { ...e, bp: at(e.bp), head: e.head && { ...e.head, p: at(e.head.p) }, off: e.off && at(e.off), extra: { ...e.extra, moved: { x, z }, going, ahead: how === 'out' ? (t > -0.62 && t < 0 ? 1.6 : 0) + z : 0 } };
   });
+}
+// (how far it has taken you, and how fast it is, t s from contact: called frame by frame)
+function taken(how) {
+  let x = 0, z = 0;
+  return (t, dt) => {
+    const go = (v, to, sp) => v + Math.max(-sp * dt, Math.min(sp * dt, to - v)), x0 = x, z0 = z, end = t > -0.62 && t < 0.72 ? -1.6 : 0;
+    if (how === 'out') z = go(z, end, t < 0.72 ? 3.6 : 1.6); else x = go(x, t > -0.9 ? (how === 'side' ? 0.6 : -0.6) : 0, 1.3);
+    return { x, z, going: { x: (x - x0) / dt, z: z === end ? 0 : (z - z0) / dt } };
+  };
 }

@@ -102,6 +102,10 @@ Use **Run Chase** on *Easy* first.
 - [ ] Move in the crease with the **left stick** and by physically stepping.
   - **Report:** whether the world stays put when you step, and how far you can go before the Quest boundary appears.
 - [ ] Bat width: the blade is 12.5 cm (real: 10.8). **Report:** easier to hit? too wide? (`bat.bladeWidth`)
+- [ ] Your own hands and arms: look down on guard, then drive, defend, pull and cut slowly and look at your gloves and forearms.
+  - **Report:** whether they feel like yours (an elbow somewhere yours is not, a hand turned round the handle, an arm that jumps)
+    and whether an arm ever comes up in front of your eyes (`HOLD` in `src/render/arms.js`; `EYE_ROOM` in `src/render/playerBody.js`).
+    Then watch the replay of a drive: the front elbow should be up beside your face.
 
 ## 6. Running, run-outs, umpires (5 min)
 - [ ] Hit into a gap and press **X**. The floating prompt shows RUN / the runs so far. The batters stop after each run.

@@ -64,6 +64,13 @@ goes on from contact into what follows: he sets off for a `run`, is out and walk
 guard, standing up between balls, into his stance for the next one). How deep the bat goes into his body, how far it is from
 his right hand, and the fastest his joints, bat, head and hips move in a frame.
 
+    node tools/strokes/arms.mjs [names]
+
+measures the arms of any stroke (`ai:pull`, `track:pull`, `mouse:leg`, `button:sweep`; none given: all of them) frame by frame:
+where each hand lies round the handle, how far wrist, forearm and upper arm are turned, where the elbows are. How it should be:
+DECISIONS.md, ST17-ST19. After changing a stroke's table (`src/render/strokes.js`), `node tools/strokes/elbows.mjs --write` works out
+its elbows again; `tools/strokes/mouse.mjs` fits the paths of the mouse's hands (`src/xr/input.js`).
+
 ## ownStrokes.mjs
 
     TRACKS=pull,coach:sweep,mouse:leg,button:sweep AT=1.0,1.2,1.5 VIEWS=side,front SIZE=300x340 node tools/harness/run.mjs tools/harness/scenarios/ownStrokes.mjs <out>

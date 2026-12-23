@@ -131,6 +131,7 @@ test('your body steps aside whenever something of it is in the way, and is drawn
   const body = new PlayerBodyView(new THREE.Scene()), A = body.actor, h = A.h, P = new THREE.Vector3(), bp = new THREE.Vector3(), bq = new THREE.Quaternion(), hp = new THREE.Vector3(), hq = new THREE.Quaternion(), E = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), D = new THREE.Vector3(0, 0, -1), f = new THREE.Vector3();
   h.root.scale.setScalar(h.baseScale * 1.62 / (A.headRestY * h.baseScale + 0.11));
   let seed = 5; const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+  body.inside = true;                 // (seen through its own eyes: the arms keep clear of them)
   let missed = 0, cuts = 0, looks = 0, quiet = 0, cheap = 0; const M4 = new THREE.Matrix4(), v4 = new THREE.Vector4();
   for (const name of ['cover_drive', 'pull', 'sweep', 'forward_defence', 'cut', 'waggle']) {
     const trk = shotTrack(name); body.reset(); h.setGhost(false);
@@ -149,10 +150,10 @@ test('your body steps aside whenever something of it is in the way, and is drawn
       // (the ball at the bowler's end, about to pitch, at the bat, and past you anywhere in front; the blade where it is, or anywhere near)
       const balls = [[null, null], [P.clone().set(0.3, 2.1, -18), null], [P.clone().set(rnd(-0.4, 0.6), rnd(0.03, 1.4), rnd(-7, -2)), G], [G[1].clone().add(P.set(rnd(-0.1, 0.1), rnd(-0.1, 0.4), -0.05)), G], [P.clone().set(rnd(-12, 12), rnd(0.03, 6), rnd(-14, 0)), G]];
       for (const [ball, blade] of balls) {
-        h.seeThrough(ball, blade && blade[0], blade && blade[1], 0.06, hp); let worst = 0;
-        for (const s of [-0.034, 0.034]) { E.set(s, 0, 0).applyQuaternion(hq).add(hp); for (const [p, a] of pts) worst = Math.max(worst, cutAt(p, a, E, ball, blade && blade[0], blade && blade[1])); }
+        h.seeThrough(ball, blade && blade[0], blade && blade[1], 0.06, hp); let worst = 0, near = 9;
+        for (const s of [-0.034, 0.034]) { E.set(s, 0, 0).applyQuaternion(hq).add(hp); for (const [p, a] of pts) { worst = Math.max(worst, cutAt(p, a, E, ball, blade && blade[0], blade && blade[1])); if (a > 0.1) near = Math.min(near, p.distanceTo(E)); } }
         looks++; if (worst > 0.02) { cuts++; if (!h.cut) missed++; }
-        if (!blade) { quiet++; if (!h.cut) cheap++; }
+        if (!blade && near > 0.23) { quiet++; if (!h.cut) cheap++; }      // (an arm nearer than that, in a finish held up by your face, may fade)
       }
       h.setGhost(false);
     });
@@ -160,5 +161,5 @@ test('your body steps aside whenever something of it is in the way, and is drawn
   void Z;
   assert.equal(missed, 0, `${missed} of ${cuts} looks with something of you in the way were drawn whole`);
   assert.ok(cuts > 5, `only ${cuts} of ${looks} looks have anything in the way: nothing tried`);
-  assert.ok(cheap > 0.9 * quiet, `with no ball in play the cheap program is used in ${cheap} of ${quiet} looks`);
+  assert.ok(quiet > 0.75 * looks * 2 / 5 && cheap > 0.95 * quiet, `with no ball in play the cheap program is used in ${cheap} of ${quiet} looks (of ${looks * 2 / 5}) with nothing of you by your eyes`);
 });

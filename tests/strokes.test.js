@@ -213,17 +213,17 @@ test('waiting for the bowler: the bat down beside his back foot, clear of the pa
 });
 
 test("catching practice: whatever catch he hits you, he hits it with a stroke, at the ball", { skip }, async () => {
-  const m = await load(), { CatchPractice, CONTACT } = await import('../src/game/catchPractice.js');
-  for (const ang of [-2.4, -1.4, -1.25, -0.8, 0, 0.8, 1.4, 2.4]) for (const loft of [0.1, 0.4, 0.8, 1.2]) {
+  const m = await load(), { CatchPractice, swingFor } = await import('../src/game/catchPractice.js');
+  for (const ang of [-2.4, -1.4, -0.95, -0.42, -0.38, 0, 0.5, 0.78, 0.82, 1.2, 2.4]) for (const loft of [0.1, 0.4, 0.8, 1.2]) {
     const ai = new m.AIBatter(), view = new m.BatterView(new THREE.Scene(), ai), h = view.actor.h, what = `a catch ${ang} rad round, ${loft} up`, check = keeps(m, what), v = 24;
     ai.setDifficulty('hard'); view.show(true);
-    const ball = { vel: { x: v * Math.cos(loft) * Math.sin(ang), y: v * Math.sin(loft), z: -v * Math.cos(loft) * Math.cos(ang) } };
+    const swing = swingFor(ang), ball = { swing, vel: { x: v * Math.cos(loft) * Math.sin(ang), y: v * Math.sin(loft), z: -v * Math.cos(loft) * Math.cos(ang) } };
     for (let i = -72 * 2; i < 72 * 1.3; i++) {
       if (i === -115) CatchPractice.prototype.planSwing.call({ game: { aiBatter: ai }, ball }, 0);
       view.update(i / 72, 1 / 72, null); h.update();
       if (i > -72) check({ h, bat: view.actor.bat, view, geom: ai.geom, d: i / 72 });
       if (i === 0) {
-        const p = V().copy(CONTACT); view.actor.bat.updateMatrixWorld(true); view.actor.bat.worldToLocal(p);
+        const p = V().copy(swing.from); view.actor.bat.updateMatrixWorld(true); view.actor.bat.worldToLocal(p);
         assert.ok(ai.geom.bladeSdf(p) < 0.046, `${what}: the ball ${((ai.geom.bladeSdf(p) - 0.036) * 100).toFixed(1)} cm off the bat you see`);
       }
     }
@@ -248,7 +248,7 @@ test('your own figure, headset, sweep button and mouse: the bat clear of your bo
   // (the same with the game taking you down the pitch before you meet it and back after, or across the crease)
   for (const n of ['straight_drive', 'cover_drive', 'pull', 'wild_slog']) for (const how of ['out', 'side', 'legside']) all[`${n}, ${how}`] = movedTrack(shotTrack(n), how, 1.4);
   for (const n of ['sweep', 'slog_sweep', 'reverse_sweep']) all[`button ${n}, out`] = movedTrack(buttonTrack(n), 'out', 1.4);
-  for (const n of ['straight', 'off', 'leg', 'block', 'straight_sweep', 'reverse_sweep']) for (const how of ['out', 'side']) all[`mouse ${n}, ${how}`] = movedTrack(mouseTrack(n), how, 1);
+  for (const n of ['straight', 'off', 'leg', 'block', 'straight_sweep', 'reverse_sweep']) for (const how of ['out', 'side']) all[`mouse ${n}, ${how}`] = mouseTrack(n, { how });
   for (const [what, trk] of Object.entries(all)) {
     let deep = 0, brush = 0, prev = null, was = null;
     const onTheMove = what.includes(',');      // (still on his way as the ball gets there: a flick across his legs may brush a pad in passing)
@@ -292,8 +292,8 @@ test('right down for a sweep, straight or reverse: the back shin along the turf 
 
 test('taken down the pitch: on his feet all the way with his feet under him, on his knee for a sweep only once he is there; the replay the same', { skip }, async () => {
   const m = await load(), { buttonTrack, mouseTrack, movedTrack } = m.own;
-  for (const [what, trk, sweep] of [['straight drive', movedTrack(shotTrack('straight_drive'), 'out', 1.4), false], ['mouse, off', movedTrack(mouseTrack('off'), 'out', 1), false],
-    ['slog sweep', movedTrack(buttonTrack('slog_sweep'), 'out', 1.4), true], ['mouse, sweep', movedTrack(mouseTrack('straight_sweep'), 'out', 1), true]]) {
+  for (const [what, trk, sweep] of [['straight drive', movedTrack(shotTrack('straight_drive'), 'out', 1.4), false], ['mouse, off', mouseTrack('off', { how: 'out' }), false],
+    ['slog sweep', movedTrack(buttonTrack('slog_sweep'), 'out', 1.4), true], ['mouse, sweep', mouseTrack('straight_sweep', { how: 'out' }), true]]) {
     let going = 0, was = 0, knelt = 0, body = null;
     const poses = [];
     mine(m, trk, ({ t, body: b, h }) => {
@@ -343,10 +343,11 @@ test('on a monitor he strides out to a full ball and back to a short one before 
 const up = (q) => ({ x: 2 * (q.x * q.y - q.w * q.z), y: 1 - 2 * (q.x * q.x + q.z * q.z), z: 2 * (q.y * q.z + q.w * q.x) });
 const face = (q) => ({ x: 2 * (q.x * q.z + q.w * q.y), y: 2 * (q.y * q.z - q.w * q.x), z: 1 - 2 * (q.x * q.x + q.y * q.y) });
 
-test('the mouse\'s bat: through the ball just as it always was; in the backlift and the finish the hands go up and round as a batter\'s do', { skip }, async () => {
+test('the mouse\'s bat: as long as a ball can be met, just as it always was through it; in the backlift and once the ball is gone the hands go up, out and round as a batter\'s do', { skip }, async () => {
   const m = await load(), { D, R } = m.own.mouseBat(), H = D.batHand;
   const pose = (nx, ny) => { D.sx = D.nx = nx; D.sy = D.ny = ny; D.batPose(R, 0); return R.gripPose; };
   const q = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+  D.gone = false; D.past = 0;
   for (let a = -0.69; a <= 0.69; a += 0.06) for (const nx of [-1, -0.4, 0, 0.7, 1]) {
     const P = pose(nx, -a / 2.15), b = nx * 0.6, f = Math.sin(a) * 0.18;
     const want = V().set(H.x + nx * 0.3 + Math.sin(b) * f, H.y + Math.abs(Math.sin(a)) * 0.06, H.z - Math.cos(b) * f);
@@ -354,9 +355,13 @@ test('the mouse\'s bat: through the ball just as it always was; in the backlift 
     q.setFromAxisAngle(Y, -b).multiply(new THREE.Quaternion().setFromAxisAngle(X, a)).multiply(new THREE.Quaternion(0, 1, 0, 0));
     assert.ok(Math.abs(Math.abs(q.x * P.q.x + q.y * P.q.y + q.z * P.q.z + q.w * P.q.w) - 1) < 1e-9, `the bat ${a.toFixed(2)} rad from hanging down`);
   }
-  const top = pose(0, 1).p.clone(), end = pose(0, -1).p.clone();
-  assert.ok(top.y - H.y > 0.1 && top.z - H.z > 0.2, `top of the backlift: ${JSON.stringify(top)}`);
-  assert.ok(end.y - H.y > 0.4 && H.z - end.z > 0.2, `finish: ${JSON.stringify(end)}`);
+  // (up: the hands behind him and the bat up toward the slips, its face open to off; after the ball: his arms out after it, then the
+  // hands up in front of him, the bat on round over the front shoulder)
+  const was = pose(0, -0.55 / 2.15).p.clone(); D.gone = true; D.past = 1;
+  const out = pose(0, -0.55 / 2.15).p.clone().sub(was); assert.ok(out.z < -0.02 && out.y > 0.01 && out.length() < 0.12, `0.55 rad past it the hands are ${JSON.stringify(out)} further on`);
+  const at2 = (ny) => { const P = pose(0, ny), y = up(P.q); return { hands: P.p.clone().sub(H), toe: V().set(-y.x, -y.y, -y.z), face: face(P.q) }; }, top = at2(1), end = at2(-1);
+  assert.ok(top.hands.y > 0.1 && top.hands.z > 0.2 && top.toe.y > 0.6 && top.toe.x > 0.1 && top.toe.z > 0.3 && top.face.x > 0.6, `top of the backlift: ${JSON.stringify(top)}`);
+  assert.ok(end.hands.y > 0.3 && Math.abs(end.hands.z) < 0.2 && end.toe.y > 0.6 && end.toe.x < -0.3 && end.face.z < 0, `finish: ${JSON.stringify(end)}`);
 });
 
 test('the sweep key: the mouse\'s bat comes round nearly level at the ball\'s height, out in front of the pad; from the off side it goes the other way', { skip }, async () => {

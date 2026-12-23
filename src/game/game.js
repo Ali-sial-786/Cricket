@@ -3,7 +3,7 @@
 //   input -> session logic -> physics advanceTo(simTime) -> events -> views -> UI -> render
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
-import { Vec3, Quat, Pose, DEG, clamp, makeRng, hypot2, hypot3 } from '../physics/math.js';
+import { Vec3, Quat, Pose, DEG, clamp, makeRng, hypot2, hypot3, smoothstep } from '../physics/math.js';
 import { PhysicsWorld, InterpolatedBatProvider } from '../physics/world.js';
 import { SwingLoad } from '../physics/swingLoad.js';
 import { PITCH } from '../physics/pitch.js';
@@ -1233,17 +1233,21 @@ export class Game {
           if (Math.abs(h.root.scale.x - h.baseScale * k) > 0.002) h.root.scale.setScalar(h.baseScale * k);
         }
       }
+      // Through your own eyes you see a faint body below you (no head), so you
+      // know where your feet are in the crease; on a monitor, the arms that hold your bat.
+      const ghost = batting && (this.input.xr ? !behind : !deskThird) && !this.viewOverride && !this.mr && this.settings.ownBody !== false;
       if (batting || deskThird) {
         this.poseBatMesh();
+        this.playerBody.inside = ghost && !!this.input.xr;
         this.playerBody.update(pdt || 1e-4, this.simTime, this.batMesh.position, this.batMesh.quaternion, lookBall, this.input.xr ? this.input.headPose : null,
           this.session && this.session.bodyState ? this.session.bodyState() : null, this.offHandPos(), this.input.xr ? this.lookYaw || 0 : 0,
           motionNow(this.realNow ?? this.clock, paused ? 1e-4 : this.realDt || pdt || 1e-4, this.input.xr ? this.rigDrop : 0));
       }
-      // Through your own eyes you see a faint body below you (no head), so you
-      // know where your feet are in the crease; on a monitor, the arms that hold your bat.
-      const ghost = batting && (this.input.xr ? !behind : !deskThird) && !this.viewOverride && !this.mr && this.settings.ownBody !== false;
       this.playerBody.actor.h.setGhost(ghost, !this.input.xr);    // (solid; it steps aside from the ball and your blade: Humanoid.seeThrough)
-      if (ghost && !this.input.xr) this.playerBody.actor.h.fpShift(_fpE.set(0, -0.14, 0.12));     // (a monitor's camera is fixed, just behind your figure's head: its shoulders drawn under the picture)
+      if (ghost && !this.input.xr) {     // (a monitor's camera is fixed, just behind your figure's head: its shoulders drawn under the picture, and while its hands are under it so is the front elbow, which a straight bat puts up by its chin)
+        const H = _fpA.copy(this.batMesh.position).applyMatrix4(this.camera.matrixWorldInverse), low = -H.y / Math.max(0.05, -H.z) / Math.tan(this.camera.fov * Math.PI / 360);
+        this.playerBody.actor.h.fpShift(_fpE.set(0, -0.14 - 0.5 * smoothstep(1.03, 1.22, low), 0.12));
+      }
       else if (ghost) {
         // (your upper body behind your eyes, along your level gaze, eased so a glance does not swing it)
         const hq = this.input.headPose.q, fw = _fpC.set(0, 0, -1).applyQuaternion(_fpQ.set(hq.x, hq.y, hq.z, hq.w)).setY(0);

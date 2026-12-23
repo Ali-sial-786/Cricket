@@ -31,6 +31,14 @@ export const LEVELS = {
 export const SET_BALLS = 10;
 // Where the bat meets it: the striker's drive, at the batting crease.
 export const CONTACT = { x: 0.05, y: 0.62, z: SHOTS.drive.zc };
+// Square of the wicket nobody drives: to leg he pulls one that is up at his waist, to the off he cuts one wide of him. By the way
+// the ball goes (rad from straight back past the bowler, off side +): the stroke, where the bat meets it, and how far round it is played.
+const SWINGS = [
+  { type: 'pull', from: { x: 0.02, y: 1.02, z: SHOTS.pull.zc }, to: -0.4, round: [-1.05, -0.56] },
+  { type: 'drive', from: CONTACT, to: 0.8, round: [-0.4, 0.8] },
+  { type: 'cut', from: { x: 0.52, y: 0.88, z: SHOTS.cut.zc }, to: 9, round: [0.95, 1.28] },
+];
+export const swingFor = (ang) => SWINGS.find((s) => ang < s.to);
 const SWING_LOFT = 0.45;            // rad: as far up as he swings
 const MIX = ['ring', 'deep', 'steepler', 'rope'];
 const DEG = Math.PI / 180;
@@ -137,10 +145,11 @@ function rollBall(rng, kind, level, eyeY, C) {
     if (rng() < L.high) y = r(eyeY, eyeY + 0.35);
   }
   // The take: C.standOff in front of you along the line from the bat.
-  const ux = stand.x - CONTACT.x, uz = stand.z - CONTACT.z, ul = hypot2(ux, uz) || 1, u = { x: ux / ul, z: uz / ul };
+  const swing = swingFor(Math.atan2(stand.x - CONTACT.x, CONTACT.z - stand.z)), from = swing.from;
+  const ux = stand.x - from.x, uz = stand.z - from.z, ul = hypot2(ux, uz) || 1, u = { x: ux / ul, z: uz / ul };
   // (a wide one: that far to the side, square to the line from the bat)
   const P = { x: stand.x - u.x * C.standOff - u.z * wide, y, z: stand.z - u.z * C.standOff + u.x * wide };
-  const shot = aimBall(CONTACT, P, T);
+  const shot = aimBall(from, P, T);
   const sm = shot.pred;
   let peak = 0;
   for (const s of sm.samples) if (s.y > sm.samples[peak].y) peak = sm.samples.indexOf(s);
@@ -150,14 +159,14 @@ function rollBall(rng, kind, level, eyeY, C) {
     kind: sky ? 'sky' : 'close', x: P.x, y: P.y, z: P.z, tArrive: T, dir: u, stand, face: { x: -u.x, z: -u.z },
     tStart: cutTime(sky ? 'sky' : 'close', T, tPeak, C), rope: groundDistance(stand.x, stand.z) > R - C.ropeNear, peak: sm.samples[peak].y, hang: T,
   };
-  return { kind, level, stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide };
+  return { kind, level, stand, face: spec.face, swing, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide };
 }
 // A High skier over the shoulder: hit up over a ring fielder's head (32-42 m out), you running back for it --
 // stood facing the way it goes, the take up in front of your face (catching.js shoulderStand).
 function shoulderBall(rng, r, side, level, L, eyeY, C) {
   const a = side * r(10, 110) * DEG, d = r(32, 42), T = r(...L.deep);
   const P = { x: CONTACT.x + Math.sin(a) * d, y: eyeY + C.shoulderUp + r(-0.1, 0.12), z: CONTACT.z - Math.cos(a) * d };
-  const shot = aimBall(CONTACT, P, T), sm = shot.pred;
+  const swing = swingFor(a), shot = aimBall(swing.from, P, T), sm = shot.pred;
   let peak = 0;
   for (let i = 0; i < sm.samples.length; i++) if (sm.samples[i].y > sm.samples[peak].y) peak = i;
   const s = sampleAt(sm.samples, T);
@@ -168,7 +177,7 @@ function shoulderBall(rng, r, side, level, L, eyeY, C) {
     kind: 'sky', over: st.side, x: P.x, y: P.y, z: P.z, tArrive: T, dir: st.dir, stand: { x: st.x, z: st.z }, face: st.face,
     tStart: cutTime('sky', T, sm.samples[peak].t, C), rope: false, peak: sm.samples[peak].y, hang: T,
   };
-  return { kind: 'deep', over: true, level, stand: spec.stand, face: spec.face, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide: 0 };
+  return { kind: 'deep', over: true, level, stand: spec.stand, face: spec.face, swing, vel: shot.vel, err: shot.err, spec, radius: L.radius, wide: 0 };
 }
 
 // The kinds of a set's balls: one drill's all the way, or Mixed -- each kind once in every four, the
@@ -301,22 +310,20 @@ export class CatchPractice {
 
   planSwing(Tc) {
     const g = this.game, ai = g.aiBatter, b = this.ball, v = b.vel;
-    // (a drive, hit over the top or heaved round to leg: from down there nobody pulls. A higher one than SWING_LOFT is
-    // that swing got under: it goes up off the bat steeper than he hit it)
-    const hv = hypot2(v.x, v.z), ang = Math.atan2(v.x, -v.z), loft = clamp(Math.atan2(v.y, hv), 0, SWING_LOFT);
-    const type = 'drive', T = SHOTS[type];
-    const shot = { type, ang: clamp(ang, -1.4, 1.4), loft, pow: 1 };
+    // (a higher one than SWING_LOFT is that swing got under: it goes up off the bat steeper than he hit it)
+    const { type, from, round } = b.swing, T = SHOTS[type], ang = clamp(Math.atan2(v.x, -v.z), round[0], round[1]), loft = clamp(Math.atan2(v.y, hypot2(v.x, v.z)), 0, SWING_LOFT);
+    const shot = { type, ang, loft, pow: 1 };
     const plan = { shot, info: null, t0: Tc - 0.75, tCommit: Tc - 0.55, adv: 0, tBack: Infinity, tPass: Tc };
     ai.reset();
     ai.tReady = Tc - 1.1;
-    ai.buildSwing(plan, T, shot, _c.set(CONTACT.x, CONTACT.y, CONTACT.z), Tc);
+    ai.buildSwing(plan, T, shot, _c.set(from.x, from.y, from.z), Tc);
     ai.plan = plan;
   }
 
   // Off the bat: the ball on its way (the world's own flight), the sound, and the chance.
   hit() {
     const g = this.game, w = g.world, b = this.ball, v = b.vel;
-    w.launch({ pos: CONTACT, vel: v });
+    w.launch({ pos: b.swing.from, vel: v });
     const ball = w.ball;
     ball.batted = true; ball.bouncesSinceBat = 0; ball.lastBatTime = w.time;
     g.ballView.setVisible(true);

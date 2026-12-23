@@ -12,7 +12,7 @@ import { predict } from '../src/physics/trajectory.js';
 import { groundDistance } from '../src/physics/pitch.js';
 import { CONFIG } from '../src/config.js';
 import { chooseCatch, CatchRun, segDist, planFrom, closeScale, skyReal } from '../src/game/catching.js';
-import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds, CONTACT } from '../src/game/catchPractice.js';
+import { practiceSet, LEVELS, SET_BALLS, aimBall, CatchPractice, drillKinds } from '../src/game/catchPractice.js';
 import { AIBatter } from '../src/game/aiBatter.js';
 
 const C = CONFIG.catching, R = CONFIG.field.boundaryRadius;
@@ -306,7 +306,7 @@ test('practice: every ball reaches the player on the full, in reach, inside the 
       for (const seed of [3, 17, 2024]) {
         for (const p of practiceSet(seed, drill, level, SET_BALLS, 1.62)) {
           const s = p.spec, tag = `${level} ${drill} ${seed} ${p.kind}`;
-          const S = flight(p.vel, { x: 0.05, y: 0.62, z: -1.95 }, s.tArrive + 0.05, 1 / 240);
+          const S = flight(p.vel, p.swing.from, s.tArrive + 0.05, 1 / 240);
           const q = at(S, s.tArrive);
           assert.ok(S.filter((x) => x.t <= s.tArrive).every((x) => x.bouncesSinceBat === 0), `${tag}: on the full`);
           assert.ok(Math.hypot(q.x - s.x, q.y - s.y, q.z - s.z) < 0.1, `${tag}: through the catch point`);
@@ -405,7 +405,7 @@ test('over the shoulder (REVIEW16 C2, REVIEW17 C2): from the cut to the take the
   for (let seed = 1; seed <= 12; seed++) for (const lv of ['easy', 'medium', 'hard']) for (const b of practiceSet(seed, 'deep', lv)) {
     if (!b.over) continue;
     n++;
-    const S = flight(b.vel, CONTACT), sp = b.spec, fa = Math.atan2(sp.face.x, sp.face.z);
+    const S = flight(b.vel, b.swing.from), sp = b.spec, fa = Math.atan2(sp.face.x, sp.face.z);
     for (const s of S) {
       if (s.t < sp.tStart || s.t > sp.tArrive) continue;
       const dx = s.x - sp.stand.x, dz = s.z - sp.stand.z;

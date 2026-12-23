@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Pose } from '../physics/math.js';
 import { FielderActor, BowlerActor, BatterActor } from './actors.js';
+import { leaveKind } from './strokes.js';
 import { poseEvery } from './humanoid.js';
 import { toV3, toQ } from './util.js';
 import { sstep, clamp, hyp } from './anim.js';
@@ -35,6 +36,7 @@ export class BatterView {
     this.avoid = null;     // the player's head (world), when someone has set it
     this.crew = null;      // BatterCrew (who walks where between balls)
     this.blend = null;     // walking in -> taking guard
+    this._to = null;       // (how his hands hold the bat there: BatterActor.holds)
     this.wasBat = false;
   }
   // (your runner starts out not drawn: he fades in as he leaves you)
@@ -48,7 +50,8 @@ export class BatterView {
   // Into his stance from the way he is standing: cross-faded, the bat coming round with him.
   settleIn() {
     const a = this.actor, r = a.h.root;
-    this.blend = { snap: a.h.snapshot(), p: a.bat.position.clone(), q: a.bat.quaternion.clone(), t: 0, from: { x: r.position.x, z: r.position.z, heading: r.rotation.y }, sides: [] };
+    this.blend = { snap: a.h.snapshot(), p: a.bat.position.clone(), q: a.bat.quaternion.clone(), t: 0, from: { x: r.position.x, z: r.position.z, heading: r.rotation.y }, sides: [], holds: a.holds() };
+    a.keepHolds(null, null, 0, true);
   }
   // Out of his batting into something else: cross-faded over dur s from the pose he is in, bat and all.
   // His first step (phase: of the stride) is the back foot coming through, the front one planted where it is.
@@ -198,11 +201,7 @@ export class BatterView {
     }
     if (plan) {
       this._plan = this._plan || {}; Object.assign(this._plan, plan);
-      // how he leaves it (strokes.js): swaying out of a short one's way, a late
-      // withdrawal from one close to off stump (now and then), or shouldering arms
-      const I = plan.info, sh = plan.shot;
-      this._plan.leaveKind = sh.type !== 'leave' || !I ? null : sh.duck ? (I.yb < 1.7 && (plan.t0 * 5.17) % 1 < 0.5 ? 'sway' : null) : I.yb > 1.15 ? 'sway'
-        : I.xb > 0.05 && I.xb < 0.42 && (plan.t0 * 7.31) % 1 < 0.6 ? 'late' : 'shoulder';
+      this._plan.leaveKind = leaveKind(plan);
     }
     // He has just walked in: the bat comes round from where he carried it and
     // the body settles into the stance over a few tenths.
@@ -214,7 +213,9 @@ export class BatterView {
       if (w >= 1) this.blend = null;
       else {
         if (B.from) { a.rebaseTo(B.snap, B.from); B.from = null; }          // (turned half round to the bowler's end, his stance is side on)
-        a.h.blendFrom(B.snap, w, B.sides); a.h.update(); settle(a.h); a.h.syncShadow();
+        this._to = a.holds(this._to);
+        a.h.blendFrom(B.snap, w, B.sides); a.h.update(); settle(a.h);
+        a.keepHolds(B.holds, this._to, w); a.h.update(); a.h.syncShadow();
       }
     }
     this.wasBat = true;

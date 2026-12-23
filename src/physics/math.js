@@ -128,10 +128,11 @@ export class Quat {
     }
     return this.normalize();
   }
-  slerpQuats(a, b, t) {
+  // (the shorter way round; way 1 or -1: by b or by -b, whichever is shorter - to go on the way it was begun)
+  slerpQuats(a, b, t, way = 0) {
     let bx = b.x, by = b.y, bz = b.z, bw = b.w;
     let cos = a.x * bx + a.y * by + a.z * bz + a.w * bw;
-    if (cos < 0) { cos = -cos; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+    if (way && cos * way > -0.98 ? way < 0 : cos < 0) { cos = -cos; bx = -bx; by = -by; bz = -bz; bw = -bw; }
     let k0, k1;
     if (cos > 0.9995) {
       k0 = 1 - t; k1 = t; // nlerp for tiny angles
@@ -194,6 +195,22 @@ export const smoothstep = (e0, e1, x) => {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
 };
+// A smooth curve through rows [x, a, b, ...] (x rising), its values at x into out[from..]: comes to rest at a turning
+// point and at both ends, never overshoots.
+export function curve(rows, t, out, from = 1) {
+  const n = rows.length, last = rows[n - 1], m = last.length;
+  if (t <= rows[0][0]) { for (let c = from; c < m; c++) out[c] = rows[0][c]; return out; }
+  if (t >= last[0]) { for (let c = from; c < m; c++) out[c] = last[c]; return out; }
+  let i = 0; while (t > rows[i + 1][0]) i++;
+  const A = rows[i], B = rows[i + 1], P = rows[i - 1], N = rows[i + 2], h = B[0] - A[0], u = (t - A[0]) / h, u2 = u * u, u3 = u2 * u;
+  for (let c = from; c < m; c++) {
+    const s = (B[c] - A[c]) / h, sp = P ? (A[c] - P[c]) / (A[0] - P[0]) : 0, sn = N ? (N[c] - B[c]) / (N[0] - B[0]) : 0;
+    const m0 = P && sp * s > 0 ? 2 * sp * s / (sp + s) : 0, m1 = N && sn * s > 0 ? 2 * sn * s / (sn + s) : 0;
+    out[c] = (2 * u3 - 3 * u2 + 1) * A[c] + (u3 - 2 * u2 + u) * h * m0 + (3 * u2 - 2 * u3) * B[c] + (u3 - u2) * h * m1;
+  }
+  return out;
+}
+
 // Math.hypot(x, y) and Math.hypot(x, y, z), bit for bit (V8's own algorithm:
 // scale by the largest, Kahan-sum the squares), but inlined: the builtin is
 // never inlined by the optimiser and allocates its argument array and a boxed
