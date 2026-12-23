@@ -125,8 +125,9 @@ test('the levels stay apart (your arm, holding half your chances: easy out every
   assert.ok(e.bpw * 1.25 < m.bpw && m.bpw * 1.1 < h.bpw, say);
   assert.ok(e.rpo < m.rpo && m.rpo < h.rpo, say);
   // (at the level's own catchSkill -- the in-game harness's hands -- hard is still no easier than medium)
-  const hc = mix('hard', N, 33), mc = mix('medium', N, 33);
-  assert.ok(hc.bpw >= 13 && hc.bpw >= 0.9 * mc.bpw, `at catchSkill: hard every ${f1(hc.bpw)}, medium every ${f1(mc.bpw)}`);
+  // (three seeds, 9000 balls a level: on one 3000-ball seed medium runs anywhere from 12.6 to 15.9, hard from 12.2 to 15.4)
+  const pool = (d) => { let w = 0; for (const seed of [33, 34, 35]) w += mix(d, N, seed).w; return 3 * N / w; }, hc = pool('hard'), mc = pool('medium');
+  assert.ok(hc >= 13 && hc >= 0.9 * mc, `at catchSkill: hard every ${f1(hc)}, medium every ${f1(mc)}`);
   // (aggressionNow in a chase: 0.85 needing well over a run a ball, 0.3 with time in hand)
   const hot = mix('medium', N, 33, 0.85), calm = mix('medium', N, 33, 0.3);
   assert.ok(hot.rpo > calm.rpo + 1.5 && hot.bpw < calm.bpw * 0.8, `chasing: ${f1(hot.rpo)} an over, out every ${f1(hot.bpw)}; in no hurry: ${f1(calm.rpo)}, every ${f1(calm.bpw)}`);

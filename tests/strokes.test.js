@@ -77,6 +77,23 @@ test('the drives: hit leaning into the ball off a long stride, and he stays in t
   }
 });
 
+test('the flick: a real stride down the pitch, the ball met in front of the front pad, and he goes on over his front knee as it is worked away', { skip }, async () => {
+  const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
+  for (const [k, c] of C.flick.entries()) {
+    const L = {}; let f0 = null, step = 0, apart = 0, front = 0, ball = null;
+    m.lib.play(m, c, ({ d, h, hit }) => {
+      const a = at(h, 'hips'), b = at(h, 'neck'), l = at(h, 'ankleL'), r = at(h, 'ankleR');
+      if (f0 == null) f0 = l.z;
+      if (hit && !ball) ball = hit.pos;
+      for (const x of [0, 0.32, 0.6]) if (L[x] == null && d >= x) { L[x] = Math.atan2(a.z - b.z, b.y - a.y) * DEG; if (!x) { step = f0 - l.z; front = l.z; apart = Math.hypot(l.x - r.x, l.z - r.z); } }
+    }, { tEnd: 0.62 });
+    const s = `flick ${k}: the front foot ${(step * 100).toFixed(0)} cm down the pitch, ${(apart * 100).toFixed(0)} cm from the back one, the ball met ${ball ? `${((front - ball.z) * 100).toFixed(0)} cm in front of it` : 'by nothing'}, leaning ${Object.values(L).map((x) => x.toFixed(0)).join(', ')} deg to the bowler 0, 0.32 and 0.6 s after contact`;
+    assert.ok(step > 0.25 && step < 0.6 && apart > 0.6, s);
+    assert.ok(ball && front - ball.z > 0.12 && front - ball.z < 0.5, s);
+    assert.ok(L[0] > 7 && L[0.32] > 15 && L[0.6] > 15 && L[0.6] < 40, s);
+  }
+});
+
 // Per frame of play(): what may not happen to him or his bat between one frame and the next, whatever he goes on to do.
 function steady(m, what, most) {
   let prev = null;
