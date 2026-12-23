@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after the hands-and-grip round (how everybody holds the bat)._
+_Last updated after the hands-and-grip round (how everybody holds the bat) and the running between the wickets._
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -295,15 +295,18 @@ Decisions ST23-ST24 in DECISIONS.md; `tests/runners.test.js`.
 - Pictures: `RUNS=2 node tools/harness/run.mjs tools/harness/scenarios/runs.mjs <out>`.
 
 ## Frame rate (your own body, stutters)
-Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P23 in DECISIONS.md.
+Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P26 in DECISIONS.md.
 - **Your own body** (looking down at your bat, pads and feet) was the dearest thing in the picture just when you bat: the
   headset's graphics chip worked through up to four whole pictures' worth of its pixels an eye, most of them thrown away.
   Now 0.05-0.26 of a picture, in a program less than half as long (`src/render/ownBody.js`). It looks the same.
 - **Stutters**: the first ball, the first result, the ball leaving your hand, a replay about to start and new lettering on
   the boards each took one long frame. The work is done while loading or spread over many frames.
+- **The processor's share**: the new arms had made an ordinary frame a fifth dearer. They are worked out for about a third of
+  that now, the search for everybody's lowest point for a quarter, and an ordinary frame costs a little less than before the
+  hands-and-grip round. Your arms are stiller for it too: with the bat held still they do not move at all.
 - **Found on the way**: every player's boots were inside out, a cocked wrist stuck out through its glove, and your bent
   elbows were torn in the headset. Put right.
-- Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`; costs against another tree:
+- Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`, `tests/arms.test.js`; costs against another tree:
   `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>`.
 
 ## Bowling with your own hand

@@ -717,6 +717,10 @@ function ownGeometryFor(o, lod, desk, arm) {
 // reduced to their extremes along 124 directions (a hull), plus the
 // largest distance of any from the bone's joint (r, model units). Humanoid.lowest()
 // carries them with the bone, so gear (pads, gloves, helmet) counts too.
+//  fast   the points only this bone moves (x, y, z of each): which of them can be the lowest depends on nothing but which way is down
+//         as the bone sees it, so lowest() asks the few of that way's cell (under(), made when first asked)
+//  n, e   those another bone moves too (the skin at the joints): per point its influences, each [bone, w x, w y, w z, w]
+//  u, box the bones that move any of them, and the box round the points each of those moves: none is lower than the lowest corner
 const HULLS = new WeakMap();
 const DIRS = [];
 for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) if (x || y || z) DIRS.push(new THREE.Vector3(x, y, z).normalize());
@@ -740,23 +744,37 @@ function hullFor(geo) {
   H = best.map((B, b) => {
     const ids = [...new Set(B.filter((x) => x.i >= 0).map((x) => x.i))];
     if (!ids.length) return null;
-    const p = new Float32Array(ids.length * 3), si = new Uint8Array(ids.length * 4), sw = new Float32Array(ids.length * 4);
-    ids.forEach((i, k) => {
-      p[k * 3] = P.getX(i); p[k * 3 + 1] = P.getY(i); p[k * 3 + 2] = P.getZ(i);
-      for (let j = 0; j < 4; j++) { si[k * 4 + j] = SI.getComponent(i, j); sw[k * 4 + j] = SW.getComponent(i, j); }
-    });
-    // (packed for lowest(): per point its influences, each [bone, w x, w y, w z, w], and the bones they use)
-    const n = new Uint8Array(ids.length), e = [], u = new Set();
-    for (let k = 0; k < ids.length; k++) for (let j = 0; j < 4; j++) {
-      const w = sw[k * 4 + j];
-      if (!w) continue;
-      n[k]++; u.add(si[k * 4 + j]);
-      e.push(si[k * 4 + j], w * p[k * 3], w * p[k * 3 + 1], w * p[k * 3 + 2], w);
+    const fast = [], n = [], e = [], box = new Map();
+    for (const i of ids) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i), by = [0, 1, 2, 3].map((j) => [SI.getComponent(i, j), SW.getComponent(i, j)]).filter((v) => v[1]);
+      for (const [s] of by) {
+        const B = box.get(s) || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; box.set(s, B);
+        [x, y, z].forEach((v, a) => { B[a] = Math.min(B[a], v); B[a + 3] = Math.max(B[a + 3], v); });
+      }
+      if (by.length === 1 && by[0][0] === b && by[0][1] === 1) { fast.push(x, y, z); continue; }
+      n.push(by.length); for (const [s, w] of by) e.push(s, w * x, w * y, w * z, w);
     }
-    return { p, si, sw, r: rad[b] + 0.12, n, e: Float64Array.from(e), u: Int8Array.from(u) };
+    return { r: rad[b] + 0.12, fast, cells: null, n: Uint8Array.from(n), e: Float64Array.from(e), u: Int8Array.from(box.keys()), box: Float64Array.from([...box.values()].flat()) };
   });
   HULLS.set(geo, H);
   return H;
+}
+// Which way is down as a bone sees it (from the height row x, y, z of its matrix), as a cell on the six faces of a cube, each CELLS x CELLS.
+const CELLS = 6;
+function cellOf(x, y, z) {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z); let f, d, u, v;
+  if (ay >= ax && ay >= az) { f = y > 0 ? 0 : 1; d = ay; u = x; v = z; } else if (ax >= az) { f = x > 0 ? 2 : 3; d = ax; u = y; v = z; } else { f = z > 0 ? 4 : 5; d = az; u = x; v = y; }
+  const k = CELLS / (2 * d); return ((f * CELLS + Math.min(CELLS - 1, Math.floor((u + d) * k))) * CELLS) + Math.min(CELLS - 1, Math.floor((v + d) * k));
+}
+// The points of `hb.fast` that can be the lowest for any way down in cell c: all but those that another is no higher than at each of
+// its four corners (how high a point is changes evenly across the cell, so that one is no higher anywhere in it).
+function under(hb, c) {
+  const f = Math.floor(c / (CELLS * CELLS)), at = (i) => i * 2 / CELLS - 1, u = Math.floor(c / CELLS) % CELLS, v = c % CELLS, s = f % 2 ? -1 : 1, P = hb.fast, all = [], keep = [];
+  const D = [[u, v], [u + 1, v], [u, v + 1], [u + 1, v + 1]].map(([i, j]) => (f < 2 ? [at(i), s, at(j)] : f < 4 ? [s, at(i), at(j)] : [at(i), at(j), s]));
+  for (let i = 0; i < P.length; i += 3) { const h = D.map((d) => d[0] * P[i] + d[1] * P[i + 1] + d[2] * P[i + 2]); all.push({ i, h, sum: h[0] + h[1] + h[2] + h[3] }); }
+  all.sort((a, b) => a.sum - b.sum);
+  for (const p of all) if (!keep.some((q) => q.h.every((y, k) => y <= p.h[k]))) keep.push(p);
+  return ((hb.cells || (hb.cells = new Array(6 * CELLS * CELLS).fill(null)))[c] = Float64Array.from(keep.flatMap(({ i }) => [P[i], P[i + 1], P[i + 2]])));
 }
 
 // Load time (render/warmup.js): each figure's hull, made now, one a step, not in the first frame of a game (they
@@ -2328,8 +2346,8 @@ export class Humanoid {
   // Bones whose joint is higher above the ground than their hull reaches are skipped.
   // The bones are tried lowest-first (feet, then up the body by where their joints
   // usually are), so for a figure on its feet the first few set `low` and every other
-  // bone's joint is too high for its hull to reach under it. Unchanged since the
-  // last call (the same world matrices): the same answer.
+  // bone's joint is too high for its hull to reach under it, or the box round its points
+  // is (a shin's). Unchanged since the last call (the same world matrices): the same answer.
   lowest(only = null) { this.lowestInto(only); return this._lowOut; }
   // (the work: the answer left in _lowOut, not returned -- a number returned from a call
   // that is not inlined is a new heap number, several a figure a frame)
@@ -2347,12 +2365,20 @@ export class Humanoid {
       const b = L[j], hb = H[b];
       if (!hb || BL[b].matrixWorld.elements[13] - hb.r * sc > low) continue;
       // (the height row of each skinning matrix the points use: bone world x inverse bind)
-      for (let k = 0, U = hb.u; k < U.length; k++) {
-        const s = U[k];
-        if (MS[s] === v) continue;
-        MS[s] = v;
-        const w = BL[s].matrixWorld.elements, m = I[s].elements;
-        for (let c = 0; c < 4; c++) Y[s * 4 + c] = w[1] * m[c * 4] + w[5] * m[c * 4 + 1] + w[9] * m[c * 4 + 2] + w[13] * m[c * 4 + 3];
+      const U = hb.u, B = hb.box; let least = Infinity;
+      for (let k = 0; k < U.length; k++) {
+        const s = U[k], o = s * 4, q = k * 6;
+        if (MS[s] !== v) {
+          MS[s] = v;
+          const w = BL[s].matrixWorld.elements, m = I[s].elements;
+          for (let c = 0; c < 4; c++) Y[o + c] = w[1] * m[c * 4] + w[5] * m[c * 4 + 1] + w[9] * m[c * 4 + 2] + w[13] * m[c * 4 + 3];
+        }
+        const x = Y[o], y = Y[o + 1], z = Y[o + 2], h = x * B[x > 0 ? q : q + 3] + y * B[y > 0 ? q + 1 : q + 4] + z * B[z > 0 ? q + 2 : q + 5] + Y[o + 3]; if (h < least) least = h;
+      }
+      if (least - 1e-4 > low) continue;               // (1e-4: weights that add up to a hair less than 1)
+      if (hb.fast.length) {
+        const o = b * 4, x = Y[o], y = Y[o + 1], z = Y[o + 2], t = Y[o + 3], c = cellOf(x, y, z), P = (hb.cells !== null && hb.cells[c]) || under(hb, c);
+        for (let i = 0; i < P.length; i += 3) { const h = x * P[i] + y * P[i + 1] + z * P[i + 2] + t; if (h < low) { low = h; this.lowBone = b; } }
       }
       const n = hb.n, e = hb.e;
       for (let i = 0, o = 0; i < n.length; i++) {
@@ -2723,9 +2749,8 @@ function handFrame(side) {
 // kinks in the skin, and the joint's crease always faces into the bend.
 // flex = 0 keeps the old minimal-rotation aim.
 export function solveTwoBone(upper, lower, end, target, pole, flex = 0) {
-  upper.getWorldPosition(_S);                   // (fresh matrices: Humanoid.update)
-  lower.getWorldPosition(_E);
-  end.getWorldPosition(_end);
+  end.getWorldPosition(_end);                   // (fresh matrices, all the way down to it: Humanoid.update)
+  _S.setFromMatrixPosition(upper.matrixWorld); _E.setFromMatrixPosition(lower.matrixWorld);
   const a = _S.distanceTo(_E), b = _E.distanceTo(_end);
   _dir.subVectors(target, _S);
   let d = _dir.length();
@@ -2765,7 +2790,7 @@ export function solveTwoBone(upper, lower, end, target, pole, flex = 0) {
 // The end of a two-bone limb taken to target from where the pose has it: the joint bent more or less in the plane it is bent
 // in (nearly straight: the way it bends, flex as above), then the whole limb swung round from its root the short way.
 function nudgeTwoBone(upper, lower, end, target, flex, way, w) {
-  upper.getWorldPosition(_S); lower.getWorldPosition(_E); end.getWorldPosition(_end);
+  end.getWorldPosition(_end); _S.setFromMatrixPosition(upper.matrixWorld); _E.setFromMatrixPosition(lower.matrixWorld);
   const a = _S.distanceTo(_E), b = _E.distanceTo(_end);
   _dir.subVectors(target, _S);
   // (nearly out of its reach, it straightens the last of the way ever more slowly: no snap of the joint)

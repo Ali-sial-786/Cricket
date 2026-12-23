@@ -307,15 +307,20 @@ function playKeys(m, keys, extra) {
   const { body, h } = m, trk = buildTrack(keys, { extra });
   body.reset();
   const bp = V(), bq = new THREE.Quaternion(), out = [], ix = BODY.map((n) => h.boneList.indexOf(h.bones[n]));
-  let prev = null, jump = 0, armJump = 0, glove = 0;
+  const line = (s) => h.worldPos('hand' + s, V()).sub(h.worldPos('shoulder' + s, V())), side = h.boneList.map((b) => Object.keys(h.bones).find((n) => h.bones[n] === b).slice(-1));
+  let prev = null, was = null, jump = 0, armJump = 0, glove = 0;
   for (let i = 0; i < trk.length; i++) {
     const e = trk[i];
     bp.set(e.bp.x, e.bp.y, e.bp.z); bq.set(e.bq.x, e.bq.y, e.bq.z, e.bq.w);
     body.update(e.dt, e.t, bp, bq, null, e.head, e.extra, e.off, 0);
     h.update();
-    const q = h.boneList.map((b) => b.quaternion.clone());
-    if (prev && i > 3) q.forEach((x, k) => { const a = x.angleTo(prev[k]) * 180 / Math.PI; if (ix.includes(k)) jump = Math.max(jump, a); else armJump = Math.max(armJump, a); });
-    prev = q;
+    // (an arm's joints: more than the line from its shoulder to its hand turns, for they have to go along with that)
+    const q = h.boneList.map((b) => b.quaternion.clone()), arm = { L: line('L'), R: line('R') };
+    if (prev && i > 3) q.forEach((x, k) => {
+      const a = x.angleTo(prev[k]) * 180 / Math.PI, s = side[k];
+      if (ix.includes(k)) jump = Math.max(jump, a); else armJump = Math.max(armJump, a - (arm[s] ? arm[s].angleTo(was[s]) * 180 / Math.PI : 0));
+    });
+    prev = q; was = arm;
     glove = Math.max(glove, gloveError(h, bp, bq));
     out.push({ t: e.t - trk[0].t, hips: h.worldPos('hips', V()).y, knee: Math.min(h.worldPos('kneeL', V()).y, h.worldPos('kneeR', V()).y), low: h.lowest(), lead: body.sense.leader });
   }
@@ -428,9 +433,8 @@ test('the sweep button with a stroke: standing tall or down low, the stroke is r
     // (down through the stroke: the pelvis low, a knee by the turf - the reverse sweep's capture half-kneels at its finish)
     const mid = out.filter((o) => o.t > 1.0 && o.t < 2.4);
     assert.ok(Math.max(...mid.map((o) => o.hips)) < 0.62 && Math.max(...mid.map((o) => o.knee)) < 0.35, `${what}: down through the stroke (pelvis up to ${Math.max(...mid.map((o) => o.hips)).toFixed(2)} m, knee ${Math.max(...mid.map((o) => o.knee)).toFixed(2)} m)`);
-    // (your view is not lowered here, so down on his knee he has the handle right at his shoulder for a moment: his arm turns quickly
-    // there, but it does not flip: it was 170 deg in a frame)
-    assert.ok(jump < 35 && armJump < 85 && glove < 0.005, `${what}: jump ${jump.toFixed(1)} deg (arms ${armJump.toFixed(1)}), gloves ${(glove * 100).toFixed(2)} cm`);
+    // (his arm goes over from above to below in a tenth of a second at the top of the backlift, but it does not flip: it was 170 deg in a frame)
+    assert.ok(jump < 35 && armJump < 45 && glove < 0.005, `${what}: jump ${jump.toFixed(1)} deg (arms ${armJump.toFixed(1)}), gloves ${(glove * 100).toFixed(2)} cm`);
     // the replay re-solve (the button is in the log) gives the same body
     const t0 = trk[10].t, t1 = trk[trk.length - 1].t, live = new Map();
     for (const e of body.log) live.set(e.t, e);

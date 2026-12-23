@@ -161,7 +161,7 @@ export class PlayerBodyView {
     this.log = [];
     this.inside = false;                // seen through its own eyes, in the headset (game.js)
     this._ents = Array.from({ length: LOG_POOL }, logEntry); this._ei = 0;
-    this._states = Array.from({ length: STATE_POOL }, () => ({ sense: null, feet: null, st: null, tw: null, roll: null, eb: null, _tw: null, _roll: null, _eb: null, _pb: null })); this._si = 0;
+    this._states = Array.from({ length: STATE_POOL }, () => ({ sense: null, feet: null, st: null, tw: null, roll: null, eb: null, arms: null, _tw: null, _roll: null, _eb: null, _pb: null, _arms: null })); this._si = 0;
     this.visible = false;
     this.actor.visible = false;
     { // hip joints to the head joint, standing (model units)
@@ -184,11 +184,12 @@ export class PlayerBodyView {
     this.gen = (this.gen || 0) + 1;     // (a replay re-solve begun before this has nothing left to make)
   }
   saveState() {
-    const A = this.actor, eb = A._eb;
+    const A = this.actor, eb = A._eb, G = A._arms;
     return {
       sense: this.sense.save(), feet: this.feet.save(), st: structuredClone(this.st),
       tw: A._tw ? { ...A._tw } : null, roll: A._roll ? { ...A._roll } : null,
       eb: eb ? { L: eb.L.toArray(), R: eb.R.toArray(), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? eb.pbL.toArray() : null, pbR: eb.pbR ? eb.pbR.toArray() : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
+      arms: G ? { L: G.L.save(), R: G.R.save() } : null,
     };
   }
   // The same into d, d's own objects and arrays filled in place (the log's saved states).
@@ -207,6 +208,8 @@ export class PlayerBodyView {
       E.pokL = eb.pokL; E.pokR = eb.pokR; E.pf = eb.pf ?? null;
       d.eb = E;
     } else d.eb = null;
+    const G = A._arms, K = d._arms;
+    d.arms = !G ? null : K ? (G.L.save(K.L), G.R.save(K.R), K) : (d._arms = { L: G.L.save(), R: G.R.save() });
     return d;
   }
   loadState(s) {
@@ -216,6 +219,7 @@ export class PlayerBodyView {
     A._roll = s.roll ? { ...s.roll } : null;
     const v = (a) => (a ? new THREE.Vector3().fromArray(a) : undefined);
     A._eb = s.eb ? { L: v(s.eb.L), R: v(s.eb.R), okL: s.eb.okL, okR: s.eb.okR, pbL: v(s.eb.pbL), pbR: v(s.eb.pbR), pokL: s.eb.pokL, pokR: s.eb.pokR, pf: s.eb.pf ?? null } : null;
+    if (A._arms) { A._arms.L.load(s.arms && s.arms.L); A._arms.R.load(s.arms && s.arms.R); }
   }
 
   // What the body is doing, for the harness and the debug overlay: "state/shot engage".

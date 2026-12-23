@@ -27,10 +27,12 @@ const FOLD = [50, 10];               // a hand closed round a handle folds this 
 const RIBS = [0.19, 0.165, 0.52];   // m: half the width, half the depth and the height below the shoulders the arms keep out of
 export const HEAD_ROOM = 0.2;       // m: from the middle of his head (K: helmet, grille and all, 0.15) to the middle of an arm (0.05) at least
 const UPPER = [0.4, 0.65, 0.9], FORE = [0.15, 0.4, 0.7];       // where along the two parts of an arm that is looked at
-// solve(): the elbow's ways round tried all the way round; what it costs to leave last frame's for one a quarter turn round, and
-// how much easier another must be for it to set off there, and for how hard it gets on the way (through his head, say): this part of
-// that; a stroke's own way (hint): the ways tried about it, so far apart, and how hard it draws the elbow (this.pull)
-const RING = 24, STEP = 2 * Math.PI / RING, NEAR = 0.35, STAY = 3, CROSS = 0.6, CLOSE = 10 * RAD;
+// solve(): the elbow's ways round tried all the way round, and in how many frames once it has been round; what it costs to leave last
+// frame's for one a quarter turn round, and how much easier another must be for it to set off there, and for how hard it gets on the
+// way (through his head, say): this part of that; how close it looks (rad: closer()); a stroke's own way (hint): the ways tried about
+// it, so far apart, and how hard it draws the elbow (this.pull)
+const RING = 24, STEP = 2 * Math.PI / RING, FRAMES = 4, NEAR = 0.35, STAY = 3, CROSS = 0.6, FINE = 4 * RAD, CLOSE = 10 * RAD;
+const KEPT = 3 * RING + 7;            // (save(): so many numbers)
 export const PULL = 20;
 // An arm that is nearly straight has its elbow close to the line, and going round that rolls the whole arm: for how fast it may go
 // the elbow counts as never closer to the line than this (m).
@@ -54,18 +56,37 @@ export class ArmGrip {
     this.was = null; this.most = 0.06; this.last = [0, 0, 0];    // last frame's way (unit, world; `last`: room for it) and how far round from there it may go (m)
     // out: the hand's turn (rad), the handle's angle in it (its sine and cosine; slip: rad from beta), the elbow's way (unit, across
     // the shoulder-wrist line; `way`: rad), the wrist; the joints (deg) and how hard it all is
-    this.turn = 0; this.slip = 0; this.sb = 1; this.cb = 0; this.n = [0, 0, 0]; this.way = 0; this.W = [0, 0, 0];
+    this.turn = this.hold.at * RAD; this.slip = 0; this.sb = 1; this.cb = 0; this.n = [0, 0, 0]; this.way = 0; this.W = [0, 0, 0];
     this.ext = 0; this.rad = 0; this.tw = 0; this.rot = 0; this.reach = 0; this.cost = 0;
     // (the shoulder-wrist line, its length, and two ways across it)
     this.D = [0, 0, 0]; this.d = 0; this.c = 0; this.s = 0; this.e1 = [0, 0, 0]; this.e2 = [0, 0, 0];
-    this.along = 1; this.J = [0, 0, 0, 0, 0]; this.ring = new Array(RING).fill(0);
+    this.along = 1; this.J = new Float64Array(5);
+    // (the way round that is looked at (rad), and how hard it is. Numbers go from one method to the next in here: handed over or given
+    // back, each would be a new one on the heap, thousands a second)
+    this.p = 0; this.j = 0;
+    // (all the way round: how hard each way was when it was last tried, and the hand then; which of them are to be tried next; whether
+    // it has been round)
+    const A = this.all = new Float64Array(KEPT); this.ring = A.subarray(0, RING); this.turns = A.subarray(RING, 2 * RING); this.slips = A.subarray(2 * RING, 3 * RING);
+    this.next = 0; this.rung = false;
+  }
+
+  // What one frame leaves to the next, into K and back (null: nothing): your body is worked out again from a saved state for a replay,
+  // and must come out the same (PlayerBodyView.saveState).
+  save(K = new Float64Array(KEPT)) {
+    const { all, n } = this, o = 3 * RING; all[o] = n[0]; all[o + 1] = n[1]; all[o + 2] = n[2]; all[o + 3] = this.turn; all[o + 4] = this.slip; all[o + 5] = this.next; all[o + 6] = this.rung ? 1 : 0;
+    K.set(all); return K;
+  }
+  load(K) {
+    if (!K) { this.rung = false; return; }
+    const { n } = this, o = 3 * RING; this.all.set(K); n[0] = K[o]; n[1] = K[o + 1]; n[2] = K[o + 2]; this.turn = K[o + 3]; this.slip = K[o + 4]; this.next = K[o + 5]; this.rung = K[o + 6] === 1;
   }
 
   // The wrist for the hand turned `turn` round the handle, which lies `slip` (rad) off its usual angle in it; and the circle the
   // elbow can be on.
-  place(turn, slip = this.slip) {
-    const sb = this.sb = Math.sin(this.beta + slip), cb = this.cb = Math.cos(this.beta + slip); this.slip = slip;
-    const { S, at, X, Y, Z, W, D, e1, e2, u, f } = this, ct = Math.cos(turn), st = Math.sin(turn);
+  place(turn, slip = this.slip) { this.turn = turn; this.slip = slip; this.wrist(); }
+  wrist() {
+    const { S, at, X, Y, Z, W, D, e1, e2, u, f, turn, slip } = this;
+    const sb = this.sb = Math.sin(this.beta + slip), cb = this.cb = Math.cos(this.beta + slip), ct = Math.cos(turn), st = Math.sin(turn);
     for (let i = 0; i < 3; i++) { W[i] = at[i] + this.palm * (Y[i] * cb - (X[i] * ct + Z[i] * st) * sb); D[i] = W[i] - S[i]; }
     const d = hyp3(D[0], D[1], D[2]) || 1e-6, long = this.a + this.b;
     D[0] /= d; D[1] /= d; D[2] /= d;
@@ -80,9 +101,11 @@ export class ArmGrip {
     e2[0] = D[1] * e1[2] - D[2] * e1[1]; e2[1] = D[2] * e1[0] - D[0] * e1[2]; e2[2] = D[0] * e1[1] - D[1] * e1[0];
   }
 
-  // How hard it is to hold it so with the elbow phi (rad) round. `free`: the hand turns round the handle as it likes (this.turn).
-  hard(phi, free) {
-    const { S, X, Y, Z, D, e1, e2, l, u, f, O, sx, a, b, c, s, d } = this; let { sb, cb } = this; const cp = Math.cos(phi), sp = Math.sin(phi);
+  // How hard it is to hold it so with the elbow phi (rad) round (this.cost; this.j: and how hard a stroke's own way draws it from
+  // there). `free`: the hand turns round the handle as it likes (this.turn).
+  hard(phi, free) { this.p = phi; this.feel(free); return this.j; }
+  feel(free) {
+    const { S, X, Y, Z, D, e1, e2, l, u, f, O, sx, a, b, c, s, d, p } = this; let { sb, cb } = this; const cp = Math.cos(p), sp = Math.sin(p);
     const nx = e1[0] * cp + e2[0] * sp, ny = e1[1] * cp + e2[1] * sp, nz = e1[2] * cp + e2[2] * sp;
     // upper arm U, elbow E (from the shoulder), and L from the wrist back to the elbow
     const ux = D[0] * c + nx * s, uy = D[1] * c + ny * s, uz = D[2] * c + nz * s, ex = ux * a, ey = uy * a, ez = uz * a;
@@ -144,30 +167,45 @@ export class ArmGrip {
     v = (turn * DEG - H.at) / 42; J += v * v; v = Math.max(0, turn * DEG - H.to) / 15; J += v * v; v = this.slip * DEG / 40; J += v * v;
     // (and from last frame's way)
     const W0 = this.was; if (W0) J += NEAR * (1 - (nx * W0[0] + ny * W0[1] + nz * W0[2]));
-    return J;
+    this.cost = J; this.j = this.hint == null ? J : J + this.pull * (1 - Math.cos(p - this.hint));
   }
 
-  // How hard it is with the elbow p round, the hand on the handle the way that forearm has it, found from `turn` and `slip` (where
-  // the hand is moves the wrist, which moves the forearm: a round or two of it is enough). Leaves them in this.turn, this.slip.
-  tried(p, turn, slip, rounds) {
-    let j = 0;
-    for (let k = 0; k < rounds; k++) { this.place(turn, slip); j = this.hard(p, true); turn = this.turn; slip = this.slip; }
-    return this.hint == null ? j : j + this.pull * (1 - Math.cos(p - this.hint));
-  }
+  // How hard it is (this.j) with the elbow this.p round, the hand on the handle the way that forearm has it, found from how it is on it
+  // now (where the hand is moves the wrist, which moves the forearm: a round or two of it is enough).
+  tried(rounds) { for (let k = 0; k < rounds; k++) { this.wrist(); this.feel(true); } }
 
-  // The easiest way round about p of those `step` apart, k each side: evened out between the ones that are about as easy (`soft`), so
-  // that it moves as smoothly as what the arm is asked for and never hops from one to the next.
-  about(p, step, k, soft) {
-    const J = this.J; let min = Infinity, sum = 0, to = 0;
-    for (let i = -k; i <= k; i++) min = Math.min(min, J[i + k] = this.tried(p + i * step, this.turn, this.slip, i === -k ? 3 : 2));
+  // The easiest way round about this.p (into it) of those `step` apart, k each side: evened out between the ones that are about as easy
+  // (`soft`), so that it moves as smoothly as what the arm is asked for and never hops from one to the next.
+  about(step, k, soft) {
+    const J = this.J, p = this.p; let min = Infinity, sum = 0, to = 0;
+    for (let i = -k; i <= k; i++) { this.p = p + i * step; this.tried(i === -k ? 2 : 1); min = Math.min(min, J[i + k] = this.j); }
     for (let i = -k; i <= k; i++) { const w = Math.exp((min - J[i + k]) / soft); sum += w; to += w * i; }
-    return p + step * to / sum;
+    this.p = p + step * to / sum;
+  }
+
+  // All the way round, the hand taken along from each way to the next (`on`: only every FRAMES-th of them, on from the last frames').
+  // -> the easiest (which)
+  round(on) {
+    const { ring, turns, slips } = this;
+    if (!on) { this.turn = this.hold.at * RAD; this.slip = 0; this.next = 0; }
+    for (let i = on ? this.next : 0; i < RING; i += on ? FRAMES : 1) {
+      if (on) { const k = i ? i - 1 : RING - 1; this.turn = turns[k]; this.slip = slips[k]; }
+      this.p = i * STEP; this.tried(on || i ? 1 : 3); ring[i] = this.j; turns[i] = this.turn; slips[i] = this.slip;
+    }
+    this.next = (this.next + 1) % FRAMES; this.rung = true;
+    let b = 0; for (let i = 1; i < RING; i++) if (ring[i] < ring[b]) b = i;
+    return b;
   }
 
   // Which way round last frame's is where the wrist is now (null: straight along the arm).
   lastWay() {
     const { was: w, e1, e2 } = this, x = w[0] * e1[0] + w[1] * e1[1] + w[2] * e1[2], y = w[0] * e2[0] + w[1] * e2[1] + w[2] * e2[2];
     const g = this.along = Math.min(1, Math.sqrt(x * x + y * y)); return g > 0.01 ? Math.atan2(y, x) : null;
+  }
+  // How far round from there it may go this frame (rad): less the more the hand has taken it along already, going round the shoulder.
+  room() {
+    const r = this.a * this.s;
+    return Math.min(Math.PI, Math.max(0.3 * this.most, this.most - r * Math.sqrt(2 - 2 * this.along)) / Math.max(ROLL, r));
   }
 
   // The hardest it gets on the way round from a to b, going that way (1, -1): of the ways round that were tried.
@@ -177,56 +215,71 @@ export class ArmGrip {
     return j;
   }
 
+  // Closer and closer round from this.p, with the hand as it is, between lo and hi: so far (h) to either side, then half as far, down to
+  // FINE; last the lowest point of a curve through the three it is down to, which moves as smoothly as the arm. All three with the hand
+  // from the same place on the handle: else how hard they are does not compare, and the elbow trembles.
+  closer(h, lo, hi) {
+    for (;; h /= 2) {
+      const at = this.p, s0 = this.slip; let J = Infinity, l = Infinity, c = 0, r = Infinity, p = at, turn = 0, slip = 0;
+      this.wrist();
+      for (let i = -1; i < 2; i++) {
+        const q = at + i * h; if (i !== 0 && (q < lo || q > hi)) continue;
+        this.p = q; this.slip = s0; this.feel(true);
+        const j = this.j; if (i < 0) l = j; else if (i > 0) r = j; else c = j;
+        if (j < J) { J = j; p = q; turn = this.turn; slip = this.slip; }
+      }
+      this.p = p; this.j = J; this.turn = turn; this.slip = slip;
+      if (h >= FINE) continue;
+      const bow = l - 2 * c + r; if (bow > 1e-9 && bow < Infinity) this.p = at + h * Math.max(-1, Math.min(1, (l - r) / (2 * bow)));
+      this.tried(1); return;
+    }
+  }
+
   // Chooses turn and n for what is set. Three ways to go about it:
   //  hint  the way round (rad, as place() measures it) a known stroke has its elbow just now (strokes.js, ELBOWS): the easiest close to that
   //  was   last frame's way: the easiest near it, so that the elbow never jumps; only where another is easier by far (STAY) it sets off for that
   //  neither: the easiest of all
-  // (with `was`, never further round from it than `most` (m) either way)
+  // (with `was`, never further round from it than `most` (m) either way; and the elbow goes nowhere that is not easier than where it
+  // is, so that he is still while the bat is still)
   solve() {
-    const W0 = this.was, { e1, e2, n, hint } = this, known = hint != null && !this.loose;
-    let J = Infinity, at = 0, turn = this.hold.at * RAD, slip = 0, T = turn, Q = 0, m = 0, lo = -1e9, hi = 1e9, go = false;
-    const look = (p, rounds) => { const j = this.tried(p, T, Q, rounds); T = this.turn; Q = this.slip; if (j < J) { J = j; at = p; turn = T; slip = Q; } return j; };
-    if (known) {
-      this.turn = turn; this.slip = slip;
-      at = this.about(hint, CLOSE, 2, 0.5); at = this.about(at, CLOSE / 2, 1, 0.25);
-      this.tried(at, this.turn, this.slip, 2); turn = this.turn; slip = this.slip;
-    } else for (let i = 0; i < RING; i++) this.ring[i] = look(i * STEP, i ? 1 : 3);
-    if (W0) {
-      this.place(turn, slip);
-      let from = this.lastWay();
-      // (with the hand as it is on the handle with the elbow there: not as it would be where it is easiest)
-      if (from != null && !known) { this.tried(from, turn, slip, 2); T = this.turn; Q = this.slip; this.place(T, Q); from = this.lastWay() ?? from; }
-      const r = this.a * this.s;
-      // (less the more the hand has taken it along already, going round the shoulder)
-      m = Math.min(Math.PI, Math.max(0.3 * this.most, this.most - r * Math.sqrt(2 - 2 * this.along)) / Math.max(ROLL, r));
-      if (from != null) {
-        const off = turnBy(at - from), J1 = J;
-        at = from + off; lo = from - m; hi = from + m;
-        if (Math.abs(off) > m) {
-          if (known) { at = off > 0 ? hi : lo; this.tried(at, turn, slip, 2); turn = this.turn; slip = this.slip; } else {
-            J = Infinity; for (let i = -2; i < 3; i++) look(from + m * i / 2, i === -2 ? 2 : 1);
-            // (the shorter way round there, unless the other is easier)
-            let dir = off > 0 ? 1 : -1, up = this.climb(from, from + off, dir); const other = this.climb(from, from + off, -dir);
-            if (other < 0.7 * up - STAY) { dir = -dir; up = other; }
-            go = J > J1 + STAY + CROSS * Math.max(0, up - J); if (go) { J = Infinity; look(dir > 0 ? hi : lo, 2); }
-          }
+    const { was: W0, e1, e2, n, ring, turns, slips } = this;
+    let m = 0, from = null, p0 = null, t0 = 0, s0 = 0, stay = 0;
+    if (this.hint != null && !this.loose) {
+      // (from this moment alone, but for how fast it may go: a stroke is the same however he comes to it)
+      this.rung = false; this.turn = this.hold.at * RAD; this.slip = 0; this.p = this.hint;
+      this.about(CLOSE, 2, 0.5); this.about(CLOSE / 2, 1, 0.25); this.tried(2);
+      if (W0) {
+        this.wrist(); from = this.lastWay();
+        if (from != null) { m = this.room(); const off = turnBy(this.p - from); this.p = from + off; if (Math.abs(off) > m) { this.p = from + Math.sign(off) * m; this.tried(2); } }
+      }
+    } else {
+      // (on from last frame, the way and the hand it chose then: only some of the ring is tried again)
+      const on = this.rung && W0 != null && W0[0] === n[0] && W0[1] === n[1] && W0[2] === n[2]; t0 = this.turn; s0 = this.slip; const b = this.round(on), to = b * STEP;
+      if (W0) { this.turn = on ? t0 : turns[b]; this.slip = on ? s0 : slips[b]; this.wrist(); from = this.lastWay(); }
+      if (from == null) { this.p = to; this.turn = turns[b]; this.slip = slips[b]; this.closer(STEP / 2, -Infinity, Infinity); } else {
+        // (with the hand as it is on the handle with the elbow there: not as it would be where it is easiest)
+        this.p = from; this.tried(2); this.wrist(); from = this.lastWay() ?? from; this.p = from; m = this.room();
+        const off = turnBy(to - from), lo = from - m, hi = from + m;
+        if (on) { p0 = from; t0 = this.turn; s0 = this.slip; this.feel(false); stay = this.j; }          // (as he would be with the elbow left there)
+        this.closer(m / 2, lo, hi);
+        if (Math.abs(off) > m && this.j > ring[b] + STAY) {
+          // (another way is easier by far: if it still is as easy as when it was last tried he sets off for it, the shorter way round,
+          // unless the other is easier)
+          const { p, j: J, turn, slip } = this; this.p = to; this.turn = turns[b]; this.slip = slips[b]; this.tried(1); ring[b] = this.j;
+          let dir = off > 0 ? 1 : -1, up = this.climb(from, to, dir); const other = this.climb(from, to, -dir);
+          if (other < 0.7 * up - STAY) { dir = -dir; up = other; }
+          const go = J > this.j + STAY + CROSS * Math.max(0, up - J); this.p = p; this.turn = turn; this.slip = slip;
+          if (go) { this.p = dir > 0 ? hi : lo; this.tried(2); p0 = null; }
         }
       }
     }
-    // (closer and closer round)
-    if (!known && !go) for (let step = Math.PI / RING, k = 0; k < 4; k++, step *= 0.5) {
-      const from = at, t0 = turn, q0 = slip; J = this.tried(at, t0, q0, 1); turn = this.turn; slip = this.slip;
-      for (let i = -1; i < 2; i += 2) {
-        const p = i < 0 ? Math.max(lo, from - step) : Math.min(hi, from + step), j = this.tried(p, t0, q0, 1);
-        if (j < J) { J = j; at = p; turn = this.turn; slip = this.slip; }
-      }
-    }
-    this.turn = turn; this.place(turn, slip);
+    this.wrist();
     // (the hand's turn moves the wrist, and with it what the way round is measured from: no further from last frame's as it is now)
-    const from = W0 ? this.lastWay() : null; if (from != null) { const off = turnBy(at - from); if (Math.abs(off) > m) at = from + Math.sign(off) * m; }
-    this.cost = this.hard(at, false); this.way = at;
-    const cp = Math.cos(at), sp = Math.sin(at);
+    if (W0) { from = this.lastWay(); if (from != null) { const off = turnBy(this.p - from); if (Math.abs(off) > m) this.p = from + Math.sign(off) * m; } }
+    this.feel(false);
+    if (p0 != null && !(this.j < stay)) { this.p = p0; this.turn = t0; this.slip = s0; this.wrist(); this.feel(false); }
+    this.way = this.p;
+    const cp = Math.cos(this.p), sp = Math.sin(this.p);
     for (let i = 0; i < 3; i++) n[i] = e1[i] * cp + e2[i] * sp;
-    return this.cost;
   }
 }
