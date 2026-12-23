@@ -41,7 +41,7 @@ import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
 import { ShadowPool, Humanoid } from '../render/humanoid.js';
-import { warmFigures } from '../render/warmup.js';
+import { warmFigures, variants, ownKinds } from '../render/warmup.js';
 import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
@@ -252,10 +252,8 @@ export class Game {
       this.drs._build();
       this.drs.prewarmScreen(r);       // (the DRS screen: Snicko and Hot Spot drawn and uploaded once)
       r.compile(this.scene, this.camera);
-      // the figures' other looks: see-through (your own body when you bat) and fading (coming / going)
-      const me = this.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
-      if (me && !me.ghost) { for (const desk of [false, true]) { me.setGhost(true, desk); r.compile(me.root, this.camera, this.scene); } me.setGhost(false); }
-      if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); r.compile(any.root, this.camera, this.scene); any.setFade(1); }
+      // the figures' other looks: your own body through your eyes, and fading (coming / going)
+      for (const kind of ownKinds()) { const undo = variants(this, kind); try { r.compile(this.scene, this.camera); } finally { undo(); } }
       r.compile(this.drs.group, this.camera, this.scene);    // (the review is out of the scene until it starts)
       const seen = new Set();
       const up = (o) => {
@@ -1252,7 +1250,7 @@ export class Game {
         if (fw.lengthSq() > 0.04) { fw.normalize(); _fpD.lerp(fw, Math.min(1, (pdt || 0.016) * 4)).normalize(); }
         this.playerBody.actor.h.fpShift(_fpE.copy(_fpD).multiplyScalar(-0.12));
       }
-      if (ghost) { const G = this.batMesh.geometry.userData, M = this.batMesh.updateMatrixWorld() || this.batMesh.matrixWorld, bv = this.ballView.mesh.visible, live = bv && this.world.ball.active; this.playerBody.actor.h.seeThrough(bv ? this.ballView.mesh.position : null, live && _fpA.set(0, G.shY, 0).applyMatrix4(M), live && _fpB.set(0, G.toeY, 0).applyMatrix4(M)); }
+      if (ghost) { const G = this.batMesh.geometry.userData, M = this.batMesh.updateMatrixWorld() || this.batMesh.matrixWorld, bv = this.ballView.mesh.visible, live = bv && this.world.ball.active; this.playerBody.actor.h.seeThrough(bv ? this.ballView.mesh.position : null, live && _fpA.set(0, G.shY, 0).applyMatrix4(M), live && _fpB.set(0, G.toeY, 0).applyMatrix4(M), 0.06, this.eye.p); }
       // (through your own eyes the faint body stays under you: it is where you stand)
       if (!ghost) this.playerBody.actor.h.setFade(1 - cover);
       this.playerBody.show((deskThird || (((behind && this.input.xr) || ghost) && batting)) && (ghost || cover < 0.98));
@@ -1267,6 +1265,7 @@ export class Game {
       // feet against the crease as you land.
       const bGhost = bowling && this.input.xr && !behind && !this.viewOverride && this.settings.ownBody !== false;
       this.playerBowler.h.setGhost(bGhost);
+      if (bGhost) this.playerBowler.h.seeThrough(null, null, null, 0, this.eye.p);
       this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (this.desktopView % 4) === 3));
       this.playerBowler.h.replayVisible = bowling;
     }

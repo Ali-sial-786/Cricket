@@ -462,6 +462,16 @@ function pad(P, part, s, keeper, S, lod) {
   part(P, pillow([0.004, 0.035, 0.022], 0.5, 6, 4), knee, KIT.trim, [Math.sin(sx * 1.45) * 0.118, -0.12, cz + Math.cos(sx * 1.45) * 0.122], [0, sx * 1.45, 0]);
 }
 
+// A ring of a cuff's inside: rx, rz its half widths, y how far up the forearm.
+const lining = (B, n, rx, rz, y) => Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2, x = Math.cos(a), z = Math.sin(a); return B.v([x * rx, y, z * rz], [x, y, z]); });
+// The heel of a glove's palm: closes the hand's end of its cuff (rim: that end's ring, at y; d: how far the heel stands
+// out of it). Open, you looked in under a cocked wrist, and out through the glove's far side.
+function heel(B, rim, y, rx, rz, d) {
+  const n = rim.length, ring = rim.map((_, i) => { const a = (i / n) * Math.PI * 2; return B.v([Math.cos(a) * rx * 0.7, y - d * 0.71, Math.sin(a) * rz * 0.7], [0, y + 0.03, 0]); }), top = B.v([0, y - d, 0], [0, y + 0.03, 0]);
+  B.grid([rim, ring], true);
+  for (let i = 0; i < n; i++) B.tri(top, ring[i], ring[(i + 1) % n]);
+}
+
 // Batting glove: a closed fist round the handle line (along Z at y = -PALM).
 function battingGlove(P, part, s, S, lod, playerGrip) {
   const hand = 'hand' + s, sx = s === 'L' ? 1 : -1, G = PALM;
@@ -532,9 +542,9 @@ function battingGlove(P, part, s, S, lod, playerGrip) {
   { const y = ys[3], r1 = [], r2 = [];
     for (let i = 0; i < cuffN; i++) { const a = (i / cuffN) * Math.PI * 2; r1.push(Bc.v([Math.cos(a) * 0.037, y, Math.sin(a) * 0.046], [0, y - 1, 0])); r2.push(Bc.v([Math.cos(a) * 0.031, y - 0.002, Math.sin(a) * 0.04], [0, y - 1, 0])); }
     Bc.grid([r1, r2], true);
-    const r3 = []; for (let i = 0; i < cuffN; i++) { const a = (i / cuffN) * Math.PI * 2; r3.push(Bc.v([Math.cos(a) * 0.031, y - 0.02, Math.sin(a) * 0.04], [Math.cos(a), y, Math.sin(a)])); }
     const r2b = r2.map((id) => Bc.v(Bc.p.slice(id * 3, id * 3 + 3), [Bc.p[id * 3] * 2, y, Bc.p[id * 3 + 2] * 2]));
-    Bc.grid([r2b, r3], true);
+    Bc.grid([r2b, lining(Bc, cuffN, 0.031, 0.04, y - 0.02)], true);
+    if (!lod) heel(Bc, rows[0], ys[0], 0.034, 0.044, 0.018);
   }
   const blend = { to: 'elbow' + s, y0: -0.004, y1: 0.05 };
   part(P, Bc.geo(), hand, WHITE, [0, 0, 0], null, null, { m: 31, blend, ao: (x, y, z) => 0.8 + 0.2 * sstep(-0.012, 0.01, y) });
@@ -573,6 +583,7 @@ function keeperGlove(P, part, s, S, lod) {
   const cuffN = S(18, 8), Bc = new Builder(), rows = [];
   for (const [y, rx, rz] of [[-0.03, 0.04, 0.052], [0.02, 0.043, 0.054], [0.078, 0.046, 0.056]]) { const r = []; for (let i = 0; i < cuffN; i++) { const a = (i / cuffN) * Math.PI * 2; r.push(Bc.v([Math.cos(a) * rx, y, Math.sin(a) * rz], [0, y, 0])); } rows.push(r); }
   Bc.grid(rows, true);
+  if (!lod) { Bc.grid([0.078, 0.02, -0.03].map((h) => lining(Bc, cuffN, 0.039, 0.05, h)), true); heel(Bc, rows[0], -0.03, 0.04, 0.052, 0.018); }
   const blend = { to: 'elbow' + s, y0: -0.01, y1: 0.05 };
   part(P, Bc.geo(), hand, WHITE, [0, 0, 0], null, null, { m: 31, blend, ao: 0.9 });
   const Bs = new Builder(), sr = [];

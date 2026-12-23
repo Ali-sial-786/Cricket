@@ -4,8 +4,8 @@
 //   1. every shader program, compiled in parallel (renderer.compileAsync:
 //      KHR_parallel_shader_compile, the page stays responsive) with every
 //      material variant there is in the scene at once: the whole scene, the
-//      DRS review (out of the scene until a review), your see-through body
-//      (setGhost) and a fading figure (setFade);
+//      DRS review (out of the scene until a review), your own body through
+//      your eyes (setGhost, each kind of it) and a fading figure (setFade);
 //   2. every texture uploaded (renderer.initTexture), a few per frame;
 //   3. one draw of everything into a single pixel, hidden things too, both
 //      levels of detail of every figure and the variants again, so the first
@@ -45,12 +45,14 @@ export function texturesIn(roots) {
 // A computer may also be played on its monitor, whose first-person camera has its own look at your arms
 // (setGhost's desk); a headset's own browser never draws it.
 const onPC = () => !/Quest|Pico|OculusBrowser/.test((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+// The kinds of material your own body has through your own eyes (Humanoid.ownMaterial).
+export const ownKinds = () => (onPC() ? ['own', 'cut', 'desk'] : ['own', 'cut']);
 
 // The material variants that only show now and then, switched on for a compile / draw; returns undo().
-function variants(game, desk = false) {
+export function variants(game, kind = 'own') {
   const me = game.playerBody && game.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
   const undo = [];
-  if (me && !me.ghost) { me.setGhost(true, desk); undo.push(() => me.setGhost(false)); }
+  if (me && !me.ghost) { me.setGhost(true, kind === 'desk'); me.cut = kind !== 'own'; me.useMaterial(); undo.push(() => me.setGhost(false)); }
   if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); undo.push(() => any.setFade(1)); }
   return () => { for (const u of undo) u(); };
 }
@@ -78,8 +80,8 @@ export function warmDraw(game) {
   const lods = Humanoid.all.map((h) => h.lod);
   try {
     for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); }
-    for (const desk of onPC() ? [false, true] : [false]) {
-      const unvar = variants(game, desk);
+    for (const kind of ownKinds()) {
+      const unvar = variants(game, kind);
       try { for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); } } finally { unvar(); }
     }
   } finally {
@@ -165,7 +167,7 @@ export async function warmUp(game, progress = () => {}) {
         await r.compileAsync(scene, camera);
         const unvar = variants(game);
         try { await r.compileAsync(scene, camera); } finally { unvar(); }
-        if (onPC()) { const un = variants(game, true); try { await r.compileAsync(game.playerBody.actor.h.root, camera, scene); } finally { un(); } }
+        for (const kind of ownKinds().slice(1)) { const un = variants(game, kind); try { await r.compileAsync(game.playerBody.actor.h.root, camera, scene); } finally { un(); } }
         const lods = Humanoid.all.map((h) => h.lod);
         for (const h of Humanoid.all) h.setLod(1 - h.lod);
         try { await r.compileAsync(scene, camera); } finally { Humanoid.all.forEach((h, i) => h.setLod(lods[i])); }

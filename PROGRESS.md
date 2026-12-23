@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after the strokes from footage (every batting stroke rebuilt)._
+_Last updated after the frame-rate round (your own body, stutters)._
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -267,6 +267,18 @@ ST1-ST15 in DECISIONS.md.
   `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
 - Not used any more, left in place: `src/render/coverDrive.js`, `src/render/swingProfile.js`, `tools/build_swing.mjs`,
   the captures `assets/anim/shots.*` (still loaded).
+
+## Frame rate (your own body, stutters)
+Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P23 in DECISIONS.md.
+- **Your own body** (looking down at your bat, pads and feet) was the dearest thing in the picture just when you bat: the
+  headset's graphics chip worked through up to four whole pictures' worth of its pixels an eye, most of them thrown away.
+  Now 0.05-0.26 of a picture, in a program less than half as long (`src/render/ownBody.js`). It looks the same.
+- **Stutters**: the first ball, the first result, the ball leaving your hand, a replay about to start and new lettering on
+  the boards each took one long frame. The work is done while loading or spread over many frames.
+- **Found on the way**: every player's boots were inside out, a cocked wrist stuck out through its glove, and your bent
+  elbows were torn in the headset. Put right.
+- Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`; costs against another tree:
+  `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>`.
 
 ## Known issues / not verified
 - **Not tested on a real headset.** All XR paths ran only under Meta's IWER emulator in headless Chromium
