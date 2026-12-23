@@ -302,12 +302,13 @@ Measured, not guessed, but on a computer: nobody has timed it on a headset yet. 
 - **Stutters**: the first ball, the first result, the ball leaving your hand, a replay about to start and new lettering on
   the boards each took one long frame. The work is done while loading or spread over many frames.
 - **The processor's share**: the new arms had made an ordinary frame a fifth dearer. They are worked out for about a third of
-  that now, the search for everybody's lowest point for a quarter, and an ordinary frame costs a little less than before the
-  hands-and-grip round. Your arms are stiller for it too: with the bat held still they do not move at all.
+  that now, the search for everybody's lowest point for a quarter, and a frame costs what it did before the hands-and-grip
+  round (within 2 %, over eight passages). Your arms are stiller for it too: with the bat held still they do not move at all.
 - **Found on the way**: every player's boots were inside out, a cocked wrist stuck out through its glove, and your bent
   elbows were torn in the headset. Put right.
 - Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`, `tests/arms.test.js`; costs against another tree:
-  `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>`.
+  `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>` (one run says little: a machine's own ups and downs are bigger
+  than what is looked for; `RUNS=3` or more, and its min-of-runs lines).
 
 ## Bowling with your own hand
 Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the scripted bowler of `tests/bowlingTracks.js`.
