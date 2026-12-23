@@ -80,6 +80,7 @@ export const CONFIG = {
     loftGain: 1.0,           // launch elevation per unit of face elevation
     advanceDistance: 1.6,    // m you come down the pitch while the trigger is held
     advanceSpeed: 3.6,       // m/s
+    advanceStay: 0.7, advanceReturn: 1.6,   // once you have hit it down there: s you stay where you met it, then m/s you walk back to the crease
     advancePower: 0.32,      // extra bat power at full advance (x1.32), more for lofted shots
     advanceSweetShrink: 0.4, // sweet spot shrinks by this fraction at full advance (harder to time)
     // YOUR shot's power (src/physics/swingLoad.js, resolveBatContact). Exit speed off the face:
@@ -221,6 +222,8 @@ export const CONFIG = {
     stretchPickupExtra: 0.45,// s extra when the stop was a stretch/dive
     runFirst: 3.4,           // s to complete the first run
     runNext: 2.9,            // s for each additional run
+    setOff: 0.42,            // s after he has hit it before an AI striker is off: he finishes the shot first …
+    setOffSoft: 0.3,         // … a block or a push is soon done
     runSafetyMargin: 0.35,
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…

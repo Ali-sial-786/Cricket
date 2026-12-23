@@ -38,12 +38,43 @@ for impact and `side1110.jpg` for the finish. Set `SEQUENCE=side` for 60 fps fro
 recovery or `SEQUENCE=front` for 120 fps around contact. These are capture rates on a simulated clock.
 
 Watch the plant before contact, the eyes staying down and the hands extending before the bat
-finishes over the shoulder. References for those cues include [Sikana's cover drive lesson](https://www.sikana.tv/en/sport/cricket/cover-drive),
+finishes high beside the face. References for those cues include [Sikana's cover drive lesson](https://www.sikana.tv/en/sport/cricket/cover-drive),
 the YouTube footage in [UCF101](https://www.crcv.ucf.edu/data/UCF101.php)
 (`CricketShot_g22_c02` and `CricketShot_g22_c05`, around 4 s) and the gameplay trailers for
 [Cricket 22](https://store.steampowered.com/app/1701380/Cricket_22/) and
 [Cricket 24](https://store.steampowered.com/app/2358260/Cricket_24/).
-The rotation of the trunk comes from the existing cover drive in `assets/anim/shots.bin`.
+
+## strokes.mjs
+
+    STROKES=pull,hook CASE=0 AT=-0.16,0,0.32 VIEWS=side,front node tools/harness/run.mjs tools/harness/scenarios/strokes.mjs <out>
+
+Every stroke of the AI striker as a strip of pictures, one file a delivery (`<stroke>_<case>.jpg`): real deliveries
+that bring it out (`tools/strokes/cases.json`, found by `tools/strokes/find.mjs`), the game's physics and views, the time
+from contact on each picture. `VIEWS`: `side`, `front`, `back`, and `hands` / `grip` close up on the gloves. `SIZE=460x460`
+for a bigger picture. No variable set: all of them, case 0.
+
+    node tools/strokes/audit.mjs [pull,hook] [-v]
+
+measures the same deliveries without a browser: how deep the bat goes into his body, which way hips and chest face, the
+fastest any joint, the bat, the head and a planted foot move in a frame, and the gloves on the handle.
+
+    node tools/strokes/after.mjs [run|off|dot] [pull,hook]
+
+goes on from contact into what follows: he sets off for a `run`, is out and walks `off`, or there is no run (`dot`: back on
+guard, standing up between balls, into his stance for the next one). How deep the bat goes into his body, how far it is from
+his right hand, and the fastest his joints, bat, head and hips move in a frame.
+
+## ownStrokes.mjs
+
+    TRACKS=pull,coach:sweep,mouse:leg,button:sweep AT=1.0,1.2,1.5 VIEWS=side,front SIZE=300x340 node tools/harness/run.mjs tools/harness/scenarios/ownStrokes.mjs <out>
+
+The same strips of your own figure (what replays, the view from behind and a monitor show), one file a track, driven by scripted
+players: a shot of `tests/battingTracks.js` by its name (none given: all of them); `coach:<stroke>`, the coaching video's batter as if
+he wore the headset (his tracked ears and wrists: noisy, and his hands often nearer his body than a real player's); `mouse:<swing>`, a
+flick of the mouse on a monitor (`straight`, `off`, `leg`, `block`, `slow`; `_short` after it for a short ball, `_sweep` with the sweep
+key held; `reverse_sweep`); `button:<sweep>`, a player who stays standing with the sweep button held (`still`, `sweep`, `slog_sweep`,
+`reverse_sweep`). `+out`, `+side` or `+legside` after any of them: the same while the game takes you down the pitch and back, or
+across the crease (`pull+out`). They are made in `tools/strokes/own.mjs`. `AT`: seconds into the track (`coach:`, from contact); `VIEWS` as above.
 
 ## smoke.mjs
 

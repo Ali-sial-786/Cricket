@@ -181,7 +181,7 @@ function playOut(world, ai, plan, t0, rng, difficulty, out) {
 // The keeper has it and the batter is down the pitch (bowling.js): back in time, a dot; out of his
 // ground (the third umpire's call is the truth), stumped -- standing back, run out by his shy if it hits.
 function stumping(K, ai, t, difficulty) {
-  if (ai.advanceAt(t) <= 0.2) return 'beaten';
+  if (ai.safe(t)) return 'beaten';
   const at = K.keeperAttack(t, K.rng, CONFIG.keeper.shyHit[difficulty] ?? 0.5), atk = K.attack;
   if (atk.kind === 'shy' && !atk.hit) return 'beaten';
   return ai.advanceAt(at) - 0.5 > 0 ? 'stumped' : 'beaten';

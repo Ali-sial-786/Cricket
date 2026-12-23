@@ -4,6 +4,7 @@ import { Vec3, makeRng } from '../src/physics/math.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
 import { Runs } from '../src/game/running.js';
+import { CONFIG } from '../src/config.js';
 import { FieldController } from '../src/game/fieldController.js';
 
 // The least of a game a FieldController's hit and ball-dead paths read.
@@ -42,4 +43,21 @@ test('a live hit still begins the run and the chase', () => {
   fc.onHit(world.ball, 1.0, predict(world.ball, { maxTime: 6 }));
   assert.equal(g.runs.active, true);
   assert.ok(fc.logic.fielders.some((f) => f.state === 'chase'));
+});
+
+test('the AI striker plays his shot before he runs: off once he has finished it, sooner off a block or a push, at once for byes', () => {
+  const F = CONFIG.field;
+  assert.ok(F.setOffSoft >= 0.2 && F.setOff > F.setOffSoft && F.setOff < 0.6, 'time to finish it, not so long that the run is gone');
+  for (const [shot, opts, wait] of [[{ type: 'drive' }, undefined, F.setOff], [{ type: 'pull' }, undefined, F.setOff], [{ type: 'defend' }, undefined, F.setOffSoft], [{ type: 'backdef' }, undefined, F.setOffSoft],
+    [{ type: 'defend', push: true }, undefined, F.setOffSoft], [null, { byes: true }, 0]]) {
+    const g = stubGame();
+    g.batterView.runnerOnly = false; g.aiBatter.plan = shot && { shot };
+    const fc = new FieldController(g, { playerBatting: false });
+    fc.logic.walkIn();
+    const world = new PhysicsWorld();
+    world.launch({ pos: new Vec3(-0.2, 0.8, -1.6), vel: new Vec3(6, 1, -9) });
+    world.ball.batted = true; world.ball.bouncesSinceBat = 0;
+    fc.onHit(world.ball, 1.0, predict(world.ball, { maxTime: 6 }), opts);
+    assert.ok(Math.abs(fc.goAt - (1 + wait)) < 1e-9, `${shot ? shot.type : 'byes'}: off ${(fc.goAt - 1).toFixed(2)} s after`);
+  }
 });

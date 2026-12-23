@@ -1,3 +1,4 @@
+// NOT USED: every stroke of the AI striker, this one too, is drawn by strokes.js now (DECISIONS.md, "Strokes from footage").
 // Right-handed AI cover drive. World +X is off, -Z is down the pitch.
 // Keep the capture's trunk rotation but separate the stride, transfer and
 // swing clocks. Mapping the entire stride to the short, rapid step in the

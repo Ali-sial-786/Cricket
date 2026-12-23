@@ -70,7 +70,7 @@ export default async function ({ page, log, outDir }) {
       ShadowPool.update();
       window.__cam(...camera);
       const image = renderer.domElement.toDataURL('image/jpeg', 0.96).split(',')[1];
-      return { image, calls: renderer.info.render.calls, hit, shot: view.actor._mUse?.name };
+      return { image, calls: renderer.info.render.calls, hit, shot: view.actor._so?.name };
     };
   });
 

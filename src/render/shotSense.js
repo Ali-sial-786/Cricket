@@ -10,12 +10,12 @@
 //              the other hand is on the handle
 //   phase      where the bat is in a stroke, from its own angle and speed:
 //              0 stance .. 1 top of the backlift .. 2 contact .. 3 finish
-//   weights    soft weights over the shots the AI batter has captures for
-//              (src/render/shots.js), with hysteresis, settled at contact
+//   weights    soft weights over the strokes there are (src/render/strokes.js),
+//              with hysteresis, settled at contact
 //   engage     0 (no stroke: the body just follows your head and hands)
 //              .. 1 (a stroke is being played)
 //
-// The body (src/render/playerBody.js) is posed from the weighted captures at
+// The body (src/render/playerBody.js) is posed from the weighted strokes at
 // the phase the bat is really in. Pure JS: no three.js, deterministic, its
 // whole state is plain data (save() / load() for replays). Tested in
 // tests/shotSense.test.js.
@@ -40,13 +40,14 @@ export const SENSE = {
   liftFull: 2.0,       // rad: the blade this far round from hanging down is a full backlift
   vOn: 2.6,            // m/s at the middle of the bat: faster than this (and into the ball) is a stroke
   vFull: [4, 7.5],     // m/s: a swing this fast takes the body with it (slower: only a block does)
+  vSweep: [2.6, 5],    // m/s: the same with the sweep button held (a paddle is a sweep too)
   vIdle: [6.5, 9.5],   // m/s: the same between balls (no delivery on its way): only a real shadow stroke, not a twirl
   vQuiet: 1.0,         // m/s: slower than this the bat is still
   followFull: 1.9,     // rad the blade turns past contact in a full follow-through
   rise: 16, fall: 6.5, // 1/s: how fast the body is taken into a stroke and let out of it (critically damped)
   wTau: 0.07,          // s: smoothing of the shot weights
   stay: 1.3,           // the leading shot's score counts this much more (hysteresis)
-  uRate: 2.2,          // the body moves through a capture at most this many times its real speed
+  uRate: 2.2,          // the body moves through a stroke at most this many times its real speed
   homeAfter: 1.0, homeTau: 0.5,   // s: where you took guard follows your head once you have been still this long
   offOn: 0.24,         // m: the other controller this near the top of the handle is "on the handle"
   flatFrom: [0.1, 0.4],  // stroke progress over which the blade's lie (upright / flat) comes to count for the swing plane
@@ -124,6 +125,7 @@ export class ShotSense {
       w: new Array(NF).fill(0), g: new Array(NF).fill(0), leader: -1, locked: false, switches: 0,
       sw: null,                 // the swing in progress (see begin())
       offOn: 1,
+      btn: false, again: false, // the sweep button as it was; a swing it has interrupted is to be read again
       feat: null,
     };
   }
@@ -222,8 +224,14 @@ export class ShotSense {
     const unwinding = dDown < -2 || (Math.abs(wy) > 4 && Math.abs(wy) > 0.6 * wmag);
     const swinging = S.speed > SENSE.vOn && speed > SENSE.vOn && into > 0.2 && unwinding;
 
+    // (the sweep button pressed after what looked like another stroke, the ball not hit: that was the bat on its way up to
+    // the sweep, so the body is let out of it and the swing to come is read afresh)
+    if (sweepBtn && !S.btn && S.sw && (S.state === 'follow' || S.state === 'recover') && !(ctx.hitT != null && ctx.hitT >= S.sw.t0 - 0.1) && S.leader >= 0 && S.leader < IX.sweep) {
+      S.state = 'recover'; S.tState = 0; S.again = true;
+    }
+    S.btn = !!sweepBtn;
     S.tState += dt;
-    if (S.state === 'ready' || ((S.state === 'follow' || S.state === 'recover') && S.sw && t - S.sw.tC > 0.5 && S.quietBefore > 0.12)) {
+    if (S.state === 'ready' || (S.state === 'recover' && S.again) || ((S.state === 'follow' || S.state === 'recover') && S.sw && t - S.sw.tC > 0.5 && S.quietBefore > 0.12)) {
       if (swinging) this.begin(t, dx, dy, dz);
     }
     S.quietBefore = S.speed < SENSE.vOn * 0.6 ? (S.quietBefore || 0) + dt : 0;
@@ -248,7 +256,7 @@ export class ShotSense {
       sw.remMin = Math.min(sw.remMin, rem);
       const prog = sw.prog = sw.th / (sw.th + rem + 1e-6);
       S.phase = Math.max(S.phase, 1 + clamp(prog, 0, 1));
-      const vf = blockOK ? SENSE.vFull : SENSE.vIdle;
+      const vf = !blockOK ? SENSE.vIdle : sweepBtn ? SENSE.vSweep : SENSE.vFull;
       S.target = clamp(Math.max(sstep(vf[0], vf[1], sw.peak), blockOK ? this.blockEvidence(head, grip.z, dy) : 0), 0, 1) * sstep(0.02, 0.15, Math.max(...feat.scores));
       // (no shot is named until the blade has turned enough to tell)
       if (sw.th > 0.6) this.weigh(feat, dt, false);
@@ -270,7 +278,7 @@ export class ShotSense {
           this.weigh(this.features(head, sweepBtn), dt, false);
         } else { S.locked = true; this.weigh(null, dt, true); }
       } else this.weigh(null, dt, true);
-      const vf = blockOK ? SENSE.vFull : SENSE.vIdle;
+      const vf = !blockOK ? SENSE.vIdle : sweepBtn ? SENSE.vSweep : SENSE.vFull;
       S.target = Math.max(S.target, sstep(vf[0], vf[1], sw.peak)) * (S.leader >= 0 ? 1 : 0);
       // Hold the finish for as long as the player does. Measure both the grip
       // and blade against the head so moving around with the bat held still
@@ -315,7 +323,7 @@ export class ShotSense {
 
   begin(t, dx, dy, dz) {
     const S = this.s;
-    S.state = 'down'; S.tState = 0; S.phase = 1; S.locked = false;
+    S.state = 'down'; S.tState = 0; S.phase = 1; S.locked = S.again = false;
     if (S.E < 0.05) { S.phaseS = 1; S.leader = -1; S.w.fill(0); S.g.fill(0); }
     S.sw = { t0: t, tC: t, th: 0, nx: 0, ny: 0, nz: 0, peak: 0, vx: 0, vy: 0, vz: 0, vw: 0, sy: 0, hx: 0, hy: 0, ay: 0, aw: 0, prog: 0, ww: 0, fx: 0, remMin: 9, past: 0, lift0: S.lift };
   }
@@ -377,6 +385,7 @@ export class ShotSense {
 }
 
 // Capture time (s from its stance) for a phase: 1 -> the top of its backlift, 2 -> contact, 3 -> its finish.
+// (For a video capture; the strokes the figures play have their own: strokes.js phaseTime.)
 export function captureTime(phase, ev) {
   if (phase <= 1) return ev.top * clamp(phase, 0, 1);
   if (phase <= 2) return ev.top + (ev.contact - ev.top) * (phase - 1);

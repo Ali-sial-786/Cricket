@@ -204,3 +204,19 @@ export function poseHandsTogether(h, k) {
   h.rot('elbowL', -0.9 * k, 0, 0);
   h.rot('elbowR', -0.9 * k, 0, 0);
 }
+
+// From quaternion a toward b, w of the way, going on round the side it set out on: S remembers it (sameSide() as the
+// blend begins). A plain slerp takes the shorter way anew each time: between two poses that both move it changes
+// sides once they pass half a turn apart, and what it turns whips round in a frame.
+export const sameSide = (S = {}) => { S.x = S.y = S.z = 0; S.w = 1; return S; };
+export function slerpOn(out, a, b, w, S) {
+  // (b seen from a; its sign says which way round)
+  const x = a.w * b.x - a.x * b.w - a.y * b.z + a.z * b.y, y = a.w * b.y - a.y * b.w - a.z * b.x + a.x * b.z;
+  const z = a.w * b.z - a.z * b.w - a.x * b.y + a.y * b.x, c0 = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+  const g = x * S.x + y * S.y + z * S.z + c0 * S.w < 0 ? -1 : 1, c = S.w = c0 * g;
+  S.x = x * g; S.y = y * g; S.z = z * g;
+  let u = 1 - w, v = w;
+  if (c < 0.9995 && c > -0.9995) { const th = Math.acos(c), s = Math.sin(th); u = Math.sin(u * th) / s; v = Math.sin(v * th) / s; }
+  v *= g;
+  return out.set(a.x * u + b.x * v, a.y * u + b.y * v, a.z * u + b.z * v, a.w * u + b.w * v).normalize();
+}

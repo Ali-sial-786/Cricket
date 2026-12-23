@@ -1,6 +1,6 @@
 // The AI striker's body through real deliveries (as the game drives it:
-// PhysicsWorld + AIBatter + BatterView): from the stance into the captured
-// shot and back, no joint turns over in a frame, nothing sinks, the feet do
+// PhysicsWorld + AIBatter + BatterView): from the stance into the
+// stroke and back, no joint turns over in a frame, nothing sinks, the feet do
 // not skate. Needs three.js (npm install); skipped without it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -100,15 +100,15 @@ test('cover drive: stride, contact, two-handed finish and recovery at headset ra
       h.update();
       const head = pos('head'), foot = pos('ankleL'), bat = a.bat.quaternion.clone();
       if (i >= 0) {
-        const p = ai.plan, d = t - ai.currentTc(t);
-        assert.equal(a._mUse?.name, 'cover_drive', key);
+        const p = ai.plan, so = a._so, d = t - so.Tc;           // (drawn from when bat and ball will meet, strokes.js)
+        if (d < 1.9) assert.equal(so.name, 'cover_drive', key);
         assert.ok(foot.distanceTo(prev.foot) < 5 * dt, key + ' ankle jumps');
         assert.ok(head.distanceTo(prev.head) < 4.5 * dt, key + ' head jumps');
         assert.ok(bat.angleTo(prev.bat) < 31 * dt, key + ' bat flips');
         assert.ok(a.gripErr < 0.006, key + ' glove leaves handle');
         assert.ok(h.guardLift < 0.015, key + ' sinks into turf');
         if (d > -0.04 && d < 0.65) {
-          assert.ok(Math.hypot(foot.x - p.feet.L[0], foot.z - p.feet.L[1]) < 0.002, key + ' planted front foot slides');
+          assert.ok(Math.hypot(foot.x - so.fF.L[0], foot.z - so.fF.L[1]) < 0.002, key + ' planted front foot slides');
           assert.ok(foot.y < h.ankleHeight + 0.015, key + ' front foot lifts');
         }
         if (Math.abs(d) < 0.08) {
@@ -122,17 +122,22 @@ test('cover drive: stride, contact, two-handed finish and recovery at headset ra
           strike = true;
           // On low balls the grip can rise along the blade. The contact plane,
           // edge lines and the ball's contact point must still match physics.
-          assert.ok(bat.angleTo(new THREE.Quaternion().copy(view.pose.q)) < 1e-6, key + ' face changes at contact');
-          const shift = a.bat.position.clone().sub(view.pose.p).applyQuaternion(bat.clone().invert());
+          // (at contact itself; the frame drawn is up to half a frame off it)
+          const drawn = so.batAt(0), phys = ai.poseAt(so.Tp, view.pose);
+          assert.ok(drawn.q.angleTo(new THREE.Quaternion().copy(phys.q)) < 1e-6, key + ' face changes at contact');
+          const shift = drawn.p.clone().sub(phys.p).applyQuaternion(drawn.q.clone().invert());
+          ai.poseAt(so.Tp + d, view.pose);
+          const sweet = (q, at) => new THREE.Vector3(0, sweetY, 0).applyQuaternion(q).add(at);
+          assert.ok(sweet(bat, a.bat.position).distanceTo(sweet(view.pose.q, new THREE.Vector3(0, shift.y, 0).applyQuaternion(view.pose.q).add(view.pose.p))) < 0.05, key + ' the drawn blade is off the ball');
           assert.ok(Math.hypot(shift.x, shift.z) < 1e-6, key + ' face or edge moves off the ball');
           assert.ok(shift.y >= -1e-6 && sweetY - shift.y > toeY, key + ' contact outside blade');
           if (pace === 125) assert.ok(shift.length() < 1e-6, key + ' unnecessary grip adjustment');
           if (length === 2.5) assert.ok(shift.y > 0.1, key + ' expected a low half-volley');
-          assert.ok(Math.abs(head.z - foot.z) < 0.12, key + ' head falls away');
+          assert.ok(Math.abs(head.z - (foot.z - 0.1)) < 0.12, key + ' head falls away');      // (over the middle of the front foot)
           assert.ok(pos('elbowL').y > pos('handL').y, key + ' lead elbow drops');
         }
         if (d > 0.08 && d < 0.19 && a.bat.position.z < p.Hc.z - 0.1) extension = true;
-        if (d > 0.28 && d < 0.55 && a.bat.position.y > head.y && pos('ankleR').y > 0.15) finish = true;
+        if (d > 0.28 && d < 0.55 && a.bat.position.y > pos('shoulderL').y + 0.05 && pos('elbowL').y > pos('shoulderL').y && pos('ankleR').y > 0.12) finish = true;
       }
       prev = { foot, head, bat };
     }
@@ -148,7 +153,7 @@ test('AI strokes keep both gloves on the bat and plant the supporting foot at 72
   const M = await load(), hz = 72;
   // Same pace, varying length, line and decision seed to exercise each AI clip.
   for (const [name, length, line, seed] of [
-    ['lofted_drive', 3.55, 0, 1], ['straight_drive', 3.55, 0, 3], ['forward_defence', 3.55, 0, 13],
+    ['lofted_drive', 3.55, 0, 1], ['straight_drive', 3.55, 0, 3], ['forward_defence', 3.55, 0, 25], ['push', 3.55, 0, 13],
     ['cover_drive', 3.55, 0.25, 3], ['flick', 3.55, -0.31, 1], ['square_cut', 7, 0.55, 1],
     ['late_cut', 7, 0.55, 13], ['pull', 9, 0, 2], ['back_defence', 9, -0.31, 22], ['hook', 11, 0, 1],
   ]) {
@@ -178,11 +183,11 @@ test('AI strokes keep both gloves on the bat and plant the supporting foot at 72
         assert.ok(a.gripErr < 0.006, name + ' glove leaves handle');
         const step = pos.map((v, j) => v.distanceTo(prev[j]));
         assert.ok(Math.max(...step) < 0.09, name + ' head or foot jumps at frame ' + i);
-        if (t > plan.Tc && t < plan.Tc + 0.4) travel += step[plan.foot === 'front' ? 1 : 2];
+        if (t > a._so.Tc && t < a._so.Tc + 0.4) travel += step[plan.foot === 'front' ? 1 : 2];
       }
       prev = pos;
     }
-    assert.equal(a._mUse?.name, name);
+    assert.equal(a._so?.name, name);
     assert.ok(hit, name + ' misses ball');
     assert.ok(travel < 0.065, name + ' support foot slides through finish');
   }

@@ -11,7 +11,7 @@
 // The model's bind pose is an A-pose; the skeleton's inverse bind matrices
 // carry the difference, so animation never needs to know.
 import * as THREE from 'three';
-import { nm, hyp, hyp3 } from './anim.js';
+import { nm, hyp, hyp3, sameSide, slerpOn } from './anim.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGear } from './gear.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
@@ -919,6 +919,13 @@ function kitMaterial(fig = null) {
           // and feet stay exactly where they are), so looking down you see your chest from the front
           // of your face, not the inside of your collar.
           float fpUp = smoothstep(0.95, 1.3, position.y) * (1.0 - clamp(foreW + vHandW + vSeg.y + vSeg.z, 0.0, 1.0));
+          #ifdef FP_DESK
+          // (a monitor's camera: your upper arm drawn out, from the elbow, to a shoulder that far under your eyes)
+          if (vArmW > 0.5) {
+            vec4 a = position.x > 0.0 ? uArmL : uArmR;
+            fpUp = clamp(1.0 - dot(position - (position.x > 0.0 ? uShoulderL : uShoulderR), a.xyz) / (0.54 * a.w * a.w), 0.0, 1.0);
+          }
+          #endif
           transformed += uFpShift * fpUp;
           vFpGone = 0.0;
           // Your arm ends above the elbow (FP_ELBOW) and your thigh above the pad (FP_THIGH) in a rounded
@@ -929,6 +936,7 @@ function kitMaterial(fig = null) {
           #ifdef USE_SKINNING
           {
             vec3 axB = vec3(0.0), axD = vec3(0.0); float u = 1.0, bone = -1.0, bone2 = -1.0, w2 = 0.0; bool thighC = false;
+            #ifndef FP_DESK
             if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
               bool lf = position.x > 0.0;
               vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
@@ -938,7 +946,9 @@ function kitMaterial(fig = null) {
               bone2 = lf ? uArmBones.x : uArmBones.y; w2 = ${f4(FP_DOME_FORE)};
               // (on the dome: from the close's top down FP_DOME to its point, not each vertex's own place)
               axD = (a.xyz + (lf ? uArmBendL : uArmBendR)) * (${f4(FP_ELBOW + FP_CAP)} - ${f4(FP_DOME)} * (1.0 - u) - max(t, ${f4(FP_ELBOW)}));
-            } else if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
+            } else
+            #endif
+            if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
               bool lf = color.r > 0.5;      // (trousers.js: colour.r is the leg; above the fork each tube's inside lies ON the midline, x = 0, and went to the other leg's close: a strand between your thighs)
               vec3 h = vec3(lf ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(lf ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
               float t = dot(position - h, a) / dot(a, a);
@@ -1120,13 +1130,16 @@ function kitMaterial(fig = null) {
         #ifdef FP_BODY
           // (your arm's and thighs' rounded closes, made in project_vertex: their normals turn up the limb
           // toward the cap's crown, so it is shaded as a round end)
+          #ifndef FP_DESK
           if (vArmW > 0.5 && vHandW + vLegW < 0.5) {
             bool lf = position.x > 0.0;
             vec3 d = position - (lf ? uShoulderL : uShoulderR); vec4 a = lf ? uArmL : uArmR;
             float u = clamp((dot(d, a.xyz) / (a.w * a.w) - ${f4(FP_ELBOW)}) / ${f4(FP_CAP)}, 0.0, 1.0);
             vec3 ah = a.xyz / a.w, nr = objectNormal - ah * dot(objectNormal, ah);
             objectNormal = normalize(normalize(nr + 1e-5) * sqrt(1.0 - (1.0 - u) * (1.0 - u)) - ah * (1.0 - u));
-          } else if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
+          } else
+          #endif
+          if (k > 3.5 && k < 4.5 && vSeg.x > 0.3) {
             bool lf = position.x > 0.0;
             vec3 h = vec3(lf ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(lf ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h, ah = normalize(a);
             float u = clamp((dot(position - h, a) / dot(a, a) - ${f4(FP_THIGH[0])}) / ${f4(FP_THIGH[1])}, 0.0, 1.0);
@@ -1461,14 +1474,14 @@ function kitMaterial(fig = null) {
       if (vArmW > 0.5 && at.x < 0.97) {
         float sl = vLookZW.x * step(0.08, at.x) * step(at.x, 0.935);
         float band = (1.0 - vLookZW.x) * step(0.5, vLookZW.y) * step(vLookZW.y > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95);   // (2: a wide one, yours)
-        #ifdef FP_BODY
+        #if defined(FP_BODY) && !defined(FP_DESK)
           // (your arm's close above the elbow is the end of a short sleeve: the shirt, then its trim at the hem)
           float hemSk = smoothstep(${f4(FP_ELBOW + FP_CAP + 0.024)}, ${f4(FP_ELBOW + FP_CAP + 0.034)}, at.x);   // (0 sleeve .. 1 skin, soft over 5 mm)
           if (hemSk < 0.999) { sl = 1.0; }
         #endif
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
-          #ifdef FP_BODY
+          #if defined(FP_BODY) && !defined(FP_DESK)
             if (at.x < 0.6) {
               c = mix(uKit1, uKit2, smoothstep(${f4(FP_ELBOW + FP_CAP + 0.006)}, ${f4(FP_ELBOW + FP_CAP + 0.014)}, at.x));
               c = mix(c, FIG(4).rgb, hemSk); gSSS = hemSk; gWrap = mix(0.25, 0.45, hemSk);
@@ -1863,8 +1876,11 @@ function kitMaterial(fig = null) {
             // sky's up a little: the upper arm and shoulder you do not see still cast their shadows (the shadow
             // pass draws your whole figure), and on the close they read as dark shards)
             float wc = 1.0;
+            #ifndef FP_DESK
             if (vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5) wc = smoothstep(${f4(FP_ELBOW)}, ${f4(FP_ELBOW + FP_CAP + 0.1)}, armAt(vBind).x);
-            else if (vSlot > 3.5 && vSlot < 4.5 && vSeg.x > 0.3) {
+            else
+            #endif
+            if (vSlot > 3.5 && vSlot < 4.5 && vSeg.x > 0.3) {
               vec3 h = vec3(vColor.r > 0.5 ? uHipL.x : -uHipL.x, uHipL.yz), kn = vec3(vColor.r > 0.5 ? uKneeL.x : -uKneeL.x, uKneeL.yz), a = kn - h;
               // (R20, REVIEW16 A3: the thigh's close is not lit at all, the sky's light too fading out up it, so
               // the thigh runs on up into the shade under you; lit, its round close read as a blue dome on each pad)
@@ -1908,7 +1924,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _S = new THREE.Vector
   _T = new THREE.Vector3(), _dir = new THREE.Vector3(), _pv = new THREE.Vector3(), _end = new THREE.Vector3();
 const _pq = new THREE.Quaternion(), _eul = new THREE.Euler(), _bq = new THREE.Quaternion();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const FOOT_ONLY = {}, HAND_ONLY = {};
+const FOOT_ONLY = {}, BOOT_ONLY = {}, HAND_ONLY = {};
 // lowest(): the order the bones are tried in (where their joints usually are, lowest first)
 const LOW_NAMES = ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'handL', 'handR', 'hipL', 'hipR', 'hips', 'elbowL', 'elbowR', 'spine', 'head', 'neck', 'chest', 'shoulderL', 'shoulderR'];
 let LOW_ORDER = null;
@@ -2139,13 +2155,16 @@ export class Humanoid {
   // your feet; now the body steps aside instead, only where it must: seeThrough()
   // tells the shader where the ball and your bat's blade are, and the body has a
   // dithered hole along your line of sight to them (and fades right at your eyes).
-  // (legs, trunk: kept for the callers; the body no longer has opacities)
-  setGhost(on) {
-    on = !!on;
-    if (!!this.ghost === on) return;
-    this.ghost = on;
+  // desk: on a monitor, whose fixed camera stands a little behind your figure's eyes: your arms whole, in
+  // their sleeves, out of the bottom of the picture (fpShift: how far under your eyes the shoulders are
+  // drawn); ended above the elbow as in the headset, the ends would hang in front of you (FP_DESK)
+  setGhost(on, desk = false) {
+    on = !!on; desk = on && !!desk;
+    if (!!this.ghost === on && !!this.ghostDesk === desk) return;
+    this.ghost = on; this.ghostDesk = desk;
     const m = this.ownMaterial(), u = this.u;
     if (on) m.defines.FP_BODY = 1; else delete m.defines.FP_BODY;
+    if (desk) m.defines.FP_DESK = 1; else delete m.defines.FP_DESK;
     m.side = on ? THREE.DoubleSide : THREE.FrontSide;
     m.transparent = false; m.alphaHash = false; m.opacity = 1; m.depthWrite = true; m.needsUpdate = true;
     this.fade = 1;
@@ -2254,17 +2273,16 @@ export class Humanoid {
 
   // A swinging (not planted) foot that dips into the turf: bend that leg
   // (IK, same knee direction, same foot orientation) so the sole clears it.
-  // pole: the knee's IK pole to keep (default: out along the knee's current direction).
-  clearFoot(side, pole = null) {
+  // pole: the knee's IK pole to keep (default: the way the knee points now, also when the leg trails behind him).
+  // boot: the boot alone is looked at, not the shin (a kneeling leg: its pad lies on the turf, its knee is lifted for that: legs.js).
+  clearFoot(side, pole = null, boot = false) {
     const ia = RIG.index[nm('ankle', side)], ik = RIG.index[nm('knee', side)];
-    const low = this.lowest(FOOT_ONLY[side] || (FOOT_ONLY[side] = [ia, ik]));
+    const low = this.lowest(boot ? BOOT_ONLY[side] || (BOOT_ONLY[side] = [ia]) : FOOT_ONLY[side] || (FOOT_ONLY[side] = [ia, ik]));
     if (low >= 0) return 0;
     const ank = this.bones[nm('ankle', side)];
     ank.getWorldQuaternion(_bq);
     ank.getWorldPosition(_T); _T.y -= low;
-    this.bones[nm('knee', side)].getWorldPosition(_v);
-    this.bones[nm('hip', side)].getWorldPosition(_v2);
-    _v.add(_v.clone().sub(_v2).setY(0).multiplyScalar(2));       // pole: out along the knee's current direction
+    if (!pole) this.bones[nm('knee', side)].getWorldPosition(_v).add(_v2.set(0, 0, 1).applyQuaternion(this.bones[nm('hip', side)].getWorldQuaternion(_pq)));
     this.ikLeg(side, _T, pole || _v);
     this.setWorldQuat(nm('ankle', side), _bq);
     return -low;
@@ -2450,9 +2468,13 @@ export class Humanoid {
     return out;
   }
   // current = lerp(snapshot, current, w)
-  blendFrom(snap, w) {
+  // sides (one per joint, kept through a blend; started afresh as it begins): each goes on turning the way it set out (anim.js slerpOn).
+  blendFrom(snap, w, sides = null) {
     if (w >= 1) return;
-    for (let i = 0, L = this.boneList; i < L.length; i++) { const q = L[i].quaternion; _bq.copy(q); q.slerpQuaternions(snap.q[i], _bq, w); }
+    for (let i = 0, L = this.boneList; i < L.length; i++) {
+      const q = L[i].quaternion; _bq.copy(q);
+      if (sides) slerpOn(q, snap.q[i], _bq, w, sides[i] ||= sameSide()); else q.slerpQuaternions(snap.q[i], _bq, w);
+    }
     this.bones.hips.position.lerpVectors(snap.hipsP, this.bones.hips.position, w);
   }
 

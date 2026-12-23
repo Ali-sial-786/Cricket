@@ -38,11 +38,15 @@ export function texturesIn(roots) {
   return [...out];
 }
 
+// A computer may also be played on its monitor, whose first-person camera has its own look at your arms
+// (setGhost's desk); a headset's own browser never draws it.
+const onPC = () => !/Quest|Pico|OculusBrowser/.test((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+
 // The material variants that only show now and then, switched on for a compile / draw; returns undo().
-function variants(game) {
+function variants(game, desk = false) {
   const me = game.playerBody && game.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
   const undo = [];
-  if (me && !me.ghost) { me.setGhost(true); undo.push(() => me.setGhost(false)); }
+  if (me && !me.ghost) { me.setGhost(true, desk); undo.push(() => me.setGhost(false)); }
   if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); undo.push(() => any.setFade(1)); }
   return () => { for (const u of undo) u(); };
 }
@@ -70,8 +74,10 @@ export function warmDraw(game) {
   const lods = Humanoid.all.map((h) => h.lod);
   try {
     for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); }
-    const unvar = variants(game);
-    try { for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); } } finally { unvar(); }
+    for (const desk of onPC() ? [false, true] : [false]) {
+      const unvar = variants(game, desk);
+      try { for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); } } finally { unvar(); }
+    }
   } finally {
     Humanoid.all.forEach((h, i) => h.setLod(lods[i]));
     r.setViewport(vp); r.setScissor(sc); r.setScissorTest(sct);
@@ -146,6 +152,7 @@ export async function warmUp(game, progress = () => {}) {
         await r.compileAsync(scene, camera);
         const unvar = variants(game);
         try { await r.compileAsync(scene, camera); } finally { unvar(); }
+        if (onPC()) { const un = variants(game, true); try { await r.compileAsync(game.playerBody.actor.h.root, camera, scene); } finally { un(); } }
         const lods = Humanoid.all.map((h) => h.lod);
         for (const h of Humanoid.all) h.setLod(1 - h.lod);
         try { await r.compileAsync(scene, camera); } finally { Humanoid.all.forEach((h, i) => h.setLod(lods[i])); }

@@ -253,7 +253,7 @@ export class Game {
       r.compile(this.scene, this.camera);
       // the figures' other looks: see-through (your own body when you bat) and fading (coming / going)
       const me = this.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
-      if (me && !me.ghost) { me.setGhost(true); r.compile(me.root, this.camera, this.scene); me.setGhost(false); }
+      if (me && !me.ghost) { for (const desk of [false, true]) { me.setGhost(true, desk); r.compile(me.root, this.camera, this.scene); } me.setGhost(false); }
       if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); r.compile(any.root, this.camera, this.scene); any.setFade(1); }
       r.compile(this.drs.group, this.camera, this.scene);    // (the review is out of the scene until it starts)
       const seen = new Set();
@@ -571,9 +571,8 @@ export class Game {
       this.rig.position.set(this.rigState.x + x + this.lookOff.x, -this.rigDrop, this.rigState.z + z + this.lookOff.z);
       this.rig.updateMatrixWorld(true);
       this.input.refreshHeadWorld();
-    } else if ((this.desktopView % 5) === 1 && this.end === 'batting') {
-      this.camera.position.set(-0.42 + x, 1.62, -0.85 + z);
-    } else if (this.end === 'bowling' && !(this.replay && this.replay.active)) this.placeDesktopCamera();   // the run-up moves the bowler's cameras
+    } else if ((this.desktopView % 5) === 1 && this.end === 'batting') this.deskEyes();
+    else if (this.end === 'bowling' && !(this.replay && this.replay.active)) this.placeDesktopCamera();   // the run-up moves the bowler's cameras
   }
 
   setRig(r) {
@@ -599,15 +598,27 @@ export class Game {
       ? [[[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]], [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
       : [[[0.7, 3.3, 7.2], [0.0, 0.9, -12]], [[-0.42, 1.62, -0.85], [0.25, 1.35, -19]], [[6.5, 1.6, -1.6], [-0.2, 0.9, -1.4]], [[0.4, 2.6, -24], [0, 0.8, -2]], [[0, 55, -10], [0, 0, -10.01]]];
     const i = this.desktopView % views.length, v = views[i];
-    // Bowling: your eyes (0) and behind you (3) come with you on the run-up.
+    // Bowling: your eyes (0) and behind you (3) come with you on the run-up. Batting: your eyes (1), deskEyes.
     const oz = this.end === 'bowling' && (i === 0 || i === 3) ? this.rigOffset.z : 0;
     c.position.set(v[0][0], v[0][1], v[0][2] + oz);
     c.lookAt(_lk.set(v[1][0], v[1][1], v[1][2] + oz));
+    if (this.end === 'batting' && i === 1) this.deskEyes();
     c.updateMatrixWorld(true);
     if (this.input) {
       this.input.desktop.batHand.set(this.settings.guardX + 0.04, 1.02, -1.25);
       this.input.desktop.bowlShoulder.set(0.6 + this.rigOffset.x, 1.55, -19.4 + (this.end === 'bowling' ? this.rigOffset.z : 0));
     }
+  }
+
+  // On a monitor, through your own eyes (camera 1, batting): they go where the crease and the pitch take you, and while the
+  // sweep key is held down to about a kneeling sweeper's (once your figure is off his feet: st.walk), looking down a little, so
+  // you see the bat come round in front of you instead of under the picture (Settings -> Sweep view drop).
+  deskEyes(dt = 0) {
+    const ses = this.session, on = this.settings.sweepDrop !== false && ses && !ses.isBowling && ses.sweepDrop && this.state === 'play' && !this.ui.menuOpen && !(this.playerBody.st.walk > 0.3) && ses.sweepDrop();
+    const u = this.deskDrop = clamp((this.deskDrop || 0) + (on ? dt / DROP_IN : -dt / DROP_OUT), 0, 1), k = u * u * u * (u * (u * 6 - 15) + 10);
+    const x = this.rigOffset.x, z = this.rigOffset.z, y = 1.62 - DESK_DROP[0] * k;
+    this.camera.position.set(-0.42 + x, y, -0.85 + z);
+    this.camera.lookAt(_lk.set(0.25 + x, y - 0.27 - DESK_DROP[1] * k, -19 + z));
   }
 
   // Where your bowling body is: your head in XR; on a monitor the bowler's
@@ -882,6 +893,7 @@ export class Game {
     this.quickSkip.update(realDt);           // (first: a press it uses is gone before anything else reads it)
     this.handleGlobalInput(dt);
     this.updateRigDrop(realDt);
+    if (!this.input.xr && (this.desktopView % 5) === 1 && this.end === 'batting' && !this.viewOverride && !(this.replay && this.replay.active) && (this.deskDrop > 0 || (this.session && this.session.sweepK > 0))) this.deskEyes(realDt);
     this.replay.update(realDt);
     // Face forward again: during replays (they move the rig), and when the next
     // ball is about to come (batting: leaving 'idle'; bowling: back to 'ready').
@@ -1077,6 +1089,8 @@ export class Game {
     if (!R.connected || !R.tracked) return;
     _batPose.p.copy(R.gripPose.p);
     _batPose.q.multiplyQuats(R.gripPose.q, this.batOffset()).normalize();
+    // (moving in the crease or down the pitch takes the mouse's hands with you, as the rig does a controller)
+    if (!this.input.xr && this.end === 'batting') { _batPose.p.x += this.rigOffset.x; _batPose.p.z += this.rigOffset.z; }
     // Bat reach (Settings -> Batting): the bat sits this far out in front of your chest from your real
     // hand (your stance is side-on, chest to the off side; it turns with the stick as your body does).
     // A controller is held closer to the body than a bat is: without it the blade hangs by your pads.
@@ -1220,16 +1234,17 @@ export class Game {
         }
       }
       if (batting || deskThird) {
-        if (this.input.xr) this.poseBatMesh();
+        this.poseBatMesh();
         this.playerBody.update(pdt || 1e-4, this.simTime, this.batMesh.position, this.batMesh.quaternion, lookBall, this.input.xr ? this.input.headPose : null,
           this.session && this.session.bodyState ? this.session.bodyState() : null, this.offHandPos(), this.input.xr ? this.lookYaw || 0 : 0,
           motionNow(this.realNow ?? this.clock, paused ? 1e-4 : this.realDt || pdt || 1e-4, this.input.xr ? this.rigDrop : 0));
       }
       // Through your own eyes you see a faint body below you (no head), so you
-      // know where your feet are in the crease.
-      const ghost = batting && this.input.xr && !behind && !this.viewOverride && !this.mr && this.settings.ownBody !== false;
-      this.playerBody.actor.h.setGhost(ghost, GHOST_LEGS);    // (solid; it steps aside from the ball and your blade: Humanoid.seeThrough)
-      if (ghost) {
+      // know where your feet are in the crease; on a monitor, the arms that hold your bat.
+      const ghost = batting && (this.input.xr ? !behind : !deskThird) && !this.viewOverride && !this.mr && this.settings.ownBody !== false;
+      this.playerBody.actor.h.setGhost(ghost, !this.input.xr);    // (solid; it steps aside from the ball and your blade: Humanoid.seeThrough)
+      if (ghost && !this.input.xr) this.playerBody.actor.h.fpShift(_fpE.set(0, -0.14, 0.12));     // (a monitor's camera is fixed, just behind your figure's head: its shoulders drawn under the picture)
+      else if (ghost) {
         // (your upper body behind your eyes, along your level gaze, eased so a glance does not swing it)
         const hq = this.input.headPose.q, fw = _fpC.set(0, 0, -1).applyQuaternion(_fpQ.set(hq.x, hq.y, hq.z, hq.w)).setY(0);
         if (fw.lengthSq() > 0.04) { fw.normalize(); _fpD.lerp(fw, Math.min(1, (pdt || 0.016) * 4)).normalize(); }
@@ -1238,7 +1253,7 @@ export class Game {
       if (ghost) { const G = this.batMesh.geometry.userData, M = this.batMesh.updateMatrixWorld() || this.batMesh.matrixWorld, bv = this.ballView.mesh.visible, live = bv && this.world.ball.active; this.playerBody.actor.h.seeThrough(bv ? this.ballView.mesh.position : null, live && _fpA.set(0, G.shY, 0).applyMatrix4(M), live && _fpB.set(0, G.toeY, 0).applyMatrix4(M)); }
       // (through your own eyes the faint body stays under you: it is where you stand)
       if (!ghost) this.playerBody.actor.h.setFade(1 - cover);
-      this.playerBody.show((deskThird || ((behind || ghost) && batting)) && (ghost || cover < 0.98));
+      this.playerBody.show((deskThird || (((behind && this.input.xr) || ghost) && batting)) && (ghost || cover < 0.98));
       this.playerBody.actor.h.replayVisible = batting && !runnerOut;      // replays show your body
       this.batReplayVisible = !runnerOut;                                 // …and your bat, unless your runner has it
       const bowling = !!(this.session && this.session.isBowling);
@@ -1362,9 +1377,9 @@ const _off = new Quat(), _tilt = new Quat(), _xAxis = new Vec3(1, 0, 0);
 const _batPose = new Pose();
 const _swRef = { x: 0, y: 0, z: 0 }, _lin = new Vec3();
 const BAT_ABOVE_TURF = 0.01;       // m: the lowest corner of your bat's toe is kept this far up while the view is dropped
+const DESK_DROP = [0.42, 2];       // the monitor's own-eyes camera while the sweep key is held: m lower, m lower where it looks (18 m off)
 const DROP_IN = 0.22, DROP_OUT = 0.3, DROP_FLOOR = 0.12;   // s the sweep's view drop takes down / back up; m your eyes may go under the kneeling height
 const _fpA = new THREE.Vector3(), _fpB = new THREE.Vector3(), _fpC = new THREE.Vector3(), _fpD = new THREE.Vector3(0, 0, -1), _fpE = new THREE.Vector3(), _fpQ = new THREE.Quaternion();   // (your blade's shoulder and toe, for your own body to stay out of your view of it)
-const GHOST_LEGS = 0.72;          // opacity of your see-through pads when you look down (boots +0.3, thighs x0.7; Humanoid.setGhost)
 const _bd = new Vec3();
 const _eq = new THREE.Quaternion();
 const _render = new Vec3();

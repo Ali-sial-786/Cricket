@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { nm, SIDES, hyp } from './anim.js';
 
+export const PAD_KNEE = 0.16;       // the knee joint above the turf with the leg down on its pad (model units)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();

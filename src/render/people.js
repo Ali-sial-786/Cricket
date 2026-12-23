@@ -5,6 +5,7 @@ import { FielderActor, BowlerActor, BatterActor } from './actors.js';
 import { poseEvery } from './humanoid.js';
 import { toV3, toQ } from './util.js';
 import { sstep, clamp, hyp } from './anim.js';
+import { settle } from './clips.js';
 import { CONFIG } from '../config.js';
 import { walkTask, stepWalk, fadeNearHead, bendAround, MERGE_BACK } from './crew.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
@@ -15,9 +16,11 @@ import { live, lastCrowd, joyAt } from './gestures.js';
 // and out as he comes back (crew.js FADE_NEAR / FADE_FAR), never in one frame.
 // An AI batter standing about keeps this far from your head.
 const STAND_CLEAR = 1.4;
+const FIRST_STRIDE = Math.PI * 11 / 6;       // (of a run: the stride's phase with the front foot down ahead of him, the back foot leaving the ground)
+const SHOT_OVER = 1.1;         // s after he has met it (or missed it): the shot is finished, he is coming up out of it
 const NO_OBS = [];
 
-const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _look = new THREE.Vector3(), _hf = new THREE.Vector3(), _ax = new THREE.Vector3(), _sw = new THREE.Vector3();
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _look = new THREE.Vector3(), _hf = new THREE.Vector3(), _sw = new THREE.Vector3();
 
 // AI striker: posed around the AIBatter's analytic bat; runs when runs are taken.
 // When you bat (runnerOnly) the same view is the runner in your kit.
@@ -26,6 +29,7 @@ export class BatterView {
     this.ai = ai;
     this.actor = new BatterActor(scene, { team: 'away', seed: 11 });
     this.pose = new Pose();
+    this._poseAt = (t, out) => this.ai.poseAt(t, out);
     this.show(false);
     this.running = null;   // {x, z, speed, heading} supplied by the running logic
     this.avoid = null;     // the player's head (world), when someone has set it
@@ -37,33 +41,23 @@ export class BatterView {
   show(v) { if (v && !this.shown && this.runnerOnly) this.actor.h.setFade(0); this.shown = v; this.actor.visible = v; if (!v) this.actor.h.replayVisible = false; }
   setTeam(team) { this.actor.h.setTeam(team); }
   obstacles(a) { return this.crew ? this.crew.obstacles(a) : NO_OBS; }
-  // The AI's swing is timed off his read of the ball. Misread badly, the bat
-  // would still be at the top of the backlift as the ball hits the stumps, the
-  // downswing coming afterwards. Drawn instead: the same swing slid in time so
-  // that it comes through just early or late (SWING_LEFT) as the ball arrives
-  // -- played and missed. Only the picture: the bat the physics sees is the
-  // AI's own (a swing that far out cannot touch the ball either way), and once
-  // the ball has hit anything (its run down the pitch reverses) the re-timing
-  // goes. The arrival is read off the ball itself, frame by frame.
-  swingTime(t, p, ball, dt) {
-    const W = this._warp || (this._warp = { t0: null, z: 0, tz: 0, ok: false, tArr: null, S: 0, off: false, fade: 1 });
-    if (W.t0 !== p.t0) { W.t0 = p.t0; W.ok = false; W.tArr = null; W.S = 0; W.off = false; W.fade = 1; }
-    const Tc = p.TcTo ?? p.Tc, zc = p.C ? p.C.z : -1.6;
-    if (ball && !W.off) {
-      if (W.ok && t > W.tz + 1e-4) {
-        const vz = (ball.z - W.z) / (t - W.tz);
-        if (vz < -1 && W.tArr != null) W.off = true;                        // (off the bat or the pad)
-        else if (vz > 5 && ball.z < zc && (W.tArr == null || t < W.tArr - 0.12)) W.tArr = t + (zc - ball.z) / vz;
-      }
-      W.z = ball.z; W.tz = t; W.ok = true;
-    }
-    let S = 0;
-    if (W.tArr != null) { const E = Tc - W.tArr; if (Math.abs(E) > SWING_FAR) S = clamp(E - Math.sign(E) * SWING_LEFT, -0.4, 0.4); }
-    W.S += clamp(S - W.S, -1.5 * dt, 1.5 * dt);
-    if (W.off) W.fade = Math.max(0, W.fade - dt / 0.25);
-    const tA = W.tArr ?? Tc, Tf = p.Tf || 0.2;
-    const w = sstep(p.t0 + 0.04, Math.max(p.t0 + 0.2, tA - 0.15), t) * (1 - sstep(Tc + Tf + 0.4, Tc + Tf + 1.1, t)) * W.fade;
-    return t + W.S * w;
+  // The AI striker is still in his shot: playing it, finishing it, getting back on guard ...
+  get playing() { return this.wasBat && !this.runnerOnly && this.actor.guardT === 0; }
+  // ... or has yet to finish it (a man who is out plays his shot before he walks off).
+  finishing(t) { return this.playing && t - this.actor._so.Tc < SHOT_OVER; }
+  // Into his stance from the way he is standing: cross-faded, the bat coming round with him.
+  settleIn() {
+    const a = this.actor, r = a.h.root;
+    this.blend = { snap: a.h.snapshot(), p: a.bat.position.clone(), q: a.bat.quaternion.clone(), t: 0, from: { x: r.position.x, z: r.position.z, heading: r.rotation.y }, sides: [] };
+  }
+  // Out of his batting into something else: cross-faded over dur s from the pose he is in, bat and all.
+  // His first step (phase: of the stride) is the back foot coming through, the front one planted where it is.
+  leaveStance(dur = 0, phase = 0) {
+    const a = this.actor;
+    if (!this.wasBat) return false;
+    a.handover(); a.phase = phase; this.wasBat = false;
+    if (dur) { a.slowNext = dur; a._batFrom.dur = dur; }
+    return true;
   }
   update(t, dt = 1 / 72, ball = null) {
     if (!this.shown) return;
@@ -72,7 +66,7 @@ export class BatterView {
     if (a.task) {
       const k = a.task;
       // (from his stance into the walk: cross-faded from the pose he was in, bat and all)
-      if (this.wasBat) { a.handover(); this.wasBat = false; a.rebase(a.h.root.position.x, a.h.root.position.z); }
+      if (this.leaveStance()) a.rebase(a.h.root.position.x, a.h.root.position.z);
       if (this._roff) { this._roff.x = this._roff.z = 0; this._roff.side = 0; }      // (his step aside is in his place now)
       if (this._bend) this._bend.on = false;
       if (k.kind === 'merge' && this.avoid) {
@@ -97,13 +91,13 @@ export class BatterView {
       a.h.replayVisible = fade > 0.5;
       a.updateMoving(dt, t, ball);
       this.wasBat = false;
-      if (there && k.kind !== 'merge') { this.justIn = k.kind === 'in'; a.task = null; a.h.setFade(1); if (!this.runnerOnly) this.blend = { snap: a.h.snapshot(), p: a.bat.position.clone(), q: a.bat.quaternion.clone(), t: 0 }; }
+      if (there && k.kind !== 'merge') { this.justIn = k.kind === 'in'; a.task = null; a.h.setFade(1); if (!this.runnerOnly) this.settleIn(); }
       return;
     }
     if (this.running) {
       // (from the shot into the run: cross-faded from the pose he was in, bat and all)
       let rx = null, rz = null;
-      if (this.wasBat) { a.handover(); this.wasBat = false; rx = a.h.root.position.x; rz = a.h.root.position.z; }
+      if (this.leaveStance(0.35, FIRST_STRIDE)) { rx = a.h.root.position.x; rz = a.h.root.position.z; }
       this.blend = null;
       a.pos.set(this.running.x, 0, this.running.z);
       // Your own runner leaves from you and comes back to you, but never through your head: his lane is
@@ -130,7 +124,7 @@ export class BatterView {
     // His side has won (the result): out of his stance, bat and arms up.
     const joy = joyAt(t);
     if (joy > 0.001) {
-      if (this.wasBat) { a.handover(); a.slowNext = 0.35; this.wasBat = false; }
+      this.leaveStance(0.35);
       this.blend = null; this.relaxed = true; a.speed = 0;
       a.updateMoving(dt, t, null, false, 0, joy);
       return;
@@ -138,25 +132,30 @@ export class BatterView {
     // Between balls he does not stand frozen in his stance: he straightens up,
     // half turns toward the bowler's end, leans on his bat, taps the pitch with
     // it now and then and looks round the field; he settles back into his
-    // stance (cross-faded, bat and all) when the next ball is coming.
-    if (this.between) {
+    // stance (cross-faded, bat and all) when the next ball is coming. His shot
+    // comes first: he finishes it and gets back on guard, and if the ball is
+    // still going then he stands up and watches it.
+    const plan = this.ai.plan, played = !!plan && t > plan.tPass && !this.playing;
+    if ((this.between && !this.playing) || (played && (this.relaxed || this.wasBat))) {
       if (!this.relaxed) {
         // (out of the stance, or in from his walk to the crease: cross-faded, taking its time)
         a.handover(); a.slowNext = 0.6; if (a._batFrom) a._batFrom.dur = 0.7;
-        this.wasBat = false; this.relaxT = 0;
+        this.wasBat = false; this.relaxT = 0; this.routine = undefined;
+      }
+      if (this.between && this.routine === undefined) {
         // what he does first: a new man takes guard; after a play-and-miss a look back and a practice
         // shot; after a boundary a twirl of the bat (and a fist pump, actors.js)
         const recent = t - lastCrowd.t < 4;
         this.routine = this.justIn ? 'guard' : recent && (lastCrowd.kind === 'beaten' || lastCrowd.kind === 'miss') ? 'beaten'
           : recent && (lastCrowd.kind === 'boundaryAgainst' || lastCrowd.kind === 'four' || lastCrowd.kind === 'six') ? 'boundary' : null;
-        this.justIn = false;
+        this.justIn = false; this.relaxT = 0;
       }
       this.blend = null;
       this.relaxT = (this.relaxT || 0) + dt;
       a.speed = 0;
       const R = this.routine, T0 = this.relaxT, O = _ro;
       O.upright = 0; O.shadow = 0; O.shadowW = 0; O.twirl = 0;
-      let tap = 0, look = null;
+      let tap = 0, look = this.between ? null : ball;
       a.turnToward(R === 'guard' ? Math.PI / 2 + 1.2 : RELAX_FACE, dt, 0.9);
       if (R === 'guard' && T0 < ROUTINE_END) {
         // bat held up straight to the umpire for his guard, then scratching his mark on the crease
@@ -181,12 +180,10 @@ export class BatterView {
     if (this.relaxed) {
       // back into his stance from the way he was standing
       this.relaxed = false;
-      this.blend = { snap: a.h.snapshot(), p: a.bat.position.clone(), q: a.bat.quaternion.clone(), t: 0 };
+      this.settleIn();
     }
-    const plan = this.ai.plan;
-    // (a swing that is going to miss by a long way is drawn re-timed: see swingTime)
-    const tr = plan && plan.shot.type !== 'leave' && plan.Tc != null && !(plan.adv > 0) ? this.swingTime(t, plan, ball, dt) : t;
-    this.ai.poseAt(tr, this.pose);
+    if (this.playing && !plan) this.settleIn();      // (the next ball asked for before he was back on guard)
+    this.ai.poseAt(t, this.pose);
     toV3(_p, this.pose.p);
     toQ(_q, this.pose.q);
     // Waiting for the bowler: not a statue. Now and then a few taps of the bat
@@ -194,50 +191,36 @@ export class BatterView {
     // gathers to bowl and he picks it up (AIBatter.setReady). Drawn only: the
     // ball is nowhere near yet.
     const ready = this.ai.tReady;
-    const wag = (!plan || t > plan.tPass + 1.5) ? 1 - (ready != null && t > ready - 0.4 ? sstep(ready - 0.4, ready - 0.1, t) : 0) : 0;
-    if (wag > 0.001) {
-      const T = t + 2.3, u = T % 3.4;
-      const a = u < 1.3 ? 0.13 * Math.max(0, Math.sin(u * Math.PI * 2.3)) * sstep(0, 0.15, u) * (1 - sstep(1.1, 1.3, u)) : 0;
-      if (a > 1e-4) { _ax.set(1, 0, 0); _q.premultiply(_wq.setFromAxisAngle(_ax, -a * wag)); }
+    let tap = 0;
+    if (ready == null || t < ready - 0.1) {
+      const u = (t + 2.3) % 3.4;
+      if (u < 1.3) tap = 0.13 * Math.max(0, Math.sin(u * Math.PI * 2.3)) * sstep(0, 0.15, u) * (1 - sstep(1.1, 1.3, u)) * (ready == null ? 1 : 1 - sstep(ready - 0.4, ready - 0.1, t));
     }
     if (plan) {
-      this._plan = this._plan || {}; Object.assign(this._plan, plan); this._plan.Tc = plan.TcTo ?? plan.Tc;
-      // how he leaves it (actors.js batProcedural): swaying out of a short one's way, a late
+      this._plan = this._plan || {}; Object.assign(this._plan, plan);
+      // how he leaves it (strokes.js): swaying out of a short one's way, a late
       // withdrawal from one close to off stump (now and then), or shouldering arms
       const I = plan.info, sh = plan.shot;
       this._plan.leaveKind = sh.type !== 'leave' || !I ? null : sh.duck ? (I.yb < 1.7 && (plan.t0 * 5.17) % 1 < 0.5 ? 'sway' : null) : I.yb > 1.15 ? 'sway'
         : I.xb > 0.05 && I.xb < 0.42 && (plan.t0 * 7.31) % 1 < 0.6 ? 'late' : 'shoulder';
-      // the late one: the bat drawn as starting down toward the ball and pulled back up (only
-      // in the picture, while the ball is still well short of him: the bat the physics sees is the AI's)
-      // shouldering arms: the bat drawn higher and further back over his shoulder than the AI
-      // holds it (only ever further from the ball's line), the shoulders turning after it
-      const lk = this._plan.leaveKind;
-      if (lk === 'shoulder' || lk === 'late') {
-        const w = sstep(plan.tCommit + 0.05, plan.tCommit + 0.4, tr) * (1 - sstep(plan.tPass + 0.4, plan.tPass + 1.1, tr));
-        if (w > 0.001) { _p.y += 0.16 * w; _p.z += 0.18 * w; _p.x -= 0.05 * w; _ax.set(1, 0, 0); _q.premultiply(_wq.setFromAxisAngle(_ax, -0.35 * w)); }
-      }
-      if (lk === 'late') {
-        const u = tr - plan.tCommit, w = u > 0 && u < 0.45 ? 0.75 * Math.sin(Math.PI * u / 0.45) : 0;
-        if (w > 0.001) { _p.y -= 0.3 * w; _p.x += 0.08 * w; _ax.set(0, 0, 1); _q.premultiply(_wq.setFromAxisAngle(_ax, -0.9 * w)); }
-      }
     }
     // He has just walked in: the bat comes round from where he carried it and
     // the body settles into the stance over a few tenths.
     const B = this.blend;
     let w = 1;
     if (B) { B.t += dt; w = sstep(0, 0.45, B.t); _p.lerpVectors(B.p, _p, w); _q.copy(B.q).slerp(toQ(_bq, this.pose.q), w); }
-    a.updateBatting(dt, _p, _q, { t: tr, plan: plan ? this._plan : null, adv: this.ai.advanceAt(tr), ball });
+    a.updateBatting(dt, _p, _q, { t, plan: plan ? this._plan : null, adv: this.ai.advanceAt(t), ball, poseAt: this._poseAt, tap });
     if (B) {
       if (w >= 1) this.blend = null;
-      else { a.h.blendFrom(B.snap, w); a.h.update(); a.h.clearFoot('L'); a.h.clearFoot('R'); a.h.syncShadow(); }
+      else {
+        if (B.from) { a.rebaseTo(B.snap, B.from); B.from = null; }          // (turned half round to the bowler's end, his stance is side on)
+        a.h.blendFrom(B.snap, w, B.sides); a.h.update(); settle(a.h); a.h.syncShadow();
+      }
     }
     this.wasBat = true;
   }
 }
-const _bq = new THREE.Quaternion(), _look2 = new THREE.Vector3(), _wq = new THREE.Quaternion();
-// Re-timing a swing that misses by a mile (BatterView.swingTime): only when the plan's contact
-// is more than SWING_FAR s from when the ball really gets there; it is then drawn SWING_LEFT s early / late.
-const SWING_FAR = 0.07, SWING_LEFT = 0.045;
+const _bq = new THREE.Quaternion(), _look2 = new THREE.Vector3();
 // The striker relaxing between balls: half turned toward the bowler's end; where he looks
 // (the bowler walking back, square leg, the off side, the pitch in front of him while he taps it).
 const RELAX_FACE = Math.PI / 2 + 0.55;

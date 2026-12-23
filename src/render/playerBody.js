@@ -6,20 +6,21 @@
 // every frame; no shot is chosen ahead of time and nothing plays on a clock:
 //
 //   1. ShotSense (shotSense.js) reads what the bat is doing: the phase of the
-//      stroke from the bat's own angle and speed, soft weights over the shots
-//      the AI batter has captures of, and how far a stroke is engaged.
+//      stroke from the bat's own angle and speed, soft weights over the
+//      strokes there are, and how far one is engaged.
 //   2. Footwork (footwork.js) keeps planted feet under your head and steps
 //      them (never slides them) when your head goes further than a body
 //      reaches, with the stroke's footwork on top.
 //   3. With no stroke the body is the side-on stance solved from the feet,
 //      your head and your hands (BatterActor.solveBody): hips back, trunk to
 //      the head, shoulders turned to the hands; right down, it kneels.
-//   4. In a stroke the pelvis, trunk, shoulders, knees and back-foot pivot
-//      come from the AI batter's captures for the weighted shots at the phase
-//      YOUR bat is in (backlift pose when the bat is in the backlift, contact
-//      pose at contact, the finish when the bat is there), placed so that the
-//      head is on your head and the legs reach the planted feet; blended with
-//      (3) by the engagement.
+//   4. In a stroke the hips, chest, lean, knees and back heel come from the
+//      strokes' own tables (strokes.js, the AI striker's), weighted, at the
+//      phase YOUR bat is in (the backlift's body while the bat is up, contact's
+//      at contact, the finish when the bat is there), placed so that the head
+//      is on your head and the legs reach the planted feet; blended with (3) by
+//      the engagement. The chest follows your hands round, but no further than
+//      a batter turns: he ends facing the bowler or midwicket.
 //   5. The gloves are put on the real bat's handle, the head looks where you
 //      look, and nothing goes under the turf (Humanoid.groundGuard).
 //
@@ -28,10 +29,10 @@
 // from them through the same code (resolve), so it shows the body you had.
 import * as THREE from 'three';
 import { BatterActor } from './actors.js';
-import { ShotSense, FAMILIES, bodyPhase, leadElbow, captureTime, SENSE } from './shotSense.js';
+import { ShotSense, FAMILIES, bodyPhase, leadElbow, SENSE } from './shotSense.js';
 import { Footwork } from './footwork.js';
-import { liftPole, steadyKnees, kneeWay } from './legs.js';
-import { shotByName, shotsReady, poseShot } from './shots.js';
+import { liftPole, steadyKnees, kneeWay, PAD_KNEE } from './legs.js';
+import { strokeRow, phaseTime, ownFeet, trunkQuat, TILT, ROW } from './strokes.js';
 import { sstep, clamp, mix, nm, SIDES, hyp } from './anim.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
@@ -40,34 +41,50 @@ const EYES = 0.11;                 // m: the eyes above the figure's head joint
 const SOFT = 0.03;                 // m: the knees are never quite locked (the head joint this far under standing height)
 const KNEEL_BAND = [0.11, 0.01];   // m: the head joint this far below an upright kneel's -> right down on the back knee; above (+) -> up
 const KNEEL_RATE = 11;             // 1/s: how quickly the kneel follows your head (critically damped)
+const SIT_BY = 0.3;                // that far down it is a kneel's legs that bend, not the hips that come down to the feet
+const ON_FOOT = 0.8, UP_IN = 0.14, DOWN_IN = 0.2;    // m/s: carried by the game faster than this he is on his feet, not on a knee; s: how long getting up for it, and going down after it, takes
 // Blade from its shoulder to its toe, along the bat's +Y from the grip point (m); leg axis to the blade's centre line at least.
 const BLADE_TOP = CONFIG.bat.gripFromHandleTop - CONFIG.bat.handleLength, BLADE_TOE = BLADE_TOP - CONFIG.bat.bladeLength, LEG_CLEAR = 0.19;
+const YIELD = 0.7, YIELD_RATE = 9;                 // m: a knee's pole gives this far at most, m/s
+const YIELD_AHEAD = 0.05, YIELD_PATH = 4;          // s: for the bat's way this far ahead, looked at in so many places
 const HIP_DOWN = 2.5;              // the pelvis moving down costs this many times moving along the ground (reachBoth)
 const HAND_TOP = 0.105;            // m up the handle from the bottom hand to the top hand (actors.js HAND_GAP)
-const CAP_IN = 0.12;               // s: the stroke's captures blend in over this once named
+const CAP_IN = 0.12;               // s: the stroke's body blends in over this once named
 const HAND_ROOM = 0.26, ROOM_LEAN = 0.12;   // m: a hand nearer its shoulder than this and the trunk leans away (by at most ROOM_LEAN)
 const KNEE_LOW = 0.3;              // m: a knee joint lower than this has its pad checked against the turf (kneesUp)
 const KNEE_MIN = 0.12;             // knee joint above the turf at least (the pad's knee roll rests on it)
+// On a monitor no head is tracked: one is made, where a batter's is for his bat (m). An arm's length to the leg side of the hands and
+// going across with them; forward over the ball as he strides to a full one (down as his feet go apart), back to a short one (deskStep);
+// in a sweep further from them (sweep: m to leg, m back, following across), in a reverse one going across to them (across).
+const DESK = { x: -0.3, followX: 0.6, sweep: [-0.18, -0.1, 0.1], across: 0.36, y: -0.12, z: -1.1, followZ: 0.15, fwd: 0.17, down: 0.07, back: 0.14, tau: 0.1 };
+const DESK_STEP = [-0.42, -0.06, 1, 1.7], DESK_FULL = [0.72, 1.0];   // s from the ball's arrival: the stride starts, lands, is held, is over; m: how high it comes, full .. short
 const SNAP_EVERY = 12;             // frames between saved solver states in the log
 const LOG_SECONDS = 24, LOG_MAX = 3200;   // the log covers what the replay tape does (24 s of game time; 120 Hz frames)
 const LOOK_RATE = 7;               // rad/s: the head turns (and nods) at most this fast
 
 const HALF_PI = Math.PI / 2, TAU = Math.PI * 2;
-const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 };
-const NB = 17;
-const TRUNK = ['hips', 'spine', 'chest'], TRUNK_RATE = 10;     // rad/s: the captured trunk turns at most this fast (steadyTrunk)
-const HIP_TWIST = [-0.6, 0.9];     // rad: the hips' turn from the way the feet point, at most (closed .. open; hipsToFeet)
-const KNEE_RATE = 7;               // rad/s: a knee's bend direction turns at most this fast (kneesUp)
-const SPINE_TWIST = 0.6;           // rad: of what the hips may not turn, the spine takes at most this much
+const BACK_FOOT = new Set(['back_defence', 'back_foot_punch', 'square_cut', 'late_cut', 'pull', 'hook']);
+const REACH_AHEAD = 0.03;          // s: the trunk leans, and the pelvis goes, for hands that will be out of reach this soon
+const NO_LEAN = [0, 0], NO_SHIFT = { along: 0, down: 0 }, _ahead = new THREE.Vector3();
+const RAD = Math.PI / 180;
+// Which way hips and chest may face (deg: 0 side-on, 90 chest on to the bowler) and how fast they get there. However the bat goes
+// round, he ends facing the bowler or midwicket, never with his back to the off side.
+const HIP_TWIST = [-34, 52];       // the hips from the way the feet point, at most (closed .. open)
+const CHEST_TWIST = 48;            // the chest from the hips, at most
+const CHEST_AT = [-42, 100], CHEST_FAR = 12;     // the chest, at most; this much further round for a bat out of the arms' reach
+const HANDS_FREE = 0.6, HANDS_BEHIND = [2.3, 3]; // rad: the hands this far round from the chest need no turn; right behind it, there is no way to turn
+// (deg, m, rad /s: a row's hips, chest, leans, weight, height, back heel, knees and their way: strokes.js strokeRow)
+const ROW_RATE = [0, 560, 620, 260, 260, 9, 9, 5, 9, 300];
+const BACK_LEG = 0.915;            // of its length: the back leg in a drive at least (a knee of 132 deg)
+const KNEE_RATE = 10;              // rad/s: a knee's bend direction turns at most this fast (kneesUp)
 
 const _ax = new THREE.Vector3(), _fc = new THREE.Vector3(), _Hj = new THREE.Vector3(), _bp = new THREE.Vector3(), _bq = new THREE.Quaternion();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
-const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
-const _P = new THREE.Vector3(), _yp = new THREE.Vector3(), _hf = new THREE.Vector3(), _kp = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+const _P = new THREE.Vector3(), _yp = new THREE.Vector3(), _hf = new THREE.Vector3();
 const _sg = new THREE.Vector3(), _so = new THREE.Vector3(), _hd = new THREE.Vector3(), _qt = new THREE.Quaternion();
 const _dh = new THREE.Vector3(), _dg = new THREE.Vector3(), _do = new THREE.Vector3();
 const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
-const yawOf = (q) => { _e.set(0, 0, 1).applyQuaternion(q); return Math.atan2(_e.x, _e.z); };
 const v3 = () => new THREE.Vector3(), q4 = () => new THREE.Quaternion();
 
 // Plain data (objects, arrays, numbers, strings, booleans, null) copied into dst, reusing dst's objects and
@@ -120,7 +137,7 @@ const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, 
 const logEntry = () => ({
   t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null, arm: null,
   _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(), _arm: [0.5, 0.5],
-  _extra: { sweep: null, hit: null, crease: null, live: null }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
+  _extra: { sweep: null, hit: null, crease: null, live: null, step: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
 });
 const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
 const xyz = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; return o; };
@@ -142,22 +159,21 @@ export class PlayerBodyView {
     this._states = Array.from({ length: STATE_POOL }, () => ({ sense: null, feet: null, st: null, tw: null, roll: null, eb: null, _tw: null, _roll: null, _eb: null, _pb: null })); this._si = 0;
     this.visible = false;
     this.actor.visible = false;
-    this.pat = null;                    // each capture's footwork (see patterns())
     { // hip joints to the head joint, standing (model units)
       const h = this.actor.h; h.reset(); h.update();
       this.actor.trunkUp = (h.worldPos('head', v3()).y - h.worldPos('hipL', v3()).y) / h.root.scale.x;
     }
     // scratch
     this.N = { aL: v3(), aR: v3(), qL: q4(), qR: q4(), pL: v3(), pR: v3() };
-    this.M = { H: v3(), hd: v3(), kL: v3(), kR: v3(), aL: v3(), aR: v3(), hL: v3(), hR: v3(), qL: q4(), qR: q4(), tL: v3(), tR: v3(), pL: v3(), pR: v3(), oL: v3(), oR: v3() };
-    this.acc = { q: Array.from({ length: NB }, () => new THREE.Quaternion()), p: v3() };
+    this.M = { H: v3(), hd: v3(), aL: v3(), aR: v3(), hL: v3(), hR: v3(), qL: q4(), qR: q4(), tL: v3(), tR: v3(), pL: v3(), pR: v3(), oL: v3(), oR: v3() };
+    this._row = new Array(ROW).fill(0); this._r1 = new Array(ROW).fill(0);
     this.reset();
   }
 
   // Everything the solver remembers (plain data).
   reset() {
     this.sense.reset(); this.feet.reset();
-    this.st = { u: {}, kneel: 0, kneelK: 0, kneelD: 0, kneelV: 0, toeR: 0, kd: { L: null, R: null }, trunk: null, turn: 0, rel: 0, relOk: false, look: 0, lookP: 0, lookN: 0, desk: null, n: 0, out: null, yield: { L: [0, 0], R: [0, 0] } };
+    this.st = { u: {}, kneel: 0, kneelK: 0, down: [0, 0], duck: [0, 0], tall: 0.8, kd: { L: null, R: null }, row: null, turn: 0, look: 0, lookP: 0, lookN: 0, desk: null, n: 0, out: null, yield: { L: [0, 0, 0, 0], R: [0, 0, 0, 0] }, batWas: null, walk: 0, reach: [0, 0, 0, 0, 0, 0] };
     this.actor._tw = null; this.actor._eb = null; this.actor._roll = null;
     this.log.length = 0;
     this.gen = (this.gen || 0) + 1;     // (a replay re-solve begun before this has nothing left to make)
@@ -242,6 +258,9 @@ export class PlayerBodyView {
       x.hit = extra.hit ? ((e._hit.t = extra.hit.t), e._hit) : null;
       x.crease = extra.crease ? (e._crease = copyInto(e._crease, extra.crease)) : null;
       x.live = extra.ball ? !!extra.ball.live : extra.live ?? null;
+      x.step = head ? 0 : deskStep(extra.ball, t);
+      const m = extra.moved, go = extra.going;
+      x.mx = m ? m.x : 0; x.mz = m ? m.z : 0; x.vx = go ? go.x : 0; x.vz = go ? go.z : 0; x.left = extra.ahead || 0;
       e.extra = x;
     } else e.extra = null;
     e.sc = h.root.scale.x; e.turn = turn || 0; e.arm = null;
@@ -355,28 +374,6 @@ export class PlayerBodyView {
     this.setArms([mix(ka[0], kb[0], k), mix(ka[1], kb[1], k)]);
   }
 
-  // Each capture's footwork: where its feet are at contact against its own
-  // stance (m for the unscaled figure, world axes with the figure side-on)
-  // and how far each foot has turned.
-  patterns() {
-    if (this.pat) return this.pat;
-    if (!shotsReady()) return null;
-    const A = this.actor, h = A.h, sc = h.root.scale.x, out = {};
-    A.heading = HALF_PI; A.apply();
-    const get = (s, time) => {
-      h.reset(); poseShot(h, s, time); h.update();
-      return { L: h.worldPos('ankleL', v3()), R: h.worldPos('ankleR', v3()), yL: yawOf(h.bones.ankleL.getWorldQuaternion(_q)), yR: yawOf(h.bones.ankleR.getWorldQuaternion(_q)) };
-    };
-    for (const name of FAMILIES) {
-      const s = shotByName(name);
-      if (!s) continue;
-      const a = get(s, 0), c = get(s, s.events.contact);
-      out[name] = { Lx: (c.L.x - a.L.x) / sc, Lz: (c.L.z - a.L.z) / sc, Rx: (c.R.x - a.R.x) / sc, Rz: (c.R.z - a.R.z) / sc, yawL: angDiff(a.yL, c.yL), yawR: angDiff(a.yR, c.yR) };
-    }
-    h.reset();
-    return (this.pat = out);
-  }
-
   // The solver: one frame's inputs -> the pose. Live and replay both come through here.
   solve(e) {
     // (rates and speeds on the real motion clock; entries logged without one are on the game clock)
@@ -386,13 +383,26 @@ export class PlayerBodyView {
     // the way your stance faces: side-on, turned by the stick
     const th = e.turn || 0, heading = HALF_PI + th;
     st.n++;
-    // ---- your head (on a monitor there is none: one that stands in the stance and goes a little with the bat)
-    let hp, hq = null;
+    // ---- your head (on a monitor there is none: a batter's, for where the bat is and the ball he is playing)
+    let hp, hq = null, step = 0, to = null;
     if (e.head) { hp = e.head.p; hq = e.head.q; } else {
-      const tx = clamp(-0.08 + 0.25 * (bp.x - 0.1), -0.4, 0.3), tz = clamp(-1.17 + 0.3 * (bp.z + 1.05), -1.6, -0.8);
-      const D = st.desk || (st.desk = { x: tx, z: tz }), k = Math.min(1, dt / 0.15);
-      D.x += (tx - D.x) * k; D.z += (tz - D.z) * k;
-      hp = { x: D.x, y: standJ + EYES - 0.12, z: D.z };
+      // (his stride: to the ball on its way, else the way the stroke he is seen to play goes)
+      const was = st.out, by = (e.extra && e.extra.step) || 0;
+      if (was) for (let i = 0; i < FAMILIES.length; i++) step += was.weights[i] * was.engage * (BACK_FOOT.has(FAMILIES[i]) ? -1 : 1);
+      step = by + (1 - Math.abs(by)) * step;
+      const S = e.extra && e.extra.sweep, sw = S ? S.k : 0, W = DESK.sweep;      // (a sweep goes round in front of him, and he goes to it)
+      const mx = (e.extra && e.extra.mx) || 0, mz = (e.extra && e.extra.mz) || 0;  // (how far you have moved in the crease, or come down the pitch: all of it goes with you)
+      const F = Math.max(sw, step), B = Math.max(0, -step) * (1 - sw);
+      const tx = clamp(DESK.x + (W[0] + (S && S.reverse ? DESK.across : 0)) * sw + mix(DESK.followX, W[2], sw) * clamp(bp.x - mx, -0.2, 0.45), -0.75, 0.2);
+      const tz = clamp(DESK.z + DESK.followZ * (bp.z - mz + 1.25), -1.6, -0.8) + W[1] * sw - DESK.fwd * F + DESK.back * B;
+      // (lower as his feet go apart)
+      const f = this.feet.s, ty = DESK.y - (f.init ? DESK.down * sstep(0.45, 0.8, hyp(f.L.x - f.R.x, f.L.z - f.R.z)) : 0);
+      const D = st.desk || (st.desk = { x: tx, y: ty, z: tz, sw: 0 }), k = Math.min(1, dt / DESK.tau);
+      D.x += (tx - D.x) * k; D.y += (ty - D.y) * k; D.z += (tz - D.z) * k;
+      hp = { x: D.x + mx, y: standJ + EYES + D.y, z: D.z + mz };
+      // (going down into a sweep: where he is going, all the way)
+      if (sw > 0 && sw >= D.sw) { to = this._to || (this._to = { x: 0, z: 0 }); to.x = tx + mx; to.z = tz + mz + (1 - sw) * (W[1] - DESK.fwd); }
+      D.sw = sw;
     }
     _ax.set(0, 1, 0).applyQuaternion(bq);
     _fc.set(0, 0, 1).applyQuaternion(bq);
@@ -414,56 +424,53 @@ export class PlayerBodyView {
     }
     const o = dt > 5e-4 || !st.out ? this.sense.update(mt, dt, shp, ssg, _ax, sso, { sweep: ex ? ex.sweep : null, hitT: ex && ex.hit ? ex.hit.t : null, simT: e.t, live: ex ? ex.live ?? null : null, face: _fc }) : st.out;
     st.out = { state: o.state, phase: o.phase, engage: o.engage, leader: o.leader, weights: o.weights, quiet: o.quiet, offOn: o.offOn };
-    const E = shotsReady() ? o.engage : 0;
+    const E = o.engage;
     const Hj = _Hj.set(hp.x, Math.min(hp.y - EYES, standJ - SOFT), hp.z);
     // ---- right down: onto the back knee as far as your head is below what an upright kneel reaches
     // (getting up begins as soon as a kneeling body could no longer have its head where yours is),
     // and whenever the sweep button is held, however you are standing yourself
-    const btn = ex && ex.sweep ? ex.sweep.k : 0;
+    // (coming down the pitch to slog-sweep, or walking back: on his feet as long as he is carried along, down as he gets there)
+    const vx = (ex && ex.vx) || 0, vz = (ex && ex.vz) || 0, carried = hyp(vx, vz) > ON_FOOT;
+    st.walk = clamp((st.walk || 0) + (carried ? dt / UP_IN : -dt / DOWN_IN), 0, 1);
+    const down = 1 - sstep(0, 1, st.walk), btn = (ex && ex.sweep ? ex.sweep.k : 0) * down;
     const kneelTop = (A.kneelHipY + A.spineLen) * sc + KNEEL_BAND[1];
-    st.kneel = Math.max(sstep(kneelTop, kneelTop - KNEEL_BAND[0], Hj.y), btn);
-    // (critically damped; the button's own hold - already a smooth ramp - is followed at once going down)
-    { const om = KNEEL_RATE, acc = om * om * (st.kneel - st.kneelD) - 2 * om * st.kneelV; st.kneelV += acc * dt; st.kneelD = clamp(st.kneelD + st.kneelV * dt, 0, 1); }
-    st.kneelK = Math.max(st.kneelD, btn);
+    st.kneel = Math.max(sstep(kneelTop, kneelTop - KNEEL_BAND[0], Hj.y) * down, btn);
+    // (the button's own hold - already a smooth ramp - is followed at once going down)
+    st.kneelK = Math.max(damped(st.down, st.kneel, dt), btn);
     // (held the button: the head the body is solved to comes down with the kneel to a sweeper's - the
-    // figure's head goes below yours, the gloves stay on your bat; let go and it comes back up to yours)
-    const bk = Math.min(btn, st.kneelK);
-    if (bk > 0) { const hy = (A.kneelHipY + A.spineLen * (ex.sweep.slog ? 0.9 : 0.8)) * sc; if (hy < Hj.y) Hj.y += (hy - Hj.y) * bk; }
+    // figure's head goes below yours, the gloves stay on your bat; let go and it comes back up to yours as he gets up)
+    const bk = Math.max(damped(st.duck, btn, dt), btn);
+    if (ex && ex.sweep) st.tall = ex.sweep.slog ? 0.9 : 0.8;
+    if (bk > 0) { const hy = (A.kneelHipY + A.spineLen * st.tall) * sc; if (hy < Hj.y) Hj.y += (hy - Hj.y) * bk; }
     const crouch = Math.max(0, standJ - Hj.y);
-    // ---- the captures in play: each at the time in it that matches the bat's phase
-    const list = this._list || (this._list = []);
+    // ---- the strokes in play: each at the time in it that matches the bat's phase
+    const list = this._list || (this._list = []), pool = this._pool || (this._pool = FAMILIES.map(() => ({ u: 0, w: 0, name: '' })));
     list.length = 0;
-    const pats = this.patterns();
     let pat = null, upright = 0;
-    if (E > 0.002 && pats) {
+    if (E > 0.002) {
       let sum = 0;
       for (let i = 0; i < FAMILIES.length; i++) {
-        const name = FAMILIES[i], w = o.weights[i], s = w > 0.03 ? shotByName(name) : null;
-        if (!s) { delete st.u[name]; continue; }
-        const uT = captureTime(bodyPhase(name, o.phase), s.events);
+        const name = FAMILIES[i], w = o.weights[i];
+        if (!(w > 0.03)) { delete st.u[name]; continue; }
+        const uT = phaseTime(bodyPhase(name, o.phase));
         let u = st.u[name];
         u = u == null || E < 0.02 ? uT : u + clamp(uT - u, -SENSE.uRate * dt, SENSE.uRate * dt);
         st.u[name] = u;
-        list.push({ s, u, w, name }); sum += w;
+        const c = pool[list.length]; c.u = u; c.w = w; c.name = name;
+        list.push(c); sum += w;
       }
       if (sum > 0) {
         pat = this._pat || (this._pat = {});
         pat.Lx = pat.Lz = pat.Rx = pat.Rz = pat.yawL = pat.yawR = 0;
         for (const c of list) {
           c.w /= sum;
-          const p = pats[c.name];
-          for (const k of ['Lx', 'Lz', 'Rx', 'Rz', 'yawL', 'yawR']) pat[k] += p[k] * c.w * (k[0] === 'y' ? 1 : sc);
+          const f = ownFeet(c.name), k = c.w * sc;
+          pat.Lx += f[0] * k; pat.Lz -= f[1] * k; pat.Rx += f[2] * k; pat.Rz -= f[3] * k; pat.yawL += f[4] * c.w;
           upright += leadElbow(c.name) * c.w;
         }
-        // (capped: the head, not the capture, says how far you have gone)
-        const cl = (x, z, m) => { const l = hyp(x, z); return l > m ? m / l : 1; };
-        let k = cl(pat.Lx, pat.Lz, 0.35); pat.Lx *= k; pat.Lz *= k;
-        k = cl(pat.Rx, pat.Rz, 0.2); pat.Rx *= k; pat.Rz *= k;
-        // (the captures come from video: their feet's turn is rough, so only some of it)
-        pat.yawL = clamp(pat.yawL * 0.6, -0.3, 0.7); pat.yawR = clamp(pat.yawR * 0.5, -0.3, 0.7);
       } else list.length = 0;
-    } else { for (const k of Object.keys(st.u)) delete st.u[k]; st.toeR = 0; st.trunk = null; st.handYaw = null; st.turn = 0; st.relOk = false; }
-    // (the captures come in from nothing once a shot is first named: the engagement may be under way by then)
+    } else { for (const k of Object.keys(st.u)) delete st.u[k]; st.row = null; st.handYaw = null; st.turn = 0; }
+    // (the stroke comes in from nothing once a shot is first named: the engagement may be under way by then)
     st.capIn = list.length ? Math.min(1, (st.capIn || 0) + dt / CAP_IN) : 0;
     const Eb = E * sstep(0, 1, st.capIn);
     // ---- the feet
@@ -473,8 +480,8 @@ export class PlayerBodyView {
     const hipUp = Hj.y - A.trunkUp * sc * 0.95 - h.ankleHeight * sc;
     const maxStride = 2 * Math.sqrt(Math.max(0, legLen * legLen - hipUp * hipUp));
     const FI = this._fi || (this._fi = { pinAt: { z: 0, k: 0 } }), pinned = cr && cr.z != null && cr.pin > 0;     // (the footwork's inputs and answer: the same objects every frame)
-    FI.hx = Hj.x; FI.hz = Hj.z; FI.crouch = crouch; FI.quiet = o.quiet; FI.engage = Eb; FI.pat = pat; FI.turn = list.length ? st.turn * Eb : 0; FI.heading = th;
-    FI.kneel = st.kneelK; FI.maxStride = maxStride; FI.pin = pinned ? FI.pinAt : null; FI.stumpsZ = PITCH.battingStumpsZ;
+    FI.hx = Hj.x; FI.hz = Hj.z; FI.crouch = crouch; FI.quiet = o.quiet; FI.engage = Math.max(Eb, Math.abs(step)); FI.pat = pat || (step ? this.deskFeet(step, sc) : null); FI.turn = list.length ? st.turn * Eb : 0; FI.heading = th;
+    FI.kneel = st.kneelK; FI.carried = carried; FI.vx = vx; FI.vz = vz; FI.left = (ex && ex.left) || 0; FI.low = (ex && ex.sweep && ex.sweep.k) || 0; FI.to = to; FI.maxStride = maxStride; FI.pin = pinned ? FI.pinAt : null; FI.stumpsZ = PITCH.battingStumpsZ;
     if (pinned) { FI.pinAt.z = cr.z; FI.pinAt.k = cr.pin; }
     const F = this.feet.update(dt, FI, this._fo || (this._fo = Footwork.outObject()));
     // ---- no stroke: the stance, from the feet, your head and your hands
@@ -487,19 +494,23 @@ export class PlayerBodyView {
     _yp.copy(bp);
     if (e.off && o.offOn < 0.5) _yp.lerp(_a.set(e.off.x, e.off.y, e.off.z), 0.3 * (1 - 2 * o.offOn));
     const yawL = HALF_PI + F.L.yaw, yawR = HALF_PI + F.R.yaw;
-    A.solveBody({ heading, weight, head: Hj, batPos: bp, batQuat: bq, elbowUp: 0, heel: 0, sweep: st.kneelK > 0.01 ? { k: st.kneelK, planted: true } : null, swing: null, t: mt, yawL, yawR, noGrip: true, noLegClear: true, yawPoint: _yp });
-    // (a leg that cannot reach its foot, e.g. you stood up out of a lunge before the foot has come back: sit until it does)
-    if (st.kneelK < 0.01) {
+    A.solveBody({ heading, weight, head: Hj, batPos: bp, batQuat: bq, elbowUp: 0, heel: 0, sweep: st.kneelK > 0.01 ? { k: st.kneelK, planted: true } : null, t: mt, yawL, yawR, noGrip: true, noLegClear: true, yawPoint: _yp, closed: -0.75 });
+    // (a leg that cannot reach its foot, e.g. you stood up out of a lunge before the foot has come back: sit until it does;
+    // getting up off the knee, more and more)
+    const sit = 1 - sstep(0, SIT_BY, st.kneelK);
+    if (sit > 0) {
       h.update();
       let drop = 0;
       for (const sd of SIDES) {
         const hj = h.worldPos(nm('hip', sd), _a), f = sd === 'L' ? F.L : F.R, T = _b.set(f.x, f.y + h.ankleHeight * sc, f.z);
         const d = hj.distanceTo(T), over = d - legLen * 0.995;
-        if (over > 0) drop = Math.max(drop, over * d / Math.max(0.3, hj.y - T.y));
+        if (over > 0) drop = Math.max(drop, over * d / Math.max(0.3, hj.y - T.y) * sit);
       }
       if (drop > 0) { h.bones.hips.position.y -= Math.min(drop, 0.3) / sc; A.plantFeetYaw(A.footL, A.footR, yawL, yawR); h.update(); h.clearFoot('L', A._poleL); h.clearFoot('R', A._poleR); }
     }
-    // ---- a stroke: the AI batter's body for it, at the bat's phase, on your head and your feet
+    // (right down, a kneeler's trunk leans to where yours has its head, as his stroke's will)
+    if (st.kneelK > 0.01) this.leanTo(Hj, 0.4 * st.kneelK);
+    // ---- a stroke: its body (strokes.js) at the bat's phase, on your head and your feet
     let elbowUp = 0, poleL = A._poleL, poleR = A._poleR;
     if (list.length) {
       h.update();
@@ -512,7 +523,7 @@ export class PlayerBodyView {
         const yw = sd === 'L' ? yawL : yawR;
         kneeWay(p, yw);
       }
-      this.strokeBody(list, F, Hj, bp, bq, yawL, yawR, dt);
+      this.strokeBody(list, F, Hj, bp, bq, th, yawL, yawR, dt);
       h.update();
       h.worldPos('ankleL', M.aL); h.worldPos('ankleR', M.aR);
       h.bones.ankleL.getWorldQuaternion(M.qL); h.bones.ankleR.getWorldQuaternion(M.qR);
@@ -529,7 +540,7 @@ export class PlayerBodyView {
           h.ikLeg(sd, tgt, M[nm('o', sd)].copy(mid.addScaledVector(_d, 0.6)));
           h.setWorldQuat(nm('ankle', sd), _q.copy(N[nm('q', sd)]).slerp(M[nm('q', sd)], Eb));
         }
-        h.update(); h.clearFoot('L', M.oL); h.clearFoot('R', M.oR);
+        h.update(); h.clearFoot('L', M.oL); h.clearFoot('R', M.oR, st.kneelK > 0);
         // (the blend of two trunks does not keep the head on yours: aimed at it again)
         this.leanTo(Hj, 0.4);
       }
@@ -537,7 +548,12 @@ export class PlayerBodyView {
       // front elbow up and leading through an upright-bat front-foot stroke
       elbowUp = Eb * upright * sstep(1, 1.8, o.phase) * (1 - 0.6 * sstep(2, 2.8, o.phase));
     }
-    this.yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt);
+    // (the hands a moment from now, for the trunk that goes after them: your own way with them, not the game's with you)
+    const mx = (ex && ex.mx) || 0, mz = (ex && ex.mz) || 0, w = st.batWas;
+    if (w && dt > 1e-4 && dt < 0.05) { _ahead.set(bp.x - mx - w[0], bp.y - w[1], bp.z - mz - w[2]).multiplyScalar(REACH_AHEAD / dt); if (_ahead.length() > 0.15) _ahead.setLength(0.15); }
+    else { _ahead.set(0, 0, 0); st.reach.fill(0); }
+    A.reachEase = st.reach; A.reachAhead = _ahead;
+    this.yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt, mx, mz);
     A._gframe = st.n; A._gdt = dt;          // (gripBat's hand roll / forearm twist limits are per second, from last frame's)
     if (this.debug) { h.update(); this.debug.pre = h.worldPos('head', _a).distanceTo(Hj); }
     // ---- the gloves on the handle; the head looking where you look
@@ -551,13 +567,20 @@ export class PlayerBodyView {
     // (lifted clear of the turf: the gloves go back on the handle; the arms only, the trunk has leant already)
     if (h.guardLift > 0.002) {
       const lm = A.leanMax, rl = A.reachLimit;
-      A.leanMax = NO_LEAN; A.reachLimit = NO_SHIFT;
+      A.leanMax = NO_LEAN; A.reachLimit = NO_SHIFT; A.reachEase = undefined;
       A.gripBat(bp, bq, elbowUp, gripAcross);
       A.leanMax = lm; A.reachLimit = rl;
     }
   }
 
-  // Limit the actual shoulder turn after blending the capture with the
+  // On a monitor, before the bat has said which stroke it is: the feet of a stride to a full ball (step > 0) or back to a short one.
+  deskFeet(step, sc) {
+    const f = ownFeet(step > 0 ? 'straight_drive' : 'back_foot_punch'), p = this._dpat || (this._dpat = {});
+    p.Lx = f[0] * sc; p.Lz = -f[1] * sc; p.Rx = f[2] * sc; p.Rz = -f[3] * sc; p.yawL = f[4]; p.yawR = 0;
+    return p;
+  }
+
+  // Limit the actual shoulder turn after blending the stroke's body with the
   // tracking solve. Turn around the spine-to-head line, keeping the tracked
   // head in place. Remember the shoulder line relative to the rig so a snap
   // turn carries the whole batter around together.
@@ -611,57 +634,50 @@ export class PlayerBodyView {
     return (this._gripAcross ||= v3()).copy(across);
   }
 
-  // The weighted captures' body, placed for you: the pelvis where your head
-  // (less the capture's trunk) puts it, held over the feet and low enough for
-  // the legs to reach them; the trunk leaning the rest of the way to your
-  // head; the legs on the planted feet, knees bending the capture's way; the
-  // back foot up on its toe when the capture's is; the shoulders turned a
-  // little further to the hands if they need it.
-  strokeBody(list, F, Hj, bp, bq, yawL, yawR, dt) {
-    const A = this.actor, h = A.h, sc = h.root.scale.x, M = this.M, acc = this.acc;
-    h.reset();
-    A.apply();
-    // blend the captures' poses (trunk and legs; the arms are solved onto the bat later)
-    let first = true;
-    for (const c of list) {
-      poseShot(h, c.s, c.u);
-      if (first) { for (let k = 0; k < NB; k++) scaleQ(acc.q[k].copy(h.boneList[k].quaternion), c.w); acc.p.copy(h.bones.hips.position).multiplyScalar(c.w); first = false; continue; }
-      for (let k = 0; k < NB; k++) {
-        const q = h.boneList[k].quaternion, a = acc.q[k], sgn = (a.x * q.x + a.y * q.y + a.z * q.z + a.w * q.w) < 0 ? -c.w : c.w;
-        a.x += q.x * sgn; a.y += q.y * sgn; a.z += q.z * sgn; a.w += q.w * sgn;
-      }
-      acc.p.addScaledVector(h.bones.hips.position, c.w);
-    }
-    for (let k = 0; k < NB; k++) h.boneList[k].quaternion.copy(acc.q[k]).normalize();
-    h.bones.hips.position.copy(acc.p);
-    this.steadyTrunk(dt);
-    this.hipsToFeet(yawL, yawR);
-    h.update();
-    h.worldPos('hips', M.H); h.worldPos('head', M.hd);
+  // The weighted strokes' body (strokes.js: the AI striker's own tables), placed for you: hips, chest and lean as the stroke has
+  // them at your bat's phase, the shoulders turned a little further to the hands if they need it, but only as far as a batter
+  // turns; the pelvis where your head puts it, held over the feet and low enough for the legs to reach them; the trunk leaning
+  // the rest of the way to your head; the back foot up on its toe as the weight goes through.
+  strokeBody(list, F, Hj, bp, bq, th, yawL, yawR, dt) {
+    const A = this.actor, h = A.h, sc = h.root.scale.x, M = this.M, st = this.st, to = this._row, one = this._r1;
+    to.fill(0);
+    for (const c of list) { strokeRow(c.name, c.u, one); for (let i = 1; i < ROW; i++) to[i] += one[i] * c.w; }
+    // (no faster than a body turns: a change of shot half way never pops it)
+    const r = st.row;
+    if (!r || !(dt > 0 && dt < 0.1)) st.row = to.slice();
+    else for (let i = 1; i < ROW; i++) r[i] += clamp(to[i] - r[i], -ROW_RATE[i] * dt, ROW_RATE[i] * dt);
+    const R = st.row, kneel = sstep(0, 1, st.kneelK);
+    st.turn = R[1] * RAD;                       // (the feet pivot after the hips)
+    const feet = ((yawL + yawR) / 2 - HALF_PI - th) / RAD, hips = clamp(R[1], feet + HIP_TWIST[0], feet + HIP_TWIST[1]);
+    h.reset(); A.apply(); h.update();
+    let chest = R[2];
+    this.trunk(R[3], R[4], hips, chest, th);
+    // the shoulders turned toward hands that are further round than the arms go in front of this chest, all the way when they are out
+    // of reach. (Where he will be with his head on yours. Above the chest or behind it the hands have no bearing: no turn.)
+    const at = _P.copy(Hj).sub(h.worldPos('head', _a));
+    const ch = h.worldPos('chest', _a).add(at), dx = bp.x - ch.x, dz = bp.z - ch.z;
+    _c.set(0, HAND_TOP, 0).applyQuaternion(bq).add(bp);
+    const reach = A.armLen * sc / A.armScale0 + 0.06;
+    const over = sstep(0, 0.12, Math.max(h.worldPos('shoulderR', _d).add(at).distanceTo(bp), h.worldPos('shoulderL', _e).add(at).distanceTo(_c)) - reach);
+    const gap = angDiff(HALF_PI + th + chest * RAD, Math.atan2(dx, dz)), round = Math.abs(gap);
+    const turn = Math.sign(gap) * Math.min(1.2, Math.max(0, round - HANDS_FREE * (1 - over)) * mix(0.6, 1, over)) * sstep(0.02 * sc, 0.08 * sc, hyp(dx, dz)) * (1 - sstep(HANDS_BEHIND[0], HANDS_BEHIND[1], round));
+    const lo = Math.max(CHEST_AT[0], hips - CHEST_TWIST), hi = Math.min(CHEST_AT[1] + CHEST_FAR * over, hips + CHEST_TWIST);
+    const want = (clamp(chest + turn / RAD, Math.min(lo, chest), Math.max(hi, chest)) - chest) * RAD, was = st.handYaw ?? want;
+    st.handYaw = was + clamp(want - was, -6 * dt, 6 * dt);
+    chest += st.handYaw / RAD;
+    this.trunk(R[3], R[4], hips, chest, th);
+    h.worldPos('hips', M.H); h.worldPos('head', M.hd); h.worldPos('hipL', M.hL); h.worldPos('hipR', M.hR);
+    // ankles: on the planted feet, the back one pivoting on the ball of the foot as its heel comes up (as plantFeetYaw); right
+    // down, round on its toe (BatterActor.kneelFoot)
+    let toe = R[7];
+    M.tL.set(F.L.x, h.ankleHeight * sc + F.L.y, F.L.z);
+    A.kneelFoot(F.R, yawR, toe, kneel, M.tR);
+    // the way the knees bend: over the toes; in a drive down the pitch over the ball, the back knee turning in after it
     for (const sd of SIDES) {
-      h.worldPos(nm('knee', sd), M[nm('k', sd)]); h.worldPos(nm('ankle', sd), M[nm('a', sd)]); h.worldPos(nm('hip', sd), M[nm('h', sd)]);
-      h.bones[nm('ankle', sd)].getWorldQuaternion(M[nm('q', sd)]);
-      // the way the capture bends this knee
-      const p = M[nm('p', sd)].copy(M[nm('k', sd)]).sub(_a.addVectors(M[nm('h', sd)], M[nm('a', sd)]).multiplyScalar(0.5)), yw = sd === 'L' ? yawL : yawR;
-      kneeWay(p, yw);
-      // A planted pad tracks its toes. A video taken side-on loses the knee's
-      // depth, especially as a cross-bat shot turns through the line. Keep
-      // the capture's wider bend when down on a knee for the sweep.
-      _b.set(Math.sin(yw), 0, Math.cos(yw));
-      p.lerp(_b, 0.65 * (1 - this.st.kneelK)).normalize();
+      const yw = sd === 'L' ? yawL : yawR, k = R[8] * (sd === 'L' ? 0.85 : 0.7), w = yw + angDiff(yw, HALF_PI + th + (sd === 'L' ? R[9] : 70) * RAD) * k;
+      M[nm('p', sd)].set(Math.sin(w), 0, Math.cos(w));
     }
-    const ankleY = h.ankleHeight * sc;
-    // ankles: on the planted feet; the back foot up on its toe as far as the capture's heel is up
-    // (pivoting on the ball of the foot, as plantFeetYaw: the ankle rises and goes forward over the toe)
-    const toeLen = h.toeLength * sc, st = this.st;
-    const toeT = Math.asin(clamp((M.aR.y - ankleY - 0.012 * sc) / toeLen, 0, 0.75));
-    st.toeR += clamp(toeT - st.toeR, -5 * dt, 5 * dt);
-    const toe = st.toeR;
-    M.tL.set(F.L.x, ankleY + F.L.y, F.L.z);
-    // Pivot around the sole under the toe, including the ankle height.
-    const shift = toeLen * (1 - Math.cos(toe)) + ankleY * Math.sin(toe);
-    M.tR.set(F.R.x + Math.sin(yawR) * shift, ankleY * Math.cos(toe) + F.R.y + toeLen * Math.sin(toe), F.R.z + Math.cos(yawR) * shift);
-    // pelvis: your head less the capture's trunk
+    // pelvis: your head less the trunk
     const P = _P.copy(Hj).sub(M.hd).add(M.H);
     // (kept over the feet: along their line from a little behind the back foot to a little ahead of the front, and near it across)
     const lx = F.L.x - F.R.x, lz = F.L.z - F.R.z, ll = hyp(lx, lz) || 1;
@@ -670,38 +686,24 @@ export class PlayerBodyView {
       const a = clamp(rx * ux + rz * uz, -0.22, ll + 0.22), b = clamp(rx * -uz + rz * ux, -0.3, 0.34);
       P.x = F.R.x + a * ux + b * -uz; P.z = F.R.z + a * uz + b * ux;
     }
+    // (not into the wicket behind him, however far back your head goes: he bends back over it)
+    if (Hj.z < PITCH.battingStumpsZ + 0.3) P.z = Math.min(P.z, PITCH.battingStumpsZ - 0.27 + Math.max(0, Math.abs(P.x) - 0.35) * 2);
     // (where both legs reach their feet: moved the least it can, along the ground
     // before down, so a long stride shifts the weight over the front foot instead of squatting)
     const legLen = (h.bones.kneeL.position.length() + h.bones.ankleL.position.length()) * sc;
     reachBoth(P, _a.subVectors(M.hL, M.H), M.tL, _b.subVectors(M.hR, M.H), M.tR, legLen * 0.985, HIP_DOWN);
     P.y = Math.max(P.y, A.kneelHipY * sc * 0.82);
-    h.bones.hips.position.copy(h.bones.hips.parent.worldToLocal(_a.copy(P)));
-    h.update();
-    // shoulders turned toward the hands where the capture's are turned away
-    h.update();
-    const ch = h.worldPos('chest', _a);
-    h.bones.chest.getWorldQuaternion(_q2);
-    _b.set(0, 0, 1).applyQuaternion(_q2);
-    const want = Math.atan2(bp.x - ch.x, bp.z - ch.z), have = Math.atan2(_b.x, _b.z);
-    // (all the way round to them when they are out of the arms' reach: a turn of the
-    // shoulders reaches further than a lean, and does not take the head off yours)
-    _c.set(0, HAND_TOP, 0).applyQuaternion(bq).add(bp);
-    const reach = A.armLen * sc / A.armScale0 + 0.06;
-    const over = Math.max(h.worldPos('shoulderR', _d).distanceTo(bp), h.worldPos('shoulderL', _e).distanceTo(_c)) - reach;
-    // Directly above the chest the hands have no useful bearing. Behind it,
-    // their bearing wraps at +/- pi. Let the shoulders turn through both
-    // transitions without swapping sides in one frame.
-    const bearing = sstep(0.05 * sc, 0.18 * sc, hyp(bp.x - ch.x, bp.z - ch.z));
-    const wantedYaw = bearing * clamp(angDiff(have, want), -1.2, 1.2) * mix(0.45, 0.9, sstep(0, 0.12, over));
-    const prevYaw = st.handYaw ?? wantedYaw;
-    const dyaw = st.handYaw = prevYaw + clamp(wantedYaw - prevYaw, -6 * dt, 6 * dt);
-    // (about the trunk's own line, spine to head: a turn of the shoulders does not move the head)
-    _yp.subVectors(h.worldPos('head', _d), h.worldPos('spine', _e)).normalize();
-    if (_yp.y < 0.2) _yp.copy(_up);
-    for (const [b, f] of TRUNK_SHARE) {
-      h.bones[b].getWorldQuaternion(_q2);
-      h.setWorldQuat(b, _q2.premultiply(_q.setFromAxisAngle(_yp, dyaw * f)));
+    // (sitting low he does not go up on his toe as far: the back leg stays long behind him, it does not drop to a knee)
+    if (toe > 0.01 && kneel < 1) {
+      const hip = _b.subVectors(M.hR, M.H).add(P), most = toe, long = legLen * BACK_LEG * (1 - kneel);
+      let a = 0.3 * toe, b = toe;
+      if (hip.distanceTo(M.tR) < long) {
+        for (let i = 0; i < 9; i++) { toe = (a + b) / 2; if (hip.distanceTo(A.kneelFoot(F.R, yawR, toe, kneel, M.tR)) < long) b = toe; else a = toe; }
+        toe = Math.min(a, most);
+      }
+      A.kneelFoot(F.R, yawR, toe, kneel, M.tR);
     }
+    h.bones.hips.position.copy(h.bones.hips.parent.worldToLocal(_a.copy(P)));
     h.update();
     // the trunk leans the rest of the way to your head (it was clamped, or the legs could not reach)
     this.leanTo(Hj, 0.6);
@@ -709,15 +711,28 @@ export class PlayerBodyView {
     for (const sd of SIDES) {
       const T = M[nm('t', sd)], hip = h.worldPos(nm('hip', sd), _a);
       const pole = M[nm('o', sd)].addVectors(hip, T).multiplyScalar(0.5).addScaledVector(M[nm('p', sd)], 0.6);
-      // (a knee the capture has down that would go into the turf here: it comes up onto its pad)
-      liftPole(h, sd, T, pole, KNEE_MIN * sc);
+      // (right down: the front knee up over its foot, the back one on the ground under the hip)
+      if (kneel > 0) { pole.lerp(A.kneelPole(sd, T, hip, sd === 'L' ? yawL : yawR, _b), kneel); M[nm('p', sd)].copy(pole).sub(_b.addVectors(hip, T).multiplyScalar(0.5)).normalize(); }
+      // (a knee that would go into the turf: it comes up onto its pad)
+      liftPole(h, sd, T, pole, (sd === 'R' ? mix(KNEE_MIN, PAD_KNEE, kneel) : KNEE_MIN) * sc);
       h.ikLeg(sd, T, pole);
     }
     // feet flat the way they point (the back one tipped onto its toe)
     h.setWorldQuat('ankleL', _q.setFromAxisAngle(_up, yawL));
-    h.setWorldQuat('ankleR', _q.setFromAxisAngle(_up, yawR));
-    if (toe > 0) h.addRot('ankleR', toe, 0, 0);
-    h.update(); h.clearFoot('L', M.oL); h.clearFoot('R', M.oR);
+    h.setWorldQuat('ankleR', _q.setFromAxisAngle(_up, A.kneelYaw));
+    if (A.kneelToe > 0) h.addRot('ankleR', A.kneelToe, 0, 0);
+    h.update(); h.clearFoot('L', M.oL); h.clearFoot('R', M.oR, kneel > 0);
+  }
+
+  // The trunk leaning off / bow (deg), hips and chest facing hips, chest (deg from side-on), in the stance turned by th.
+  trunk(off, bow, hips, chest, th) {
+    const h = this.actor.h, x = Math.tan(off * RAD), z = -Math.tan(bow * RAD), n = 1 / Math.sqrt(1 + x * x + z * z);
+    _e.set(x * n, n, z * n); _qt.setFromAxisAngle(_up, th);
+    for (const b in TILT) {
+      h.setWorldQuat(b, trunkQuat(_e, b === 'hips' ? hips : b === 'chest' ? chest : (hips + chest) / 2, TILT[b], _q).premultiply(_qt));
+      h.bones[b].updateMatrixWorld(true);
+    }
+    h.update();
   }
 
   // Leave space to fold an arm when hands pass a shoulder, especially in
@@ -750,71 +765,56 @@ export class PlayerBodyView {
     h.setWorldQuat('spine', _q2.premultiply(_q.setFromUnitVectors(_c, _e)));
   }
 
-  // No faster than a body turns: the trunk follows the captures at a limited
-  // rate, so a capture that spins (they come from video) or a change of shot
-  // never pops it.
-  steadyTrunk(dt) {
-    const h = this.actor.h, st = this.st, prev = st.trunk, ok = prev && dt > 0 && dt < 0.1, out = [];
-    for (let i = 0; i < TRUNK.length; i++) {
-      const q = h.bones[TRUNK[i]].quaternion;
-      if (ok) {
-        _q.fromArray(prev[i]);
-        const a = _q.angleTo(q), m = TRUNK_RATE * dt;
-        if (a > m) q.copy(_q.slerp(q, m / a));
-      }
-      out.push(q.toArray());
-    }
-    st.trunk = out;
-  }
-
-  // The hips turn only so far from where the feet point (a capture's hips spin
-  // further than planted feet allow: crossed, wrung legs); the rest of the turn
-  // goes to the spine, the chest keeps the capture's. How far the capture
-  // opens the hips is kept for the feet (the back foot pivots, the front one
-  // opens, next frame).
-  hipsToFeet(yawL, yawR) {
-    const h = this.actor.h, st = this.st;
-    h.update();
-    h.bones.hips.getWorldQuaternion(_q2);
-    const hy = yawOf(_q2), mean = yawL + angDiff(yawL, yawR) / 2;
-    // (kept continuous from frame to frame: a capture can spin the hips right round)
-    const turn = angDiff(this.actor.heading, hy), rel0 = angDiff(mean, hy), go = st.relOk;
-    st.turn = go ? st.turn + angDiff(st.turn, turn) : turn;
-    const rel = st.rel = go ? st.rel + angDiff(st.rel, rel0) : rel0;
-    st.relOk = true;
-    const ex = rel - clamp(rel, HIP_TWIST[0], HIP_TWIST[1]);
-    if (Math.abs(ex) < 1e-4) return;
-    // (the spine takes up to SPINE_TWIST of what the hips may not turn; past that the whole trunk turns less than the capture's)
-    const keep = Math.sign(ex) * Math.max(0, Math.abs(ex) - SPINE_TWIST);
-    h.bones.chest.getWorldQuaternion(_q).premultiply(_q3.setFromAxisAngle(_up, -keep));
-    h.setWorldQuat('hips', _q2.premultiply(_q3.setFromAxisAngle(_up, -ex)));
-    h.update();
-    h.bones.spine.getWorldQuaternion(_q2);
-    h.setWorldQuat('spine', _q2.premultiply(_q3.setFromAxisAngle(_up, (ex - keep) * 0.5)));
-    h.setWorldQuat('chest', _q);
-  }
-
   // The bat is where your hands have it: a pad in its way gives, the knee
   // swinging aside about the line from the hip to the planted foot. Gently
-  // (the sideways push grows with how far the blade is in, and moves at a
-  // limited speed) and only as a knee can: it stays on the side its foot
-  // points. A blade deeper in than that goes through the pad.
-  yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt) {
-    const h = this.actor.h, sc = h.root.scale.y, Y = this.st.yield;
+  // (the sideways push grows with how far the blade is in, or will be in a
+  // moment at the speed it has, and moves at a limited speed) and only as a
+  // knee can: it stays on the side its foot points. A blade deeper in than
+  // that goes through the pad.
+  // (mx, mz: how far the game has carried you, legs and bat alike: the bat's way is taken against your body)
+  yieldLegs(bp, bq, poleL, poleR, yawL, yawR, dt, mx, mz) {
+    const h = this.actor.h, sc = h.root.scale.y, st = this.st, Y = st.yield, B = this._path || (this._path = Array.from({ length: YIELD_PATH }, () => ({ p: v3(), a: v3() })));
     h.update();
-    _e.set(0, 1, 0).applyQuaternion(bq);
+    // (the bat now and along its way over the next YIELD_AHEAD s)
+    const w = st.batWas, on = w && dt > 1e-4 && dt < 0.05 ? YIELD_AHEAD / dt : 0;
+    if (on) {
+      _q.set(w[3], w[4], w[5], w[6]).invert().premultiply(bq); if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
+      _d.set(_q.x, _q.y, _q.z);
+      const s = _d.length(), turn = Math.min(1.2, 2 * Math.atan2(s, _q.w) * on);
+      if (s > 1e-7) _d.divideScalar(s); else _d.set(0, 1, 0);
+      _e.set(bp.x - mx - w[0], bp.y - w[1], bp.z - mz - w[2]).multiplyScalar(on); if (_e.length() > 0.4) _e.setLength(0.4);
+      for (let i = 0; i < YIELD_PATH; i++) {
+        const k = i / (YIELD_PATH - 1);
+        B[i].p.copy(bp).addScaledVector(_e, k); B[i].a.set(0, 1, 0).applyQuaternion(bq).applyAxisAngle(_d, turn * k);
+      }
+    } else { B[0].p.copy(bp); B[0].a.set(0, 1, 0).applyQuaternion(bq); }
+    if (w) { w[0] = bp.x - mx; w[1] = bp.y; w[2] = bp.z - mz; w[3] = bq.x; w[4] = bq.y; w[5] = bq.z; w[6] = bq.w; } else st.batWas = [bp.x - mx, bp.y, bp.z - mz, bq.x, bq.y, bq.z, bq.w];
     for (const sd of SIDES) {
       const hip = h.worldPos(nm('hip', sd), _a), knee = h.worldPos(nm('knee', sd), _b), ank = h.worldPos(nm('ankle', sd), _c);
-      let worst = 0, px = 0, pz = 0;
-      for (let i = 0; i <= 6; i++) {
-        _d.copy(bp).addScaledVector(_e, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
+      let worst = 0, px = 0, pz = 0, at = 0;
+      for (let j = on ? YIELD_PATH - 1 : 0; j >= 0; j--) for (let i = 0; i <= 6; i++) {
+        _d.copy(B[j].p).addScaledVector(B[j].a, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
         for (let g = 0; g < 2; g++) {                 // (thigh, shin: no arrays a frame)
           const q = closestOnSeg(_d, g ? knee : hip, g ? ank : knee, _P), gap = LEG_CLEAR * sc - _d.distanceTo(q);
-          if (gap > worst) { worst = gap; px = q.x - _d.x; pz = q.z - _d.z; }
+          if (gap > worst) { worst = gap; px = q.x - _d.x; pz = q.z - _d.z; at = i; }
         }
       }
-      const y = Y[sd], pl = hyp(px, pz), amt = pl > 1e-4 ? Math.min(1, worst / 0.1) * 0.3 / pl : 0;
-      const tx = px * amt, tz = pz * amt, dx = tx - y[0], dz = tz - y[1], dl = hyp(dx, dz), mv = Math.min(dl, 2.2 * dt);
+      // (out of the way of a moving blade, not along with it: aside from the way it goes there)
+      const y = Y[sd];
+      let still = 1;
+      if (on && worst > 0) {
+        const l = BLADE_TOP - (BLADE_TOP - BLADE_TOE) * at / 6, vx = B[1].p.x + B[1].a.x * l - B[0].p.x - B[0].a.x * l, vz = B[1].p.z + B[1].a.z * l - B[0].p.z - B[0].a.z * l;
+        const v = hyp(vx, vz), k = sstep(1, 4, v * (YIELD_PATH - 1) / YIELD_AHEAD) * 0.9;
+        if (v > 1e-6) { const al = (px * vx + pz * vz) / (v * v) * k; px -= al * vx; pz -= al * vz; }
+        still = 1 - k / 0.9;
+      }
+      // (and of a bat held against it: it stays on the side of the blade it has gone to, y[2], y[3])
+      const out = hyp(y[0], y[1]), back = px * y[2] + pz * y[3];
+      if (out < 0.01) y[2] = y[3] = 0; else if (still < 0.5 || (!y[2] && !y[3])) { y[2] = y[0] / out; y[3] = y[1] / out; }
+      else if (back < 0) { px -= 2 * back * y[2]; pz -= 2 * back * y[3]; }
+      // (right down on the other knee, this one could only go round into the bat's way: it stays)
+      const pl = hyp(px, pz), amt = pl > 1e-4 ? Math.min(1, worst / 0.1) * YIELD / pl * (1 - st.kneelK) : 0;
+      const tx = px * amt, tz = pz * amt, dx = tx - y[0], dz = tz - y[1], dl = hyp(dx, dz), mv = Math.min(dl, YIELD_RATE * dt);
       if (dl > 1e-6) { y[0] += dx / dl * mv; y[1] += dz / dl * mv; }
       const pole = sd === 'L' ? poleL : poleR;
       if (hyp(y[0], y[1]) < 1e-3 || !pole) continue;
@@ -830,8 +830,8 @@ export class PlayerBodyView {
 
   // The knees last: each knee's bend direction (about its hip-ankle line) turns
   // no faster than KNEE_RATE from the last frame's (a nearly straight leg has
-  // no clear bend direction, and a capture's or a blend's can swing round in a
-  // frame or two), and no knee is in the turf, whatever moved the legs last
+  // no clear bend direction, and a blend's can swing round in a frame or two),
+  // and no knee is in the turf, whatever moved the legs last
   // (the yield, the reach): turned up just as far as it must.
   kneesUp(dt) {
     const sc = this.actor.h.root.scale.x;
@@ -876,13 +876,24 @@ export class PlayerBodyView {
     }
   }
 }
+// A value going after `to`, critically damped (KNEEL_RATE): s: [value, 1/s].
+function damped(s, to, dt) {
+  s[1] += (KNEEL_RATE * KNEEL_RATE * (to - s[0]) - 2 * KNEEL_RATE * s[1]) * dt;
+  return (s[0] = clamp(s[0] + s[1] * dt, 0, 1));
+}
+// On a monitor: how far the batter has strided to the ball on its way (ball: { arrive, y } of the batting session's bodyState()):
+// 0 not yet .. 1 forward to a full one, -1 back to a short one.
+export function deskStep(ball, t) {
+  if (!ball || ball.arrive == null || ball.y == null) return 0;
+  const d = t - ball.arrive, T = DESK_STEP;
+  return sstep(T[0], T[1], d) * (1 - sstep(T[2], T[3], d)) * (1 - 2 * sstep(DESK_FULL[0], DESK_FULL[1], ball.y));
+}
 // Move P (the pelvis) the least it must so that P + oL is within `reach` of
 // TL and P + oR within reach of TR (both legs reach their feet). The distance
 // is weighed with going down costing `down` times going along the ground.
 // Alternating projections onto the two balls, each along the weighed
 // gradient; continuous in its inputs.
 const _rd = new THREE.Vector3(), _rg = new THREE.Vector3();
-const TRUNK_SHARE = [['spine', 0.45], ['chest', 0.55]];
 function reachBoth(P, oL, TL, oR, TR, reach, down) {
   const w2 = down * down;
   for (let it = 0; it < 6; it++) {
@@ -910,4 +921,3 @@ function closestOnSeg(p, a, b, out) {
   const l2 = out.lengthSq(), t = l2 > 1e-9 ? clamp((p.x - a.x) * out.x + (p.y - a.y) * out.y + (p.z - a.z) * out.z, 0, l2) / l2 : 0;
   return out.multiplyScalar(t).add(a);
 }
-function scaleQ(q, k) { q.x *= k; q.y *= k; q.z *= k; q.w *= k; return 0; }

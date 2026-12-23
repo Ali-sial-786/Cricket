@@ -205,6 +205,17 @@ const hermite = (p0, m0, p1, m1, s) => {
 };
 const _Y = new Vec3(0, 1, 0);
 
+const GROUND = 0.5;           // m: how far down the pitch his back foot or his bat still reaches the crease
+// Down the pitch he hits it, finishes the shot and, unless he runs, steps back to his ground at a walk: from
+// `after` s on, `perM` s a metre (`least` s at least). Beaten he does not wait: AIBatter.retreat.
+const WALK = { after: 1.05, perM: 1, least: 1 };
+// Where f, rising over 0..1, crosses zero.
+function solve01(f) {
+  let a = 0, b = 1;
+  for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (f(m) < 0) a = m; else b = m; }
+  return b;
+}
+
 export class AIBatter {
   constructor(cfg = CONFIG) {
     this.cfg = cfg;
@@ -219,7 +230,7 @@ export class AIBatter {
     this._pose = new Pose(); this._pre = new Pose(); this._sw = new Pose();
     this._p1 = new Pose(); this._p2 = new Pose();
     this._q = new Quat(); this._q2 = new Quat();
-    this._v = new Vec3(); this._cTmp = new Vec3();
+    this._v = new Vec3(); this._cTmp = new Vec3(); this._on = new Vec3();
   }
 
   setDifficulty(d) { this.skill = this.cfg.ai[d] || this.cfg.ai.medium; }
@@ -289,7 +300,7 @@ export class AIBatter {
     rel.expect = exp;
     // (intent: a better batter backs himself to go after the ball he can hit)
     const shot = chooseShot(rel, this.skill, clamp(this.aggression + (this.skill.intent || 0), 0, 1), r);
-    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0 };
+    const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0, seen: null };
     if (shot.type === 'leave') {
       plan.leavePose = shot.duck ? DUCK_POSE : LEAVE_POSE;
       plan.tSwingStart = plan.tCommit + 0.25;
@@ -342,6 +353,7 @@ export class AIBatter {
     const Tc = t0 + c.t + gauss() * this.skill.timingSigma * (halfVolley ? HALF_VOLLEY_POS : 1) + ex.dt;
     this.buildSwing(plan, T, shot, C, Tc, Cp);
     this.plan = plan;
+    this.seen(this._true.pred, t0);
     return plan;
   }
 
@@ -377,7 +389,7 @@ export class AIBatter {
   misplay(info, shot, speed, r, plan, rel = info) {
     const ex = plan.ex = { kind: null, dx: 0, dy: 0, dt: 0 };
     if (shot.type === 'leave') return ex;
-    const tr = analyzeDelivery(info.state, 1, this.cfg);
+    const tr = this._true = analyzeDelivery(info.state, 1, this.cfg);
     const misread = Math.hypot(tr.xb - info.xb, 0.5 * (tr.yb - info.yb));
     const H = AIBatter.hardness(rel, speed, misread, this.cfg);
     const attacking = shot.type === 'drive' || shot.type === 'pull' || shot.type === 'cut' || shot.charge;
@@ -460,6 +472,7 @@ export class AIBatter {
     const omega = speed / Math.max(0.2, r.length());
     const adv = plan.adv || 0;
     plan.Tc = Tc; plan.TcFrom = Tc; plan.TcTo = Tc;
+    if (adv > 0) { plan.tBack = Tc + WALK.after; plan.backT = Math.max(WALK.least, adv * WALK.perM); }
     plan.C = C.clone(); plan.Cfrom = C.clone(); plan.Cto = C.clone(); plan.Cp = Cp.clone();
     plan.blendStart = -1; plan.blendDur = 0.08;
     plan.qc = qc; plan.Hc = Hc; plan.A = A; plan.omega = omega;
@@ -541,9 +554,13 @@ export class AIBatter {
   adjust(state, tState, tApply = tState + this.cfg.ai.bounceReaction) {
     const p = this.plan;
     const t = tApply;
-    if (!p || p.shot.type === 'leave' || p.adjusted || t > p.Tc - 0.02) return;
-    p.adjusted = true;
+    if (!p || p.shot.type === 'leave' || p.adjusted) return;
     const info = analyzeDelivery(state, 1, this.cfg);
+    if (t <= p.Tc - 0.02) this.correct(p, info, tState, t);
+    if (!state.batted) this.seen(info.pred, tState);
+  }
+  correct(p, info, tState, t) {
+    p.adjusted = true;
     const c = crossingAtZ(info.pred, p.C.z);
     if (!c) return;
     const k = this.skill.adjust;
@@ -557,16 +574,48 @@ export class AIBatter {
     p.blendStart = t;
   }
 
-  // The ball has gone past: get back in the crease (after coming down the pitch).
-  retreat(t) { const p = this.plan; if (p && p.adv > 0 && p.tBack === Infinity) p.tBack = t + 0.3; }
+  // How the bat, as he is going to swing it, meets the ball of this prediction (pred, from time t). plan.seen: { t, Tc:
+  // when he means to, hit: when it does (null: it does not), on: where on the bat (its own frame), miss, x: when and where
+  // it then goes past, was: the one before }. For the picture only (render/strokes.js times the stroke by it): the swing
+  // is as it was.
+  seen(pred, t) {
+    const p = this.plan, was = p.seen, hit = this.meetTime(pred, t), c = hit == null ? crossingAtZ(pred, p.C.z) : null;
+    if (was) was.was = null;
+    p.seen = { t, Tc: p.TcTo, hit, on: hit == null ? null : this._on.clone(), miss: c ? t + c.t : null, x: c ? c.x : null, was };
+  }
+  meetTime(pred, t0) {
+    const S = pred.samples, Tc = this.plan.TcTo, a = new Vec3(), l0 = new Vec3(), l1 = new Vec3();
+    for (let i = 1; i < S.length; i++) {
+      const tA = t0 + S[i - 1].t, tB = t0 + S[i].t;
+      if (tB < Tc - 0.15) continue;
+      if (tA > Tc + 0.2) break;
+      this.poseAt(tA, this._p1).toLocal(l0, a.set(S[i - 1].x, S[i - 1].y, S[i - 1].z));
+      this.poseAt(tB, this._p2).toLocal(l1, a.set(S[i].x, S[i].y, S[i].z));
+      const s = this.geom.sweep(l0, l1, this.R);
+      if (s >= 0) { this._on.lerpVectors(l0, l1, s); return tA + s * (tB - tA); }
+    }
+    return null;
+  }
+
+  // The ball has gone past: get back in the crease (after coming down the pitch). When he is back in his ground
+  // (GROUND m short of where he stands will do), and when he is well in, is as three metres a second from 0.3 s
+  // on would have it; he gathers speed and pulls up on the way, as a man does.
+  retreat(t) {
+    const p = this.plan;
+    if (!p || !(p.adv > 0) || p.beaten) return;
+    const at = (m) => t + 0.3 + solve01((u) => 3 * u * smoothstep(0, 0.25, u) - Math.max(0, p.adv - m));
+    p.beaten = true; p.tSafe = at(0.2);
+    p.backT = 0.45 + 0.25 * p.adv;
+    p.tBack = at(GROUND) - p.backT * solve01((u) => smoothstep(0, 1, u) - Math.max(0, 1 - GROUND / p.adv));
+  }
+  // He never left it, or is well back in it: nothing there for the keeper.
+  safe(t) { const p = this.plan; return !p || !(p.adv > 0) || (!!p.beaten && t >= p.tSafe); }
 
   // How far down the pitch the batter is (m) at time t.
   advanceAt(t) {
     const p = this.plan;
     if (!p || !p.adv) return 0;
-    const out = p.adv * smoothstep(p.t0 + 0.06, Math.max(p.t0 + 0.3, p.Tc - 0.14), t);
-    if (t <= p.tBack) return out;
-    return Math.max(0, out - 3.0 * (t - p.tBack) * smoothstep(0, 0.25, t - p.tBack));
+    return p.adv * smoothstep(p.t0 + 0.06, Math.max(p.t0 + 0.3, p.Tc - 0.14), t) * (1 - smoothstep(p.tBack, p.tBack + p.backT, t));
   }
 
   blendK(t) {
@@ -686,5 +735,5 @@ export class AIBatter {
   }
 
   // Out of the ground (for stumpings / run-outs at the batting end)?
-  outOfGround(t) { return this.advanceAt(t) > 0.5; }
+  outOfGround(t) { return this.advanceAt(t) > GROUND; }
 }

@@ -102,7 +102,7 @@ export class FieldController {
     this.keeperTold = false;
     this.outcome = null;
     this.catch = null;
-    this.aiRunsLeft = 0;
+    this.aiRunsLeft = 0; this.goAt = 0;        // (runs he means to take; not before goAt)
     this.pred = null;
     this.restoreViewAt = 0;
   }
@@ -198,7 +198,7 @@ export class FieldController {
     this.keeperTold = false;
     this.outcome = null;
     this.catch = null;
-    this.aiRunsLeft = 0;
+    this.aiRunsLeft = 0; this.goAt = 0;
     this.ropeWatch = false;
     this.pred = null;
     this.throwPrompted = false;
@@ -254,9 +254,9 @@ export class FieldController {
     this.pred = pred;
     this.delivering = false;
     // When you bat, a runner in your kit sets off from where you are standing.
-    const hp = g.input.headPose.p;
+    const hp = g.input.headPose.p, o = g.rigOffset;
     const striker = g.batterView.runnerOnly
-      ? (g.input.xr ? new Vec3(hp.x, 0, hp.z) : new Vec3(-0.4, 0, -1.1))
+      ? (g.input.xr ? new Vec3(hp.x, 0, hp.z) : new Vec3(-0.4 + (o ? o.x : 0), 0, -1.1 + (o ? o.z : 0)))
       : new Vec3(g.batterView.actor.pos.x, 0, g.batterView.actor.pos.z);
     this.runs.begin(t, striker, g.nonStrikerView.visible ? g.nonStrikerView.actor.pos : null);
     if (!this.playerBatting) {
@@ -265,6 +265,9 @@ export class FieldController {
       const bold = 0.25 + 0.5 * (g.aiBatter.aggression || 0.4);
       this.ropeWatch = L.boundaryAhead();
       this.aiRunsLeft = this.ropeWatch || est === 0 ? 0 : est === Infinity ? 3 : planRuns(est, bold, g.rng);
+      // (he plays his shot before he runs)
+      const s = g.aiBatter.plan && g.aiBatter.plan.shot, soft = s && (s.push || s.type === 'defend' || s.type === 'backdef');
+      this.goAt = opts && opts.byes ? t : t + CONFIG.field[soft ? 'setOffSoft' : 'setOff'];
     }
     // A catch for the player to take?
     if (this.playerFielding && !this.planReturn() && L.plan && L.plan.airborne) this.planCatch(t);
@@ -602,7 +605,7 @@ export class FieldController {
           const bold = 0.25 + 0.5 * (g.aiBatter.aggression || 0.4);
           this.aiRunsLeft = planRuns(L.throw.tArrive - t, bold, g.rng);
         }
-        if (this.aiRunsLeft > 0 && !r.running && r.call()) this.aiRunsLeft--;
+        if (this.aiRunsLeft > 0 && t >= this.goAt && !r.running && r.call()) this.aiRunsLeft--;
         const th = L.throw;
         if (th && r.running) {
           // Will they make it? If clearly not (and still early in the run), turn back; near the line, dive.

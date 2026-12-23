@@ -1,5 +1,8 @@
 # Handoff: batting body overhaul (branch wt-bat2)
 
+_The strokes themselves were rebuilt after this (DECISIONS.md ST1-ST15, `src/render/strokes.js`): where this file says
+capture, `strokeBody`, `mocapBody` or `captureTime`, read that first. The solver, feet, knees and replay parts still hold._
+
 ## Current status (second engineer, keep this section up to date)
 Work is complete as reported; this section is for whoever continues.
 - `npm test`: 209 pass (new: shotSense 8, footwork 11, playerBody 8 on the real rig, aiStriker 1). Smoke (final.mjs, 4 modes) clean.
@@ -31,7 +34,8 @@ Base: 170638a. Everything below is in the WIP commit on wt-bat2. Nothing pushed.
   machine ready -> down -> follow -> recover), soft weights over the 14 capture names (`FAMILIES`), hysteresis
   (`SENSE.stay`), weights locked 0.06 s after contact, engagement E (critically damped). `scoreShots`,
   `weighShots`, `captureTime` exported. State is plain data (`save()/load()`).
-- `src/render/footwork.js` (new, pure JS): `Footwork.update(dt, {hx, hz, crouch, quiet, engage, pat, kneel, pin, stumpsZ, maxStride})`
+- `src/render/footwork.js` (new, pure JS): `Footwork.update(dt, {hx, hz, crouch, quiet, engage, pat, kneel, pin, stumpsZ, maxStride})` (since ST10 also
+  `carried, vx, vz, left, low`: the game taking you along, how fast, how far still, and whether to a sweep)
   -> planted feet that step (never slide): ranges round the head, one foot at a time, stroke footwork from
   the capture's stance->contact foot displacement (`pat`), kneel layout, stumps box, back-foot pin for stumpings.
 - `src/render/playerBody.js` (new): `PlayerBodyView` moved here (people.js now only re-exports it).

@@ -661,7 +661,7 @@ export class BowlingSession {
       if (this.field.keeperHold) {
         // He has it: out of his ground, the batter can be stumped (or thrown out from where the keeper stands back).
         if (!this.stumpAt) {
-          if (g.aiBatter.advanceAt(t) <= 0.2) {
+          if (g.aiBatter.safe(t)) {
             // Close to the bat (or a noise as it passed): caught behind? The fielders' appeal, or yours (lbwFlow.js behind).
             if (!this.noBall && !this.freeHit && this.lbw.behind({ notOut: { kind: 'dot' }, path: this.path.slice(), playerIsBatter: false })) { this.state = 'review'; this.reviewFlow = null; return; }
             this.finish({ kind: 'dot' }); return;

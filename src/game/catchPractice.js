@@ -31,6 +31,7 @@ export const LEVELS = {
 export const SET_BALLS = 10;
 // Where the bat meets it: the striker's drive, at the batting crease.
 export const CONTACT = { x: 0.05, y: 0.62, z: SHOTS.drive.zc };
+const SWING_LOFT = 0.45;            // rad: as far up as he swings
 const MIX = ['ring', 'deep', 'steepler', 'rope'];
 const DEG = Math.PI / 180;
 
@@ -290,7 +291,7 @@ export class CatchPractice {
     if (g.input.xr && g.replay && g.replay.fade) g.replay.fade.cut();
     g.beginViewOverride(b.stand.x, b.stand.z, b.face.x, b.face.z);
     this.n++;
-    // The striker's swing: a drive (a pull to one square on the leg side), timed to meet it at hitT.
+    // The striker's swing at the ball that goes to you, timed to meet it at hitT.
     this.hitT = t + 1.9;
     this.planSwing(this.hitT);
     this.state = 'wait';
@@ -300,8 +301,10 @@ export class CatchPractice {
 
   planSwing(Tc) {
     const g = this.game, ai = g.aiBatter, b = this.ball, v = b.vel;
-    const hv = hypot2(v.x, v.z), ang = Math.atan2(v.x, -v.z), loft = clamp(Math.atan2(v.y, hv), 0, 1.2);
-    const type = ang < -1.2 ? 'pull' : 'drive', T = SHOTS[type];
+    // (a drive, hit over the top or heaved round to leg: from down there nobody pulls. A higher one than SWING_LOFT is
+    // that swing got under: it goes up off the bat steeper than he hit it)
+    const hv = hypot2(v.x, v.z), ang = Math.atan2(v.x, -v.z), loft = clamp(Math.atan2(v.y, hv), 0, SWING_LOFT);
+    const type = 'drive', T = SHOTS[type];
     const shot = { type, ang: clamp(ang, -1.4, 1.4), loft, pow: 1 };
     const plan = { shot, info: null, t0: Tc - 0.75, tCommit: Tc - 0.55, adv: 0, tBack: Infinity, tPass: Tc };
     ai.reset();

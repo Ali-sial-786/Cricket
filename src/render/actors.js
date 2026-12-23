@@ -10,14 +10,13 @@
 import * as THREE from 'three';
 import { Humanoid, ANIM_LOD, poseEvery } from './humanoid.js';
 import { buildBatMesh } from './objects.js';
-import { swingAt } from './swingProfile.js';
 import { battingGripAngle } from './gear.js';
-import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp } from './anim.js';
+import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
-import { bodyPhase, captureTime, leadElbow } from './shotSense.js';
 import { shotFor, poseShot } from './shots.js';
-import { coverDriveBat, coverDriveBody, finishCoverDrive } from './coverDrive.js';
-import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw } from './legs.js';
+import { StrokeSolver, poseStroke, strokeGaze, offTurf } from './strokes.js';
+import { Pose } from '../physics/math.js';
+import { steadyKnees, legsNow, legsBlend, kneeWay, footYaw, liftPole, PAD_KNEE } from './legs.js';
 import { CONFIG } from '../config.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
 import { BatGeometry } from '../physics/bat.js';
@@ -35,7 +34,7 @@ const LOCK_RUN = 1.6;               // the feet held at a walk / setting off / p
 const LOCK_STEP = 0.24;             // a held foot let go on the turf steps back to the pose's spot in this long (s)
 const LOCK_MAX = 0.35;               // a held foot no further than this from where the pose has it (m)
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
-const TRUNK_SHARE = [['spine', 0.45], ['chest', 0.55]], TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
+const TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
 // The fielders' states in which a far man may be posed less often (FielderActor.calm).
 const CALM_STATES = { set: 1, walkin: 1, return: 1, backup: 1, stumps: 1, backstop: 1 };
 
@@ -61,7 +60,7 @@ export class Actor {
     this.seed = (opts && opts.seed) || Math.floor(this.idleOff * 1000);
     this._gs = gestureStore();                 // (gestures.js: arms under a gesture, the head's last turn)
     // (what the frame code sets later, declared now: one shape per kind of figure)
-    this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0;
+    this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0; this._sides = [];
     this._react = null; this._moodW = 0; this._mood = null; this._idleK = 1; this.folded = 0;
     this.far = false; this.off = null; this._dlv = 0; this.ready = 0; this.kCrouch = null; this._hw = 0; this._hkind = null; this.task = undefined;
     // (pose LOD: the keyposes either side of this frame and their times, what he carries on his root at each;
@@ -100,6 +99,14 @@ export class Actor {
     // world (-dx, -dz) into the root's frame (rotation about +Y by heading)
     const lx = (-dx * c + dz * s) / sc, lz = (-dx * s - dz * c) / sc;
     for (const S of [this._raw, this._shown, this._from]) if (S && S.hipsP) { S.hipsP.x += lx; S.hipsP.z += lz; }
+  }
+  // A pose S (a snapshot) taken with the root somewhere else, turned another way (from: { x, z, heading }): the same pose in the world from where it is now.
+  rebaseTo(S, from) {
+    const r = this.h.root, sc = r.scale.x || 1, dh = angDiff(r.rotation.y, from.heading), c = Math.cos(dh), s = Math.sin(dh), x = S.hipsP.x, z = S.hipsP.z;
+    const dx = from.x - r.position.x, dz = from.z - r.position.z, C = Math.cos(r.rotation.y), N = Math.sin(r.rotation.y);
+    S.hipsP.x = x * c + z * s + (dx * C - dz * N) / sc; S.hipsP.z = z * c - x * s + (dx * N + dz * C) / sc;
+    const i = this.h.boneList.indexOf(this.h.bones.hips);
+    S.q[i].premultiply(_q2.setFromAxisAngle(_up, dh));
   }
   place(x, z, heading = this.heading) { this.pos.set(x, 0, z); this.heading = heading; this.apply(); }
   turnToward(target, dt, rate = 8) {
@@ -200,7 +207,7 @@ export class Actor {
       let c = 1;
       for (let i = 0, L = h.boneList; i < L.length; i++) { const d = Math.abs(L[i].quaternion.dot(raw.q[i])); if (d < c) c = d; }
       const jump = 2 * Math.acos(c);
-      if (jump > Math.max(0.7, 25 * jdt) || (switched && jump > 0.02)) { this._from = copySnap((this._sameShown ? raw : this._shown) || raw, this._from || undefined); this._bt = 0; this._fd = this.slowNext || dur; this.slowNext = 0; }
+      if (jump > Math.max(0.7, 25 * jdt) || (switched && jump > 0.02)) { this._from = copySnap((this._sameShown ? raw : this._shown) || raw, this._from || undefined); for (let i = 0; i < this._sides.length; i++) sameSide(this._sides[i]); this._bt = 0; this._fd = this.slowNext || dur; this.slowNext = 0; }
     }
     this._raw = h.snapshot(this._raw || undefined);
     if (this._from) {
@@ -208,7 +215,7 @@ export class Actor {
       const w = sstep(0, 1, this._bt / (this._fd || dur));       // (slowNext: a change of pose that takes its time, e.g. standing up out of a stance)
       // (A cross-fade between two grounded poses can put a foot under the
       // turf half-way, e.g. legs straightening before the hips rise: re-land it.)
-      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w); h.update(); settle(h); h.update(); }
+      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h); h.update(); }
     }
     // (what is shown: the raw pose unless a cross-fade is under way, then kept apart)
     if (this._from) { this._shown = h.snapshot(this._shown || undefined); this._sameShown = false; } else this._sameShown = true;
@@ -1446,13 +1453,12 @@ function pinBack(foot, crease) {
 }
 const STANCE = { footL: [-0.31, -1.40], footR: [-0.34, -0.99] };
 const STANCE_MID = [(STANCE.footL[0] + STANCE.footR[0]) / 2, (STANCE.footL[1] + STANCE.footR[1]) / 2];
+const STANCE_AT = { L: STANCE.footL, R: STANCE.footR };
 const _mi = new THREE.Matrix4(), _zAxis = new THREE.Vector3(0, 0, 1);
-// How much of a full (baseball-style) body turn each cricket shot uses.
-const SWING_AMP = { pull: 0.85, hook: 0.85, slog: 0.9, cut: 0.5, drive: 0.5, flick: 0.45, defend: 0.12, leave: 0 };
-const _sw = {};
 const ARM_STRETCH = 1;
 const ARM_BONES = ['elbowL', 'handL', 'elbowR', 'handR'];       // (the bones an arm's stretch moves)                 // (the arms are adult length in the asset now)
 const PALM = 0.075;                 // wrist to the middle of the palm (where a handle sits)
+const HALF_ROLL = new THREE.Quaternion(0, 1, 0, 0);       // half a turn about the bat's own length: its back where its face was
 const HAND_GAP = 0.105;
 // The batting stance (a crouch with the head out over the toes, cf. the classic side-on stance).
 const ELBOW_FWD = 0.2;               // elbows out in front of the shoulders, over the hands
@@ -1465,8 +1471,17 @@ const AI_KNEES = 0.11, AI_TOES = 0.12;
 const FOOT_FRONT = 0.2, FOOT_BACK = 0.26;      // your feet: front foot ahead of your head, back foot behind it             // bottom hand to top hand, up the handle
 const GRIP_ROLL = 0.8;              // how far a hand may roll round the handle from the textbook grip (rad)
 const POLE_RATE = 10;              // rad/s: your figure's elbow bend direction turns at most this fast (steadyPole)
+const EASE_LEAN = 3.2, EASE_SHIFT = 1;      // rad/s, m/s: how fast its trunk leans, its pelvis goes, after a bat beyond its reach (reachLean, reachShift)
+const _lean = new THREE.Vector3(), _botA = new THREE.Vector3(), _topA = new THREE.Vector3(), _qw = [new THREE.Quaternion(), new THREE.Quaternion()];
+const hyp3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
+// Three numbers of E, from the i-th, toward the vector v by at most `most`.
+function easeTo(E, i, v, most) {
+  const x = v.x - E[i], y = v.y - E[i + 1], z = v.z - E[i + 2], d = hyp3(x, y, z), k = d > most ? most / d : 1;
+  E[i] += x * k; E[i + 1] += y * k; E[i + 2] += z * k;
+}
 const TWIST_RATE = 24, ROLL_RATE = 8;   // rad/s: the forearm's share of the hand's turn, and the hand's roll round the handle, change at most this fast
 const MAX_STRIDE = 1.0;             // feet apart at most in a lunge (m)
+const KNEEL_TOE = 1.2, KNEEL_LEAN = [0.57, 0.82];   // your own kneel: the back heel up (rad), the way the trunk leans (off, to the bowler)
 const KNEEL_PAD = 0.12;             // knee joint above the turf when kneeling: the pad's knee roll rests on it
 
 export class BatterActor extends Actor {
@@ -1497,42 +1512,86 @@ export class BatterActor extends Actor {
     // and the others, has one shape and the code they share sees few)
     this._pSnap = undefined; this._legN = undefined; this._legM = undefined; this._legP = undefined; this._lk = undefined;
     this._kd = undefined; this._ft = undefined; this._mPlan = undefined; this._mType = undefined; this._mT0 = undefined;
-    this._mUse = undefined; this._tk = undefined; this._mw = undefined; this._elbowUp = undefined;
+    this._elbowUp = undefined; this.kneelYaw = 0.5; this.kneelToe = 0.5;
     this.handX = undefined; this.step = undefined; this._sweepT = undefined; this._poleL = undefined; this._poleR = undefined;
-    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
+    this._roll = undefined; this._tw = undefined; this.gripErr = 0; this._held = undefined; this.batBack = false; this._eb = undefined; this._stretched = undefined; this._rs = undefined;
     // (gripErr, written each frame and read by nothing, starts at 0 so that it is held as a number in place)
     // (and what your figure's body (playerBody.js) gives it)
-    this.leanMax = undefined; this.reachLimit = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
+    this.leanMax = undefined; this.reachLimit = undefined; this.reachEase = undefined; this.reachAhead = undefined; this.trunkUp = undefined; this._gframe = undefined; this._gdt = undefined;
   }
   set visible(v) { if (v && !this._vis) this.cut(); this._vis = v; if (this.h) this.h.visible = v; if (this.bat) this.bat.visible = v; }
-  cut() { super.cut(); this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
+  cut() { super.cut(); this.batBack = false; this._batFrom = null; this._batKey = undefined; this._batShown = null; this._grip = null; this._armFrom = null; this._armKey = undefined; this._armShown = null; }
   // (the bat too: it swings round from where it was to where it is carried)
   handover() {
     super.handover();
     this.restArms();
-    this._batFrom = { p: this.bat.position.clone(), q: this.bat.quaternion.clone(), t: 0 };
-    this._batKey = undefined; this.noteBat();
+    this.h.update(); this.noteBat(); this.noteHold();
+    this._batFrom = this.batFrom();
+    this._batKey = undefined;
     this._armFrom = null; this._armKey = undefined;
+    const H = this._held;
+    if (H.on) (this._grip ||= new THREE.Vector3()).set(0, -1, 0).applyQuaternion(this.h.bones.handR.getWorldQuaternion(_q));
   }
+  // Where it starts from (hold: in his right hand; up: he was leaning on it).
+  batFrom(up = false) { const S = this._batShown, H = this._held; return { p: S.p.clone(), q: S.q.clone(), t: 0, w: 0, up, side: null, handSide: null, hold: H && H.on ? { p: H.p.clone(), q: H.q.clone() } : null }; }
   // Call after the bat has been placed for the frame (and before the hand
   // grips it). Whenever the way the bat is held changes (carried on the move,
   // leaning on it, held standing) it swings over from where it was last
   // shown instead of jumping there; so does it after a handover().
   batSmooth(dt, dur = 0.28) {
-    const key = this.poseKey;
-    if (this._batKey !== undefined && key !== this._batKey && this._batShown) this._batFrom = { p: this._batShown.p.clone(), q: this._batShown.q.clone(), t: 0 };
-    this._batKey = key;
-    const B = this._batFrom;
+    const B = this.batClock(dt, dur);
     if (B) {
-      B.t += dt;
-      const w = sstep(0, 1, B.t / (B.dur || dur));
-      if (w >= 1) this._batFrom = null;
-      else {
-        this.bat.position.lerpVectors(B.p, this.bat.position, w);
-        _q.copy(this.bat.quaternion); this.bat.quaternion.copy(B.q).slerp(_q, w);
-      }
+      this.bat.position.lerpVectors(B.p, this.bat.position, B.w);
+      _q.copy(this.bat.quaternion); slerpOn(this.bat.quaternion, B.q, _q, B.w, B.side ||= sameSide());
     }
     this.noteBat();
+  }
+  // Is it still on its way over (w: how far)? null once it is there.
+  batClock(dt, dur) {
+    const key = this.poseKey;
+    if (this._batKey !== undefined && key !== this._batKey && this._batShown) this._batFrom = this.batFrom(this._batKey === 'lean');
+    this._batKey = key;
+    const B = this._batFrom;
+    if (!B) return null;
+    B.t += dt; B.w = sstep(0, 1, B.t / (B.dur || dur));
+    if (B.w >= 1) this._batFrom = null;
+    return this._batFrom;
+  }
+  // From the way it lay in his hand to the way he carries it (placed and gripped: as this leaves them once it is there).
+  // It goes with his hand out of a shot, straight up off the turf where he was leaning on it; the hand turns on the
+  // handle meanwhile from the one hold to the other, and the bat stays out of his legs.
+  carryOver(B) {
+    const h = this.h, R = h.bones.handR, q = this.bat.quaternion, p = this.bat.position, at = B.at || (B.at = new THREE.Vector3());
+    h.update(); R.getWorldPosition(at);
+    if (!B.lay) {                                  // (the hand on it and the wrist behind it, seen from the bat)
+      B.lay = B.hold.q.clone().invert(); B.off = B.hold.p.clone().applyQuaternion(B.lay);
+      this._grip = null;
+    }
+    if (!B.up) R.getWorldQuaternion(B.q).multiply(B.hold.q);
+    this.placeCarriedBat(); this.gripHandle();
+    // (he carries it whichever way round the face already is: no need to twirl it)
+    if (!B.side && Math.abs(_q.copy(q).multiply(HALF_ROLL).dot(B.q)) > Math.abs(q.dot(B.q))) { this.batBack = !this.batBack; q.copy(_q); }
+    _q2.copy(q).invert();
+    const off = _v2.copy(p).sub(at).applyQuaternion(_q2).lerp(B.off, 1 - B.w);
+    const lay = slerpOn(_ql, B.lay, _q2.multiply(R.getWorldQuaternion(_ql)), B.w, B.handSide ||= sameSide());
+    slerpOn(q, B.q, _q.copy(q), B.w, B.side ||= sameSide());
+    p.copy(off).applyQuaternion(q).add(at);
+    this.batClearOfLegs();
+    p.copy(off).applyQuaternion(q).add(at);
+    h.setWorldQuat('handR', _q.copy(q).multiply(lay));
+  }
+  // His hand comes round to the new hold as the bat does (from: which way it was turned, world).
+  turnHand(B, from) {
+    this.h.bones.handR.getWorldQuaternion(_qt);
+    this.h.setWorldQuat('handR', slerpOn(_ql, from, _qt, B.w, B.handSide ||= sameSide()));
+  }
+  // How the bat lies in his right hand (in the hand's frame; on: his hand is on it).
+  noteHold() {
+    const R = this.h.bones.handR, H = this._held || (this._held = { p: new THREE.Vector3(), q: new THREE.Quaternion(), on: false });
+    R.getWorldQuaternion(H.q).invert();
+    H.p.copy(this.bat.position).sub(R.getWorldPosition(_hold));
+    H.on = H.p.length() < 0.16;
+    H.p.applyQuaternion(H.q); H.q.multiply(this.bat.quaternion);
   }
   // The bat arm swings over too when the way the bat is held changes (the
   // lean's arm on the grounded bat, the carry's arm by the side): the body's
@@ -1553,6 +1612,7 @@ export class BatterActor extends Actor {
   noteArm() {
     const S = this._armShown || (this._armShown = ARM_J.map(() => new THREE.Quaternion()));
     ARM_J.forEach((b, i) => S[i].copy(this.h.bones[b].quaternion));
+    this.h.update(); this.noteHold();
   }
   // The bat as shown this frame (where the next change of hold starts from).
   noteBat() {
@@ -1562,60 +1622,53 @@ export class BatterActor extends Actor {
   get visible() { return this._vis; }
 
   // Batting: pose the body around a bat pose.
-  // opts: { t, plan (AIBatter plan or null), adv (m down the pitch), ball }
-  // The AI's shots are played with a real batter's body (motion capture,
-  // src/render/shots.js) where there is one for the shot: its footwork, knees,
-  // hips, trunk and head, time-warped onto the plan and fitted to the plan's
-  // feet. The cover drive uses the capture for the trunk only and handles
-  // its own recovery step. Your controller-driven figure stays procedural.
+  // opts: { t, plan (AIBatter plan or null), adv (m down the pitch), ball, poseAt (the AI's bat at a time), tap (the bat lifted back off the ground, rad) }
+  // The AI's strokes come from src/render/strokes.js: his body and the bat's path round it, authored from
+  // footage, the physics' bat as it is through contact. The stance, a leave and the way back to guard are
+  // procedural, and so is all of your controller-driven figure.
   updateBatting(dt, batPos, batQuat, opts) {
-    const p = opts.plan;
+    const p = opts.plan, t = opts.t;
     this.poseKey = 'bat';
-    const use = !opts.head && p && p.feet && p.shot && !(p.adv > 0) && !(opts.adv > 0.001) ? this.mocapFor(p) : null;
-    const cover = use?.name === 'cover_drive';
-    const w = cover ? sstep(p.t0, p.t0 + 0.15, opts.t) : use ? this.mocapWeight(opts.t, p) : 0;
-    if (w > 0) {
-      this._gframe = opts.t; this._gdt = dt;
-    }
-    // Keep a low full ball on the blade. Raising the grip along the
-    // shaft leaves the face plane and both edges on their physics lines.
-    if (w > 0 && !cover && p.Hc && p.foot === 'front') {
-      const d = opts.t - p.Tc, lift = 0.01 - (p.Hc.y + BAT_GEO.toeY);
-      if (lift > 0 && d > -0.135 && d < 0.12) {
-        const amount = sstep(-0.135, -0.02, d) * (1 - sstep(0.02, 0.12, d));
-        batPos = this.bat.position.copy(batPos).addScaledVector(_by.copy(_up).applyQuaternion(batQuat), lift * amount);
+    let w = 0, so = null;
+    offTurf(batPos, batQuat);
+    if (!opts.head && p && opts.poseAt && (p.feet || p.shot.type === 'leave')) {
+      so = this._so || (this._so = new StrokeSolver());
+      if (t < p.t0 || !so.begin(p, opts.poseAt, this._sp || (this._sp = new Pose()), STANCE_AT, t, opts.adv || 0)) so = null;
+      else {
+        const d = so.phase(t - so.Tc);
+        w = sstep(p.t0 - 0.02, p.t0 + 0.2, t) * (1 - sstep(p.adv > 0 ? 1.3 : 0.95, 1.38, d));
+        so.batAt(d);           // (his bat all the way back to guard, and there: the physics' may still be finishing its swing)
+        batPos = so.bat.p; batQuat = so.bat.q;
       }
     }
-    if (w > 0 && p.shot.type === 'cut') {
-      // Fold a cut across the chest after the ball has passed.
-      const d = opts.t - p.Tc;
-      const fold = sstep(0.03, 0.26, d) * (1 - sstep(0.55, 1.07, d));
-      this.bat.position.copy(batPos);
-      this.bat.position.z += fold * (use.name === 'late_cut' ? 0.31 : 0.18);
-      this.bat.position.y -= 0.09 * fold;
-      batPos = this.bat.position;
-    }
-    if (cover && w > 0) {
-      this.bat.position.copy(batPos);
-      this.bat.quaternion.copy(batQuat);
-      coverDriveBat(this.bat, p, opts.t, BAT_GEO);
-      batPos = this.bat.position;
-      batQuat = this.bat.quaternion;
-    }
-    // Recover to guard rather than blending back to an extended lunge.
-    if (w < 1) this.batProcedural(dt, batPos, batQuat, opts, use && opts.t > p.Tc + 0.5);
-    if (w <= 0) { this.steadyLegs(dt); return; }
+    // On guard: how long he has been, and tapping his bat.
+    this.guardT = so && !so.done(t - so.Tc) ? 0 : (this.guardT ?? 1) + dt;
+    if (opts.tap) batQuat.premultiply(_qt.setFromAxisAngle(_v1.set(1, 0, 0), -opts.tap * sstep(0, 0.6, this.guardT)));
+    this._gframe = t; this._gdt = dt;
+    if (w < 1) this.batProcedural(dt, batPos, batQuat, opts);
+    if (w > 0) this.batStroke(so, t, w, batPos, batQuat);
+    // (one hold on the bat for all of it: a change of hold is a twitch of the hands)
+    this.gripBat(batPos, batQuat, w > 0 ? this._elbowUp * w : 0, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
+    if (w > 0) strokeGaze(this, so, t, opts.ball);
+    else if (opts.ball) this.h.lookAt(opts.ball, 1, 1.7);
+    else this.h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
+    this._gframe = this._gdt = undefined;
+    this.steadyLegs(dt);
+  }
+
+  // Stroke `so` at t, w of it over the procedural pose he is in (0..1).
+  batStroke(so, t, w, batPos, batQuat) {
     const h = this.h;
     let snap = null;
     if (w < 1) {
-      // The procedural pose, re-expressed about the root the capture uses.
+      // The procedural pose, re-expressed about the root the stroke uses.
       snap = this._pSnap = h.snapshot(this._pSnap);
       const sc = h.root.scale.x, dx = this.pos.x - STANCE_MID[0], dz = this.pos.z - STANCE_MID[1];
       snap.hipsP.x += -dz / sc; snap.hipsP.z += dx / sc;
       legsNow(h, this._legN || (this._legN = {}));
     }
-    if (cover) coverDriveBody(this, opts, use.shot, STANCE, STANCE_MID);
-    else this.mocapBody(batPos, batQuat, opts, use);
+    this.bat.position.copy(batPos); this.bat.quaternion.copy(batQuat);
+    poseStroke(this, so, t, STANCE_MID);
     if (snap) {
       legsNow(h, this._legM || (this._legM = {}));
       h.blendFrom(snap, w);
@@ -1623,17 +1676,7 @@ export class BatterActor extends Actor {
       const P = this._legP || (this._legP = {});
       legsBlend(h, this._legN, this._legM, w, P);
       h.update(); h.clearFoot('L', P.L); h.clearFoot('R', P.R);          // (the blend of two grounded poses can dip a toe)
-      if (!cover) this.gripBat(batPos, batQuat, this._elbowUp, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
     }
-    if (cover) finishCoverDrive(this, opts);
-    else {
-      const d = opts.t - p.Tc;
-      const gaze = opts.ball ? _c.copy(opts.ball) : _c.set(0.4, 1.9, -18.8);
-      if (p.C) gaze.lerp(p.C, sstep(-0.08, 0, d) * (1 - sstep(0.045, 0.23, d)));
-      h.lookAt(gaze, 1, 1.7);
-    }
-    this._gframe = this._gdt = undefined;
-    this.steadyLegs(dt);
   }
 
   // The legs last (src/render/legs.js): a knee's bend direction turns no faster
@@ -1671,193 +1714,8 @@ export class BatterActor extends Actor {
     h.syncShadow();
   }
 
-  // The capture for this plan (cached per plan), or null.
-  mocapFor(p) {
-    if (this._mPlan === p && this._mType === p.shot.type && this._mT0 === p.t0) return this._mUse;
-    this._mPlan = p; this._mType = p.shot.type; this._mT0 = p.t0;
-    const stride = hyp(p.feet.L[0] - STANCE.footL[0], p.feet.L[1] - STANCE.footL[1]);
-    this._mUse = shotFor(p.shot.type, { stride, loft: p.shot.loft, ang: p.shot.ang, yb: p.info && p.info.yb });
-    return this._mUse;
-  }
-
-  // How much of the body the capture has: none in the stance, all from just
-  // after the release, none again once the finish has been held.
-  mocapWeight(t, p) {
-    const Tc = p.Tc ?? p.tCommit + 0.3, tRel = Tc + (p.Tf || 0.2) + 0.55;
-    return sstep(p.t0 - 0.02, p.t0 + 0.2, t) * (1 - sstep(tRel, tRel + 0.8, t));
-  }
-
-  // Capture time for game time t: stance at the release, the top of the
-  // backlift at the top of the bat's backswing, contact at contact, the finish
-  // at the end of the bat's follow-through (with a stroke-specific transfer).
-  shotTime(t, p, use) {
-    const s = use.shot, ev = s.events;
-    const Tc = p.Tc ?? p.tCommit + 0.3, Tf = p.Tf || 0.2;
-    const tTop = clamp(p.tSwingStart ?? Tc - 0.2, p.t0 + 0.12, Tc - 0.08);
-    const phase = t <= tTop ? (t - p.t0) / Math.max(0.01, tTop - p.t0)
-      : t < Tc ? 1 + (t - tTop) / (Tc - tTop) : 2 + (t - Tc) / Tf;
-    return captureTime(bodyPhase(use.name, phase), ev);
-  }
-
-  // Use the captured turn and knee directions with the planned footprints.
-  mocapBody(batPos, batQuat, opts, use) {
-    const h = this.h, t = opts.t, p = opts.plan, s = use.shot, sc = h.root.scale.x;
-    const Tc = p.Tc ?? p.tCommit + 0.3;
-    const u = this.shotTime(t, p, use);
-    this.mode = 'bat';
-    this.bat.position.copy(batPos);
-    this.bat.quaternion.copy(batQuat);
-    this.heading = Math.PI / 2;
-    this.pos.set(STANCE_MID[0], 0, STANCE_MID[1]);
-    h.reset();
-    this.apply();
-    poseShot(h, s, u);
-    // (the capture's trunk at most so fast: time-warped onto a quick plan, a capture's hips can spin a quarter turn in a frame)
-    const tk = this._tk || (this._tk = { t: -1, q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()] }), dtk = t - tk.t;
-    ['hips', 'spine', 'chest'].forEach((b, i) => {
-      const q = h.bones[b].quaternion;
-      if (dtk > 0 && dtk < 0.1) { const a = tk.q[i].angleTo(q), m = 12 * dtk; if (a > m) q.copy(tk.q[i].slerp(q, m / a)); }
-      tk.q[i].copy(q);
-    });
-    tk.t = t;
-    // A push keeps the defensive stroke compact after the ball has gone.
-    if (p.shot.push) h.bones.chest.quaternion.slerp(_q.identity(), 0.24 * sstep(Tc, Tc + 0.32, t));
-    h.update();
-    // Raw pose in world space, before fitting the legs.
-    const M = this._mw || (this._mw = { L: new THREE.Vector3(), R: new THREE.Vector3(), kL: new THREE.Vector3(), kR: new THREE.Vector3(), qL: new THREE.Quaternion(), qR: new THREE.Quaternion(), H: new THREE.Vector3(), FL: new THREE.Vector3(), FR: new THREE.Vector3() });
-    h.worldPos('ankleL', M.L); h.worldPos('ankleR', M.R); h.worldPos('hips', M.H);
-    h.worldPos('kneeL', M.kL); h.worldPos('kneeR', M.kR);
-    h.bones.ankleL.getWorldQuaternion(M.qL); h.bones.ankleR.getWorldQuaternion(M.qR);
-    // Keep the bend direction, independent of the raw position of the knee.
-    for (const sd of SIDES) {
-      const k = M[nm('k', sd)], hip = h.worldPos(nm('hip', sd), _a);
-      _b.addVectors(hip, M[sd]).multiplyScalar(0.5);
-      k.sub(_b);
-      // (a leg the capture has straight has no bend direction of its own: out over its toes)
-      _d.set(0, 0, 1).applyQuaternion(M[nm('q', sd)]); _d.y = 0;
-      if (_d.lengthSq() > 1e-6) k.addScaledVector(_d.normalize(), 0.08);
-    }
-    // Fit a continuous step to each planned footprint. The plant is
-    // independent of the length and jitter of the step in the video.
-    const front = p.foot === 'front', cross = p.shot.type === 'pull' || p.shot.type === 'cut';
-    const land = Tc - (cross ? 0.085 : 0.055);
-    const begin = Math.min(land - 0.13, Math.max(p.t0 + 0.07, land - (front ? 0.29 : 0.23)));
-    const ankleY = h.ankleHeight * sc;
-    const release = sstep(Tc + 0.62, Tc + 1.12, t);
-    for (const sd of SIDES) {
-      const primary = (sd === 'L') === front;
-      const start = sd === 'L' ? STANCE.footL : STANCE.footR, end = p.feet[sd];
-      const stride = hyp(end[0] - start[0], end[1] - start[1]);
-      const step = (primary ? sstep(begin, land, t)
-        : front ? sstep(p.t0, begin + 0.04, t) : sstep(begin + 0.08, Tc - 0.008, t))
-        * (1 - (primary ? release : sstep(Tc + 1.02, Tc + 1.4, t)));
-      const lift = (primary ? 0.085 : 0.055) * Math.min(1, stride / 0.27) * Math.sin(Math.PI * step);
-      // Keep the weight-bearing boot level and let the other heel roll.
-      const roll = primary ? 0 : (front ? 0.57 : 0.23) * sstep(land - 0.12, Tc + 0.15, t) * (1 - release);
-      const q = M[nm('q', sd)];
-      const yaw = (sd === 'L' ? 1.99 : 1.53) + step * (sd === 'L' ? 0.53 : 0.22);
-      q.setFromAxisAngle(_up, yaw).multiply(_ql.setFromAxisAngle(_x.set(1, 0, 0), roll));
-      const heel = h.toeLength * sc * Math.sin(roll) + ankleY * (Math.cos(roll) - 1);
-      const pivot = h.toeLength * sc * (1 - Math.cos(roll)) + ankleY * Math.sin(roll);
-      M[nm('F', sd)].set(mix(start[0], end[0], step) + pivot * Math.sin(yaw), ankleY + lift + heel,
-        mix(start[1], end[1], step) + pivot * Math.cos(yaw));
-    }
-    // Project weight down the planned stance. The captured ankles can
-    // cross in a hook, making their inferred line reverse in one frame.
-    const load = sstep(begin - 0.025, Tc + 0.025, t) * (1 - release);
-    const through = sstep(Tc, Tc + 0.32, t);
-    const weight = mix(0.5, p.weight ?? 0.5, load) + (cross ? 0.1 : 0.025) * through;
-    const Hg = _hp.lerpVectors(M.FR, M.FL, weight);
-    Hg.x -= 0.055;
-    Hg.z -= 0.035;
-    Hg.y = mix(0.84 * sc, clamp(M.H.y, 0.71 * sc, 0.92 * sc), 0.35)
-      - (p.drop ?? 0.1) * sc * load * (0.58 - 0.28 * through);
-    // Legs too short for the plan's (longer) stride: sit lower.
-    const legLen = (h.bones.kneeL.position.length() + h.bones.ankleL.position.length()) * sc;
-    for (let pass = 0; pass < 2; pass++) {
-      const shiftX = Hg.x - M.H.x, shiftY = Hg.y - M.H.y, shiftZ = Hg.z - M.H.z;
-      let drop = 0;
-      for (const sd of SIDES) {
-        const hj = h.worldPos(nm('hip', sd), _a).add(_b.set(shiftX, shiftY, shiftZ)), F = M[nm('F', sd)];
-        const d = hj.distanceTo(F), over = d - legLen * 0.992;
-        if (over > 0) drop = Math.max(drop, over * d / Math.max(0.3, hj.y - F.y));
-      }
-      if (drop <= 0) break;
-      Hg.y -= drop;
-    }
-    Hg.y = Math.max(Hg.y, M.H.y - 0.15);           // never much lower than the capture (no collapsing)
-    // Move the pelvis (and the knee poles with it).
-    for (const sd of SIDES) {
-      const pole = M[nm('k', sd)], ankle = M[nm('F', sd)];
-      _f.set(0, 0, 1).applyQuaternion(M[nm('q', sd)]).setY(0).normalize();
-      pole.setY(0).normalize().lerp(_f, 0.72).setLength(0.6).add(ankle);
-      pole.y += 0.42 * sc;
-    }
-    h.bones.hips.position.copy(h.bones.hips.parent.worldToLocal(_e.copy(Hg)));
-    h.update();
-    for (const sd of SIDES) {
-      h.ikLeg(sd, M[nm('F', sd)], M[nm('k', sd)]);
-      h.setWorldQuat(nm('ankle', sd), M[nm('q', sd)]);
-    }
-    // A deep stride (the pelvis sat lower to reach the plan's feet) can put the
-    // front knee into the turf: up by that much, the feet staying where they are.
-    h.update();
-    const kneeLow = h.lowest(h._kneeIdx || (h._kneeIdx = [h.boneList.indexOf(h.bones.kneeL), h.boneList.indexOf(h.bones.kneeR)]));
-    if (kneeLow < 0) {
-      Hg.y -= kneeLow;
-      h.bones.hips.position.copy(h.bones.hips.parent.worldToLocal(_e.copy(Hg)));
-      h.update();
-      for (const sd of SIDES) { h.ikLeg(sd, M[nm('F', sd)], M[nm('k', sd)]); h.setWorldQuat(nm('ankle', sd), M[nm('q', sd)]); }
-    }
-    // (the capture's toes pointed down / rolled: up onto them, not into the turf)
-    h.update(); h.clearFoot('L'); h.clearFoot('R');
-    this.legsClearOfBat(batPos, batQuat);
-    this.footL.set(M.FL.x, 0, M.FL.z); this.footR.set(M.FR.x, 0, M.FR.z);
-    // Turn the shoulders toward the hands where the capture's are turned away.
-    h.update();
-    const ch = h.worldPos('chest', _ch);
-    h.bones.chest.getWorldQuaternion(_ql);
-    _f.set(0, 0, 1).applyQuaternion(_ql);
-    const want = Math.atan2(batPos.x - ch.x, batPos.z - ch.z), have = Math.atan2(_f.x, _f.z);
-    const targetYaw = clamp(angDiff(have, want), -1.2, 1.2) * 0.45;
-    const dyaw = tk.yaw = dtk > 0 && dtk < 0.1 && tk.yaw != null
-      ? tk.yaw + clamp(targetYaw - tk.yaw, -5 * dtk, 5 * dtk) : targetYaw;
-    for (const [b, f] of TRUNK_SHARE) {
-      h.bones[b].getWorldQuaternion(_ql);
-      h.setWorldQuat(b, _ql.premultiply(_q.setFromAxisAngle(_up, dyaw * f)));
-    }
-    // The capture leans well out to the off side through the finish (seen
-    // front-on, a batter falling over): keep the head within a little of the
-    // feet across the pitch.
-    h.update();
-    const hd = h.worldPos('head', _v1), off = hd.x - Math.max(M.FL.x, M.FR.x) - 0.1;
-    if (off > 0) {
-      const T = hd.distanceTo(h.worldPos('spine', _v2));
-      h.bones.spine.getWorldQuaternion(_ql);
-      h.setWorldQuat('spine', _ql.premultiply(_q.setFromAxisAngle(_zAxis, Math.asin(clamp(off / T, 0, 0.6)))));
-    }
-    // Hands still out of reach: lean the trunk toward the bat.
-    h.update();
-    const top = _top.copy(batPos).addScaledVector(_e.set(0, 1, 0).applyQuaternion(batQuat), 0.105);
-    const over = Math.max(h.worldPos('shoulderR', _a).distanceTo(batPos), h.worldPos('shoulderL', _b).distanceTo(top)) - (this.armLen * sc / this.armScale0 + PALM * 0.8) * 0.985;
-    if (over > 0) {
-      const hp = h.worldPos('spine', _v1), chp = h.worldPos('chest', _v2);
-      _x.subVectors(chp, hp).normalize();
-      _y.subVectors(batPos, hp).normalize();
-      _z.copy(_x).lerp(_y, clamp(over / 0.45, 0, 0.6)).normalize();
-      h.bones.spine.getWorldQuaternion(_ql);
-      h.setWorldQuat('spine', _ql.premultiply(_q.setFromUnitVectors(_x, _z)));
-    }
-    // Front elbow up and leading through a straight-bat front-foot shot.
-    const kf = sstep(Tc - 0.03, Tc + (p.Tf || 0.2), t);
-    this._elbowUp = leadElbow(use.name) * sstep(begin, land, t) * (1 - 0.6 * kf);
-    this.gripBat(batPos, batQuat, this._elbowUp, _gripAxis.set(1, 0, 0).applyQuaternion(batQuat));
-    // Where the batter is (for the runner taking over after the shot): under the pelvis.
-    h.worldPos('hips', _a);
-    this.pos.set(_a.x, 0, _a.z);
-  }
-
-  batProcedural(dt, batPos, batQuat, opts, recovering = false) {
+  // The stance; your figure's body without its captures.
+  batProcedural(dt, batPos, batQuat, opts) {
     const h = this.h, t = opts.t;
     this.mode = 'bat';
     this.bat.position.copy(batPos);
@@ -1865,89 +1723,10 @@ export class BatterActor extends Actor {
     const fl = _a.set(STANCE.footL[0], 0, STANCE.footL[1]);
     const fr = _b.set(STANCE.footR[0], 0, STANCE.footR[1]);
     const ai = !opts.head;
-    let hipsDrop = ai ? AI_KNEES : STANCE_KNEES, lean = STANCE_LEAN, weight = 0.5, heel = 0, elbowUp = 0, swing = null, open = FRONT_OPEN, leaveSway = 0, toes = ai ? AI_TOES : 0, trigLift = 0;
-    const p = recovering ? null : opts.plan;
+    const hipsDrop = ai ? AI_KNEES : STANCE_KNEES, lean = STANCE_LEAN;
+    let weight = 0.5, open = FRONT_OPEN;
     const adv = opts.adv || 0;
-    if (p && t >= p.t0) {
-      const type = p.shot.type;
-      const trig = sstep(p.t0 + 0.04, p.t0 + 0.2, t);
-      fr.x += 0.06 * trig; fr.z += 0.04 * trig;       // trigger movement: back and across
-      // (...the front foot pressed a little forward with it, the weight a touch back, then off the toes once he moves)
-      if (ai) {
-        const press = trig * (1 - sstep(p.tCommit, p.tCommit + 0.15, t));
-        fl.z -= 0.035 * press; trigLift = 0.03 * Math.sin(Math.PI * trig);
-        weight -= 0.04 * press;
-        toes *= 1 - sstep(p.tCommit, p.tCommit + 0.12, t);
-      }
-      if (p.feet && type !== 'leave') {
-        const Tc = p.Tc ?? p.tCommit + 0.3;
-        const tLand = Math.max(p.tCommit + 0.12, Tc - 0.06);
-        const front = p.foot === 'front';
-        // The leading foot goes first; the other one follows.
-        const k1 = sstep(p.tCommit, front ? tLand : mix(p.tCommit, tLand, 0.62), t);
-        const k2 = sstep(mix(p.tCommit, tLand, front ? 0.55 : 0.3), tLand + (front ? 0.12 : 0), t);
-        const kL = front ? k1 : k2, kR = front ? k2 : k1;
-        const dL = hyp(p.feet.L[0] - fl.x, p.feet.L[1] - fl.z), dR = hyp(p.feet.R[0] - fr.x, p.feet.R[1] - fr.z);
-        fl.x = mix(fl.x, p.feet.L[0], kL); fl.z = mix(fl.z, p.feet.L[1], kL);
-        fr.x = mix(fr.x, p.feet.R[0], kR); fr.z = mix(fr.z, p.feet.R[1], kR);
-        fl.y = 0.085 * Math.sin(Math.PI * kL) * Math.min(1, dL / 0.3);       // feet are picked up, not slid
-        fr.y = 0.07 * Math.sin(Math.PI * kR) * Math.min(1, dR / 0.3);
-        const kw = sstep(p.tCommit + 0.04, Tc, t);
-        const kf = sstep(Tc - 0.03, Tc + (p.Tf || 0.2), t);                  // through the ball
-        const big = p.th && p.th[1] > 1 ? 1 : 0;
-        weight = mix(0.5, p.weight ?? 0.5, kw) + (front ? 0.07 : 0.06) * kf * big;
-        hipsDrop = mix(hipsDrop, p.drop ?? 0.08, kw) - 0.05 * kf * big;
-        lean = mix(lean, front ? 0.66 : type === 'cut' ? 0.4 : 0.22, kw) - (front ? 0.26 : 0.02) * kf * big;   // head over the front knee on the drive
-        if (front) { heel = kf * big; elbowUp = sstep(p.tCommit, Tc - 0.05, t) * (1 - 0.6 * kf); open += 0.3 * kL; }
-        // How a real hitter's body turns through a swing (measured from motion
-        // capture): the hips coil, then lead the shoulders round; the back heel
-        // comes up and the foot turns on its toe. Scaled to the shot.
-        const amp = SWING_AMP[type] ?? 0.4;
-        if (amp > 0) {
-          swingAt(t - Tc, _sw);
-          const fade = 1 - sstep(Tc + (p.Tf || 0.2) + 0.5, Tc + (p.Tf || 0.2) + 1.3, t);
-          swing = { hips: _sw.pelvisYaw * amp * fade, chest: _sw.chestYaw * amp * fade, pivot: _sw.pivot * amp * fade };
-          heel = Math.max(heel, clamp(_sw.heel * 2 * amp, 0, 1) * fade);
-        }
-        // Relax once the shot is played.
-        const tRest = Tc + (p.Tf || 0.2) + 0.5;
-        if (t > tRest) {
-          const kr = sstep(tRest, tRest + 0.8, t);
-          hipsDrop = mix(hipsDrop, 0.05, kr); lean = mix(lean, 0.16, kr); heel *= 1 - kr;
-          weight = mix(weight, 0.5, kr);
-        }
-      } else if (p.shot.duck && p.leaveKind !== 'sway') {
-        const k = sstep(p.tCommit, p.tCommit + 0.2, t) * (1 - sstep(p.tPass + 0.2, p.tPass + 0.85, t));
-        hipsDrop += 0.4 * k; lean += 0.55 * k;
-      } else if (type === 'leave') {
-        // A leave (p.leaveKind, people.js): the front pad across the line and the
-        // bat up out of it, the weight going back, the back foot shuffling across;
-        // a short one ('sway') is swayed out of the way, head and shoulders back
-        // and away from its line; a late one ('late') is half played at first --
-        // the front foot going toward it -- then the bat pulled up out of the way.
-        // The head goes with the ball through to the keeper (lookAt, below).
-        const kind = p.leaveKind, k = sstep(p.tCommit, p.tCommit + 0.25, t) * (1 - sstep(p.tPass + 0.4, p.tPass + 0.87, t));
-        const k2 = sstep(p.tCommit + 0.08, p.tCommit + 0.34, t) * (1 - sstep(p.tPass + 0.83, p.tPass + 1.23, t)), u = t - p.tCommit;
-        const rel = 1 - sstep(p.tPass + 0.5, p.tPass + 1.3, t);           // (and back to his stance after)
-        if (kind === 'sway') {
-          fr.x -= 0.1 * k2; fr.z += 0.06 * k2; fr.y = 0.05 * Math.sin(Math.PI * k2);
-          weight = 0.5 - 0.22 * k * rel; lean -= 0.3 * k * rel; hipsDrop -= 0.03 * k;
-          leaveSway = k * rel;
-        } else {
-          const half = kind === 'late' ? Math.sin(Math.PI * clamp(u / 0.45, 0, 1)) : 0;     // (the start of a push, then not)
-          fl.x += (0.06 + 0.04 * half) * k; fl.z -= (0.16 + 0.12 * half) * k; fl.y = 0.05 * Math.sin(Math.PI * k);
-          fr.x += 0.08 * k2; fr.y = Math.max(fr.y, 0.045 * Math.sin(Math.PI * k2));          // (the shuffle across)
-          hipsDrop -= 0.04 * k; lean += (0.18 * half - 0.14) * k * rel; weight = 0.5 + (0.12 * half - 0.12) * k * rel;
-        }
-      }
-    }
-    // (the trigger's little steps are steps: both feet just off the turf as they go, not slid)
-    if (trigLift > 0) { fl.y = Math.max(fl.y, trigLift); fr.y = Math.max(fr.y, trigLift); }
-    if (adv > 0.001) {                               // skipping down the pitch (and scrambling back)
-      const ph = adv / 0.55 * Math.PI * 2;
-      fl.z -= adv + 0.1 * Math.max(0, Math.sin(ph)); fr.z -= adv - 0.1 * Math.max(0, Math.sin(ph));
-      fl.y += 0.06 * Math.max(0, Math.sin(ph)); fr.y += 0.06 * Math.max(0, -Math.sin(ph));
-    }
+    fl.z -= adv; fr.z -= adv;                        // (setting off down the pitch, and home again: his strokes have the steps)
     let heading = Math.PI / 2;
     const H = _H, sc = h.root.scale.x;
     if (opts.head) {
@@ -1975,7 +1754,6 @@ export class BatterActor extends Actor {
       // No headset (the AI, or you on a monitor): the head goes where the stance puts it.
       const sl = Math.sin(lean), px = mix(fr.x, fl.x, weight), pz = mix(fr.z, fl.z, weight);
       H.set(px + (0.1 + 0.42 * sl) + (batPos.x - px) * 0.12, this.headRestY * sc - hipsDrop - this.spineLen * sc * (1 - Math.cos(lean)) * 0.9, pz + (batPos.z - pz) * 0.12);
-      if (leaveSway > 0.001) { H.x -= 0.2 * leaveSway; H.z += 0.12 * leaveSway; }       // (swayed out of a short ball's way: back and to the leg side)
     }
     const sweep = opts.sweep && opts.sweep.k > 0.01 ? opts.sweep : null;
     if (sweep) {
@@ -1989,7 +1767,8 @@ export class BatterActor extends Actor {
       H.y = Math.min(H.y, mix(H.y, hy, k));
     }
     this.footL.copy(fl); this.footR.copy(fr);
-    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp, heel, sweep, swing, t, yawL: heading + open, yawR: heading - 0.04, toes });
+    this.solveBody({ heading, weight, head: H, batPos, batQuat, elbowUp: 0, heel: 0, sweep, t, yawL: heading + open, yawR: heading - 0.04, toes: ai ? AI_TOES : 0, noGrip: ai });
+    if (ai) return;                                  // (hands and eyes: updateBatting)
     if (opts.ball) h.lookAt(opts.ball, 1, 1.7);
     else h.lookAt(_c.set(0.4, 1.9, -18.8), 1, 1.7);
     h.syncShadow();
@@ -2060,7 +1839,13 @@ export class BatterActor extends Actor {
     const hipMin = mix(this.kneelHipY * sc + 0.1, 0.28, sw);
     let py = clamp(H.y - Math.sqrt(T * T - d * d), hipMin, hipTop);
     const hipMax = mix(hipTop, this.kneelHipY * sc, sw);
-    if (sw > 0) { py = Math.min(py, hipMax); px = mix(px, fr.x + (fl.x - fr.x) * 0.22, sw); pz = mix(pz, fr.z + (fl.z - fr.z) * 0.22, sw); }
+    if (sw > 0) {
+      py = Math.min(py, hipMax);
+      // (your own: behind the head as far as the trunk leans to it, the feet go to suit: Footwork; else over the back foot)
+      const far = Math.sqrt(Math.max(0, T * T - (H.y - py) * (H.y - py))), own = o.sweep.planted;
+      px = mix(px, own ? H.x - far * (s * KNEEL_LEAN[0] + c * KNEEL_LEAN[1]) : fr.x + (fl.x - fr.x) * 0.22, sw);
+      pz = mix(pz, own ? H.z - far * (c * KNEEL_LEAN[0] - s * KNEEL_LEAN[1]) : fr.z + (fl.z - fr.z) * 0.22, sw);
+    }
     const setHips = () => {
       const dx = px - this.pos.x, dz = pz - this.pos.z;
       h.bones.hips.position.set((dx * c - dz * s) / sc, py / sc, (dx * s + dz * c) / sc);
@@ -2078,15 +1863,8 @@ export class BatterActor extends Actor {
     h.update();
     const chest = h.worldPos('chest', _c), yp = o.yawPoint || batPos;
     const hx = yp.x - chest.x, hz = yp.z - chest.z;
-    const yaw = clamp(Math.atan2(hx * c - hz * s, Math.max(0.05, hx * s + hz * c)), -1.3, 1.45);
-    let yh = yaw * 0.2, ys = yaw * 0.3, yc = yaw * 0.44;
-    if (o.swing) {
-      // The hips turn as a real hitter's do (they lead); the shoulders settle
-      // between that and where the hands are, so the arms still reach the bat.
-      const total = clamp(mix(yaw * 0.94, o.swing.chest, 0.5), -1.4, 1.9);
-      yh = clamp(o.swing.hips, -0.7, 1.5);
-      ys = (total - yh) * 0.4; yc = (total - yh) * 0.6;
-    }
+    const yaw = clamp(Math.atan2(hx * c - hz * s, Math.max(0.05, hx * s + hz * c)), o.closed ?? -1.3, 1.45);
+    const yh = yaw * 0.2, ys = yaw * 0.3, yc = yaw * 0.44;
     h.addRot('hips', 0, yh, 0);
     h.addRot('spine', 0, ys, 0);
     h.addRot('chest', 0.018 * Math.sin(o.t * 1.6), yc, 0);
@@ -2108,9 +1886,9 @@ export class BatterActor extends Actor {
     }
     this.forward(_fwd);
     _left.set(_fwd.z, 0, -_fwd.x);
-    if (sw > 0.01) this.kneel(o.sweep, sw, o.sweep.planted ? o.yawL : undefined, o.yawR);
+    if (sw > 0.01 && o.sweep.planted) this.kneelOwn(sstep(0, 1, sw), o.yawL, o.yawR);
+    else if (sw > 0.01) this.kneel(o.sweep, sw);
     else this.plantFeetYaw(fl, fr, o.yawL ?? o.heading, o.yawR ?? o.heading, Math.max(o.heel > 0.01 ? 0.75 * o.heel : 0, o.toes || 0), o.toes || 0);
-    if (o.swing && Math.abs(o.swing.pivot) > 0.01) h.addRot('ankleR', 0, clamp(o.swing.pivot, -0.3, 1.2), 0);   // the back foot turns on its toe
     // (the same knee poles as the feet were planted with: a foot a hair under the turf must not flick its knee about)
     if (sw <= 0.01) { h.update(); h.clearFoot('L', this._poleL); h.clearFoot('R', this._poleR); if (!o.noLegClear) this.legsClearOfBat(batPos, batQuat); }
     if (!o.noGrip) this.gripBat(batPos, batQuat, o.elbowUp);
@@ -2165,25 +1943,16 @@ export class BatterActor extends Actor {
   // Sweep: down on the back knee, front leg bent out in front. With the
   // capture: its legs (the back leg trailing well behind on the toe, the
   // front knee up over the front foot) at its height.
-  kneel(sweep, k, yawL, yawR) {
+  kneel(sweep, k) {
     const h = this.h, fl = this.footL, fr = this.footR, T = this.sweepTemplate();
     h.update();
     const sc = h.root.scale.y;
-    // Your figure (yawL given): the feet stay where they are planted and the
-    // legs go from standing to the kneel with k (knee poles and feet blended),
-    // so going down and getting up have no jump in them.
-    const own = yawL !== undefined, ks = own ? sstep(0, 1, k) : 1;
-    if (own) {
-      h.worldPos('kneeL', _kpL).add(_e.set(Math.sin(yawL) * 0.7, 0, Math.cos(yawL) * 0.7));
-      h.worldPos('kneeR', _kpR).add(_e.set(Math.sin(yawR) * 0.7, 0, Math.cos(yawR) * 0.7));
-    }
     // Front foot flat, knee over the ankle (pole: the capture's front knee).
     _ft.copy(fl); _ft.y += h.ankleHeight * sc;
     if (T) _pole.subVectors(T.kneeL, T.hipL).multiplyScalar(2).applyQuaternion(h.root.getWorldQuaternion(_q)).multiplyScalar(sc).add(h.worldPos('hipL', _a)).add(_b.set(0, 0.3, 0));
     else _pole.copy(h.worldPos('hipL', _a).lerp(_ft, 0.5).add(_b.set(0, 0.8, 0)).addScaledVector(_fwd, 0.5));
-    if (own) _pole.lerpVectors(_kpL, _pole, ks);
     h.ikLeg('L', _ft, _pole);
-    _kpL.copy(_pole); (this._poleL ||= new THREE.Vector3()).copy(_pole);
+    (this._poleL ||= new THREE.Vector3()).copy(_pole);
     // Back leg: knee down behind the hip, shin and foot trailing behind it.
     h.worldPos('hipR', _a);
     if (T) {
@@ -2191,23 +1960,17 @@ export class BatterActor extends Actor {
       // floor), so the knee still goes right down under the hip; the back
       // foot trails where the capture's does, halfway, on its toe.
       h.root.getWorldQuaternion(_q);
-      if (own) _ft.set(fr.x, fr.y + mix(h.ankleHeight * sc, 0.09, ks), fr.z);
-      else {
-        _c.subVectors(T.ankleR, T.hipR).applyQuaternion(_q).multiplyScalar(sc).add(_a);
-        _d.set(_a.x - _left.x * 0.42 - _fwd.x * 0.05, 0, _a.z - _left.z * 0.42 - _fwd.z * 0.05);
-        _c.set(mix(_d.x, _c.x, 0.5), 0.09, mix(_d.z, _c.z, 0.5));
-        _ft.set(mix(fr.x, _c.x, k), mix(fr.y + h.ankleHeight * sc, _c.y, k), mix(fr.z, _c.z, k));
-      }
+      _c.subVectors(T.ankleR, T.hipR).applyQuaternion(_q).multiplyScalar(sc).add(_a);
+      _d.set(_a.x - _left.x * 0.42 - _fwd.x * 0.05, 0, _a.z - _left.z * 0.42 - _fwd.z * 0.05);
+      _c.set(mix(_d.x, _c.x, 0.5), 0.09, mix(_d.z, _c.z, 0.5));
+      _ft.set(mix(fr.x, _c.x, k), mix(fr.y + h.ankleHeight * sc, _c.y, k), mix(fr.z, _c.z, k));
       _pole.set(_a.x - _left.x * 0.05, -0.6, _a.z - _left.z * 0.05);
-      if (own) _pole.lerpVectors(_kpR, _pole, ks);
       h.ikLeg('R', _ft, _pole);
-      _kpR.copy(_pole); (this._poleR ||= new THREE.Vector3()).copy(_pole);
+      (this._poleR ||= new THREE.Vector3()).copy(_pole);
       h.setWorldQuat('ankleL', _ql.copy(_q).multiply(T.qankleL).slerp(_q, 0.5));
-      if (own) h.setWorldQuat('ankleL', _qt.setFromAxisAngle(_up, yawL).slerp(_ql, ks));
       h.setWorldQuat('ankleR', _ql.copy(_q).multiply(T.qankleR));
-      if (own) h.setWorldQuat('ankleR', _qt.setFromAxisAngle(_up, yawR).slerp(_ql, ks));
       h.update();          // the trailing foot on its toe, not through the turf
-      if (own) { h.clearFoot('L', _kpL); h.clearFoot('R', _kpR); } else { h.clearFoot('L'); h.clearFoot('R'); }
+      h.clearFoot('L'); h.clearFoot('R');
       return;
     }
     _ft.set(mix(fr.x, _a.x - _left.x * 0.42 - _fwd.x * 0.05, k), mix(fr.y + h.ankleHeight * h.root.scale.y, 0.09, k), mix(fr.z, _a.z - _left.z * 0.42 - _fwd.z * 0.05, k));
@@ -2216,6 +1979,45 @@ export class BatterActor extends Actor {
     h.setWorldQuat('ankleL', _q);
     h.setWorldQuat('ankleR', _q.multiply(_toeDown));
     h.update(); h.clearFoot('L'); h.clearFoot('R');
+  }
+
+  // Your own figure's, from standing (k 0) to right down (1) on the feet it has (footL, footR, planted pointing yawL, yawR), so
+  // going down and getting up have no jump in them: the front foot flat and its knee up over it; the back one round on its toe
+  // to point at the front one, the shin back along the turf from a knee on the ground under the hip (a sweeper's, side on).
+  kneelOwn(k, yawL, yawR) {
+    const h = this.h, fl = this.footL, fr = this.footR;
+    h.update();
+    for (let n = 0; n < 2; n++) {
+      const side = n ? 'R' : 'L', yaw = n ? yawR : yawL, pole = (this[nm('_pole', side)] ||= new THREE.Vector3());
+      pole.copy(h.worldPos(nm('knee', side), _a)).add(_e.set(Math.sin(yaw) * 0.7, 0, Math.cos(yaw) * 0.7));
+      if (n) this.kneelFoot(fr, yaw, 0, k, _ft); else { _ft.copy(fl); _ft.y += h.ankleHeight * h.root.scale.y; }
+      pole.lerp(this.kneelPole(side, _ft, h.worldPos(nm('hip', side), _a), yaw, _b), k);
+      if (n) liftPole(h, side, _ft, pole, PAD_KNEE * h.root.scale.y * k);
+      h.ikLeg(side, _ft, pole);
+      h.setWorldQuat(nm('ankle', side), _q.setFromAxisAngle(_up, n ? this.kneelYaw : yaw));
+    }
+    h.addRot('ankleR', this.kneelToe, 0, 0);
+    h.update(); h.clearFoot('L', this._poleL); h.clearFoot('R', this._poleR, true);
+  }
+
+  // The back foot of a kneel (k 0..1), planted at f pointing yaw with its heel up by toe (rad): round on its toe to point at the
+  // front foot, the heel right up. out: where its ankle is; this.kneelYaw, kneelToe: how it is turned.
+  kneelFoot(f, yaw, toe, k, out) {
+    const h = this.h, sc = h.root.scale.y, len = h.toeLength * sc, up = h.ankleHeight * sc, L = this.footL;
+    const to = Math.atan2(L.x - f.x, L.z - f.z), y = this.kneelYaw = yaw + clamp(angDiff(yaw, to), -2, 2) * k, a = this.kneelToe = mix(toe, Math.max(toe, KNEEL_TOE), k);
+    const back = len * Math.cos(a) - up * Math.sin(a);        // (the ankle behind the toe, which stays where it is)
+    return out.set(f.x + Math.sin(yaw) * len - Math.sin(y) * back, f.y + up * Math.cos(a) + len * Math.sin(a), f.z + Math.cos(yaw) * len - Math.cos(y) * back);
+  }
+
+  // Which way a kneeling leg's knee goes: the front one up over its foot (with the hip over the foot too, as he goes down or gets up,
+  // the way the foot points: yaw), the back one onto the turf under the hip, a little to his off side.
+  kneelPole(side, ankle, hip, yaw, out) {
+    if (side === 'L') {
+      const f = 0.7 * (1 - sstep(0.1, 0.35, hyp(hip.x - ankle.x, hip.z - ankle.z)));
+      return out.set(ankle.x + Math.sin(yaw) * f, ankle.y + 1, ankle.z + Math.cos(yaw) * f);
+    }
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    return out.set(hip.x + s * 0.12, -0.6, hip.z + c * 0.12);
   }
 
   // Both hands on the handle the way a batter holds it: top (left) hand above
@@ -2389,41 +2191,56 @@ export class BatterActor extends Actor {
 
   // The bat beyond the arms' reach: lean the trunk (spine and chest) toward it,
   // up to ~40 deg, so that both shoulders come within reach of their hand.
+  // (your own figure: begun for where the hands will be in a moment, and no faster than a trunk leans: reachEase)
   reachLean(bot, top) {
-    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 0.97;
+    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 0.97, E = this.reachEase, lean = E && _lean.set(0, 0, 0);
+    if (E) { for (let i = 0; i < 2; i++) _qw[i].copy(h.bones[TRUNK_SHARE2[i][0]].quaternion); bot = _botA.copy(bot).add(this.reachAhead); top = _topA.copy(top).add(this.reachAhead); }
     for (let pass = 0; pass < 2; pass++) {
       h.update();
       const over = Math.max(h.worldPos('shoulderR', _a).distanceTo(bot), h.worldPos('shoulderL', _b).distanceTo(top)) - reach;
-      if (over <= 0.002) return;
+      if (over <= 0.002) break;
       const sp = h.worldPos('spine', _v1), shm = _v2.addVectors(_a, _b).multiplyScalar(0.5);
       _x.subVectors(shm, sp); const L = _x.length(); _x.normalize();
       _y.addVectors(bot, top).multiplyScalar(0.5).sub(sp).normalize();
       const full = Math.acos(clamp(_x.dot(_y), -1, 1));
-      if (full < 1e-3) return;
+      if (full < 1e-3) break;
       const ang = Math.min(full, over / Math.max(0.2, L) * 1.1, this.leanMax ? this.leanMax[pass] : pass ? 0.35 : 0.4);
       _q.setFromUnitVectors(_x, _y);
       _ql.identity().slerp(_q, ang / full);
-      for (const [b, f] of TRUNK_SHARE2) {
-        h.bones[b].getWorldQuaternion(_qt);
-        h.setWorldQuat(b, _qt.premultiply(_q.identity().slerp(_ql, f)));
-      }
+      if (E) lean.addScaledVector(_x.cross(_y).normalize(), ang);
+      this.leanTrunk(_ql);
+    }
+    if (!E) return;
+    for (let i = 0; i < 2; i++) h.bones[TRUNK_SHARE2[i][0]].quaternion.copy(_qw[i]);
+    easeTo(E, 0, lean, EASE_LEAN * this.easeDt());
+    const a = _x.fromArray(E, 0).length();
+    if (a > 1e-4) this.leanTrunk(_ql.setFromAxisAngle(_x.divideScalar(a), a));
+  }
+  leanTrunk(q) {
+    const h = this.h;
+    for (const [b, f] of TRUNK_SHARE2) {
+      h.bones[b].getWorldQuaternion(_qt);
+      h.setWorldQuat(b, _qt.premultiply(_q.identity().slerp(q, f)));
     }
   }
+  easeDt() { return Math.min(this._gdt ?? 1 / 72, 0.05); }
 
   // Still well out of reach after leaning (your figure down on its knee for a
   // sweep while you stand, a stride that left your hands behind): the pelvis
   // goes toward the bat (up to 0.45 m), the feet staying where they are.
   reachShift(bot, top) {
-    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 1.04;
+    const h = this.h, sc = h.root.scale.x, reach = (this.armLen * sc / this.armScale0 + PALM * 0.8) * 1.04, E = this.reachEase;
     h.update();
+    if (E) { bot = _botA.copy(bot).add(this.reachAhead); top = _topA.copy(top).add(this.reachAhead); }
     const over = Math.max(h.worldPos('shoulderR', _a).distanceTo(bot), h.worldPos('shoulderL', _b).distanceTo(top)) - reach;
-    if (over <= 0) return;
+    if (over <= 0 && !(E && hyp3(E[3], E[4], E[5]) > 1e-4)) { if (E) E[3] = E[4] = E[5] = 0; return; }
     const S = this._rs || (this._rs = { aL: new THREE.Vector3(), aR: new THREE.Vector3(), kL: new THREE.Vector3(), kR: new THREE.Vector3(), qL: new THREE.Quaternion(), qR: new THREE.Quaternion(), d: new THREE.Vector3() });
     for (const sd of SIDES) { h.worldPos(nm('ankle', sd), S[nm('a', sd)]); h.worldPos(nm('knee', sd), S[nm('k', sd)]); h.bones[nm('ankle', sd)].getWorldQuaternion(S[nm('q', sd)]); }
-    S.d.addVectors(bot, top).multiplyScalar(0.5).sub(_v1.addVectors(_a, _b).multiplyScalar(0.5)).normalize().multiplyScalar(Math.min(0.45, over));
+    S.d.addVectors(bot, top).multiplyScalar(0.5).sub(_v1.addVectors(_a, _b).multiplyScalar(0.5)).normalize().multiplyScalar(clamp(over, 0, 0.45));
     // (your own figure: only so far along the ground, and hardly down: it does not crouch after a bat you let hang)
     const lim = this.reachLimit;
     if (lim) { const l = hyp(S.d.x, S.d.z); if (l > lim.along) { S.d.x *= lim.along / l; S.d.z *= lim.along / l; } S.d.y = Math.max(S.d.y, -lim.down); }
+    if (E) { easeTo(E, 3, S.d, EASE_SHIFT * this.easeDt()); S.d.fromArray(E, 3); }
     const hips = h.bones.hips;
     hips.getWorldPosition(_v1).add(S.d);
     hips.position.copy(hips.parent.worldToLocal(_v1));
@@ -2478,9 +2295,11 @@ export class BatterActor extends Actor {
     // (the batting side has won: both arms up, the bat raised in the right hand -- the carried bat follows the forearm)
     if (joy > 0.001) { this.forward(_fwd); poseArms(h, _fwd, 'arms', joy, t, this._gs); }
     this.armBlend(dt);
-    this.placeCarriedBat();
-    this.batSmooth(dt);
-    this.gripHandle();
+    if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
+      const B = this.batClock(dt, 0.28);
+      if (B) this.carryOver(B); else this.carry();
+      this.noteBat();
+    } else { this.placeCarriedBat(); this.batSmooth(dt); this.gripHandle(); }
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the hand round the handle)
     h.syncShadow();
@@ -2551,6 +2370,8 @@ export class BatterActor extends Actor {
     if (g <= 0) { h.clearFoot('L'); h.clearFoot('R'); h.update(); h.clearHand('L'); h.clearHand('R'); h.update(); }
     // The bat: out in front of the right hand along the ground, toe on the
     // turf, face down; carried again as he gets up.
+    const k = g > 0 ? 1 - sstep(0.15, 0.6, g) : reach;
+    if (k < 1) this.placeCarriedBat();                                                     // (from / back to the way it is carried on the run)
     h.bones.handR.getWorldPosition(_a);
     this.forward(_fwd);
     const drop = Math.asin(clamp((_a.y - 0.03) / -BLADE_TOE, -0.2, 0.9));                  // enough tilt for the toe to touch
@@ -2558,18 +2379,9 @@ export class BatterActor extends Actor {
     _x.set(_fwd.z, 0, -_fwd.x);
     _z.crossVectors(_x, _y);                                                        // face down
     _q.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
-    if (reach < 1 || g > 0) {
-      // (from / back to the way it is carried on the run)
-      this.carry();
-      _ql.copy(this.bat.quaternion);
-      const k = g > 0 ? 1 - sstep(0.15, 0.6, g) : reach;
-      this.bat.quaternion.copy(_ql).slerp(_q, k);
-      h.bones.handR.getWorldPosition(_a);
-      this.bat.position.lerp(_a, k);
-    } else {
-      this.bat.quaternion.copy(_q);
-      this.bat.position.copy(_a);
-    }
+    this.bat.quaternion.slerp(_q, k);
+    this.bat.position.lerp(_a.addScaledVector(_y, -PALM), k);
+    this.gripHandle();
     // (the dive places the bat itself, continuous from and back to the carry)
     this._batFrom = null; this._batKey = this.poseKey; this.noteBat();
     this._armFrom = null; this._armKey = this.poseKey; this.noteArm();
@@ -2595,6 +2407,7 @@ export class BatterActor extends Actor {
     _z.normalize();
     _x.crossVectors(_y, _z);
     this.bat.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+    if (this.batBack) this.bat.quaternion.multiply(HALF_ROLL);
     this.bat.position.copy(_a).addScaledVector(_f, PALM);
     this.batClearOfLegs();
   }
@@ -2673,35 +2486,31 @@ export class BatterActor extends Actor {
     }
   }
 
-  // The bat is where the bat is (physics / your hands): if a pad is in it,
-  // swing that knee out of its way (the foot stays planted, the leg turns
-  // about the hip-ankle line).
+  // The bat is where the bat is (physics / your hands): a pad in its way gives,
+  // the knee turned aside about the line from the hip to the planted foot by the
+  // least that clears it (either way round), and only as a knee can: it stays on
+  // the side its foot points.
   legsClearOfBat(batPos, batQuat) {
-    const h = this.h, sc = h.root.scale.y;
+    const h = this.h, lim = LEG_CLEAR * h.root.scale.y;
     _by.set(0, 1, 0).applyQuaternion(batQuat);
+    h.update();
     for (const side of SIDES) {
-      for (let it = 0; it < 2; it++) {
-        h.update();
-        const hip = h.worldPos(nm('hip', side), _legSegs[0]), knee = h.worldPos(nm('knee', side), _legSegs[1]), ank = h.worldPos(nm('ankle', side), _legSegs[2]);
-        let worst = 0;
-        for (let i = 0; i <= 6; i++) {
-          _bx.copy(batPos).addScaledVector(_by, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
-          for (let g = 0; g < 2; g++) {                 // (thigh, shin)
-            const q = closestOnSeg(_bx, g ? knee : hip, g ? ank : knee, _bz), gap = LEG_CLEAR * sc - _bx.distanceTo(q);
-            if (gap > worst) { worst = gap; _xr.subVectors(q, _bx).setY(0); }
-          }
-        }
-        if (worst < 0.004 || _xr.lengthSq() < 1e-8) break;
-        h.bones[nm('ankle', side)].getWorldQuaternion(_qt);
-        _gy.copy(ank);
-        _gx.copy(knee).addScaledVector(_xr.normalize(), 0.5 + worst * 4);
-        // (the knee still bends the way its foot points: pushed aside, never bent backwards)
-        _bz.addVectors(hip, ank).multiplyScalar(0.5);
-        kneeWay(_gx.sub(_bz), footYaw(_qt), 0);
-        _gx.multiplyScalar(0.6).add(_bz);
-        h.ikLeg(side, _gy, _gx);
-        h.setWorldQuat(nm('ankle', side), _qt);
+      const hip = h.worldPos(nm('hip', side), _legSegs[0]), knee = h.worldPos(nm('knee', side), _legSegs[1]), ank = h.worldPos(nm('ankle', side), _legSegs[2]);
+      const g0 = lim - legToBat(hip, knee, ank, batPos, _by);
+      if (g0 < 0.004) continue;
+      const ax = _gx.subVectors(ank, hip).normalize(), c = _gy.copy(hip).addScaledVector(ax, _gz.subVectors(knee, hip).dot(ax)), out = _gz.subVectors(knee, c);
+      if (out.lengthSq() < 1e-8) continue;
+      let best = g0, turn = 0, wasP = g0, wasN = g0;
+      for (let i = 1; i <= 12 && best > 0; i++) for (let sg = 1; sg >= -1; sg -= 2) {
+        const g = lim - legToBat(hip, _xr.copy(out).applyAxisAngle(ax, sg * i * 0.1).add(c), ank, batPos, _by), was = sg > 0 ? wasP : wasN;
+        if (sg > 0) wasP = g; else wasN = g;
+        if (g < best - 1e-4) { best = g; turn = sg * 0.1 * (g <= 0 && was > 0 ? i - 1 + was / (was - g) : i); if (g <= 0) break; }
       }
+      h.bones[nm('ankle', side)].getWorldQuaternion(_qt);
+      kneeWay(out.applyAxisAngle(ax, turn).normalize(), footYaw(_qt), 0);
+      h.ikLeg(side, ank, _xr.copy(c).addScaledVector(out, 0.6));
+      h.setWorldQuat(nm('ankle', side), _qt);
+      h.update();
     }
   }
 
@@ -2761,10 +2570,22 @@ export class BatterActor extends Actor {
     h.update();
     _y.set(0, 1, 0).applyQuaternion(this.bat.quaternion);
     const wrist = _hold.copy(this.bat.position).addScaledVector(_y, PALM);
-    const poleR = h.worldPos('shoulderR', _pole).add(_v2.set(0, -0.5, 0)).addScaledVector(_left, -0.4);
-    h.ikArm('R', wrist, poleR);
-    this.armBlend(dt);
+    const poleR = h.worldPos('shoulderR', _pole).add(_v2.set(0, -0.5, 0)).addScaledVector(_left, -0.4), B = this._batFrom;
+    if (B && B.hold) {
+      // (from the way it held the bat before, out of his stance: the wrist, the elbow and the forearm's twist go
+      // over to this hold with the bat, the hand on it all the way)
+      const E = h.bones.elbowR.quaternion;
+      _q2.copy(this.bat.quaternion).multiply(_ql.copy(B.hold.q).invert());                       // (the hand as it lay on the bat)
+      wrist.lerp(_v1.copy(B.hold.p).applyQuaternion(_q2).negate().add(this.bat.position), 1 - B.w);
+      poleR.lerp(h.worldPos('elbowR', _v1), 1 - B.w);
+      _qt.copy(E);
+      h.ikArm('R', wrist, poleR);
+      if (!B.fore) B.fore = _ql.copy(E).invert().multiply(_qt).clone();
+      E.multiply(_qt.identity().slerp(B.fore, 1 - B.w));
+      this._armFrom = null; this._armKey = this.poseKey;
+    } else { h.ikArm('R', wrist, poleR); this.armBlend(dt); }
     this.gripHandle();
+    if (B && B.hold) this.turnHand(B, _q2.copy(this.bat.quaternion).multiply(_ql.copy(B.hold.q).invert()));
     if (both > 0.001) {
       // the top hand on the handle above the bottom one
       const Q = this._gs.q, B = h.bones;
@@ -2784,7 +2605,6 @@ export class BatterActor extends Actor {
   }
 }
 const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new THREE.Vector3(), _e2v = new THREE.Vector3();
-const _kpL = new THREE.Vector3(), _kpR = new THREE.Vector3();
 const _bottomGrip = new THREE.Vector3(), _gripPole = new THREE.Vector3();
 const _H = new THREE.Vector3(), _iL = new THREE.Vector3(), _iR = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _top = new THREE.Vector3();
 const _gripAxis = new THREE.Vector3();
@@ -2799,6 +2619,15 @@ const BAT_GEO = new BatGeometry(CONFIG.bat);
 const LEG_CLEAR = 0.19;          // (legsClearOfBat) leg axis to the blade's centre line: the pad (to ~0.15 at the front) + a little
 const LEG_PAIRS = [[0, 1], [1, 2], [3, 4], [4, 5]];
 const _legSegs = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
+// How near a leg (hip, knee, ankle) comes to the middle line of a blade (the grip at `at`, `up` up the handle).
+function legToBat(hip, knee, ank, at, up) {
+  let d = 9;
+  for (let i = 0; i <= 6; i++) {
+    _bx.copy(at).addScaledVector(up, BLADE_TOP - (BLADE_TOP - BLADE_TOE) * i / 6);
+    d = Math.min(d, _bx.distanceTo(closestOnSeg(_bx, hip, knee, _bz)), _bx.distanceTo(closestOnSeg(_bx, knee, ank, _bz)));
+  }
+  return d;
+}
 function closestOnSeg(p, a, b, out) {
   out.subVectors(b, a);
   const l2 = out.lengthSq();
