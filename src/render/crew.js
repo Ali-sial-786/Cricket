@@ -234,12 +234,13 @@ export class BatterCrew {
       else out = you ? null : S;                         // (you, bowled or caught: there is no figure of you to walk off)
     }
     const stay = [sUp ? S : null, N].filter((a) => a && a !== out);
-    // the one nearer the far end is the non-striker
-    stay.sort((a, b) => a.pos.z - b.pos.z);
+    // the one nearer the far end is the non-striker (as the run has them: the men you see are a stride or two off it, render/runMotion.js)
+    const zOf = (a) => (r.active ? r.state(a === S).z : a.pos.z);
+    stay.sort((a, b) => zOf(a) - zOf(b));
     let nsA = null, stA = null;
     if (N) {
       if (stay.length === 2) { nsA = stay[0]; stA = stay[1]; }
-      else if (stay.length === 1) { if (stay[0].pos.z < PITCH.centerZ) nsA = stay[0]; else stA = stay[0]; }
+      else if (stay.length === 1) { if (zOf(stay[0]) < PITCH.centerZ) nsA = stay[0]; else stA = stay[0]; }
     } else stA = stay[0] || null;
     r.reset();
     bv.running = null; ns.running = null;
@@ -297,7 +298,7 @@ export class BatterCrew {
     if (this.pending) {
       this.pending.wait += dt;
       // (the batters finish what they were doing first: the run, the slide, getting up; and a man who is out, his shot)
-      const p = this.pending, still = (r.active && (r.running || r.down > 0)) || (p.wicket && g.batterView.finishing(t));
+      const p = this.pending, still = (r.active && (r.running || r.down > 0)) || g.batterView.motion?.busy || g.nonStrikerView.motion?.busy || (p.wicket && g.batterView.finishing(t));
       if (!still || p.wait > 6) { this.pending = null; this.resolve(p); }
     }
     this.advanceLeaving(dt);

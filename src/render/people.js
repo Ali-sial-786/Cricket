@@ -11,6 +11,7 @@ import { CONFIG } from '../config.js';
 import { walkTask, stepWalk, fadeNearHead, bendAround, MERGE_BACK } from './crew.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
 import { live, lastCrowd, joyAt } from './gestures.js';
+import { RunMotion } from './runMotion.js';
 
 // The runner in your kit is not drawn close to your head (you are looking out
 // through his eyes as he sets off / comes home): he fades in as he leaves you
@@ -32,7 +33,8 @@ export class BatterView {
     this.pose = new Pose();
     this._poseAt = (t, out) => this.ai.poseAt(t, out);
     this.show(false);
-    this.running = null;   // {x, z, speed, heading} supplied by the running logic
+    this.running = null;   // the game's run, while one is on (Runs.state)
+    this.motion = new RunMotion();
     this.avoid = null;     // the player's head (world), when someone has set it
     this.crew = null;      // BatterCrew (who walks where between balls)
     this.blend = null;     // walking in -> taking guard
@@ -63,6 +65,7 @@ export class BatterView {
     return true;
   }
   update(t, dt = 1 / 72, ball = null) {
+    if (!this.running || !this.shown || this.actor.task) this.motion.on = false;
     if (!this.shown) return;
     const a = this.actor;
     // Walking somewhere between balls (crew.js): to take guard, or into you.
@@ -99,24 +102,20 @@ export class BatterView {
     }
     if (this.running) {
       // (from the shot into the run: cross-faded from the pose he was in, bat and all)
-      let rx = null, rz = null;
-      if (this.leaveStance(0.35, FIRST_STRIDE)) { rx = a.h.root.position.x; rz = a.h.root.position.z; }
+      const from = this.leaveStance(0.35, FIRST_STRIDE), rx = a.h.root.position.x, rz = a.h.root.position.z, was0 = a.heading;
       this.blend = null;
-      a.pos.set(this.running.x, 0, this.running.z);
       // Your own runner leaves from you and comes back to you, but never through your head: his lane is
       // drawn bent round it (the run itself is the logic's), and pulled up at your end he walks on out to
       // your side -- the place he would go to to become you (crew.js: the 'merge' walk starts from there).
-      runRound(this, a, dt, this.runnerOnly ? MERGE_BACK : NS_ASIDE, this.runnerOnly ? 0.4 : 0.5);
-      if (rx != null) a.rebase(rx, rz);          // (the run starts under his pelvis: the body stays where the shot left it)
+      runOn(this, a, dt, this.runnerOnly ? MERGE_BACK : NS_ASIDE, this.runnerOnly ? 0.4 : 0.5, from || this.runnerOnly);
+      if (from) { const now = a.heading; a.heading = was0; a.rebase(rx, rz); a.heading = now; }      // (the run starts under his pelvis: the body stays where the shot left it)
       // (he fades in as he leaves you; the fade by distance is only a last resort now)
       let fade = this.runnerOnly && this.avoid ? fadeNearHead(hyp(a.pos.x - this.avoid.x, a.pos.z - this.avoid.z)) : 1;
       const was = a.h.fade ?? 1;
       fade = clamp(fade, was - 4 * dt, was + 4 * dt);
       a.h.setFade(fade);
       a.h.replayVisible = fade > 0.5;
-      a.speed = this.running.speed;
-      a.turnToward(this.running.heading, dt, this.running.moving ? 7 : 4.5);
-      if (this.running.dive) a.updateDive(dt, t, this.running.dive); else a.updateMoving(dt, t, ball, false, 0, joyAt(t));
+      if (this.running.dive) a.updateDive(dt, t, this.running.dive); else a.updateRunning(dt, t, this.motion, ball, joyAt(t));
       return;
     }
     if (this.runnerOnly) { a.h.setFade(0); return; }       // (your runner with nowhere to go: not drawn)
@@ -388,33 +387,52 @@ const NS_BACKUP = 1.5;       // m he walks down the pitch as the ball is bowled
 // your space): he walks on, at a walk, out to your side -- the side he is on, lat m across
 // and back m behind you -- instead of standing in your face while the run is sorted out.
 // v._roff: his kept offset from where the run has him; eased back off once he runs again.
-// (v.running is the run's state for this frame, its own object: its speed and heading are
-// set to the walk's for the drawing)
 const STEP_NEAR = 3.0, NS_ASIDE = 2.15;
 const RUN_CLEAR = FAST_CLEAR;      // a man running between the wickets is fast: playerSpace.js
-// A running batter's drawn place (v: his view, v.avoid your head): his run, its lane bent round you
-// (crew.js bendAround), then, pulled up near you, his walk on out to your side; he faces the way the
-// drawn path goes, so the bend is run, not slid. Nothing made per frame.
-function runRound(v, a, dt, lat, back) {
-  const r = v.running, e = v.avoid, B = v._bend || (v._bend = { x: 0, z: 0, px: 0, pz: 0, on: false });
-  if (!e) { B.on = false; return; }
-  const ux = Math.sin(r.heading), uz = Math.cos(r.heading), sx = a.pos.x >= e.x ? 1 : -1;
-  bendAround(a.pos.x, a.pos.z, ux, uz, e, RUN_CLEAR, B, -uz * sx >= 0 ? 1 : -1);
-  a.pos.x = B.x; a.pos.z = B.z;
-  if (!r.dive) stepAside(v, a, dt, lat, back);
+// A batter on the run, this frame (v: his view, v.running the game's run, v.avoid your head): where he is and how
+// he goes is render/runMotion.js's; his lane is bent round you (crew.js bendAround), and pulled up near you he
+// walks on out to your side. He faces the way the drawn path goes, so the bend is run, not slid. fresh: he sets
+// off from where the run starts (out of a shot, or your own runner: out of you), not on from what he was doing.
+// Nothing made per frame.
+function runOn(v, a, dt, lat, back, fresh) {
+  const r = v.running, M = v.motion, e = v.avoid, B = v._bend || (v._bend = { x: 0, z: 0, px: 0, pz: 0, on: false, yaw: 0 });
+  if (!M.on) {
+    const own = fresh && r.first;
+    M.begin(own ? r.x0 : a.pos.x, own ? r.z0 : a.pos.z, fresh ? 0 : Math.min(a.speed, 2) * Math.cos(a.heading), a.heading, r);
+    if (a.speed < 0.5) a.phase = FIRST_STRIDE;             // (from where he stands: off in step)
+    B.on = false; B.yaw = 0;
+  }
+  M.step(dt, r);
+  a.pos.set(M.px, 0, M.pz);
+  const way = M.v > 0.05 ? 1 : M.v < -0.05 ? -1 : M.dir;
+  if (e) {
+    const sx = a.pos.x >= e.x ? 1 : -1;
+    bendAround(a.pos.x, a.pos.z, 0, way, e, RUN_CLEAR, B, -way * sx >= 0 ? 1 : -1);
+    a.pos.x = B.x; a.pos.z = B.z;
+  }
+  const aside = e && !r.dive && stepAside(v, a, dt, lat, back, M);
+  // (how far off straight down the pitch the way he goes is: a turn of the body, at a body's pace)
   const dx = a.pos.x - B.px, dz = a.pos.z - B.pz, d = hyp(dx, dz);
-  if (B.on && r.speed > 0.3 && d > 0.2 * r.speed * dt) r.heading = Math.atan2(dx, dz);
-  B.px = a.pos.x; B.pz = a.pos.z; B.on = true;
+  const off = B.on && !aside && M.speed > 0.8 && d > 0.2 * M.speed * dt && dz * way > 0 ? clamp(Math.atan2(dx * way, Math.abs(dz)), -0.9, 0.9) : 0;
+  B.yaw += clamp(off - B.yaw, -5 * dt, 5 * dt);
+  B.px = a.pos.x; B.pz = a.pos.z;
+  if (aside) { a.speed = ASIDE; a.turnToward(aside.face, dt, 4.5); M.heading = a.heading; B.yaw = 0; }
+  else { a.speed = B.on && dt > 0 ? Math.min(d / dt, M.speed + 1.5) : M.speed; a.heading = M.heading + B.yaw; }
+  B.on = true;
 }
-function stepAside(v, a, dt, lat, back) {
-  const O = v._roff || (v._roff = { x: 0, z: 0, side: 0 }), F = v.avoidFwd, fx = F ? F.x : 0, fz = F ? F.z : -1, hx = v.avoid.x, hz = v.avoid.z;
-  if (v.running.speed < 0.4 && (O.side || hyp(a.pos.x - hx, a.pos.z - hz) < STEP_NEAR)) {
+// (O: his kept offset from where the run has him; eased back off once he runs again)
+const ASIDE = 1.5;            // m/s he walks out to your side at
+function stepAside(v, a, dt, lat, back, M) {
+  const O = v._roff || (v._roff = { x: 0, z: 0, side: 0, face: 0 }), F = v.avoidFwd, fx = F ? F.x : 0, fz = F ? F.z : -1, hx = v.avoid.x, hz = v.avoid.z;
+  let on = null;
+  if (M.speed < 0.4 && !M.turning && (O.side || hyp(a.pos.x - hx, a.pos.z - hz) < STEP_NEAR)) {
     if (!O.side) O.side = (-fz * (a.pos.x - hx) + fx * (a.pos.z - hz)) >= 0 ? 1 : -1;
     const tx = hx - fz * O.side * lat - fx * back - a.pos.x, tz = hz + fx * O.side * lat - fz * back - a.pos.z;
-    const ex = tx - O.x, ez = tz - O.z, d = hyp(ex, ez), st = 1.5 * dt;
-    if (d > st) { O.x += ex / d * st; O.z += ez / d * st; v.running.speed = 1.5; v.running.heading = Math.atan2(ex, ez); } else { O.x = tx; O.z = tz; }
+    const ex = tx - O.x, ez = tz - O.z, d = hyp(ex, ez), st = ASIDE * dt;
+    if (d > st) { O.x += ex / d * st; O.z += ez / d * st; O.face = Math.atan2(ex, ez); on = O; } else { O.x = tx; O.z = tz; }
   } else { O.side = 0; const d = hyp(O.x, O.z), st = 3 * dt; if (d > st) { O.x -= O.x / d * st; O.z -= O.z / d * st; } else O.x = O.z = 0; }
   a.pos.x += O.x; a.pos.z += O.z;
+  return on;
 }
 
 export class NonStrikerView {
@@ -423,6 +441,7 @@ export class NonStrikerView {
     this.home = new THREE.Vector3(-NS_X, 0, NS_Z);
     this.actor.place(this.home.x, this.home.z, this.restFace());
     this.running = null;
+    this.motion = new RunMotion();
     this.backing = 0;
     this.visible = false;
     this.moving = false;                     // on his way somewhere (not yet settled for the next ball)
@@ -439,18 +458,16 @@ export class NonStrikerView {
   restFace() { return (this.home.x <= 0 ? 1 : -1) * (Math.PI / 2 - 0.5); }
   obstacles(a) { return this.crew ? this.crew.obstacles(a) : NO_OBS; }
   update(dt, t, opts = {}) {
+    if (!this.running || !this.visible) this.motion.on = false;
     if (!this.visible) return;
     const a = this.actor;
     const ball = opts.ball || null;
     if (this.running) {
       a.task = null;
       a.h.setFade(1); a.h.replayVisible = true;
-      a.pos.set(this.running.x, 0, this.running.z);
       // (his lane bent round your head; run in to your end and pulled up there: on out to your side)
-      runRound(this, a, dt, NS_ASIDE, 0.5);
-      a.speed = this.running.speed;
-      a.turnToward(this.running.heading, dt, this.running.moving ? 7 : 4.5);
-      if (this.running.dive) a.updateDive(dt, t, this.running.dive); else a.updateMoving(dt, t, ball, false, 0, joyAt(t));
+      runOn(this, a, dt, NS_ASIDE, 0.5, false);
+      if (this.running.dive) a.updateDive(dt, t, this.running.dive); else a.updateRunning(dt, t, this.motion, ball, joyAt(t));
       this.moving = true;
       return;
     }

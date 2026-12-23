@@ -2647,6 +2647,11 @@ export class Humanoid {
     const b = this.bones;
     solveTwoBone(b[nm('shoulder', side)], b[nm('elbow', side)], b[nm('hand', side)], target, pole, 1);
   }
+  // The wrist or ankle moved from where the pose has it to target, by the least change that does it: a limb hardly moved
+  // keeps every turn the pose gave it, however straight (for what goes over a clip; ikArm / ikLeg make the whole limb anew).
+  // way, w: the elbow or knee brought round toward that direction (world, from the line of the limb) by that much of it.
+  nudgeArm(side, target, way = null, w = 0) { const b = this.bones; nudgeTwoBone(b[nm('shoulder', side)], b[nm('elbow', side)], b[nm('hand', side)], target, 1, way, w); }
+  nudgeLeg(side, target, way = null, w = 0) { const b = this.bones; nudgeTwoBone(b[nm('hip', side)], b[nm('knee', side)], b[nm('ankle', side)], target, -1, way, w); }
   ikLeg(side, target, pole) {
     const b = this.bones;
     solveTwoBone(b[nm('hip', side)], b[nm('knee', side)], b[nm('ankle', side)], target, pole, -1);
@@ -2757,6 +2762,41 @@ export function solveTwoBone(upper, lower, end, target, pole, flex = 0) {
   _hf.crossVectors(_hx, _hy).normalize();
   setBoneWorld(lower, _hx, _hy, _hf);
 }
+// The end of a two-bone limb taken to target from where the pose has it: the joint bent more or less in the plane it is bent
+// in (nearly straight: the way it bends, flex as above), then the whole limb swung round from its root the short way.
+function nudgeTwoBone(upper, lower, end, target, flex, way, w) {
+  upper.getWorldPosition(_S); lower.getWorldPosition(_E); end.getWorldPosition(_end);
+  const a = _S.distanceTo(_E), b = _E.distanceTo(_end);
+  _dir.subVectors(target, _S);
+  // (nearly out of its reach, it straightens the last of the way ever more slowly: no snap of the joint)
+  const most = a + b - 1e-4, soft = 0.05 * most;
+  let d = Math.max(_dir.length(), Math.abs(a - b) + 1e-3);
+  if (d > most - soft) d = most - soft * Math.exp((most - soft - d) / soft);
+  if (a < 1e-5 || b < 1e-5 || _dir.lengthSq() < 1e-10) return;
+  _hu.subVectors(_S, _E).divideScalar(a); _hl.subVectors(_end, _E).divideScalar(b);
+  _hx.crossVectors(_hu, _hl);
+  const s = _hx.length(), was = Math.atan2(s, _hu.dot(_hl)), to = Math.acos(Math.min(1, Math.max(-1, (a * a + b * b - d * d) / (2 * a * b))));
+  if (s < 0.12) { _hf.set(flex, 0, 0).applyQuaternion(upper.getWorldQuaternion(_pq)); _hx.multiplyScalar(s < 1e-6 ? 0 : 1 / s).lerp(_hf, 1 - s / 0.12); }
+  _hq.setFromAxisAngle(_hx.normalize(), to - was);
+  turnBone(lower, _hq);
+  _end.copy(_hl).applyQuaternion(_hq).multiplyScalar(b).add(_E);
+  _hu.subVectors(_end, _S).normalize(); _dir.normalize();
+  _hq.setFromUnitVectors(_hu, _dir);
+  if (way && w > 0) {
+    // (which way the joint is out from the line of the limb now, and which way it is wanted)
+    _hl.subVectors(_E, _S).applyQuaternion(_hq); _hl.addScaledVector(_dir, -_hl.dot(_dir));
+    _hf.copy(way).addScaledVector(_dir, -way.dot(_dir));
+    if (_hl.lengthSq() > 1e-8 && _hf.lengthSq() > 1e-8) _hq.premultiply(_hq2.setFromAxisAngle(_dir, w * Math.atan2(_hx.crossVectors(_hl, _hf).dot(_dir), _hl.dot(_hf))));
+  }
+  turnBone(upper, _hq);
+}
+// A bone turned by q, in the world.
+function turnBone(bone, q) {
+  bone.getWorldQuaternion(_bq2).premultiply(q);
+  bone.parent.getWorldQuaternion(_pq).invert();
+  bone.quaternion.copy(_pq).multiply(_bq2);
+}
+const _hq2 = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
 const _hu = new THREE.Vector3(), _hl = new THREE.Vector3(), _hf = new THREE.Vector3(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3();
 const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion();
 function setBoneWorld(bone, x, y, z) {

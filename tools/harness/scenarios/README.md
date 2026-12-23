@@ -71,6 +71,16 @@ where each hand lies round the handle, how far wrist, forearm and upper arm are 
 DECISIONS.md, ST17-ST19. After changing a stroke's table (`src/render/strokes.js`), `node tools/strokes/elbows.mjs --write` works out
 its elbows again; `tools/strokes/mouse.mjs` fits the paths of the mouse's hands (`src/xr/input.js`).
 
+## runs.mjs
+
+    RUNS=2 TURN=-0.4,-0.15,0,0.1,0.25,0.55 VIEWS=side,leg SIZE=420x340 node tools/harness/run.mjs tools/harness/scenarios/runs.mjs <out>
+
+The batters running between the wickets as a strip of pictures (`runs<n>....jpg`): `RUNS` of them called one after the other,
+at the times in `AT` (s from the call) or `TURN` (s from the end of the first run). `AGAIN=1`: they only know that there may be
+another (yours to call), `0`: that there is none. `WAIT=0.5`: called again that long after they are in, `BACK=1.2`: sent back
+that long after the call, `FOUR=1.2`: the ball over the rope by then. `VIEWS`: `side`, `leg`, `front`, `far` (the bowler's end),
+`wide` (the whole pitch). What they do and when: `src/render/runMotion.js`; `tests/runners.test.js` measures it.
+
 ## ownStrokes.mjs
 
     TRACKS=pull,coach:sweep,mouse:leg,button:sweep AT=1.0,1.2,1.5 VIEWS=side,front SIZE=300x340 node tools/harness/run.mjs tools/harness/scenarios/ownStrokes.mjs <out>

@@ -285,6 +285,15 @@ on every figure. Worked out afresh from photographs of real batters; decisions S
   table `node tools/strokes/elbows.mjs --write`; the mouse's paths are fitted by `tools/strokes/mouse.mjs`.
 - Not tried on a real headset yet: whether the arms feel like your own there is the first thing to look at (TESTING.md).
 
+## Running between the wickets
+Decisions ST23-ST24 in DECISIONS.md; `tests/runners.test.js`.
+- The batters slide the bat in over the line, turn low and push off again for the next run; with no other to come they run
+  through and pull up; yours to call, they wait for it down on the bat; sent back, they turn out on the pitch. They used to
+  stop dead at the line, spin on the spot and never ground the bat.
+- Nobody's run got shorter or longer: runs and run-outs are worked out as before, and the drawn bat crosses the line when the
+  game says so.
+- Pictures: `RUNS=2 node tools/harness/run.mjs tools/harness/scenarios/runs.mjs <out>`.
+
 ## Frame rate (your own body, stutters)
 Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P23 in DECISIONS.md.
 - **Your own body** (looking down at your bat, pads and feet) was the dearest thing in the picture just when you bat: the
@@ -336,8 +345,8 @@ Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the sc
 - Strokes from footage: the references were still frames (the videos themselves could not be played there), so the timing
   within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
   bat is there too. The AI striker does not sweep.
-- Batters running between the wickets still stop dead at the line and turn on the spot; fielders' throw and pick-up
-  were not reworked in this pass.
+- The fielders' throw and pick-up were not reworked in this pass. A dive for the line is still the game's own, a slide
+  along the turf as before.
 - Only the pads have a collider (for LBW). The ball passes through the rest of a body.
 - Left-handed batting is not supported yet.
 - Desktop bowling with the mouse is awkward by nature. Use **B** (auto-bowl at the marker) for quick tests.

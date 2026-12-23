@@ -23,6 +23,7 @@ import { FAST_CLEAR } from '../game/playerSpace.js';
 import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
+import { poseRun } from './runPose.js';
 import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT } from './gestures.js';
 
 const TAU = Math.PI * 2;
@@ -45,6 +46,9 @@ function copySnap(src, out = { q: [], hipsY: 0, hipsP: new THREE.Vector3() }) {
   return out;
 }
 
+
+// A figure's feet as lockFeet keeps them.
+export const lockState = () => ({ L: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, any: false });
 
 export class Actor {
   constructor(scene, opts) {
@@ -191,6 +195,42 @@ export class Actor {
     return out.set(this.h.root.position.x + lx * c + lz * s, 0, this.h.root.position.z - lx * s + lz * c);
   }
   forward(out) { return out.set(Math.sin(this.heading), 0, Math.cos(this.heading)); }
+  // Planted feet held where they came down: the authored throw keeps its root still while the weight goes
+  // through, so its planted feet slide (about 2 cm a frame), and the man may still be moving as he lets go.
+  // A foot on the turf stays on the spot it landed on, the leg solved to it; lifted, it is handed back to
+  // the clip in the air over a few frames. Not held (left, right): no new plants, and a held foot steps back
+  // to the pose's spot (then nothing more is done). K: what is kept of them (lockState).
+  lockFeet(dt, left, right, K) {
+    const h = this.h;
+    K.any = left || right;
+    h.update();
+    const floor = h.ankleHeight * h.root.scale.y, fall = Math.exp(-dt / 0.06);
+    for (const sd of SIDES) {
+      const k = K[sd], hold = sd === 'L' ? left : right, an = nm('ankle', sd), a = h.worldPos(an, _lkA);
+      let lift = 0;
+      if (k.on && a.y > floor + 0.045) k.on = false;                                  // lifted: let go (back to the pose's in the air)
+      else if (k.on && !hold) {                                                       // let go on the turf: a step to where the pose has it
+        k.on = false;
+        if (hyp(k.ox, k.oz) > 0.02) { k.st = 0; k.sx = k.ox; k.sz = k.oz; }
+      } else if (!k.on && hold && a.y < floor + 0.03) { k.on = true; k.st = -1; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // down where it is shown
+      if (k.on) {
+        k.ox = k.x - a.x; k.oz = k.z - a.z;
+        const d = hyp(k.ox, k.oz);
+        if (d > LOCK_MAX) { k.ox *= LOCK_MAX / d; k.oz *= LOCK_MAX / d; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // (no further than a leg will go: beyond that it drags)
+      } else if (k.st >= 0) {
+        k.st += dt;
+        const p = Math.min(1, k.st / LOCK_STEP), e = 1 - p * p * (3 - 2 * p);
+        k.ox = k.sx * e; k.oz = k.sz * e;
+        lift = 0.05 * Math.sin(Math.PI * p) * Math.min(1, hyp(k.sx, k.sz) / 0.1);
+        if (p >= 1) k.st = -1;
+      } else { k.ox *= fall; k.oz *= fall; }
+      if (Math.abs(k.ox) + Math.abs(k.oz) < 0.002) continue;
+      K.any = true;
+      h.bones[an].getWorldQuaternion(_lkQ);
+      h.nudgeLeg(sd, _lkT.set(a.x + k.ox, a.y + lift, a.z + k.oz));
+      h.setWorldQuat(an, _lkQ);
+    }
+  }
   // No snapping between poses: if any joint jumped further this frame than a
   // body can move, blend over 0.18 s from where it was. Call after posing.
   // allow = false only records the pose (e.g. while a hand must hit an exact point).
@@ -386,7 +426,7 @@ export class FielderActor extends Actor {
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
     this._rdv = 0;                     // (set by move())
     this._kl = null;                   // (the keeper's read of an edge coming to him: keeper gather pose)
-    this._lk = { L: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, any: false };     // (lockFeet)
+    this._lk = lockState();     // (lockFeet)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -667,50 +707,9 @@ export class FielderActor extends Actor {
     this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
     // (on the pose shown: a cross-fade into or out of the throw slides the feet as much as the throw does)
     // (and through the cross-fade into a take over the stumps or a pick-up: a change of stance is stepped, not slid)
-    if (locked || this._lk.any || (xfade && this._from)) this.lockFeet(dt, locked || !!this._from);
+    if (locked || this._lk.any || (xfade && this._from)) { const on = locked || !!this._from; this.lockFeet(dt, on, on, this._lk); }
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);
-  }
-  // Planted feet held where they came down: the authored throw keeps its root still while the weight goes
-  // through, so its planted feet slide (about 2 cm a frame), and the man may still be moving as he lets go.
-  // A foot on the turf stays on the spot it landed on, the leg solved to it; lifted, it is handed back to
-  // the clip in the air over a few frames. hold = false: no new plants, and a held foot steps back to the
-  // pose's spot (then nothing more is done).
-  lockFeet(dt, hold) {
-    const h = this.h, K = this._lk;
-    K.any = hold;
-    h.update();
-    const floor = h.ankleHeight * h.root.scale.y, fall = Math.exp(-dt / 0.06);
-    for (const sd of SIDES) {
-      const k = K[sd], an = nm('ankle', sd), a = h.worldPos(an, _lkA);
-      let lift = 0;
-      if (k.on && a.y > floor + 0.045) k.on = false;                                  // lifted: let go (back to the pose's in the air)
-      else if (k.on && !hold) {                                                       // let go on the turf: a step to where the pose has it
-        k.on = false;
-        if (hyp(k.ox, k.oz) > 0.02) { k.st = 0; k.sx = k.ox; k.sz = k.oz; }
-      } else if (!k.on && hold && a.y < floor + 0.03) { k.on = true; k.st = -1; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // down where it is shown
-      if (k.on) {
-        k.ox = k.x - a.x; k.oz = k.z - a.z;
-        const d = hyp(k.ox, k.oz);
-        if (d > LOCK_MAX) { k.ox *= LOCK_MAX / d; k.oz *= LOCK_MAX / d; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // (no further than a leg will go: beyond that it drags)
-      } else if (k.st >= 0) {
-        k.st += dt;
-        const p = Math.min(1, k.st / LOCK_STEP), e = 1 - p * p * (3 - 2 * p);
-        k.ox = k.sx * e; k.oz = k.sz * e;
-        lift = 0.05 * Math.sin(Math.PI * p) * Math.min(1, hyp(k.sx, k.sz) / 0.1);
-        if (p >= 1) k.st = -1;
-      } else { k.ox *= fall; k.oz *= fall; }
-      if (Math.abs(k.ox) + Math.abs(k.oz) < 0.002) continue;
-      K.any = true;
-      h.bones[an].getWorldQuaternion(_lkQ);
-      // (the knee kept in the plane it bends in)
-      h.worldPos(nm('hip', sd), _lkB);
-      const knee = h.worldPos(nm('knee', sd), _lkP);
-      _lkB.lerp(a, 0.5); _lkB.subVectors(knee, _lkB);
-      if (_lkB.lengthSq() > 1e-4) knee.addScaledVector(_lkB.normalize(), 0.5); else knee.addScaledVector(this.forward(_lkB), 0.5);
-      h.ikLeg(sd, _lkT.set(a.x + k.ox, a.y + lift, a.z + k.oz), knee);
-      h.setWorldQuat(an, _lkQ);
-    }
   }
   // Every frame, posed or not: where he is, his turn and stride, how far down into his set he is.
   move(dt, s, ctx) {
@@ -1643,7 +1642,7 @@ export class BatterActor extends Actor {
   // From the way it lay in his hand to the way he carries it (placed and gripped: as this leaves them once it is there).
   // It goes with his hand out of a shot, straight up off the turf where he was leaning on it; the hand turns on the
   // handle meanwhile from the one hold to the other, and the bat stays out of his legs.
-  carryOver(B) {
+  carryOver(B, dt) {
     const h = this.h, R = h.bones.handR, q = this.bat.quaternion, p = this.bat.position, at = B.at || (B.at = new THREE.Vector3());
     h.update(); R.getWorldPosition(at);
     if (!B.lay) {                                  // (the hand on it and the wrist behind it, seen from the bat)
@@ -1664,7 +1663,7 @@ export class BatterActor extends Actor {
     const ahead = clamp(_y.dot(_fwd), -1, 1), lift = B.hung * sstep(0, 0.1, B.t) * (1 - sstep(0.6, 1, B.w));
     if (ahead < 0.7) q.premultiply(_qt.setFromAxisAngle(_x.crossVectors(_y, _fwd).normalize(), lift * (0.775 - Math.asin(ahead))));
     p.copy(off).applyQuaternion(q).add(at);
-    this.batClearOfLegs();
+    this.batClearOfLegs(); this.toeUp(dt); this.swingOn(dt);
     p.copy(off).applyQuaternion(q).add(at);
     h.setWorldQuat('handR', _q.copy(q).multiply(lay));
   }
@@ -2300,14 +2299,26 @@ export class BatterActor extends Actor {
     // (the batting side has won: both arms up, the bat raised in the right hand -- the carried bat follows the forearm)
     if (joy > 0.001) { this.forward(_fwd); poseArms(h, _fwd, 'arms', joy, t, this._gs); }
     this.armBlend(dt);
-    if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
-      const B = this.batClock(dt, 0.28);
-      if (B) this.carryOver(B); else this.carry();
-      this.noteBat();
-    } else { this.placeCarriedBat(); this.batSmooth(dt); this.gripHandle(); }
+    this.carryOn(dt);
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the hand round the handle)
     h.syncShadow();
+  }
+  // The bat carried in his right hand, on its way there or there already; ground: run in along the turf (runPose.js).
+  carryOn(dt, ground = null) {
+    if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
+      const B = this.batClock(dt, 0.28);
+      if (B) this.carryOver(B, dt); else { this.placeCarriedBat(); this.toeUp(dt); this.swingOn(dt); this.gripHandle(); }
+      this.noteBat();
+    } else { this.placeCarriedBat(); if (ground) { this.toeUp(); ground(this); } this.toeUp(dt); this.swingOn(dt); if (ground) this.toeOut(); this.batSmooth(dt); this.gripHandle(); }
+  }
+  newLock() { return lockState(); }
+  // Running between the wickets (M: render/runMotion.js).
+  updateRunning(dt, t, M, look = null, joy = 0) {
+    poseRun(this, dt, t, M, look, joy);
+    this.noteArm();
+    this._shown = this.h.snapshot(this._shown || undefined); this._sameShown = false;
+    this.h.syncShadow();
   }
 
   // Full-length dive for the crease. dv = { t: s since the launch, down: s
@@ -2415,6 +2426,46 @@ export class BatterActor extends Actor {
     if (this.batBack) this.bat.quaternion.multiply(HALF_ROLL);
     this.bat.position.copy(_a).addScaledVector(_f, PALM);
     this.batClearOfLegs();
+  }
+  // The toe of the bat he carries never in the turf: the bat turned up about his hand. dt: from the way it pointed last
+  // frame it goes round at a bat's pace too (BAT_TURN), rather than flick across as it passes straight down.
+  toeUp(dt = 0) {
+    const bat = this.bat, S = dt > 0 ? this._batShown : null, y = _y.set(0, 1, 0).applyQuaternion(bat.quaternion), low = 0.025;
+    const most = clamp((bat.position.y + PALM * y.y - low) / (PALM - BLADE_TOE), -0.3, 1), under = y.y > most;
+    if (!under && !S) return;
+    // (nearly straight down it says little about which way: out in front of him, then)
+    this.forward(_fwd); _f.set(y.x, 0, y.z);
+    if (under) _f.addScaledVector(_fwd, -0.25);
+    let s = Math.min(y.y, most), c = Math.sqrt(1 - s * s), az = Math.atan2(_f.x, _f.z), by = 0;
+    if (S) {
+      _x.set(0, 1, 0).applyQuaternion(S.q);
+      if (hyp(_x.x, _x.z) > 0.03) {
+        const was = Math.atan2(_x.x, _x.z); let d = az - was; if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
+        const lim = BAT_TURN * dt / Math.max(c, 0.05); by = clamp(d, -lim, lim) - d; az += by;
+      }
+    }
+    if (!under && Math.abs(by) < 1e-3) return;
+    _f.set(c * Math.sin(az), s, c * Math.cos(az));
+    bat.quaternion.premultiply(_qt.setFromUnitVectors(y, _f));
+    bat.position.addScaledVector(y, PALM).addScaledVector(_f, -PALM);       // (about his wrist)
+  }
+  // No quicker than that from the way it lay last frame, whatever turned it (his legs in its way, now on the one side of it, now on the other).
+  swingOn(dt) {
+    const bat = this.bat, S = this._batShown;
+    if (!S || !(dt > 0)) return;
+    const a = S.q.angleTo(bat.quaternion), lim = BAT_TURN * dt;
+    if (a <= lim) return;
+    bat.position.addScaledVector(_y.set(0, 1, 0).applyQuaternion(bat.quaternion), PALM);
+    bat.quaternion.copy(_q.copy(S.q).slerp(bat.quaternion, lim / a));
+    bat.position.addScaledVector(_y.set(0, 1, 0).applyQuaternion(bat.quaternion), -PALM);
+  }
+  // Its toe in the turf all the same (his hand gone down quicker than it comes round): his hand up until it is out.
+  toeOut() {
+    const h = this.h, bat = this.bat, y = _y.set(0, 1, 0).applyQuaternion(bat.quaternion), up = 0.02 - bat.position.y - y.y * BLADE_TOE;
+    if (up <= 0) return;
+    h.worldPos('handR', _a); _a.y += up;
+    h.nudgeArm('R', _a, _f.set(0, 1, 0), 0); h.update();
+    bat.position.copy(h.worldPos('handR', _a)).addScaledVector(_y.set(0, 1, 0).applyQuaternion(bat.quaternion), -PALM);
   }
   // The fist round the handle: the right hand turned to the bat as it is now
   // (carried, leaning on it, or on its way between the two).
@@ -2611,6 +2662,7 @@ export class BatterActor extends Actor {
 }
 const _e = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _hold = new THREE.Vector3(), _e2v = new THREE.Vector3();
 const _bottomGrip = new THREE.Vector3();
+const BAT_TURN = 16;          // rad/s: the fastest a bat carried in one hand is swung round
 const _H = new THREE.Vector3(), _iL = new THREE.Vector3(), _iR = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _top = new THREE.Vector3();
 const _ql = new THREE.Quaternion(), _ft = new THREE.Vector3(), _sR = new THREE.Vector3(), _sL = new THREE.Vector3(), _ch = new THREE.Vector3(), _pole = new THREE.Vector3();
 const _v3 = new THREE.Vector3();

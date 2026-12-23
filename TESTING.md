@@ -17,9 +17,10 @@ Setup: open the GitHub Pages URL in the Quest Browser. Wear the wrist straps and
     lower `render.crowdMax` (3000 spectators) or `render.animLodDistance`. The game also steps 120 → 90 Hz by
     itself if it can't hold 120.
 - [ ] Watch a few deliveries from the AI bowler (Run Chase). The bowler runs in, bounds and lands side-on, and the ball
-      should leave his hand. Fielders walk in and crouch, chase, pick up and throw. Batters run between the wickets.
+      should leave his hand. Fielders walk in and crouch, chase, pick up and throw. Batters run between the wickets: bat slid
+      in over the line, a low turn and off again for a second, through the line for a single.
   - **Report:** anything that looks wrong: sliding feet, arms in odd places, the ball appearing away from the hand,
-    or a fielder that gets stuck.
+    a batter given in or out who looked otherwise, or a fielder that gets stuck.
 
 ## 2. Bat calibration and feel (5 min)
 - [ ] Follow the calibration prompt: stance, look at the bowler, bat hanging straight down with the face

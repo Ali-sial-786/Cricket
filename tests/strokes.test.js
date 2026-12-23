@@ -117,7 +117,7 @@ test('his shot played, he runs, walks off or stands up between balls and takes g
   const m = await load(), C = JSON.parse(fs.readFileSync(new URL('../tools/strokes/cases.json', import.meta.url)));
   for (const [how, tEnd] of [['run', 1.4], ['off', 2.4], ['dot', 4.6]]) for (const [name, list] of Object.entries(C)) {
     if (how === 'run' && (name === 'charge_beaten' || /^leave|duck/.test(name))) continue;      // (no run off those)
-    m.lib.play(m, list[0], steady(m, `${name}, ${how}`, { joint: 35, head: 11 }), { tEnd, before: m.lib.after(m, how) });
+    m.lib.play(m, list[0], steady(m, `${name}, ${how}`, { joint: 35, head: how === 'run' ? 12.5 : 11 }), { tEnd, before: m.lib.after(m, how) });
   }
 });
 
