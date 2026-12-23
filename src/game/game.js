@@ -41,6 +41,7 @@ import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
 import { ShadowPool, Humanoid } from '../render/humanoid.js';
+import { warmFigures } from '../render/warmup.js';
 import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
@@ -283,6 +284,7 @@ export class Game {
       this.camera.layers.mask = layers;
       for (const [o, v, f] of restore) { o.visible = v; o.frustumCulled = f; }
       this.scene.remove(this.drs.group);
+      for (const _ of warmFigures());                 // (the figures' hulls, the clips' ground tables)
     } catch (e) { console.warn('prewarm', e); }
     this.prewarmMs = performance.now() - t0;
   }

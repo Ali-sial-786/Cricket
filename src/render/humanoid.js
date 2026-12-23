@@ -675,22 +675,23 @@ function geometryFor(o, lod) {
 const HULLS = new WeakMap();
 const DIRS = [];
 for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) if (x || y || z) DIRS.push(new THREE.Vector3(x, y, z).normalize());
+const DIR_XYZ = Float64Array.from(DIRS.flatMap((d) => [d.x, d.y, d.z]));
 function hullFor(geo) {
   let H = HULLS.get(geo);
   if (H) return H;
   const P = geo.attributes.position, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight;
-  const best = RIG.bones.map(() => DIRS.map(() => ({ d: -Infinity, i: -1 })));
+  const ND = DIRS.length, NB = RIG.bones.length;
+  const far = new Float64Array(NB * ND).fill(-Infinity), at = new Int32Array(NB * ND).fill(-1);   // per bone and direction: how far, which vertex
   const rad = RIG.bones.map(() => 0);
-  const v = new THREE.Vector3();
   for (let i = 0; i < P.count; i++) {
     let b = -1, bw = 0;                           // (the bone with the most weight: every vertex counts)
     for (let k = 0; k < 4; k++) { const w = SW.getComponent(i, k); if (w > bw) { bw = w; b = SI.getComponent(i, k); } }
     if (b < 0) continue;
-    v.fromBufferAttribute(P, i).sub(RIG.J[RIG.bones[b]]);
-    rad[b] = Math.max(rad[b], v.length());
-    const B = best[b];
-    for (let k = 0; k < DIRS.length; k++) { const d = v.dot(DIRS[k]); if (d > B[k].d) { B[k].d = d; B[k].i = i; } }
+    const J = RIG.J[RIG.bones[b]], x = P.getX(i) - J.x, y = P.getY(i) - J.y, z = P.getZ(i) - J.z;
+    rad[b] = Math.max(rad[b], Math.sqrt(x * x + y * y + z * z));
+    for (let k = 0, o = b * ND, q = 0; k < ND; k++, o++, q += 3) { const d = x * DIR_XYZ[q] + y * DIR_XYZ[q + 1] + z * DIR_XYZ[q + 2]; if (d > far[o]) { far[o] = d; at[o] = i; } }
   }
+  const best = RIG.bones.map((_, b) => Array.from(at.subarray(b * ND, (b + 1) * ND), (i) => ({ i })));
   H = best.map((B, b) => {
     const ids = [...new Set(B.filter((x) => x.i >= 0).map((x) => x.i))];
     if (!ids.length) return null;
@@ -712,6 +713,10 @@ function hullFor(geo) {
   HULLS.set(geo, H);
   return H;
 }
+
+// Load time (render/warmup.js): each figure's hull, made now, one a step, not in the first frame of a game (they
+// were most of a 150 ms stop there).
+export function* warmHulls() { for (const h of Humanoid.all) { hullFor(geometryFor(h.opts, 0)); yield; } }
 
 // Shared kit shader. One program for every figure (a Lambert material whose
 // lighting and colour are rewritten here), one draw call per figure.
@@ -2019,6 +2024,15 @@ export class Humanoid {
     // Contact shadow: a slot in the shared instanced shadow mesh.
     this.shadowSlot = ShadowPool.alloc(this);
     Humanoid.all.push(this);
+  }
+
+  // Gone for good: a figure made for a moment (game/rehearse.js), as if it had never been.
+  dispose() {
+    const k = Humanoid.all.indexOf(this);
+    if (k >= 0) Humanoid.all.splice(k, 1);
+    ShadowPool.release(this.shadowSlot); this.shadowSlot = -1;
+    this.root.removeFromParent();
+    this.mesh.skeleton.dispose(); this.material.dispose();       // (the geometry is shared by every figure dressed like it)
   }
 
   // Pick the level of detail for every visible figure from the viewer's position

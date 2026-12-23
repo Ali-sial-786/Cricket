@@ -26,11 +26,21 @@ function lerpP(a, b, u, out) { out.x = a.x + (b.x - a.x) * u; out.y = a.y + (b.y
 const dist = (p, q) => hypot3(p.x - q.x, p.y - q.y, p.z - q.z);
 
 // The nearest point of a body to p (written into out).
+const _t = { x: 0, y: 0, z: 0 };
 export function nearestOnBody(p, B, out = { x: 0, y: 0, z: 0 }) {
   lerpP(B.a, B.b, segParam(p, B.a, B.b), out);
-  const t = lerpP(B.b, B.c, segParam(p, B.b, B.c), {});
+  const t = lerpP(B.b, B.c, segParam(p, B.b, B.c), _t);
   if (dist(p, t) < dist(p, out)) { out.x = t.x; out.y = t.y; out.z = t.z; }
   return out;
+}
+
+// Is p nearer than r to a body? (Most are nowhere near: told from above first.)
+const _near = { x: 0, y: 0, z: 0 };
+export function nearBody(p, B, r) {
+  const { a, b, c } = B, dx = Math.abs(p.x - b.x), dz = Math.abs(p.z - b.z);
+  const lx = r + Math.max(Math.abs(a.x - b.x), Math.abs(c.x - b.x)), lz = r + Math.max(Math.abs(a.z - b.z), Math.abs(c.z - b.z));
+  if (dx > lx + 1e-6 || dz > lz + 1e-6) return false;
+  return dist(p, nearestOnBody(p, B, _near)) < r;
 }
 
 // Move p (in place) until it is at least r from every body, and above the grass.
@@ -54,8 +64,9 @@ export function keepClear(p, bodies, r = CLEAR) {
 }
 
 // Does this body stand in the line of sight from pos to at?
+const _w = { x: 0, y: 0, z: 0 }, _x = { x: 0, y: 0, z: 0 };
 export function blocksSight(pos, at, B, sight = SIGHT) {
-  const w = {}, x = {};
+  const w = _w, x = _x;
   for (let i = 0; i <= 4; i++) {
     lerpP(B.a, B.c, i / 4, w);                            // head … ground
     const u = segParam(w, pos, at);
@@ -70,7 +81,7 @@ export function blocksSight(pos, at, B, sight = SIGHT) {
 export function badness(pos, at, bodies) {
   let bad = 0;
   for (const B of bodies) {
-    if (dist(pos, nearestOnBody(pos, B)) < CLEAR) bad += 3;
+    if (nearBody(pos, B, CLEAR)) bad += 3;
     if (blocksSight(pos, at, B)) bad += 1;
   }
   return bad;
@@ -156,20 +167,23 @@ export function viewShares(cam, yaw, pitch = 0, { hfov = 100, vfov = 90, n = 24,
   const cy = Math.cos(yaw), sy = Math.sin(yaw), tH = Math.tan(hfov / 2 * Math.PI / 180), tV = Math.tan(vfov / 2 * Math.PI / 180);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const bnx = Math.sin(BIG.az), bnz = Math.cos(BIG.az), bpx = bnx * BIG.r, bpz = cz + bnz * BIG.r;
+  const ox = cam.x, oz = cam.z - cz, inside = ox * ox + oz * oz < BOARD_R * BOARD_R;
   for (let i = 0; i < n; i++) for (let j = 0; j < nv; j++) {
     const u = ((i + 0.5) / n * 2 - 1) * tH, v = ((j + 0.5) / nv * 2 - 1) * tV;
     // camera space: forward (0, 0, 1) as yaw 0 faces +z (yaw: atan2(x, z))
     const fy = sp + v * cp, fh = cp - v * sp;                       // pitched forward / up
     let dx = sy * fh + cy * u, dz = cy * fh - sy * u, dy = fy;
     const L = Math.sqrt(dx * dx + dy * dy + dz * dz); dx /= L; dy /= L; dz /= L;
-    const ox = cam.x, oz = cam.z - cz;
+    const tg = dy < -1e-6 ? -cam.y / dy : Infinity;
+    // (down onto the turf inside the boards, from inside them: nothing stands in between)
+    if (inside && tg < Infinity && cam.y > 0) { const gx = ox + dx * tg, gz = oz + dz * tg; if (gx * gx + gz * gz < (BOARD_R - 0.01) * (BOARD_R - 0.01)) { out.turf++; continue; } }
     // the boards: |p - c| = BOARD_R in xz, BOARD_TOP >= y >= 0
     const tb = circleT(ox, oz, dx, dz, BOARD_R);
-    const tg = dy < -1e-6 ? -cam.y / dy : Infinity;
     // a sightscreen: the plane z = cz ± SCREEN.dist, |x| <= half, bottom..top (its face), and from behind
     // its back and braces (the plane SCREEN.back further out, and its ends)
     let ts = Infinity;
     for (let e = -1; e <= 1; e += 2) {
+      if (inside && e * dz <= 0) continue;                       // (behind you)
       for (const dd of SCREEN_PLANES) {
         if (Math.abs(dz) < 1e-9) continue;
         const t = (cz + e * (SCREEN.dist + dd) - cam.z) / dz;
@@ -189,7 +203,7 @@ export function viewShares(cam, yaw, pitch = 0, { hfov = 100, vfov = 90, n = 24,
     let tB = Infinity;
     { const dn = dx * bnx + dz * bnz; if (Math.abs(dn) > 1e-6) { const t = ((bpx - cam.x) * bnx + (bpz - cam.z) * bnz) / dn; if (t > 0) { const x = cam.x + dx * t - bpx, z = cam.z + dz * t - bpz, y = cam.y + dy * t; if (Math.abs(x * bnz - z * bnx) <= BIG.half && y >= BIG.bottom && y <= BIG.top) tB = t; } } }
     // (the boards stop a ray only where it meets them below their top; above, it goes on to the screen or the stand)
-    const yb = cam.y + dy * tb, tbv = tb < Infinity && yb <= BOARD_TOP && yb >= 0 && (ox * ox + oz * oz) < BOARD_R * BOARD_R ? tb : Infinity;
+    const yb = cam.y + dy * tb, tbv = tb < Infinity && yb <= BOARD_TOP && yb >= 0 && inside ? tb : Infinity;
     // (the ground: inside the boards the turf, out to the stands' wall an apron, under the stands their seats)
     let tgv = Infinity, groundStand = false;
     if (tg < Infinity) { const r2 = (ox + dx * tg) ** 2 + (oz + dz * tg) ** 2; if (r2 <= STAND.front * STAND.front) tgv = tg; else groundStand = true; }

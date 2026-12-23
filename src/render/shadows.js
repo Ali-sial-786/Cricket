@@ -132,6 +132,14 @@ export const ShadowPool = {
     this.owners[this.n] = owner;
     return this.n++;
   },
+  // The slot of a figure that is no more: empty, and the last one given out is free again.
+  release(slot) {
+    if (slot < 0 || !this.owners[slot]) return;
+    if (this.data) this.data.fill(0, slot * F, slot * F + F);
+    this.dirty = true;
+    this.owners[slot] = null;
+    if (slot === this.n - 1) { this.n--; this.used = Math.min(this.used, this.n); }
+  },
   // A rigid stick that casts a shadow (kind 'bat' | 'stump'), read from its world matrix every frame.
   track(obj, kind) {
     if (this.sticks.some((s) => s.obj === obj) || this.sticks.length >= 12) return;

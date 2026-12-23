@@ -26,13 +26,14 @@
 //     the game moves you.
 import * as THREE from 'three';
 import { font, rr } from '../ui/theme.js';
+import { oneFont } from '../ui/oneFont.js';
 import { Humanoid } from '../render/humanoid.js';
 import { headForward, yawOfForward, wrapAngle } from './calibration.js';
 import { Vec3, hypot2, hypot3 } from '../physics/math.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { pathStats, replayAt, tailFor, TAIL } from './replayFraming.js';
-import { classify, direct, planAt, replayMode, replayTakes, missBy, prewarm, DIRECTOR } from './replayDirector.js';
+import { classify, directing, planAt, replayMode, replayTakes, missBy, prewarm, DIRECTOR } from './replayDirector.js';
 import { decisionPending } from './quickSkip.js';
 export { TAIL, tailFor };
 
@@ -45,6 +46,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quater
 const _cam = {}, _arms = [1, 1], _o = { x: 0, y: 0, z: 0 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FADE_IN = 0.22;            // real seconds the view takes to come in from dark after it was moved
+const PLAN_STEPS = 2;            // steps of the plan (replayDirector.js directing, ~0.1-0.3 ms each) a frame before the replay starts
 const LABEL_SECS = 1.5, LABEL_FADE = 0.5;   // the REPLAY label: up this long (real s), then fades out over this
 // The on-demand replay's card (the first time between balls in a game).
 const AGAIN_HINT = { hand: 'R', button: 'b', label: 'REPLAY', sub: 'press B: see it again', key: 'X' };
@@ -58,7 +60,8 @@ export class Replay {
     this.keyT = new Float64Array(KEYS).fill(-1); this.keyP = new Float32Array(KEYS * 3); this.keyHead = 0;
     this.marks = {};
     this.active = false;
-    this.pending = null;
+    this.pending = null;                               // (a replay due: { at })
+    this.job0 = null;                                  // (its plan under way: ready())
     this.vignette = buildVignette();
     game.scene.add(this.vignette);
     this.fade = new ViewFade(game.scene);
@@ -313,8 +316,22 @@ export class Replay {
     return null;
   }
 
-  // The cut for the ball just finished (replayDirector.js direct), or null.
-  plan(again = false) {
+  // The cut for the ball just finished, or null (replayDirector.js): planned in one go...
+  plan(again = false) { const J = this.planJob(again); return J ? this.planOn(J, true) : null; }
+
+  // ...or a few steps a frame (PLAN_STEPS), so that no frame pays for all of it: J, from planJob (null: no
+  // replay in it). Returns the plan, null for none, undefined while there is more to do.
+  planOn(J, all = false) {
+    for (let i = 0; all || i < PLAN_STEPS; i++) {
+      const r = J.gen.next();
+      if (!r.done) continue;
+      if (r.value) r.value.arrive = J.arrive;
+      return r.value || null;
+    }
+    return undefined;
+  }
+
+  planJob(again = false) {
     const m = this.marks;
     if (m.release == null || !this.count) return null;
     const first = this.timeAt(0), last = this.timeAt(this.count - 1);
@@ -324,9 +341,7 @@ export class Replay {
     const M = { release: m.release, arrive, hit: m.hit, pad: m.pad, wicket: m.wicket, brk: m.break, brkEnd: m.breakEnd, caught: m.caught, held: m.held,
       dropT: m.dropT, diveT: m.diveT, throwAt: m.throwAt, cross: m.cross, land: m.land, dead: m.dead, safeT: m.safeT, savedT: m.savedT, overthrow: m.overthrow };   // (land: where a six came down, if play marked it)
     const tape = { first, last, ball: (t, o) => this.tapeBall(t, o), bodies: (t) => this.bodiesAt(t), figure: (k, t, o) => this.figureAt(k, t, o) };
-    const p = direct({ story: m.story, tier: m.tier, m: M, tape, xr: !!this.g.input.xr, maxTakes: again ? 0 : m.maxTakes || 0 });
-    if (p) p.arrive = arrive;
-    return p;
+    return { arrive, again, gen: directing({ story: m.story, tier: m.tier, m: M, tape, xr: !!this.g.input.xr, maxTakes: again ? 0 : m.maxTakes || 0 }) };
   }
 
   // When the ball first got to the batter's end of the pitch after the release (null: never on the tape).
@@ -455,8 +470,7 @@ export class Replay {
     ui.clearHints?.();
     ui.prompt('', 0);
     if ('boardSting' in ui) ui.boardSting = null;
-    this.labelSub = xr ? `${this.skipHand().hand} trigger: next ball` : 'Space skips · N: next ball';
-    setLabel(this.label, (plan.takes && plan.takes[0] && plan.takes[0].name) || 'REPLAY', this.labelSub);
+    this.tag(plan);
     this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0;
     this.slowTag.visible = false; this.slowTag.material.opacity = 0;
     if (g.ballView.trail) g.ballView.clearTrail?.();
@@ -513,7 +527,7 @@ export class Replay {
     if (!this.active) {
       if (this.againReady()) {
         const b = g.input.right.buttons.b;
-        if (b.down) { if (b.swallow) b.swallow(); const p = this.plan(true); if (p) { this.start(p, true); return; } }
+        if (b.down && !this.job0) { if (b.swallow) b.swallow(); this.job0 = this.planJob(true); }
         // (a card for it, once a game, on a later ball than the skip card's)
         const cs = g.coachSeen;
         if (g.coach && cs && !cs.has('again') && g.session.state === 'settle') {
@@ -522,8 +536,10 @@ export class Replay {
           else if (this.skipCardBall === undefined) this.skipCardBall = this.marks.release;
           else if (this.skipCardBall !== this.marks.release) g.coach('again', [AGAIN_HINT], 3.5);
         }
-      }
+        if (this.job0 && this.job0.again && this.ready()) return;
+      } else if (this.job0 && this.job0.again) this.job0 = null;
       const p = this.pending;
+      if (this.job0 && !this.job0.again && this.job0.of !== p) this.job0 = null;
       if (!p) return;
       const ses = g.session;
       if (replayMode(g.settings) === 'off' || !ses || g.state !== 'play') { this.pending = null; return; }
@@ -531,10 +547,11 @@ export class Replay {
       // Due — or play is about to move on: it plays first. (A batting session
       // waits between balls, 'idle', for its replay; the due time moves on if
       // the stumps are broken a moment after the result: tailFor.)
-      if (g.simTime >= this.dueAt() || (ses.state !== 'settle' && ses.state !== 'idle')) {
-        const plan = this.plan();
-        if (plan) this.start(plan); else this.pending = null;
-      }
+      const now = ses.state !== 'settle' && ses.state !== 'idle';
+      if (now || g.simTime >= this.dueAt()) {
+        if (!this.job0 && (this.job0 = this.planJob())) this.job0.of = p;
+        if (this.job0) this.ready(now); else this.pending = null;
+      } else this.job0 = null;                           // (the due time moved on: planned again then, with what happened since)
       return;
     }
     const fade = this.fade, P = this.path, busy = !!(g.quickSkip && g.quickSkip.busy);
@@ -567,6 +584,30 @@ export class Replay {
       try { g.env && g.env.crowdReact && g.env.crowdReact('six', 1, g.ballView.mesh.position); } catch { /* (the stands are optional) */ }
       try { if (g.cheer) g.cheer(0.9); } catch { /* (the crowd's swell is optional) */ }
     }
+  }
+
+  // The plan under way (job0) taken on, a few steps a frame (now: all of it at once): then its label drawn and
+  // uploaded, and the frame after that the replay starts. True when it has just started.
+  ready(now = false) {
+    const J = this.job0;
+    if (J.plan === undefined) {
+      J.plan = this.planOn(J, now);
+      if (J.plan === undefined) return false;
+      if (!J.plan) { this.job0 = null; if (!J.again) this.pending = null; return false; }
+      this.tag(J.plan);
+      const r = this.g.renderer;
+      if (r && r.initTexture) r.initTexture(this.label.userData.tex);
+      if (!now) return false;
+    }
+    this.job0 = null;
+    this.start(J.plan, J.again);
+    return true;
+  }
+
+  // The label as plan p's first take has it.
+  tag(p) {
+    this.labelSub = this.g.input.xr ? `${this.skipHand().hand} trigger: next ball` : 'Space skips · N: next ball';
+    setLabel(this.label, (p.takes && p.takes[0] && p.takes[0].name) || 'REPLAY', this.labelSub);
   }
 
   // A new take (at the cut into it): its name on the label ("ANOTHER ANGLE", "THE CATCH", "SIDE-ON"...),
@@ -868,15 +909,18 @@ function buildLabel() {
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.21, h = w * 120 / 576;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
-  m.userData = { canvas: c, tex, w, h };
+  m.userData = { canvas: c, ctx: oneFont(c.getContext('2d', { willReadFrequently: false })), tex, w, h };     // (redrawn in play: on the GPU, like the panels)
   m.renderOrder = 22;
   m.frustumCulled = false;
   m.visible = false;
+  setLabel(m, "REPLAY · BOWLER'S END", 'trigger: next ball');                 // (its first drawing, and its fonts, at load)
   return m;
 }
 function setLabel(m, title, sub) {
   // The broadcast replay tag: the word on a red slash, the skip control under it, on a near-opaque back.
-  const { canvas: c, tex } = m.userData, x = c.getContext('2d');
+  const { canvas: c, tex, ctx: x } = m.userData, key = title + '|' + sub;
+  if (m.userData.key === key) return;                  // (as it is)
+  m.userData.key = key;
   const W = c.width, H = c.height;
   x.clearRect(0, 0, W, H);
   x.fillStyle = 'rgba(8,14,26,0.9)';

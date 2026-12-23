@@ -12,10 +12,14 @@
 //      use of each program and buffer (uniform locations, vertex buffers,
 //      skeleton textures) happens now: three only finishes a program on its
 //      first draw, and a driver may not compile for real until then.
+//   4. the figures' own first-use work (warmFigures): their collision hulls, how each clip stands on the ground;
+//      and a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js).
 // Game.prewarm() is the same thing in one synchronous go (tests, the harness).
 import { prewarmFonts, CanvasPanel } from '../ui/panel.js';
 import * as THREE from 'three';
-import { Humanoid } from './humanoid.js';
+import { Humanoid, warmHulls } from './humanoid.js';
+import { warmFloors } from './clips.js';
+import { rehearse } from '../game/rehearse.js';
 
 const frame = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
 const TEX_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'aoMap', 'lightMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'specularMap'];
@@ -83,6 +87,15 @@ export function warmDraw(game) {
     r.setViewport(vp); r.setScissor(sc); r.setScissorTest(sct);
     unshow();
   }
+}
+
+// What the figures' motion works out on first use, a step at a time (a generator): made while loading, or the
+// first frame of a game stopped for ~0.15 s here (several times that on a headset), and a frame of play with it at
+// each clip's first use. (The tables on a man without pads, whichever figure plays the clip first.)
+export function* warmFigures() {
+  yield* warmHulls();
+  const man = Humanoid.all.find((h) => !h.opts.pads && !h.opts.keeper) || Humanoid.all[0];
+  if (man) yield* warmFloors(man);
 }
 
 // First use of each program a few at a time, yielding between (where the browser has no parallel
@@ -184,6 +197,13 @@ export async function warmUp(game, progress = () => {}) {
   for (const p of CanvasPanel.all) { p.update(); p.flush(); }
   warmDraw(game);
   T.draw = performance.now() - t4;
+  // 4. the figures' own first-use work
+  const t5 = performance.now();
+  let t = t5;
+  for (const work of [warmFigures, rehearse]) {
+    try { for (const _ of work()) if (performance.now() - t > 12) { await frame(); t = performance.now(); } } catch (e) { console.warn('warm-up: ' + work.name, e); }
+  }
+  T.figures = performance.now() - t5;
   progress(1);
   T.total = performance.now() - t0;
   return T;
