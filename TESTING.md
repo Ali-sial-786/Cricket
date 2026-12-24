@@ -14,8 +14,8 @@ Setup: open the GitHub Pages URL in the Quest Browser. Wear the wrist straps and
 - [ ] Look around the stadium and play a few nets balls.
   - **Report:** any judder, stutter when the ball is released or hit, or flicker at the edges (foveation).
     Knobs: `xr.maxFrameRate`, `xr.foveation`, `xr.framebufferScale`. If the frame rate sags with the full stadium,
-    lower `render.crowdMax` (3000 spectators) or `render.animLodDistance`. The game also steps 120 → 90 Hz by
-    itself if it can't hold 120.
+    set Settings → Performance yourself (it starts on *Auto*: 72 Hz, 90 between two games when 72 was held easily, and a
+    step less sharpness or detail between balls when it cannot be held).
 - [ ] Watch a few deliveries from the AI bowler (Run Chase). The bowler runs in, bounds and lands side-on, and the ball
       should leave his hand. Fielders walk in and crouch, chase, pick up and throw. Batters run between the wickets: bat slid
       in over the line, a low turn and off again for a second, through the line for a single.
@@ -238,6 +238,38 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
 - [ ] Bowl an over with your left arm (Settings → Bowling → *You bowl*).
 - [ ] Bat left and bowl right (or the other way) in a match. **Report:** whether the change between innings is smooth: the
       view should come up from dark once, with no freeze.
+
+## 13. A game worth winning (10 min)
+- [ ] **Teams** (main menu): pick a side and look at the players, the crest and the kit; then play a **Match** of 2 overs.
+  - **Report:** whether your side, the other side, the crowd, the boards and the commentary all agree on who is who.
+- [ ] **Crease Cup:** play one group game; look at the table; leave the next game half-way (left stick → *End this game*) and press
+      *Carry on*. **Report:** whether it goes on exactly where you left it (score, batters, over, pitch, light).
+- [ ] If you win the cup: take it by its handles or stem and lift it. **Report:** whether your hands find it.
+- [ ] **Charts** (result page, or the menu during a game): *Runs*, *Shots*, *Pitch*, *Timing*; point at an over, a part of the
+      ground, a length, a column. **Report:** anything too small to read at arm's length, or that does not match what happened.
+
+## 14. The contest: fields, pitches, spin (10 min)
+- [ ] Bat in a chase: the captain moves men between balls. **Report:** whether the gaps you see (and the field map shows) are real.
+- [ ] Bowl: change your field with **X** at your mark, and bowl to it. **Report:** whether the field you set makes a difference.
+- [ ] Bowl spin for an over at a good length. The batter should sweep now and then. **Report:** whether a sweep looks like one.
+- [ ] Settings → Match: play a ball or two on each **pitch** (green, hard, dry, slow). **Report:** whether you could tell them apart
+      without being told, by eye and by what the ball does.
+
+## 15. Evening and night (5 min)
+- [ ] Settings → Match → time of day: an **evening** and a **night** game, and one **day-night** match.
+  - **Report:** whether you always see the ball well; the frame rate at night; and whether you noticed the light change (you
+    should not: it changes while the view is dark).
+- [ ] Hit a six at night. **Report:** whether the beams, fireworks and boards are too much, or not enough.
+
+## 16. Learning, and the ball on the body (10 min)
+- [ ] After each ball you play at, the board shows a small bat, a bar from early to late and a few words. Swing early on
+      purpose, then late, then off the toe. **Report:** whether what it says is what you felt.
+- [ ] Leave the bat out of it and let a ball hit your pads, your thigh, and (easy level) your helmet. **Report:** whether the ball
+      touches you where you see it touch, and whether the thump in the controllers is too strong. Duck one, too.
+- [ ] **Challenges:** *Through the Gate*, *On the Spot*, *Safe Hands*, one of each kind. **Report:** your three scores and medals;
+      whether a gold looks possible, and whether bronze is too easy.
+- [ ] On a computer, with the mouse: hold the button as the bat comes down for a shot in the air; a high backlift to a short ball
+      for a pull, with the pointer to the off side for a cut; **S** for a sweep. Catch a skier. **Report:** what did not do as you meant.
 
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.
