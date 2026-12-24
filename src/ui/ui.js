@@ -235,7 +235,11 @@ export class UI {
     } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t; }
     else if (kind === 'notout') { word = 'NOT OUT'; sub = /^NOT OUT$/i.test(t) ? null : t; }
     else if (kind === 'review') { word = 'DECISION PENDING'; sub = t.replace(/…|\.\.\./g, ''); }
-    else if (kind === 'milestone') { const m = /(\d+)/.exec(t); word = m ? m[1] : 'MILESTONE'; sub = t; }
+    else if (kind === 'milestone') {
+      // (a title and a line -- a medal, a first in your book -- stand as they are; a batter's fifty: the number)
+      const [a, b] = t.split('\n'), m = /(\d+)/.exec(t);
+      word = b ? a.toUpperCase() : m ? m[1] : 'MILESTONE'; sub = b || t;
+    }
     else if (kind === 'catch') { word = /WHAT A CATCH/i.test(t) ? 'WHAT A CATCH' : 'CAUGHT'; const m = /STREAK (\d+)/i.exec(t); sub = m ? `STREAK ${m[1]}` : null; }
     this.boardSting = { kind, word, sub, until: this.clock + STING_SECS };
     this.drawBoard();
@@ -1124,7 +1128,8 @@ export class UI {
     this.menu.update();
     // The HUD panel: between balls only (not while a delivery is on, not in a replay).
     const g = this.game, replay = !!(g.replay && g.replay.active);
-    this.hud.mesh.visible = this.hudOn && !this.quiet && !replay && !this.menuOpen;   // (not behind a menu or the result card)
+    const cut = !g.input.xr && g.viewOverride && !g.viewOverride.scene;       // (a monitor's camera gone to a catch: it stands where it was)
+    this.hud.mesh.visible = this.hudOn && !this.quiet && !replay && !this.menuOpen && !cut;   // (not behind a menu or the result card)
     this.markFade(this.game.realDt || 0.016);
     this.hud.update();
     this.fieldMap.update(this.hud.mesh.visible, this.markAlpha, !!g.input.xr);

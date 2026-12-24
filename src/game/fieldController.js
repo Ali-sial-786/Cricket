@@ -338,7 +338,7 @@ export class FieldController {
     const bat = g.batterView && g.batterView.actor ? g.batterView.actor.pos : null;
     // (a chance that cannot be a fair one -- too soon, out of reach of a standing player, or somewhere he
     // could not have got to -- is his own: he takes it, or not, at his catchSkill)
-    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY() });
+    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY(), skyUp: g.input.xr ? null : CONFIG.catching.deskUp });
     if (!spec) return;
     this.catch = { f: L.fielders[p.fi], fi: p.fi, state: 'pending', spec, run: new CatchRun(g, spec, L.hitT), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
     const f = this.catch.f;
@@ -347,7 +347,7 @@ export class FieldController {
     if (spec.kind === 'sky') { f.state = 'chase'; f.target = new Vec3(spec.stand.x, 0, spec.stand.z); }
   }
   // Caught and bowled: off your bowling, the ball back at you in the air, within C.returnReach of your head
-  // (where you are: no cut), sooner than anyone else could take it.
+  // (where you are: no cut -- on a monitor's other cameras to your own eyes), sooner than anyone else could take it.
   planReturn() {
     const g = this.game, L = this.logic, C = CONFIG.catching, hp = this.playerSpot();
     if (!hp || L.bowlerFields || !this.pred) return false;
@@ -359,7 +359,7 @@ export class FieldController {
       const hv = hypot2(s.vx, s.vz) || 1, dir = { x: s.vx / hv, z: s.vz / hv };
       const spec = { kind: 'close', x: s.x, y: s.y, z: s.z, tArrive: s.t, tStart: Math.max(0.12, s.t - CONFIG.catching.leadTime), dir, stand: { x: hp.x, z: hp.z }, face: { x: -dir.x, z: -dir.z }, rope: false, peak: 0, hang: s.t };
       const fi = L.fielders.length - 1;
-      this.catch = { f: L.fielders[fi], fi, state: 'pending', spec, ret: true, run: new CatchRun(g, spec, L.hitT, { view: false }), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
+      this.catch = { f: L.fielders[fi], fi, state: 'pending', spec, ret: true, run: new CatchRun(g, spec, L.hitT, { view: !g.input.xr && g.desktopView % 4 !== 0 }), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
       this.catch.f.playerControlled = true;
       return true;
     }
@@ -410,7 +410,7 @@ export class FieldController {
     c.state = 'done';
     c.success = success;
     g.ui.prompt(success ? (c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!') : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : '#ff9f43', { gaze: true });
-    this.restoreViewAt = c.ret ? 0 : (g.clock || 0) + (success ? 1.6 : 0.7);
+    this.restoreViewAt = c.run.view ? (g.clock || 0) + (success ? 1.6 : 0.7) : 0;
     if (!success) g.say('drop');
   }
 

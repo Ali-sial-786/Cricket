@@ -88,13 +88,14 @@ test('on the spot: on the mat, round it, the right length; too full, too short, 
   for (const m of MATS) { const n = lengthName(m.length); assert.ok(m.name.toLowerCase().startsWith(n), `${m.name} is ${n}`); assert.ok(m.length - MAT.half[1] > 0.2, 'in front of the stumps'); }
 });
 
-test('the new ball: middled or left alone is worth most, and once you are out it is over', () => {
+test('the new ball: middled or left alone is worth most; out three times, and it is over', () => {
   const c = new Challenge('newball'), t = { total: 0, wickets: 0 };
   assert.equal(c.ball({ ...BAT, ...t }).pts, 2); assert.equal(c.ball({ ...t, kind: 'left', left: true }).pts, 2);
   assert.equal(c.ball({ ...BAT, ...t, quality: 0.5 }).pts, 1); assert.equal(c.ball({ ...BAT, ...t, edge: true }).pts, 1);
   assert.equal(c.ball({ ...t, beaten: true }).pts, 0); assert.equal(c.ball({ ...t, struck: 'pads' }).text, 'It hit you');
   assert.equal(c.ball({ ...t, extra: true }).pts, 0); assert.equal(c.n, 6, 'a wide does not count as one of the balls');
-  assert.equal(c.done, false); c.ball({ total: 0, wickets: 1, wicket: 'bowled' }); assert.ok(c.done); assert.equal(c.score, 6);
+  for (const w of [1, 2, 3]) { assert.equal(c.done, false); c.ball({ total: 0, wickets: w, wicket: 'bowled' }); }
+  assert.ok(c.done); assert.equal(c.score, 6);
 });
 
 test('runs: as the innings has them; on the dust bowl five off for a wicket, never below nothing', () => {
@@ -114,7 +115,7 @@ test('a spell: wickets most, then the edge and past the bat; a wide is bowled ag
   assert.deepEqual([{ wicket: 'lbw', wickets: 1 }, { edge: true, hit: true }, { beaten: true }, { struck: 'thigh' }, {}, { runs: 1, hit: true }, { runs: 1, edge: true, hit: true }, { extra: true }].map((f) => c.ball({ ...t, ...f }).pts), [10, 4, 4, 2, 1, 0, 0, 0]);
   assert.equal(c.n, 7); assert.equal(c.score, 21);
   const k = new Challenge('timber');
-  k.ball({ wicket: 'bowled', wickets: 1, total: 0 }); k.ball({ wickets: 1, total: 4, runs: 4 }); assert.equal(k.score, 1); assert.equal(k.view().goal.text, '3 wickets');
+  k.ball({ wicket: 'bowled', wickets: 1, total: 0 }); k.ball({ wickets: 1, total: 4, runs: 4 }); assert.equal(k.score, 1); assert.equal(k.view().goal.text, '2 wickets');
 });
 
 test('the book: a best a level, the medal that is new, nothing odd let in', () => {

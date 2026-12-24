@@ -27,7 +27,7 @@ import { MIRROR, said } from './hands.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
 import { HINTS } from '../ui/controllerHint.js';
-import { opened, called, callText, plus, boardOf } from './challengePlay.js';
+import { opened, called, callText, plus, boardOf, cleared } from './challengePlay.js';
 
 const _palm = new Vec3();
 const RUN_BUTTONS = ['grip', 'ltrig', 'key'];
@@ -313,7 +313,7 @@ export class BowlingSession {
     g.aiBat.enabled = false;
     g.batterView.show(false);
     g.aimMarker.visible = false;
-    if (this.challenge) g.marks.clear();
+    if (this.challenge) cleared(g);
     g.ui.setBowlCard(null);
     this.dropHeldBall();
     g.showRunMarks(null);
@@ -338,8 +338,8 @@ export class BowlingSession {
     }
     if (this.field) { const F = FIELDS[this.fieldKey]; return `Field: ${F.label} · ${F.tip}`; }      // (how to bowl it is on the delivery card)
     return g.input.xr
-      ? said(`${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go · A / B: delivery`)
-      : `${run ? 'Hold R: run in · ' : ''}hold the mouse, sweep down, let go · Z/X: delivery${this.atMat ? '' : ' · B: auto-bowl'}`;
+      ? said(`${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go${this.atMat ? '' : ' · A / B: delivery'}`)
+      : this.atMat ? `${run ? 'Hold R to run in · ' : ''}hold the mouse, sweep down, let go` : `${run ? 'Hold R: run in · ' : ''}hold the mouse, sweep down, let go · Z/X: delivery · B: auto-bowl`;
   }
 
   footer() {
@@ -826,7 +826,7 @@ export class BowlingSession {
     const now = g.clock;
     switch (res.kind) {
       case 'bowled': big = 'BOWLED HIM!'; color = '#7dff8a'; outcome.wicket = 'bowled'; break;
-      case 'caught': big = res.by === 'you' ? 'CAUGHT — great hands!' : `CAUGHT${res.by ? ' — ' + res.by : ''}!`; color = '#7dff8a'; outcome.wicket = 'caught'; break;
+      case 'caught': big = res.by === 'you' ? (this.field && this.field.catch && this.field.catch.ret ? 'CAUGHT AND BOWLED!' : 'CAUGHT — by you!') : `CAUGHT${res.by ? ' — ' + res.by : ''}!`; color = '#7dff8a'; outcome.wicket = 'caught'; break;
       case 'lbw': big = 'LBW — OUT!'; color = '#7dff8a'; outcome.wicket = 'lbw'; break;
       case 'stumped': big = 'STUMPED!'; color = '#7dff8a'; outcome.wicket = 'stumped'; break;
       case 'runout': big = `RUN OUT! (${res.margin.toFixed(1)} m short)`; color = '#7dff8a'; outcome.wicket = 'run out'; outcome.runs = res.runs; break;
@@ -883,7 +883,7 @@ export class BowlingSession {
     if (this.innings) {
       if (this.innings.card) this.innings.card.setBowler('You');
       const r = this.innings.record(outcome);
-      if (r.overDone) big += ' · over';
+      if (r.overDone && !this.challenge) big += ' · over';      // (a challenge counts its balls: challengePage.js)
       this.cardNews(r.card);
       this.partnership = outcome.wicket ? 0 : this.partnership + outcome.runs;
       this.dots = outcome.runs || extra ? 0 : this.dots + 1;
@@ -996,11 +996,12 @@ export class BowlingSession {
 
 // What you bowled and what it did, in two lines for the score display (its speed has a box of its own there): only what
 // there is to say, so a ball that went straight on and came through as it should has just its name on the first line.
-// d: the delivery; e: the bounce; where: its line.
+// d: the delivery; e: the bounce; where: its line. (Its place in metres as well where the line has room for it: 40 characters.)
 export function ballReport(d, e, where) {
   const len = -e.pos.z, dev = e.deviationDeg || 0, name = lengthName(len);
   const did = [d && cap(ballName(d.name)), Math.abs(dev) >= 0.5 && `${Math.abs(dev).toFixed(1)}° ${dev > 0 ? 'away' : 'in'}`, e.kept < 0.9 ? 'kept low' : e.kept > 1.07 && 'climbed'].filter(Boolean).join(' · ');
-  return `${did ? did + '\n' : ''}${cap(name === 'good' ? 'good length' : name)} (${len.toFixed(1)} m) · ${where}`;
+  const at = cap(name === 'good' ? 'good length' : name), m = `${at} (${len.toFixed(1)} m) · ${where}`;
+  return `${did ? did + '\n' : ''}${m.length > 40 ? `${at} · ${where}` : m}`;
 }
 
 // What you are told when the batter shows his hand at release (aiBatter.js planDelivery): set up for the
@@ -1021,7 +1022,7 @@ function stumpLine(c) {
   if (!c) return '';
   const half = PITCH.wicketHalfWidth + CONFIG.ball.radius;
   // (its line as bowled, not what became of it: the batter may well play it)
-  if (Math.abs(c.x) <= half) return c.y > PITCH.stumpHeight + 0.1 ? 'over the top of the stumps' : 'on the stumps';
+  if (Math.abs(c.x) <= half) return c.y > PITCH.stumpHeight + 0.1 ? 'over the stumps' : 'on the stumps';
   const cm = Math.round((Math.abs(c.x) - PITCH.wicketHalfWidth) * 100);
   return `${cm} cm outside ${c.x > 0 ? 'off' : 'leg'}`;
 }

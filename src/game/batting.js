@@ -45,7 +45,7 @@ import { Captain, inPowerplay } from './fields.js';
 import { releaseX, calledAs, spinName } from './aiBowler.js';
 import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
-import { opened, called, callText, plus, boardOf } from './challengePlay.js';
+import { opened, called, callText, plus, boardOf, mapGate, mapGone, cleared } from './challengePlay.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3();
@@ -205,7 +205,7 @@ export class BattingSession {
     g.setRigOffset(0, 0);
     g.playerBat.mods = null;
     g.drs.hide();
-    if (this.challenge) g.marks.clear();
+    if (this.challenge) cleared(g);
     g.ui.setHud({ players: '' });
     g.ui.showHud(true);
   }
@@ -416,6 +416,7 @@ export class BattingSession {
     if (!this.planned) this.planNext();
     const next = this.planned.settings;
     this.announced = true;
+    if (this.challenge && this.challenge.gate) mapGate(g, this.challenge);
     const freeHit = !!(this.innings && this.innings.freeHit), lines = (this.challenge && this.challenge.tell()) || [];
     if (next.newBowler) {
       lines.push(`${next.bowler} — ${next.bowlerLabel}`);
@@ -1047,7 +1048,7 @@ export class BattingSession {
       const r = this.innings.record(outcome);
       overDone = r.overDone;
       this.logged = this.innings.log[this.innings.log.length - 1]; this.noteTiming(this.logged);
-      if (overDone) big += '  · over';
+      if (overDone && !this.challenge) big += '  · over';
       if (r.card) {
         for (const m of r.card.milestones) { g.ui.prompt(`${m.name} reaches ${m.runs}!`, 2.5, '#ffd34d'); g.crowdReact('milestone'); g.cheer(0.5); }
         if (r.card.newBatter && !this.innings.complete) this.newBatter = r.card.newBatter.name;
@@ -1069,6 +1070,7 @@ export class BattingSession {
       const said = callText(C, won);
       if (!inn) { big = said; color = won.color; } else if (said && won.pts) big += ` · ${plus(won.pts)}`;
       if (C.machine) g.marks.light(won.mark);
+      if (C.id === 'gate') mapGone(g, C, won);
     }
     const told = won && called(g, C, won, { own });
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;

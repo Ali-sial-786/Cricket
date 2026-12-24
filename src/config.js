@@ -341,6 +341,7 @@ export const CONFIG = {
     deepScale: 0.35,         // ...this
     skyGap: 2.2,             // m from the striker at least for a skier's take (you are looking up)
     reachUp: 0.55,           // m above your eyes: the highest take (overhead)
+    deskUp: 0.3,             // ...and where a monitor's skier is taken: hands up in front of the face, so that the ball coming down and the hands under it are in one picture (catchLook.js)
     // Over the shoulder (catching.js shoulderStand): a skier the fielder runs back for -- C.shoulderRun m or more on
     // along its line from where he stood, in the air shoulderHang s or more -- is taken facing the way it goes,
     // turned shoulderTurn rad, up in front of your face (shoulderUp m above your eyes), shoulderOff m ahead and
@@ -360,6 +361,7 @@ export const CONFIG = {
     // REVIEW14 #12 -- and 0.27 m with both hands together: two hands stay the safer take; practice's levels
     // scale both, catchPractice.js: easy 0.19 m one-handed, hard 0.14 m)
     oneHand: 0.7,
+    deskHand: 0.75,          // x that for the mouse's hand on a monitor: it goes exactly where you point
     twoHand: 1.12,
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m

@@ -42,6 +42,7 @@ export class BallFinder {
     ring.visible = false;
     this.ring = ring;
     scene.add(ring);
+    this.frame = null;          // on a monitor: [across, up], the tangents of half the picture's angles
     this.t = 0;
   }
 
@@ -59,8 +60,9 @@ export class BallFinder {
     const dist = _d.length();
     _d.applyQuaternion(_qi).normalize();
     const off = Math.acos(Math.max(-1, Math.min(1, -_d.z)));       // angle from straight ahead
-    // Arrow when the ball is more than ~24° away from where you look.
-    if (off > 0.42) {
+    // Arrow when the ball is more than ~24° away from where you look -- on a monitor when it is not in the picture.
+    const F = this.frame, away = F ? _d.z > -0.02 || Math.abs(_d.x) > -_d.z * F[0] || Math.abs(_d.y) > -_d.z * F[1] : off > 0.42;
+    if (away) {
       const a = Math.atan2(_d.y, _d.x);
       const D = 0.6, r = Math.tan(0.3) * D;                         // ~17° out from the centre
       _p.set(Math.cos(a) * r, Math.sin(a) * r, -D);

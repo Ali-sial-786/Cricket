@@ -30,8 +30,9 @@ export class FieldMap {
 
   // The field for the next ball. men: [{ x, z, keeper, bowler, from: { x, z } | null }] (from: where he stood till now);
   // label: what it is called; team: { c1, c2 } the fielding side's colours; you: 'bat' | 'bowl'; note: a line under it.
+  // gate: { x, z, r, half, off } instead of men, where a challenge's next ball is to go (challenges.js); chip: what is in the corner.
   set(d) { this.d = d; this.on = !!d; this.draw(); }
-  // Where the last ball went ({ x, z } on the ground, runs, out: caught), or null (it was not hit).
+  // Where the last ball went ({ x, z } on the ground, runs, out: caught, color: its own), or null (it was not hit).
   shot(s) { if (!s && !this.last) return; this.last = s; this.draw(); }
   hide() { this.on = false; this.last = null; this.panel.mesh.visible = false; }
 
@@ -69,7 +70,7 @@ function drawMap(g, d, shot) {
   g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 2; g.stroke();
   // what it is called, and how many are out (gold: the powerplay's two at the most)
   const out = d.men.filter((m) => !m.keeper && !m.bowler && isOut(m.x, m.z)).length;
-  const cw = chip(g, `${out} OUT`, W - 20, 18, 46, { align: 'right', px: 32, pad: 13, bg: d.powerplay ? C.accent : '#22324f', fg: d.powerplay ? '#1a1406' : C.text });
+  const cw = chip(g, d.chip || `${out} OUT`, W - 20, 18, 46, { align: 'right', px: 32, pad: 13, bg: d.powerplay ? C.accent : '#22324f', fg: d.powerplay ? '#1a1406' : C.text });
   caps(g, d.label.toUpperCase(), 22, 42, 38, C.text, { weight: 900, track: 0.02, maxW: W - 22 - 20 - cw - 12 });
 
   const f = d.you === 'bowl' ? -1 : 1, CZ = PITCH.centerZ;
@@ -87,9 +88,16 @@ function drawMap(g, d, shot) {
   g.restore();
   g.beginPath(); g.arc(CX, CY, R, 0, Math.PI * 2); g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,0.85)'; g.stroke();
 
+  // a challenge's gate: the way to it, and the gate itself
+  if (d.gate) {
+    const G = d.gate, sx = X(G.x), sy = Y(G.z), at = (a, r) => [X(G.x + Math.sin(a) * r), Y(G.z - Math.cos(a) * r)], a0 = (G.off - G.half) * Math.PI / 180, a1 = (G.off + G.half) * Math.PI / 180, N = 8;
+    const p = []; for (let i = 0; i <= N; i++) p.push(at(a0 + (a1 - a0) * i / N, G.r));
+    g.beginPath(); g.moveTo(sx, sy); for (const q of p) g.lineTo(q[0], q[1]); g.closePath(); g.fillStyle = 'rgba(255,211,77,0.38)'; g.fill();
+    g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = 9; g.lineCap = 'round'; g.strokeStyle = C.accent; g.stroke();
+  }
   // the last hit: from the bat to where it was fielded, caught, or went over the rope
   if (shot) {
-    const sx = X(0), sy = Y(-1), ex = X(shot.x), ey = Y(shot.z), col = shot.out ? SHOT.out : SHOT[shot.runs] || '#ffffff';
+    const sx = X(0), sy = Y(-1), ex = X(shot.x), ey = Y(shot.z), col = shot.color || (shot.out ? SHOT.out : SHOT[shot.runs] || '#ffffff');
     g.strokeStyle = col; g.lineWidth = shot.runs >= 4 || shot.out ? 6 : 4; g.lineCap = 'round';
     g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke();
     if (shot.out) { g.lineWidth = 5; g.beginPath(); g.moveTo(ex - 11, ey - 11); g.lineTo(ex + 11, ey + 11); g.moveTo(ex + 11, ey - 11); g.lineTo(ex - 11, ey + 11); g.stroke(); }

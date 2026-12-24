@@ -23,7 +23,7 @@ export const CHALLENGES = {
     rule: 'Under the bar 10 · over it 5 · just wide 3 · last ball double',
   },
   sixes: {
-    group: 'bat', icon: 'bat', name: 'Into the Stands', how: 'machine', balls: 10, by: 'sixes', unit: 'm', goals: [150, 350, 550],
+    group: 'bat', icon: 'bat', name: 'Into the Stands', how: 'machine', balls: 10, by: 'sixes', unit: 'm', goals: [100, 200, 350],
     task: 'Ten balls to hit: the metres of your sixes add up',
     rule: 'Only a six counts, as far as it carries',
   },
@@ -33,49 +33,50 @@ export const CHALLENGES = {
     rule: 'Every run counts', bowlers: 'death', fieldKey: 'spread',
   },
   newball: {
-    group: 'bat', icon: 'stumps', name: 'See Off the New Ball', how: 'attack', balls: 18, wickets: 1, by: 'care', unit: 'point', goals: [12, 20, 28],
+    group: 'bat', icon: 'stumps', name: 'See Off the New Ball', how: 'attack', balls: 18, wickets: 3, by: 'care', unit: 'point', goals: [10, 18, 26],
     task: 'Three overs of pace, green pitch, at night: stay in',
-    rule: 'Middled or left alone 2 · any other bat 1 · out, and it is over', bowlers: 'quick', fieldKey: 'attack', pitch: 'green', time: 'night',
+    rule: 'Middled or left alone 2 · any other bat 1 · three lives', bowlers: 'quick', fieldKey: 'attack', pitch: 'green', time: 'night',
   },
   dust: {
-    group: 'bat', icon: 'ball', name: 'Spin on a Dust Bowl', how: 'attack', balls: 12, wickets: 10, by: 'less', unit: 'run', goals: [10, 18, 28],
+    group: 'bat', icon: 'ball', name: 'Spin on a Dust Bowl', how: 'attack', balls: 12, wickets: 10, by: 'less', unit: 'run', goals: [8, 15, 24],
     task: 'Two overs of spin on a worn, dry pitch',
     rule: 'Your runs, less 5 for each time you are out', bowlers: 'spin', fieldKey: 'spin', pitch: 'dry', wear: [1, 0],
   },
   target: {
     group: 'bowl', icon: 'target', name: 'On the Spot', how: 'mat', balls: 10, by: 'mat', unit: 'point', goals: [25, 45, 70],
     task: 'No batter, no aim marker: land it on the mat',
-    rule: 'On the mat 10 · round it 5 · the right length 2 · last ball double',
+    rule: 'On the mat 10 · round it 5 · right length 2 · last ball double',
   },
   timber: {
-    group: 'bowl', icon: 'stumps', name: 'Clean Up the Tail', how: 'batters', balls: 12, wickets: 5, by: 'wickets', unit: 'wicket', goals: [1, 3, 5],
+    group: 'bowl', icon: 'stumps', name: 'Clean Up the Tail', how: 'batters', balls: 12, wickets: 5, by: 'wickets', unit: 'wicket', goals: [1, 2, 3],
     task: 'Two overs at their last six batters',
-    rule: 'Wickets are all that count', order: [5, 6, 7, 8, 9, 10], aggression: 0.55,
+    rule: 'Wickets are all that count', order: [5, 6, 7, 8, 9, 10], aggression: 0.8,
   },
   burst: {
-    group: 'bowl', icon: 'ball', name: 'New-Ball Burst', how: 'batters', balls: 12, wickets: 10, by: 'spell', unit: 'point', goals: [15, 25, 40],
+    group: 'bowl', icon: 'ball', name: 'New-Ball Burst', how: 'batters', balls: 12, wickets: 10, by: 'spell', unit: 'point', goals: [12, 22, 35],
     task: 'Two overs of pace at their openers, on a green one',
     rule: 'A wicket 10 · an edge or past the bat 4 · into him 2 · a dot 1', bowlers: ['fast', 'medium'], aggression: 0.35, pitch: 'green', time: 'night',
   },
   web: {
-    group: 'bowl', icon: 'ball', name: 'A Web of Spin', how: 'batters', balls: 12, wickets: 10, by: 'spell', unit: 'point', goals: [15, 25, 40],
+    group: 'bowl', icon: 'ball', name: 'A Web of Spin', how: 'batters', balls: 12, wickets: 10, by: 'spell', unit: 'point', goals: [12, 22, 35],
     task: 'Two overs of your spin on a worn, dry pitch',
     rule: 'A wicket 10 · an edge or past the bat 4 · into him 2 · a dot 1', bowlers: ['offspin', 'legspin'], aggression: 0.45, pitch: 'dry', wear: [1, 0],
   },
   hands: {
-    group: 'field', icon: 'catch', name: 'Safe Hands', how: 'catching', drill: 'mixed', balls: 10, by: 'catches', unit: 'catch', goals: [6, 8, 10],
+    group: 'field', icon: 'catch', name: 'Safe Hands', how: 'catching', drill: 'mixed', balls: 10, by: 'catches', unit: 'catch', goals: [5, 7, 9],
     task: 'Ten catches of every kind',
     rule: 'Hold on to as many as you can',
   },
   high: {
-    group: 'field', icon: 'catch', name: 'Under the High Ball', how: 'catching', drill: 'high', kinds: ['deep', 'steepler', 'rope'], balls: 10, by: 'catches', unit: 'catch', goals: [5, 8, 10],
+    group: 'field', icon: 'catch', name: 'Under the High Ball', how: 'catching', drill: 'high', kinds: ['deep', 'steepler', 'rope'], balls: 10, by: 'catches', unit: 'catch', goals: [5, 7, 9],
     task: 'Ten that go a long way up, some on the rope',
     rule: 'Hold on to as many as you can',
   },
   reflex: {
-    group: 'field', icon: 'catch', name: 'Reflexes', how: 'catching', drill: 'ring', balls: 10, by: 'catches', unit: 'catch', goals: [5, 8, 10],
+    group: 'field', icon: 'catch', name: 'Reflexes', how: 'catching', drill: 'ring', balls: 10, by: 'catches', unit: 'catch', goals: [5, 7, 9],
     task: 'Ten hit flat and hard at you in the ring',
-    rule: 'Hold on to as many as you can',
+    rule: 'Quicker on you than in practice: hold on to them',
+    quick: { easy: 0.3, medium: 0.4, hard: 0.5 },      // (the time scale as one gets to you: CONFIG.catching.slowMo in practice)
   },
 };
 export const CHALLENGE_ORDER = Object.keys(CHALLENGES);

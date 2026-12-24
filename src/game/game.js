@@ -56,6 +56,7 @@ import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
 import { MIRROR, setMirror, mirroredAt, said } from './hands.js';
+import { CatchLook } from './catchLook.js';
 import { noteCrowd, noteBlow } from '../render/gestures.js';
 import { PerfControl } from '../render/perf.js';
 
@@ -177,6 +178,7 @@ export class Game {
     this.runMarks = buildRunMarks();
     scene.add(this.runMarks);
     this.viewOverride = null;        // temporary rig (catching)
+    this.catchLook = new CatchLook(); this.deskReach = 0.55;      // (a monitor's: deskCatch)
     this.catchSky = null;            // the skier you are under (catching.js CatchRun), for the ball finder
     this.clock = 0;                  // real seconds since start
     // (a close catch's mark: a thin dashed ring on the turf under the catch point, depth-tested; catching.js pulses it)
@@ -595,14 +597,48 @@ export class Game {
       this.input.refreshHeadWorld();
       this.input.right.resetMotion(); this.input.left.resetMotion();
     } else {
+      const l = 6 / (hypot2(dirX, dirZ) || 1);
       this.camera.position.set(x, 1.62 + y, z);
-      this.camera.lookAt(x + dirX * 6, 1.45 + y - (y > 0 ? 0.6 : 0), z + dirZ * 6);
+      this.camera.lookAt(x + dirX * l, 1.45 + y - (y > 0 ? 0.6 : 0), z + dirZ * l);
       this.camera.updateMatrixWorld(true);
+      this.catchLook.on = false;                          // (deskCatch: from here, and to the ball at once if it is in the air)
     }
+  }
+  // On a monitor the camera watches the ball you are to catch and comes down with it to where you take it (catchLook.js) -- in
+  // the headset your own head does. Caught and bowled, through your own eyes: a step on from where they look over your shoulder, and back.
+  // The mouse's hand is out as far as the take (from another camera: where the take is in its picture).
+  deskCatch(dt) {
+    const L = this.catchLook, c = this.camera, O = this.viewOverride, ov = O && !O.scene, run = this.input.xr ? null : this.catchRun();
+    const on = run && run.state !== 'done', s = run && run.spec, b = this.world.ball, up = on && b.active && b.batted;
+    const own = !O && !this.input.xr && this.end === 'bowling' && this.desktopView % 4 === 0;
+    const far = on && (ov || run.state === 'live') ? Math.max(0.4, _lk.set(s.x, s.y, s.z).distanceTo(c.position)) : run && run.held ? this.deskReach : 0.55;
+    const cut = ov && up && !L.on;
+    this.deskReach += (far - this.deskReach) * (cut ? 1 : Math.min(1, dt * 9));
+    if (!(ov ? run : own && (on || L.on))) { if (L.on) { L.on = false; this.deskFov(1); if (!O && !this.input.xr) this.placeDesktopCamera(); } return; }
+    if (!L.on) { c.getWorldDirection(_lk); L.set(_lk.x, _lk.y, _lk.z); this.lookStep = 0; }
+    const half = this._half || (this._half = [1, 1]); half[1] = Math.tan(DESK_FOV * Math.PI / 360); half[0] = half[1] * c.aspect;
+    if (!ov) {
+      const E = BOWL_EYES[0], A = BOWL_EYES[1], oz = this.rigOffset.z, h = this.bowlerHead().p, G = L.goal;
+      const k = this.lookStep += ((on && run.state === 'live' ? 1 : 0) - this.lookStep) * Math.min(1, dt * 7);
+      c.position.set(E[0] + (h.x - E[0]) * k, E[1], E[2] + oz + (h.z - E[2] - oz) * k);
+      if (!on) {
+        _lk.set(A[0] - E[0], A[1] - E[1], A[2] - E[2]).normalize(); G[0] = _lk.x; G[1] = _lk.y; G[2] = _lk.z;
+        if (k < 0.004 && G[0] * L.f[0] + G[1] * L.f[1] + G[2] * L.f[2] > 0.99999) { L.on = false; this.deskFov(1); this.placeDesktopCamera(); return; }
+      }
+    }
+    L.update(cut ? 0 : dt, c.position, up ? b.pos : null, s, run ? run.tArrive - this.simTime : 0, half);
+    this.deskFov(L.zoom);
+    const f = L.f; c.lookAt(_lk.set(c.position.x + f[0], c.position.y + f[1], c.position.z + f[2])); c.updateMatrixWorld(true);
+  }
+  // The monitor's camera k times as wide as it is.
+  deskFov(k) {
+    const c = this.camera, fov = k === 1 ? DESK_FOV : Math.atan(Math.tan(DESK_FOV * Math.PI / 360) * k) * 360 / Math.PI;
+    if (Math.abs(c.fov - fov) > 1e-3) { c.fov = fov; c.updateProjectionMatrix(); }
   }
   endViewOverride() {
     if (!this.viewOverride) return;
     this.viewOverride = null;
+    if (this.catchLook.on) { this.catchLook.on = false; this.deskFov(1); }
     this.catchHands.hide();
     if (this.input.xr) this.setRig(this.rigState); else this.placeDesktopCamera();
     if (this.input.xr && this.replay && !this.replay.active) this.replay.fade.cut();   // back from the catch: in from dark, not a jump
@@ -626,7 +662,7 @@ export class Game {
       if (this.input.right.connected) out.push(this._hands[1].copy(this.input.right.gripPose.p));
     } else {
       this.input.desktop.mouseRay(_ro, _rd);
-      out.push(this._hands[0].set(_ro.x + _rd.x * 0.55, _ro.y + _rd.y * 0.55, _ro.z + _rd.z * 0.55));
+      const r = this.deskReach; out.push(this._hands[0].set(_ro.x + _rd.x * r, _ro.y + _rd.y * r, _ro.z + _rd.z * r));
     }
     return out;
   }
@@ -665,7 +701,7 @@ export class Game {
     this.rig.rotation.set(0, 0, 0);
     const c = this.camera;
     const views = this.end === 'bowling'
-      ? [[[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]], [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
+      ? [BOWL_EYES, [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
       : [[[0.7, 3.3, 7.2], [0.0, 0.9, -12]], [[-0.42, 1.62, -0.85], [0.25, 1.35, -19]], [[6.5, 1.6, -1.6], [-0.2, 0.9, -1.4]], [[0.4, 2.6, -24], [0, 0.8, -2]], [[0, 55, -10], [0, 0, -10.01]]];
     const i = this.desktopView % views.length, v = views[i];
     // Bowling: your eyes (0) and behind you (3) come with you on the run-up. Batting: your eyes (1), deskEyes.
@@ -853,7 +889,7 @@ export class Game {
     this.input.mode = 'desktop';
     this.pendingRecenter = null;
     // three copied the XR projection onto the user camera: restore it.
-    this.camera.fov = 70;
+    this.camera.fov = DESK_FOV;
     this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera.updateProjectionMatrix();
     this.env.stadium.visible = true;
@@ -1066,6 +1102,7 @@ export class Game {
         for (const e of this.world.drainEvents()) { this.eventFrame = true; this.onPhysicsEvent(e); }
       }
       this.applyView();
+      if (!paused) this.deskCatch(realDt);
       this.updateEye();
       this.updateViews(sdt, paused);
       this.ballView.faceTrail(this.eye.p, paused ? 0 : sdt);
@@ -1113,6 +1150,8 @@ export class Game {
   // far away, and where it will land while it's in the air.
   updateBallFinder(dt) {
     const ses = this.session, b = this.world.ball;
+    if (this.input.xr) this.ballFinder.frame = null;
+    else { const F = this.ballFinder.frame || (this.ballFinder.frame = [1, 1]); F[1] = Math.tan(this.camera.fov * Math.PI / 360) * 0.98; F[0] = F[1] * this.camera.aspect; }
     // A skier you are under (catching.js): the ball against the sky and a ring where it comes down,
     // shrinking as it does (Settings -> Ball finder; faded sooner on the harder levels).
     const sky = this.catchSky;
@@ -1420,7 +1459,9 @@ export class Game {
       const bGhost = bowling && this.input.xr && !behind && !this.viewOverride;
       this.playerBowler.h.setGhost(bGhost, false, this.settings.ownBody === false);
       if (bGhost) this.playerBowler.h.seeThrough(null, null, null, 0, this.eye.p);
-      this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (this.desktopView % 4) === 3));
+      // (on a monitor: from every camera but your own eyes, those of a caught and bowled too -- and at his end while you are a man in the field)
+      const O = this.viewOverride, ret = O && this.session.field && this.session.field.catch && this.session.field.catch.ret;
+      this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (O ? !O.scene && !ret : this.desktopView % 4 !== 0)));
       this.playerBowler.h.replayVisible = bowling;
     }
     // Nobody (and no bat) is ever drawn inside your head.
@@ -1542,6 +1583,8 @@ const _off = new Quat(), _tilt = new Quat(), _xAxis = new Vec3(1, 0, 0);
 const _batPose = new Pose();
 const _swRef = { x: 0, y: 0, z: 0 }, _lin = new Vec3();
 const BAT_ABOVE_TURF = 0.01;       // m: the lowest corner of your bat's toe is kept this far up while the view is dropped
+const DESK_FOV = 70;               // the monitor's camera (main.js)
+const BOWL_EYES = [[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]];      // ... bowling, camera 0: over your own shoulder, down the pitch
 const DESK_DROP = [0.42, 2];       // the monitor's own-eyes camera while the sweep key is held: m lower, m lower where it looks (18 m off)
 const HANDS_IN = 0.4;              // s the view comes back in over when the hand you play with changes
 const DROP_IN = 0.22, DROP_OUT = 0.3, DROP_FLOOR = 0.12;   // s the sweep's view drop takes down / back up; m your eyes may go under the kneeling height

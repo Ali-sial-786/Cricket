@@ -34,6 +34,7 @@ export function segDist(ax, ay, az, bx, by, bz, px, py, pz) {
 //   from   where that fielder is as it is hit {x, z} (null: anywhere), react his reaction (s) -- the
 //          place you are put is one he could really have got to (planFrom(Fielding) gives these three)
 //   up     he is the keeper standing up to the stumps (or the slip beside him): the striker is that near
+//   skyUp  m above your eyes a skier is taken (null: about chest high): a monitor's, C.deskUp
 // Every chance is a fair one (fair() below), or none: it is the fielder's own (Fielding: his catchSkill).
 // Returns null (no chance for you: it bounces first, or there is no fair one) or
 //   { kind: 'close' | 'sky', x, y, z (the ball at the take), tArrive, tStart (s from the hit),
@@ -52,7 +53,7 @@ export function chooseCatch(samples, opts = {}) {
 }
 const _low = new WeakMap();
 function lowOf(C) { let L = _low.get(C); if (!L) { L = { ...C, takeLow: C.lowTake }; _low.set(C, L); } return L; }
-function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, from = null, react = 0, up = false } = {}, C) {
+function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, from = null, react = 0, up = false, skyUp = null } = {}, C) {
   if (!samples || samples.length < 2) return null;
   const chest = clamp(eyeY - 0.37, 0.95, 1.45);
   let land = samples.length, peak = 0;
@@ -78,11 +79,12 @@ function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.fie
     // Running back for it (he would have had to go C.shoulderRun or more back along its line, and it hangs):
     // over the shoulder -- you stand facing the way it is going, the take up in front of your face.
     if (overShoulder(samples[down], from, C)) {
-      const hi = descentAt(samples, peak, land, t0, eyeY + C.shoulderUp);
+      const hi = descentAt(samples, peak, land, t0, eyeY + C.shoulderUp + (skyUp || 0));
       const c = hi >= 0 ? skyCatch(samples, hi, peak, land, { bat, chest, eyeY, R, C, ok, over: true }) : null;
       if (c) return c;
     }
-    return skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok });
+    const hi = skyUp == null ? -1 : descentAt(samples, peak, land, t0, eyeY + skyUp);
+    return skyCatch(samples, hi >= 0 ? hi : down, peak, land, { bat, chest, eyeY, R, C, ok });
   }
   return closeCatch(samples, land, planT, bat, chest, R, C, ok, up);
 }
@@ -373,7 +375,7 @@ export class CatchRun {
     }
     if (!ball.active) { this.finish('dropped'); return this.result; }
     const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
-    const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius, r2 = C.handRadius * C.twoHand * this.radius;
+    const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius * (g.input && !g.input.xr ? C.deskHand : 1), r2 = C.handRadius * C.twoHand * this.radius;
     let best = -1, bd = Infinity, d0 = Infinity, d1 = Infinity;
     for (let i = 0; i < H.n; i++) {
       const p = H[i].p, d = segDist(P.x, P.y, P.z, b.x, b.y, b.z, p.x, p.y, p.z);

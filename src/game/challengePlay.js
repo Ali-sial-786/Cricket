@@ -1,6 +1,6 @@
 // A challenge while it is played: what you are told of each ball, a medal as it comes, and the page at the end. The rules
 // are challenges.js's; the sessions call these; modes.js puts a challenge together.
-import { MEDALS, CHALLENGES, nextChallenge, scoreText, written } from './challenges.js';
+import { MEDALS, CHALLENGES, GATE, nextChallenge, scoreText, written } from './challenges.js';
 
 const MEDAL_SECS = 2.8, CALL_SECS = 1.8;
 
@@ -25,6 +25,20 @@ export function called(g, c, r, { own = false } = {}) {
   if (r.mark === 3) { g.sample('chime', { gain: 0.3 }); g.cheer(0.3); }
   return true;
 }
+// The gate of the next ball, on the map beside the pitch too: on a monitor some of them are out of the picture, in the headset
+// behind your shoulder.
+export function mapGate(g, c) {
+  const G = c.gate, M = g.ui.fieldMap;
+  M.shot(null);
+  M.set({ label: G.name, men: [], gate: { ...GATE, off: G.off }, chip: c.double > 1 ? 'DOUBLE' : `${c.n + 1}/${c.def.balls}`, note: G.where, you: 'bat' });
+}
+// ... and which way the ball went that has just been played.
+export function mapGone(g, c, r) {
+  const P = c.passed, b = g.world.ball, a = P && P.off * Math.PI / 180, R = GATE.r + 5;
+  g.ui.fieldMap.shot(P ? { x: GATE.x + Math.sin(a) * R, z: GATE.z - Math.cos(a) * R, runs: 4, color: r.color } : b.batted ? { x: b.pos.x, z: b.pos.z, runs: 0, color: r.color } : null);
+}
+// It is over, or left: nothing of it stays out there.
+export function cleared(g) { g.marks.clear(); g.ui.fieldMap.hide(); }
 export const plus = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`;
 const pointsLine = (c, r) => (c.def.unit === 'm' || !r.pts ? r.text : `${plus(r.pts)}\n${r.text}`);
 // The same in one line, for the score display.
@@ -39,7 +53,7 @@ export function boardOf(c) {
 // It is over: into the book, then the page (ui/challengePage.js): Again, the next one, all of them.
 export function finished(g, c) {
   const S = g.season, w = S ? S.challengeOver(c) : written({ best: {}, played: 0 }, c), v = c.view(), M = MEDALS[v.medal], next = nextChallenge(c.id);
-  g.marks.clear();
+  cleared(g);
   if (v.medal) { g.crowdReact('milestone'); if (g.sfx && g.settings.sound) g.sfx.sting('milestone'); }
   g.showResult({
     title: M ? `${M.name} medal` : v.n && v.goal && v.score >= v.goal.at * 0.75 ? 'So close' : 'No medal yet', color: M ? M.color : '#8fa8c4',

@@ -110,20 +110,21 @@ function at(samples, t) {
 }
 
 // One ball of a drill: where you stand, the way you face, the ball off the bat, and the catch (a
-// catching.js spec, its times from the hit). eyeY: your standing eye height.
-export function practiceBall(rng, kind, level = 'medium', eyeY = 1.62, C = CONFIG.catching) {
+// catching.js spec, its times from the hit). eyeY: your standing eye height; up: m above your eyes a high one is taken (null: about
+// chest high -- a monitor's is C.deskUp).
+export function practiceBall(rng, kind, level = 'medium', eyeY = 1.62, C = CONFIG.catching, up = null) {
   // (a ball the bat cannot put there on the full -- rare: too far, too soon -- is rolled again)
   let b = null;
-  for (let k = 0; k < 6; k++) { b = rollBall(rng, kind, level, eyeY, C); if (b.err < 0.05) return b; }
+  for (let k = 0; k < 6; k++) { b = rollBall(rng, kind, level, eyeY, C, up); if (b.err < 0.05) return b; }
   return b;
 }
-function rollBall(rng, kind, level, eyeY, C) {
+function rollBall(rng, kind, level, eyeY, C, up) {
   const L = LEVELS[level] || LEVELS.medium, R = CONFIG.field.boundaryRadius;
   const chest = clamp(eyeY - 0.37, 0.95, 1.45);
   const r = (a, b) => a + (b - a) * rng();
   const side = rng() < 0.5 ? -1 : 1;
   let stand, T, y = chest, wide = 0;
-  if (kind === 'deep' && rng() < (L.shoulder ?? 0)) return shoulderBall(rng, r, side, level, L, eyeY, C);
+  if (kind === 'deep' && rng() < (L.shoulder ?? 0)) return shoulderBall(rng, r, side, level, L, eyeY, C, up);
   if (kind === 'ring') {
     const d = r(18, 24), a = side * r(25, 110) * DEG;
     stand = { x: CONTACT.x + Math.sin(a) * d, z: CONTACT.z - Math.cos(a) * d };
@@ -147,6 +148,7 @@ function rollBall(rng, kind, level, eyeY, C) {
     T = r(...L.rope);
     if (rng() < L.high) y = r(eyeY, eyeY + 0.35);
   }
+  if (up != null && kind !== 'ring') y = Math.max(y, eyeY + up);
   // The take: C.standOff in front of you along the line from the bat.
   const swing = swingFor(Math.atan2(stand.x - CONTACT.x, CONTACT.z - stand.z)), from = swing.from;
   const ux = stand.x - from.x, uz = stand.z - from.z, ul = hypot2(ux, uz) || 1, u = { x: ux / ul, z: uz / ul };
@@ -166,9 +168,9 @@ function rollBall(rng, kind, level, eyeY, C) {
 }
 // A High skier over the shoulder: hit up over a ring fielder's head (32-42 m out), you running back for it --
 // stood facing the way it goes, the take up in front of your face (catching.js shoulderStand).
-function shoulderBall(rng, r, side, level, L, eyeY, C) {
+function shoulderBall(rng, r, side, level, L, eyeY, C, up) {
   const a = side * r(10, 110) * DEG, d = r(32, 42), T = r(...L.deep);
-  const P = { x: CONTACT.x + Math.sin(a) * d, y: eyeY + C.shoulderUp + r(-0.1, 0.12), z: CONTACT.z - Math.cos(a) * d };
+  const P = { x: CONTACT.x + Math.sin(a) * d, y: eyeY + C.shoulderUp + (up || 0) + r(-0.1, 0.12), z: CONTACT.z - Math.cos(a) * d };
   const swing = swingFor(a), shot = aimBall(swing.from, P, T), sm = shot.pred;
   let peak = 0;
   for (let i = 0; i < sm.samples.length; i++) if (sm.samples[i].y > sm.samples[peak].y) peak = i;
@@ -247,7 +249,7 @@ export class CatchPractice {
     // The set, worked out now (a few ms a ball: the flights are solved with the game's drag), not between balls in play.
     const eye = g.input.xr ? clamp(g.standEye ?? 1.62, 1.2, 1.95) : 1.62;
     this.balls = [];
-    for (const k of drillKinds(this.drill, SET_BALLS, this.rng, this.kinds)) this.balls.push(practiceBall(this.rng, k, this.level, eye));
+    for (const k of drillKinds(this.drill, SET_BALLS, this.rng, this.kinds)) this.balls.push(practiceBall(this.rng, k, this.level, eye, CONFIG.catching, g.input.xr ? null : CONFIG.catching.deskUp));
     this.state = 'intro'; this.timer = 1.2;
     if (this.challenge) { this.board(); this.timer = Math.max(this.timer, opened(g, this.challenge)); return; }
     g.ui.prompt(`CATCHING · ${DRILLS[this.drill].name.toUpperCase()}  ${SET_BALLS} balls · ${this.level}`, 2.6, '#ffd34d', { gaze: true });
@@ -305,7 +307,8 @@ export class CatchPractice {
   place(t) {
     const g = this.game, b = this.ball = this.balls[this.n], kind = b.kind;
     if (g.input.xr && g.replay && g.replay.fade) g.replay.fade.cut();
-    g.beginViewOverride(b.stand.x, b.stand.z, b.face.x, b.face.z);
+    // (on a monitor you watch it off his bat, whichever way you turn after that: catchLook.js)
+    const xr = g.input.xr; g.beginViewOverride(b.stand.x, b.stand.z, xr ? b.face.x : CONTACT.x - b.stand.x, xr ? b.face.z : CONTACT.z - b.stand.z);
     this.n++;
     // The striker's swing at the ball that goes to you, timed to meet it at hitT.
     this.hitT = t + 1.9;
@@ -336,6 +339,8 @@ export class CatchPractice {
     g.ballView.setVisible(true);
     const sp = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
     g.onPhysicsEvent({ type: 'bat', batId: 'ai', t: w.time, quality: 0.9, isEdge: false, face: 'front', speedOut: sp, batSpeed: 22, speedIn: 18, vel: ball.vel.clone(), pos: ball.pos.clone() });
+    const quick = this.challenge && this.challenge.def.quick;
+    if (quick && b.spec.kind === 'close') b.spec.scale = quick[this.level];
     this.run = new CatchRun(g, b.spec, w.time, { radius: b.radius, view: false });
     this.state = 'flight';
     if (b.spec.kind === 'sky') g.crowdReact('skied');
