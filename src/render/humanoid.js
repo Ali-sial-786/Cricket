@@ -17,9 +17,10 @@ import { buildGear } from './gear.js';
 import { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE, seenIndex, outlineOf, inTheWay } from './ownBody.js';
 export { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE } from './ownBody.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
-import { buildTrousers } from './trousers.js';
+import { buildTrousers, closeSeat } from './trousers.js';
 import { replaceHead } from './headMesh.js';
 import { rebuildCollar } from './collar.js';
+import { stitch } from './stitch.js';
 
 const PARENT = {
   hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck',
@@ -70,6 +71,7 @@ function prepareRig(meta, bin) {
     g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(new Uint8Array(bin, p.joints, p.vCount * 4)), 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
     g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin.slice(p.idx, p.idx + p.iCount * 2)), 1));
+    if (p.name === 'Performance_Polo') stitch(g);            // (its panels meet without cracks: stitch.js)
     return { name: p.name, optional: !!p.optional, geo: g };
   }));
   // Proportions (bind space, joints and skin together, before the skeleton is set up from them).
@@ -279,7 +281,7 @@ function slimBoots(lods, J, meta) {
 // at the waist (a fitted cut that still hangs over the trousers' waistband).
 function fitClothes(lods, J, meta) {
   lods.forEach((L, lod) => L.forEach((p) => {
-    if (p.name === 'Trousers') { p.geo = buildTrousers(J, meta.bones, lod); weldNormals(p.geo, 0.5, true, 1); }
+    if (p.name === 'Trousers') { p.geo = buildTrousers(J, meta.bones, lod); weldNormals(p.geo, 0.5, true, 1); closeSeat(p.geo); }
     if (p.name === 'Details_Shirt') p.geo = rebuildCollar(p.geo, L.find((q) => q.name === 'Performance_Polo').geo, lod);   // (collar.js: a flat folded collar, REVIEW16 A2)
     if (p.name === 'Athlete_Body') {
       // (the source's thigh skin left inside the shorts would poke through the fitted trousers)
@@ -540,7 +542,7 @@ function refinePart(p, lod) {
   if (p.name === 'HairCap') hairEdge(g);
   if (p.name === 'Details_Hair') for (let v = 0; v < C.count; v++) C.setX(v, 1);
   // (the build kept vertices whose normals differ by a little split, so the skin showed creases: weld them)
-  if (lod > 0) weldNormals(g, 0.3, true, 3);
+  if (lod > 0) { weldNormals(g, 0.3, true, 3); if (p.name === 'Trousers') closeSeat(g); }
   else if (p.name === 'Athlete_Body' || p.name === 'Details_Mouth') weldNormals(g, 0.5, false, 2);
   // (the shirt's painted panels split its vertices, and the simplifier left creases on the shoulders,
   // upper arms and collar: one smooth normal per place, then smoothed over its neighbours)
@@ -1265,7 +1267,7 @@ function kitMaterial(fig = null, kind = '') {
         // breathing: the chest and upper back rise and fall a few millimetres
         float uSeed = FIG(0).w;
         float br = sin(uTime * (1.45 + 0.4 * uSeed) + uSeed * 40.0);
-        push += 0.0022 * br * trunkW * smoothstep(1.12, 1.3, position.y) * smoothstep(1.47, 1.38, position.y) * step(k, 7.5);
+        push += 0.0022 * br * trunkW * smoothstep(1.12, 1.3, position.y) * smoothstep(1.47, 1.38, position.y) * step(k, 23.5);     // (.. and the number's own panels, slots 10..23, with the rest of the shirt)
         transformed += objectNormal * push;
         #ifndef FP_BODY       // (through your own eyes you have no head)
         // the gaze (FIG(18).w: yaw and pitch, see Humanoid.updateGaze): the eyeballs turn about their centres
