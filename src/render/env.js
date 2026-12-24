@@ -9,10 +9,11 @@ import * as THREE from 'three';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { part, merge } from './util.js';
-import { buildLights } from './lighting.js';
+import { buildLights, aimLights, setLight, lightOf } from './lighting.js';
+import { ShadowPool } from './shadows.js';
 import { buildSky } from './sky.js';
 import { buildGround, SIGHTSCREEN } from './ground.js';
-import { buildStadium } from './stadium.js';
+import { buildStadium, sunVisibility } from './stadium.js';
 import { buildCrowd } from './crowd.js';
 import { freezeStatic } from './drawCost.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -108,28 +109,29 @@ function groundFurniture(rope, faces, frame, screenMap) {
   return mesh;
 }
 
-export function buildEnvironment(scene) {
+// time: the time of day it is built in (lighting.js TIMES).
+export function buildEnvironment(scene, { time = 'day' } = {}) {
+  const L0 = setLight(time);
   const root = new THREE.Group(); root.name = 'environment';
   const stadium = new THREE.Group(); stadium.name = 'stadium';
   const pitchGroup = new THREE.Group(); pitchGroup.name = 'pitch';
   root.add(stadium, pitchGroup);
 
   // ---------------------------------------------------------- light, sky, ground
-  // (render/lighting.js: the one sun; render/sky.js: dome, clouds, skyline;
+  // (render/lighting.js: the light, at any time of day; render/sky.js: dome, clouds, skyline;
   // render/ground.js: turf, pitch and creases, boundary cushion, 30-yard discs.)
-  const { hemi, sun, fill } = buildLights(root, scene);
+  const lights = buildLights(root, scene);
   const skyView = buildSky(stadium, CZ);
   const sky = skyView.sky;
-  const { ground, pitchMesh, rope } = buildGround(stadium, pitchGroup);
+  const field = buildGround(stadium, pitchGroup, L0), { ground, pitchMesh, rope } = field;
   pitchGroup.userData.pitchMesh = pitchMesh;
 
   // ---------------------------------------------------------- stadium + crowd
   // The bowl, roofs, pavilion, towers, screen frame, boards and the crowd
-  // live in stadium.js / crowd.js, lit from the lights above.
+  // live in stadium.js / crowd.js, lit by the same light.
   const bowlRoot = new THREE.Group(); bowlRoot.position.z = CZ; stadium.add(bowlRoot);
-  const lit = { hemi, dirs: [sun, fill].map((l) => ({ dir: l.position.clone().sub(l.target.position).normalize(), color: l.color.clone().multiplyScalar(l.intensity) })) };
-  const bowl = buildStadium(bowlRoot, lit);
-  const crowd = buildCrowd(bowl.spots, { blocks: bowl.blocks, lights: lit, maxCount: CONFIG.render.crowdMax });
+  const bowl = buildStadium(bowlRoot, L0);
+  const crowd = buildCrowd(bowl.spots, { blocks: bowl.blocks, light: L0, sunSeen: sunVisibility, maxCount: CONFIG.render.crowdMax });
   bowlRoot.add(crowd);
   const screenPos = bowl.screenPos.clone().setZ(bowl.screenPos.z + CZ);
 
@@ -176,8 +178,38 @@ export function buildEnvironment(scene) {
   // the rig, not this): matrices once, not every frame (drawCost.js). Things added later
   // (the stumps, the machine, the scoreboard) keep their own updates.
   freezeStatic(root);
+  // The time of day changes in two parts. prepare(key): everything that has the light painted or baked into it (the stands and the
+  // crowd per vertex, the ground's and the skyline's canvases) worked out again on the processor, work(ms) a little a frame, while
+  // the graphics chip goes on drawing the copies it has. show(key): the new ones sent, the lights, the sky and the haze with them, all
+  // in one frame (a dark one: a tenth of a second's work on a headset).
+  let held = L0.key, making = null;               // (what the processor's copies are lit by, and what is being made)
+  function* make(L) { yield* skyView.prepare(L); yield* bowl.prepare(L); yield* crowd.userData.prepare(L); yield* field.prepare(L); }
   const env = {
     root, stadium, pitchGroup, crowd, sky, ground,
+    time: L0.key,
+    prepare(key) {
+      key = lightOf(key).key;
+      if (making ? making.key === key : held === key) return;
+      held = null; making = { key, it: make(lightOf(key)) };
+    },
+    // Some of it, for about ms: true while there is more to do.
+    work(ms) {
+      if (!making) return false;
+      const t = performance.now();
+      do { if (making.it.next().done) { held = making.key; making = null; return false; } } while (performance.now() - t < ms);
+      return true;
+    },
+    ready(key) { return held === lightOf(key).key; },
+    show(key) {
+      const L = lightOf(key);
+      if (env.time === L.key) return false;
+      env.prepare(L.key); env.work(Infinity);
+      setLight(L.key); env.time = L.key;
+      aimLights(lights, scene);
+      for (const part of [skyView, bowl, crowd.userData, field]) part.show(L);
+      ShadowPool.relight();
+      return true;
+    },
     screen: { pos: screenPos, look: new THREE.Vector3(0, screenPos.y - 5, CZ) },
     // The stadium screen's panel (ui.js), placed: drawn with the LED boards (stadium.js).
     adoptScreen(panel) { stadium.add(panel.mesh); bowl.adoptScreen(panel); },

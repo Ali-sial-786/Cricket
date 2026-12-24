@@ -5,8 +5,8 @@
 //
 //   turf: a 2048^2 macro map over the whole ground (colour variation, the
 //     cross-cut, the square and its old strips, worn run-ups, the pale ring
-//     inside the rope, sprinkler heads and slit drains, and the late-afternoon
-//     shadow of the stands and floodlight towers as stadium.js builds them, baked) + one tiling
+//     inside the rope, sprinkler heads and slit drains, and the shadow of the stands and floodlight
+//     towers as stadium.js builds them, baked; by night the floodlights' own falloff) + one tiling
 //     blade-detail texture. The mowing stripes are drawn by the shader (no
 //     texture), filtered against the pixel's footprint, and shaded by view
 //     direction as real ones are: light looking down the mower's line, dark
@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { flatIrradiance, shadeRatio, standShade, SHADOW_X, SHADOW_Z } from './lighting.js';
+import { flatIrradiance, shadeRatio, standShade, lightOf } from './lighting.js';
 import { SUN_BLOCKERS } from './stadium.js';
 
 const CZ = PITCH.centerZ;
@@ -159,23 +159,26 @@ function detailTexture() {
 }
 
 // ------------------------------------------------------------------ turf macro map
-// Canvas in metres: x right, z down (row = texture v: uploaded unflipped).
-function macroTexture() {
+// Canvas in metres: x right, z down (row = texture v: uploaded unflipped). Painted onto c for the light L, a few
+// milliseconds a step (a generator): the ground can be repainted for another time of day while a game goes on.
+function* paintMacro(c, L) {
   const N = MACRO_N, S = MACRO_S, k = N / S, r = mulberry(31);
   const R = CONFIG.field.boundaryRadius;
   const OUT = [94, 155, 70];
   // The soft, large features go on a quarter-size canvas (16x less to fill), scaled up after.
-  const L = 512, kl = L / S, [lc, g0] = canvas2d(L, L);
+  const Q = 512, kl = Q / S, [lc, g0] = canvas2d(Q, Q);
   let g = g0;
   g.setTransform(kl, 0, 0, kl, (S / 2) * kl, (S / 2 - CZ) * kl);
   g.fillStyle = rgb(OUT); g.fillRect(-S, CZ - S, 2 * S, 2 * S);
   // Large-scale variation: lusher, drier and bluer patches tens of metres across.
   // (strong enough to read at 30-70 m from the crease: the far field is otherwise one flat green)
   for (let i = 0; i < 80; i++) {
+    if (i % 10 === 9) yield;
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 84, rr = 6 + r() * 24;
     const col = [[135, 169, 81], [66, 132, 60], [84, 143, 96], [122, 164, 74]][i % 4];
     blob(g, Math.sin(a) * d, CZ + Math.cos(a) * d, rr, rr * (0.6 + r() * 0.6), col, 0.2 + r() * 0.14, r() * 3);
   }
+  yield;
   // Drier patches: a few paler, straw-tinged areas where the irrigation does not quite reach.
   for (let i = 0; i < 14; i++) {
     const a = r() * Math.PI * 2, d = 30 + r() * 30, rr = 5 + r() * 9;
@@ -191,9 +194,11 @@ function macroTexture() {
   }
   // Mid-scale mottling (0.5..3 m): what the eye reads between the blades and the patches.
   for (let i = 0; i < 2600; i++) {
+    if (i % 80 === 0) yield;
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 86, rr = 0.5 + r() * 2.5;
     blob(g, Math.sin(a) * d, CZ + Math.cos(a) * d, rr, rr * (0.5 + r() * 0.5), r() < 0.5 ? [130, 172, 81] : [65, 125, 59], 0.10 + r() * 0.08, r() * 3);
   }
+  yield;
   // The cross-cut: faint bands across the stripes (the mower's second pass), 4.8 m wide.
   // (stronger than a hint: these are what still separate 40 m from 60 m down the ground)
   for (let z = CZ - S / 2 - 2.4; z < CZ + S / 2; z += 9.6) {
@@ -209,6 +214,7 @@ function macroTexture() {
     // Beyond the rope: a duller apron, and a dark contact line where the cushion sits.
     g.save(); g.beginPath(); g.arc(0, CZ, S, 0, Math.PI * 2); g.arc(0, CZ, R + 0.15, 0, Math.PI * 2, true); g.fillStyle = rgb([78, 131, 65], 0.55); g.fill('evenodd'); g.restore();
   }
+  yield;
   // Bowlers' run-ups beyond each end of the square: worn, sandier, wider near the crease.
   for (const [z0, dir] of [[SQ_Z1 - 0.5, 1], [SQ_Z0 + 0.5, -1]]) {
     for (let i = 0; i < 60; i++) {
@@ -225,10 +231,13 @@ function macroTexture() {
     if (Math.hypot(x, z - CZ) < R - 3 && !(Math.abs(x) < SQ_HALF_W + 2 && z > SQ_Z0 - 2 && z < SQ_Z1 + 2)) blob(g, x, z, 2.2, 2.2, [59, 128, 59], 0.22);
   }
 
+  yield;
   // Full size: the soft layer, then everything with an edge.
-  const [c, gb] = canvas2d(N, N);
+  const gb = c.getContext('2d');
+  gb.setTransform(1, 0, 0, 1, 0, 0);
   gb.imageSmoothingEnabled = true; gb.imageSmoothingQuality = 'high';
   gb.drawImage(lc, 0, 0, N, N);
+  yield;
   g = gb;
   g.setTransform(k, 0, 0, k, (S / 2) * k, (S / 2 - CZ) * k);
   g.lineWidth = 0.55; g.strokeStyle = rgb([38, 64, 34], 0.55); g.beginPath(); g.arc(0, CZ, R - 0.02, 0, Math.PI * 2); g.stroke();
@@ -244,6 +253,7 @@ function macroTexture() {
     if (Math.hypot(sx, sz - CZ) > R - 3 || (Math.abs(sx) < SQ_HALF_W + 2 && sz > SQ_Z0 - 2 && sz < SQ_Z1 + 2)) continue;
     g.fillStyle = rgb([84, 92, 87], 0.6); g.beginPath(); g.arc(sx, sz, 0.09, 0, Math.PI * 2); g.fill();
   }
+  yield;
   // The square: short, paler, yellower grass, a soft edge to the outfield.
   {
     g.save();
@@ -286,62 +296,78 @@ function macroTexture() {
     // Plain square grass all round the pitch mesh.
     g.fillStyle = rgb(SQUARE); g.fillRect(-PM_HALF_W - 0.4, PM_Z0 - 0.6, (PM_HALF_W + 0.4) * 2, PM_Z1 - PM_Z0 + 1.2);
   }
-  // The stands' and towers' shadow: multiplied in by the cool shade colour (sky light only).
-  const M = 256, mask = shadowMask(M), shade = shadeRatio();
-  const [mc, mg] = canvas2d(M, M), img = mg.createImageData(M, M);
-  const sr = Math.pow(shade.r, 1 / 2.2), sg = Math.pow(shade.g, 1 / 2.2), sb = Math.pow(shade.b, 1 / 2.2);
-  for (let i = 0; i < M * M; i++) {
-    const m = mask[i];
-    img.data[i * 4] = 255 * (1 + (sr - 1) * m); img.data[i * 4 + 1] = 255 * (1 + (sg - 1) * m); img.data[i * 4 + 2] = 255 * (1 + (sb - 1) * m); img.data[i * 4 + 3] = 255;
-  }
-  mg.putImageData(img, 0, 0);
-  // The low things' sun shadows, finer (512^2, 34 cm): the boards and the rope cushion along the
-  // edge (each a strip of quads: its foot, and its top edge pushed down the sun's rays) and the
-  // sightscreens. 'darken' keeps the deepest, so a shadow inside the stands' shade is not doubled.
+  yield;
+  // The light: multiplied in.
   const M2 = 512, k2 = M2 / S, [mc2, mg2] = canvas2d(M2, M2);
-  mg2.imageSmoothingEnabled = true; mg2.drawImage(mc, 0, 0, M2, M2);
-  mg2.setTransform(k2, 0, 0, k2, (S / 2) * k2, (S / 2 - CZ) * k2);
-  mg2.globalCompositeOperation = 'darken';
-  const shadeCss = (f) => `rgb(${Math.round(255 * (1 + (sr - 1) * f))},${Math.round(255 * (1 + (sg - 1) * f))},${Math.round(255 * (1 + (sb - 1) * f))})`;
-  const strip = (rr, h, f) => {
-    mg2.beginPath();
-    for (let i = 0; i < 360; i++) {
-      const a0 = (i * Math.PI) / 180, a1 = ((i + 1.05) * Math.PI) / 180;
-      const x0 = Math.sin(a0) * rr, z0 = CZ + Math.cos(a0) * rr, x1 = Math.sin(a1) * rr, z1 = CZ + Math.cos(a1) * rr;
-      mg2.moveTo(x0, z0); mg2.lineTo(x1, z1); mg2.lineTo(x1 + h * SHADOW_X, z1 + h * SHADOW_Z); mg2.lineTo(x0 + h * SHADOW_X, z0 + h * SHADOW_Z); mg2.closePath();
-    }
-    mg2.fillStyle = shadeCss(f); mg2.fill();
-  };
+  const toMap = () => mg2.setTransform(k2, 0, 0, k2, (S / 2) * k2, (S / 2 - CZ) * k2);
   const ledR = R + CONFIG.field.boardsOffset;
-  strip(ledR + 0.1, CONFIG.field.boardsHeight, 0.95);
-  strip(R, 0.17, 0.8);
-  // Contact: a darker line where each stands on the grass, both sides.
-  mg2.lineWidth = 0.45;
-  for (const rr of [ledR + 0.1, R]) { mg2.strokeStyle = shadeCss(0.55); mg2.beginPath(); mg2.arc(0, CZ, rr, 0, Math.PI * 2); mg2.stroke(); }
-  for (const dir of [-1, 1]) {
-    const zs = CZ + dir * (R + SIGHTSCREEN.behindRope), w = SIGHTSCREEN.w / 2 + 0.4, h = SIGHTSCREEN.bottom + SIGHTSCREEN.h;
-    mg2.beginPath();
-    mg2.moveTo(-w, zs); mg2.lineTo(w, zs); mg2.lineTo(w + h * SHADOW_X, zs + h * SHADOW_Z); mg2.lineTo(-w + h * SHADOW_X, zs + h * SHADOW_Z); mg2.closePath();
-    mg2.fillStyle = shadeCss(0.95); mg2.fill();
+  if (L.lamps) lampFall(mg2, toMap, M2, ledR);
+  else {
+    // The stands' and towers' shadow, in the cool shade colour (sky light only).
+    const M = 256, mask = new Float32Array(M * M), shade = shadeRatio(undefined, L);
+    yield* shadowMask(mask, M, L);
+    const [mc, mg] = canvas2d(M, M), img = mg.createImageData(M, M);
+    const sr = Math.pow(shade.r, 1 / 2.2), sg = Math.pow(shade.g, 1 / 2.2), sb = Math.pow(shade.b, 1 / 2.2);
+    for (let i = 0; i < M * M; i++) {
+      const m = mask[i];
+      img.data[i * 4] = 255 * (1 + (sr - 1) * m); img.data[i * 4 + 1] = 255 * (1 + (sg - 1) * m); img.data[i * 4 + 2] = 255 * (1 + (sb - 1) * m); img.data[i * 4 + 3] = 255;
+    }
+    mg.putImageData(img, 0, 0);
+    // The low things' sun shadows, finer (512^2, 34 cm): the boards and the rope cushion along the
+    // edge (each a strip of quads: its foot, and its top edge pushed down the sun's rays) and the
+    // sightscreens. 'darken' keeps the deepest, so a shadow inside the stands' shade is not doubled.
+    mg2.imageSmoothingEnabled = true; mg2.drawImage(mc, 0, 0, M2, M2);
+    toMap();
+    mg2.globalCompositeOperation = 'darken';
+    const sx = L.shadowX, sz = L.shadowZ;
+    const shadeCss = (f) => `rgb(${Math.round(255 * (1 + (sr - 1) * f))},${Math.round(255 * (1 + (sg - 1) * f))},${Math.round(255 * (1 + (sb - 1) * f))})`;
+    const strip = (rr, h, f) => {
+      mg2.beginPath();
+      for (let i = 0; i < 360; i++) {
+        const a0 = (i * Math.PI) / 180, a1 = ((i + 1.05) * Math.PI) / 180;
+        const x0 = Math.sin(a0) * rr, z0 = CZ + Math.cos(a0) * rr, x1 = Math.sin(a1) * rr, z1 = CZ + Math.cos(a1) * rr;
+        mg2.moveTo(x0, z0); mg2.lineTo(x1, z1); mg2.lineTo(x1 + h * sx, z1 + h * sz); mg2.lineTo(x0 + h * sx, z0 + h * sz); mg2.closePath();
+      }
+      mg2.fillStyle = shadeCss(f); mg2.fill();
+    };
+    strip(ledR + 0.1, CONFIG.field.boardsHeight, 0.95);
+    strip(R, 0.17, 0.8);
+    // Contact: a darker line where each stands on the grass, both sides.
+    mg2.lineWidth = 0.45;
+    for (const rr of [ledR + 0.1, R]) { mg2.strokeStyle = shadeCss(0.55); mg2.beginPath(); mg2.arc(0, CZ, rr, 0, Math.PI * 2); mg2.stroke(); }
+    for (const dir of [-1, 1]) {
+      const zs = CZ + dir * (R + SIGHTSCREEN.behindRope), w = SIGHTSCREEN.w / 2 + 0.4, h = SIGHTSCREEN.bottom + SIGHTSCREEN.h;
+      mg2.beginPath();
+      mg2.moveTo(-w, zs); mg2.lineTo(w, zs); mg2.lineTo(w + h * sx, zs + h * sz); mg2.lineTo(-w + h * sx, zs + h * sz); mg2.closePath();
+      mg2.fillStyle = shadeCss(0.95); mg2.fill();
+    }
   }
+  yield;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'multiply';
   g.drawImage(mc2, 0, 0, N, N);
   g.globalCompositeOperation = 'source-over';
-  // (No read-back: the canvas goes up as it is. The mowing stripes are drawn by the shader.)
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.flipY = false;
-  t.anisotropy = 4;
-  return t;
+}
+// Under the floodlights: aimed at the square, a little less of them toward the rope and dropping away outside it, where they are cut
+// off; a soft pool of the brighter light from each tower's nearest bank; and the LED boards' own light on the grass at their feet.
+function lampFall(g, toMap, M, ledR) {
+  const grey = (v) => `rgb(${Math.round(255 * v)},${Math.round(255 * v)},${Math.round(255 * Math.min(1, v * 1.01))})`, R = CONFIG.field.boundaryRadius, E = 90;
+  g.fillStyle = grey(0.6); g.fillRect(0, 0, M, M);
+  toMap();
+  const gr = g.createRadialGradient(0, CZ, 0, 0, CZ, E);
+  for (const [r, v] of [[0, 1], [22, 0.995], [44, 0.965], [R - 2, 0.93], [R + 1, 0.9], [ledR - 1.6, 0.93], [ledR - 0.1, 0.99], [ledR + 0.15, 0.62], [ledR + 5, 0.7], [84, 0.6], [E, 0.52]]) gr.addColorStop(r / E, grey(v));
+  g.fillStyle = gr; g.beginPath(); g.arc(0, CZ, E, 0, Math.PI * 2); g.fill();
+  // What stands on the grass, dark along its foot.
+  g.lineWidth = 0.45; g.strokeStyle = grey(0.72); g.beginPath(); g.arc(0, CZ, R, 0, Math.PI * 2); g.stroke();
+  for (const dir of [-1, 1]) { const zs = CZ + dir * (R + SIGHTSCREEN.behindRope), w = SIGHTSCREEN.w / 2 + 0.4; g.fillStyle = grey(0.42); g.fillRect(-w, dir > 0 ? zs - 0.6 : zs - 9, 2 * w, 9.6); }
 }
 
 // The stands' and the floodlight towers' shadow over the macro map's square
-// (M x M, 0..1), from the bowl as stadium.js builds it (SUN_BLOCKERS): the
+// (M x M, 0..1, into out), from the bowl as stadium.js builds it (SUN_BLOCKERS): the
 // lattice masts as dappled tapering lines, their lamp heads as solid plates.
-function shadowMask(M) {
-  const S = MACRO_S, out = new Float32Array(M * M);
-  const P = (p) => [p[0] + p[1] * SHADOW_X, CZ + p[2] + p[1] * SHADOW_Z];     // a local point -> its shadow on the turf (world)
+function* shadowMask(out, M, L) {
+  const S = MACRO_S, soft = L.key === 'day' ? 1 : 2.2;             // (the low sun's shadows are twice as long, their edges as much softer)
+  const P = (p) => [p[0] + p[1] * L.shadowX, CZ + p[2] + p[1] * L.shadowZ];     // a local point -> its shadow on the turf (world)
   const towers = SUN_BLOCKERS.towers.map((tw) => {
     const [bx, bz] = P([tw.cx, tw.y0, tw.cz]), [tx, tz] = P([tw.cx, tw.H, tw.cz]);
     const quad = tw.head.map(P);
@@ -352,26 +378,26 @@ function shadowMask(M) {
     return { bx, bz, tx, tz, h0: tw.half0, h1: tw.half1, edges, x0: Math.min(...xs) - 4, x1: Math.max(...xs) + 4, z0: Math.min(...zs) - 4, z1: Math.max(...zs) + 4 };
   });
   for (let j = 0; j < M; j++) {
+    if (j % 4 === 3) yield;
     const z = (j + 0.5) / M * S - S / 2 + CZ;
     for (let i = 0; i < M; i++) {
       const x = (i + 0.5) / M * S - S / 2;
-      let s = standShade(x, z, CZ);
+      let s = standShade(x, z, CZ, L);
       for (const t of towers) {
         if (x < t.x0 || x > t.x1 || z < t.z0 || z > t.z1) continue;
         // Mast: light through the lattice, so a broken, half-dark band.
         const ex = t.tx - t.bx, ez = t.tz - t.bz, L2 = ex * ex + ez * ez;
         const h = Math.min(1, Math.max(0, ((x - t.bx) * ex + (z - t.bz) * ez) / L2));
-        const d = Math.hypot(x - t.bx - ex * h, z - t.bz - ez * h), w = t.h0 + (t.h1 - t.h0) * h;
-        s = Math.max(s, smooth(w + 0.3, w - 0.3, d) * (0.38 + 0.14 * Math.cos(h * 88)));
+        const d = Math.hypot(x - t.bx - ex * h, z - t.bz - ez * h), w = t.h0 + (t.h1 - t.h0) * h, e = 0.3 + (soft - 1) * h;
+        s = Math.max(s, smooth(w + e, w - e, d) * (0.38 + 0.14 * Math.cos(h * 88)));
         // Lamp head: the backing plate, solid; ~75 m up, so a soft (penumbra) edge.
         let in_ = Infinity;
         for (const [qx, qz, nx, nz] of t.edges) in_ = Math.min(in_, (x - qx) * nx + (z - qz) * nz);
-        s = Math.max(s, smooth(-0.9, 0.9, in_) * 0.72);
+        s = Math.max(s, smooth(-0.9 * soft, 0.9 * soft, in_) * 0.72);
       }
       out[j * M + i] = s;
     }
   }
-  return out;
 }
 
 // ------------------------------------------------------------------ pitch map
@@ -466,7 +492,7 @@ function pitchTexture() {
       }
       blob(g2, x, z, l, w, [0, 0, 0], a);
     };
-    const SH = Math.hypot(SHADOW_X, SHADOW_Z), SX = -SHADOW_X / SH, SZ = -SHADOW_Z / SH;     // (toward the sun, in the map)
+    const { hx: SX, hz: SZ } = lightOf('day');                      // (toward the day's sun, in the map)
     const hole = (cx, cz, rx, rz, rot, depth, lip = true) => {
       const n = 16, pts = [];
       for (let k = 0; k < n; k++) {
@@ -599,8 +625,7 @@ const SURFACE_FRAG_TAIL = /* glsl */`
     #include <fog_fragment>
   }`;
 
-function surfaceMaterial(map, detail, x0, z0, w, l, extraUniforms, fragBody, fog = true) {
-  const irr = flatIrradiance();
+function surfaceMaterial(map, detail, x0, z0, w, l, irr, extraUniforms, fragBody, fog = true) {
   return new THREE.ShaderMaterial({
     fog,
     uniforms: {
@@ -609,7 +634,7 @@ function surfaceMaterial(map, detail, x0, z0, w, l, extraUniforms, fragBody, fog
       uMapXf: { value: new THREE.Vector4(x0, z0, 1 / w, 1 / l) },
       uDetRot: { value: detailRot() },
       uDetOn: GROUND_QUALITY.uDetOn, uDetFar: GROUND_QUALITY.uDetFar,
-      uIrr: { value: new THREE.Vector3(irr.r, irr.g, irr.b) },
+      uIrr: irr,
       ...extraUniforms,
     },
     vertexShader: SURFACE_VERT,
@@ -680,8 +705,16 @@ const PITCH_FRAG = /* glsl */`
 `;
 
 // ------------------------------------------------------------------ build
-export function buildGround(stadium, pitchGroup) {
-  const detail = detailTexture(), macro = macroTexture(), pitchMap = pitchTexture();     // (~40, ~70, ~90 ms in software GL)
+export function buildGround(stadium, pitchGroup, L0) {
+  const detail = detailTexture(), pitchMap = pitchTexture();     // (~40, ~90 ms in software GL)
+  // (No read-back: the canvas goes up as it is. The mowing stripes are drawn by the shader.)
+  const [mc] = canvas2d(MACRO_N, MACRO_N), macro = new THREE.CanvasTexture(mc);
+  macro.colorSpace = THREE.SRGBColorSpace;
+  macro.flipY = false;
+  macro.anisotropy = 4;
+  for (const _ of paintMacro(mc, L0));                           // (~70 ms)
+  const irr = { value: new THREE.Vector3() }, light = (L) => { const c = flatIrradiance(false, undefined, L); irr.value.set(c.r, c.g, c.b); };     // the light on the turf and the pitch
+  light(L0);
 
   // Outfield: one disc out to under the stands.
   // (with a hole under the pitch mesh, 4 cm inside its edges: the turf there was shaded and then
@@ -694,7 +727,7 @@ export function buildGround(stadium, pitchGroup) {
   const turfGeo = new THREE.ShapeGeometry(turfShape, 96);
   turfGeo.rotateX(-Math.PI / 2);
   turfGeo.deleteAttribute('uv'); turfGeo.deleteAttribute('normal');
-  const turfMat = surfaceMaterial(macro, detail, -MACRO_S / 2, CZ - MACRO_S / 2, MACRO_S, MACRO_S,
+  const turfMat = surfaceMaterial(macro, detail, -MACRO_S / 2, CZ - MACRO_S / 2, MACRO_S, MACRO_S, irr,
     {
       uStripe: { value: new THREE.Vector3(0.012, 0.09, STRIPE_W) },
       uSq: { value: new THREE.Vector4(SQ_HALF_W, SQ_Z0, SQ_Z1, CONFIG.field.boundaryRadius ** 2) },
@@ -709,7 +742,7 @@ export function buildGround(stadium, pitchGroup) {
   const pGeo = new THREE.PlaneGeometry(PM_HALF_W * 2, PM_Z1 - PM_Z0, 1, 8);
   pGeo.rotateX(-Math.PI / 2);
   pGeo.deleteAttribute('uv'); pGeo.deleteAttribute('normal');
-  const pitchMat = surfaceMaterial(pitchMap, detail, -PM_HALF_W, PM_Z0, PM_HALF_W * 2, PM_Z1 - PM_Z0, {
+  const pitchMat = surfaceMaterial(pitchMap, detail, -PM_HALF_W, PM_Z0, PM_HALF_W * 2, PM_Z1 - PM_Z0, irr, {
     uCrease: { value: new THREE.Vector4(PITCH.battingStumpsZ, PITCH.bowlingStumpsZ, PITCH.poppingOffset, 0.025) },
     uCreaseX: { value: new THREE.Vector4(PITCH.returnCreaseX, PITCH.poppingHalfLength, PITCH.wideLineX, CZ) },
   }, PITCH_FRAG, false);          // (no fog: the pitch is never 140 m from a camera, where the haze starts)
@@ -754,7 +787,12 @@ export function buildGround(stadium, pitchGroup) {
   rope.name = 'boundary';          // (no fog: cameras stay inside 60 m of the middle, the haze starts at 140 m)
   stadium.add(rope);
 
-  return { ground, pitchMesh, rope };
+  return {
+    ground, pitchMesh, rope,
+    // Another light (env.js): the ground repainted for it, a step at a time, out of sight; then shown.
+    prepare: (L) => paintMacro(mc, L),
+    show(L) { light(L); macro.needsUpdate = true; },
+  };
 }
 
 function mergeGeos(list) {

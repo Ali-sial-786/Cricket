@@ -4,8 +4,7 @@
 // uses the materials the ground has already. Both are made at load and drawn only here.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ballShadowMesh } from '../render/shadows.js';
-import { SHADOW_X, SHADOW_Z } from '../render/lighting.js';
+import { ballShadowMesh, placePostShadow } from '../render/shadows.js';
 import { HOLD } from '../render/catchHands.js';
 
 const PI = Math.PI, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ease = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
@@ -95,7 +94,7 @@ export class Trophy {
     this.group.visible = true;
     this.stand.position.set(px, STAND_H / 2, pz); this.stand.rotation.y = Math.atan2(-dx, -dz) - PI / 2;
     this.at = { x: px, y: STAND_H, z: pz, yaw: Math.atan2(dx, dz) + PI, roll: 0 };
-    const L = STAND_H * 0.5, sh = this.shadow; sh.position.set(px + SHADOW_X * L, 0.012, pz + SHADOW_Z * L); sh.scale.set(0.26, 1, 0.26 + L * Math.sqrt(SHADOW_X * SHADOW_X + SHADOW_Z * SHADOW_Z)); sh.material.uniforms.uSoft.value = 0.6;
+    placePostShadow(this.shadow, px, pz, STAND_H, 0.26);
     this.men.length = 0;
     const back = Math.atan2(dx, dz);
     if (F) MEN.forEach(([deg, d, up], i) => {

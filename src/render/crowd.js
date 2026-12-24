@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import { TEAMS } from '../game/teams.js';
 import { SUN_BLOCKERS } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
+import { houseLight, spillLight } from './lighting.js';
 
 const CW = 64, CH = 128, COLS = 16, ROWS = 12;
 const PPM = CH / 1.7;                         // cell = 0.85 m x 1.7 m (75 px/m)
@@ -678,19 +679,19 @@ function roofShade(x, y, z) {
   return 0.35 + 0.65 * Math.pow(Math.sin(Math.min(Math.PI / 2, Math.max(0, el))), 2.2);
 }
 
-// lights: [{ dir: Vector3 toward the light, color: Color (x intensity) }], hemi: HemisphereLight
-function makeLighting(dirs, hemi) {
-  const sky = hemi ? hemi.color.clone().multiplyScalar(hemi.intensity) : new THREE.Color(1, 1, 1);
-  const ground = hemi ? hemi.groundColor.clone().multiplyScalar(hemi.intensity) : new THREE.Color(0.4, 0.4, 0.4);
-  return (nx, ny, nz, sunVis, skyVis, out) => {
-    const h = ny * 0.5 + 0.5;
-    let r = (ground.r + (sky.r - ground.r) * h) * skyVis, g = (ground.g + (sky.g - ground.g) * h) * skyVis, b = (ground.b + (sky.b - ground.b) * h) * skyVis;
-    for (let i = 0; i < dirs.length; i++) {
-      const d = dirs[i], k = Math.max(0, nx * d.dir.x + ny * d.dir.y + nz * d.dir.z) * (i === 0 ? sunVis : 0.5 + 0.5 * skyVis);
-      r += d.color.r * k; g += d.color.g * k; b += d.color.b * k;
+// The light on a person there, by L (lighting.js): in the sun, the sky's and the field's light; under the lamps, their spill.
+function crowdLight(L) {
+  const sky = L.sky, ground = L.ground, B = L.T.bounce, a = L.sunDir, b = L.fillDir, A = L.sun, F = L.fill, k = 0.42 / 0.15;
+  return (x, y, z, nx, ny, nz, sunVis, skyVis, out) => {
+    if (L.lamps) { out[0] = out[1] = out[2] = 0.012; spillLight(x, z, nx, ny, nz, skyVis, L, out); }
+    else {
+      const h = ny * 0.5 + 0.5, ca = Math.max(0, nx * a.x + ny * a.y + nz * a.z) * sunVis, cb = Math.max(0, nx * b.x + ny * b.y + nz * b.z) * (0.5 + 0.5 * skyVis);
+      // (the last: bounce off the sunlit field, as the stands have it)
+      out[0] = ((ground.r + (sky.r - ground.r) * h) * skyVis + A.r * ca + F.r * cb + B[0] * k * skyVis) / Math.PI;
+      out[1] = ((ground.g + (sky.g - ground.g) * h) * skyVis + A.g * ca + F.g * cb + B[1] * k * skyVis) / Math.PI;
+      out[2] = ((ground.b + (sky.b - ground.b) * h) * skyVis + A.b * ca + F.b * cb + B[2] * k * skyVis) / Math.PI;
     }
-    r += 0.42 * skyVis; g += 0.41 * skyVis; b += 0.38 * skyVis;     // bounce off the sunlit field (as the stands' shader)
-    out[0] = r / Math.PI; out[1] = g / Math.PI; out[2] = b / Math.PI;
+    houseLight(x, y, z, ny, L, out);
     return out;
   };
 }
@@ -719,7 +720,8 @@ export function kitWear(p, g, r1, r2) {
 // spots: [{ x, y, z (relative to the pitch centre), nx, nz (facing), sun, sky (0..1 visibility),
 //           block (seat block id), row, tier, kind: KIND.*, type: 'seat'|'stand'|'grass'|'members', team? }]
 // blocks: Map block id -> { home, away, occ, ultras }  (shares of each team, occupancy)
-export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 8, seed = 11, wind = [0.8, -0.6] } = {}) {
+// L: the light (lighting.js); sunSeen(L): is the sun seen from a place in the stands (stadium.js sunVisibility).
+export function buildCrowd(spots, { blocks, light, sunSeen, maxCount = 26000, sectors = 8, seed = 11, wind = [0.8, -0.6] } = {}) {
   const rand = mulberry(seed);
   const atlas = crowdAtlasData();
   const uniforms = {
@@ -729,12 +731,11 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
     // the key light (the sun), as the baked light has it: its colour x intensity / pi, and its direction
-    uSunCol: { value: new THREE.Vector3(lights.dirs[0].color.r, lights.dirs[0].color.g, lights.dirs[0].color.b).multiplyScalar(1 / Math.PI) },
-    uSunDir: { value: lights.dirs[0].dir.clone() },
+    uSunCol: { value: new THREE.Vector3() }, uSunDir: { value: new THREE.Vector3() },
   };
+  const key = (L) => { uniforms.uSunCol.value.set(L.sun.r, L.sun.g, L.sun.b).multiplyScalar(L.lamps ? 0 : 1 / Math.PI); uniforms.uSunDir.value.copy(L.sunDir); };
+  key(light);
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, fog: true, alphaToCoverage: true });
-  const light = makeLighting(lights.dirs, lights.hemi);
-  const L = [0, 0, 0];
 
   // Who sits where. A block has its own fill and mix of shirts; empty seats
   // come in small clusters (a family gone for food), not as single holes.
@@ -790,6 +791,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     const info = new Uint8Array(nv * 4), lit = new Uint8Array(nv * 4);
     const cA = [new Uint8Array(nv * 4), new Uint8Array(nv * 4), new Uint8Array(nv * 4), new Uint8Array(nv * 4)];
     const index = new Uint32Array(n * 6);
+    const at = new Float32Array(n * 2);                               // (per card: how high it is tested for the sun, -1 always in it; what of the sky it sees)
     const kitAt = new Uint8Array(n * 5);                              // (per card: whose colours, 1 home 2 away, then each of its four colours' place in them)
     // Density (quality.js): the cards go into the index in four quarters, each
     // spread through the whole sector (a hash of the seat; a flag with its
@@ -870,9 +872,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         const idlePose = rand() < 0.7 ? 0 : 1;
         idle = idlePose * 2 + (stander ? 1 : 0);
       }
-      // Baked light: a person is roughly a cylinder facing the pitch, lit from above too.
-      const nx = s.nx * 0.78, nz = s.nz * 0.78, ny = 0.62;
-      light(nx, ny, nz, s.sun ?? 1, (s.sky ?? 1) * roofShade(s.x, s.y, s.z), L);
+      at[ci * 2] = s.up ?? -1; at[ci * 2 + 1] = (s.sky ?? 1) * roofShade(s.x, s.y, s.z);
       const ang = (Math.atan2(s.x, s.z) + Math.PI * 2) % (Math.PI * 2);
       const d = { team, rnd, rnd2, ph, idle, scale };
       if (kind !== KIND.FLAG) prev = { d, s };
@@ -881,9 +881,9 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         pos[v * 3] = s.x; pos[v * 3 + 1] = s.y; pos[v * 3 + 2] = s.z;
         face[v * 4] = s.nx; face[v * 4 + 1] = s.nz; face[v * 4 + 2] = scale; face[v * 4 + 3] = ang;
         info[v * 4] = body; info[v * 4 + 1] = team; info[v * 4 + 2] = kind; info[v * 4 + 3] = Math.round(rnd * 255);
-        lit[v * 4] = Math.round(clamp01(L[0] / 1.6) * 255); lit[v * 4 + 1] = Math.round(clamp01(L[1] / 1.6) * 255); lit[v * 4 + 2] = Math.round(clamp01(L[2] / 1.6) * 255); lit[v * 4 + 3] = Math.round(rnd2 * 255);
+        lit[v * 4 + 3] = Math.round(rnd2 * 255);
         for (let k = 0; k < 4; k++) { cA[k][v * 4] = cols[k][0]; cA[k][v * 4 + 1] = cols[k][1]; cA[k][v * 4 + 2] = cols[k][2]; }
-        cA[0][v * 4 + 3] = kind === KIND.FAN ? Math.round(clamp01(s.sun ?? 1) * 255) : 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = s.open ? 255 : 0;
+        cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = s.open ? 255 : 0;
       }
       if (side && (r1 || r2 || r3)) kitAt.set([side, 0, r1, r2, r3], ci * 5);
       const i6 = slot[quarter[ci]]++ * 6, i4 = ci * 4;
@@ -904,6 +904,9 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     mesh.renderOrder = -1;          // (before the stands: the seats behind a fan are then never shaded; ground.js)
     mesh.userData.quarters = [qAt[1] * 6, qAt[2] * 6, qAt[3] * 6, n * 6];   // index counts drawing 1..4 quarters
     mesh.userData.kitAt = kitAt;
+    mesh.userData.at = at; mesh.userData.sun = new Uint8Array(n);
+    for (const _ of bake(mesh, light, sunSeen));
+    sunOn(mesh);
     group.add(mesh);
   }
   group.userData.uniforms = uniforms;
@@ -925,6 +928,12 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
   };
   // A training day (the nets): a share of the fans in, scattered, no reactions; 1 = a match crowd.
   group.userData.setOccupancy = (k = 1) => { if (uniforms.uOcc.value !== k) uniforms.uOcc.value = k; };
+  // Another light (env.js): worked out some two hundred people at a time, out of sight; then shown.
+  group.userData.prepare = function* (L) { for (const m of group.children) { yield* bake(m, L, sunSeen); yield; } };
+  group.userData.show = (L) => {
+    key(L);
+    for (const m of group.children) { sunOn(m); m.geometry.attributes.aLight.needsUpdate = true; m.geometry.attributes.aC0.needsUpdate = true; }
+  };
   // Quality hook (render/quality.js): share of the crowd drawn (whole quarters) and whether it moves.
   group.userData.setQuality = (density = 1, anim = true) => {
     const q = Math.max(1, Math.min(4, Math.round(density * 4)));
@@ -933,6 +942,22 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
   };
   return group;
 }
+
+// A sector's people lit by L: a person is roughly a cylinder facing the pitch, lit from above too. (Whether each has the
+// sun on him kept apart, since his colours, which it is sent with, may be sent again before this light is shown: sunOn.)
+function* bake(mesh, L, sunSeen) {
+  const { at, sun } = mesh.userData, G = mesh.geometry.attributes, p = G.position.array, f = G.aFace.array, info = G.aInfo.array, out = G.aLight.array;
+  const lit = crowdLight(L), seen = sunSeen(L), O = [0, 0, 0], u8 = (v) => Math.round(clamp01(v / 1.6) * 255);
+  for (let i = 0; i < sun.length; i++) {
+    if (i % 192 === 191) yield;
+    const x = p[i * 12], y = p[i * 12 + 1], z = p[i * 12 + 2], s = at[i * 2] < 0 ? 1 : seen(x, y + at[i * 2] + 0.03, z);
+    lit(x, y, z, f[i * 16] * 0.78, 0.62, f[i * 16 + 1] * 0.78, s, at[i * 2 + 1], O);
+    sun[i] = info[i * 16 + 2] === KIND.FAN ? s * 255 : 0;
+    const r = u8(O[0]), g = u8(O[1]), b = u8(O[2]);
+    for (let c = 0, k = i * 16; c < 4; c++, k += 4) { out[k] = r; out[k + 1] = g; out[k + 2] = b; }
+  }
+}
+function sunOn(mesh) { const { sun } = mesh.userData, c = mesh.geometry.attributes.aC0.array; for (let i = 0; i < sun.length; i++) c[i * 16 + 3] = c[i * 16 + 7] = c[i * 16 + 11] = c[i * 16 + 15] = sun[i]; }
 
 // The cards' colours for the two sides `worn` (fans lists): only what is a side's own is written.
 export function dressCards(geo, kitAt, worn) {

@@ -832,10 +832,10 @@ const KIT_GLSL_COMMON = /* glsl */`
   // kit1 + seed, kit2 + lod, kit3 + team, kit4 + no head, skin + gloved, hair + hidden hand,
   // panel + shades, iris + name length, look (build, hair volume, sleeves, sweatband),
   // look2 (beard, stubble, hair cut, zinc), crest rect, sponsor rect, brim + tens, the name's
-  // 12 glyphs, units + grip, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
+  // 12 glyphs, units + grip + shade, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
   // fragments as flat varyings (cloth and skin use them); the rest is fetched where it is used.
   #define FIG(i) texelFetch(boneTexture, ivec2((i) & 15, 14 + ((i) >> 4)), 0)
-  flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec2 vLookZW;
+  flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec3 vLookZW;      // (z: how much of the sun reaches him)
   uniform vec4 uArmL; uniform vec4 uArmR; uniform vec3 uShoulderL; uniform vec3 uShoulderR;
   uniform vec4 uSkull; uniform float uTime;
   varying vec3 vBind; varying float vArmW; varying vec2 vTro;
@@ -1077,7 +1077,7 @@ function kitMaterial(fig = null, kind = '') {
       .replace('#include <color_vertex>', `#include <color_vertex>
         float k = kit.x;
         vec4 uLook = FIG(8);
-        vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = uLook.zw;
+        vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = vec3(uLook.zw, 1.0 - FIG(16).z);
         float uGloved = 0.0;                              // (only a skin vertex reads it)
         if (k > 4.5 && k < 5.5) uGloved = FIG(4).w;
         float trunkW = 0.0, upperW = 0.0, foreW = 0.0;
@@ -1382,7 +1382,7 @@ function kitMaterial(fig = null, kind = '') {
         uniform vec4 uMakerUV; uniform vec4 uGlyph; uniform vec3 uBackL; uniform vec3 uBackR;
         uniform float uDetail;
         ${KIT_GLSL_COMMON}
-        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0;
+        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0, gBeam = 0.0;
         vec3 gBX, gBY;                     // screen derivatives of the bind position
         // a decal: r = centre, half size (bind metres), uvr = its atlas rect; flip: mirrored (read from behind)
         vec4 decalAt(vec2 p, vec4 r, vec4 uvr, float flip) {
@@ -1409,20 +1409,22 @@ function kitMaterial(fig = null, kind = '') {
         varying vec3 vViewPosition;
         struct LambertMaterial { vec3 diffuseColor; float specularStrength; };
         void RE_Direct_Kit( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          // (the first light is the sun: a man in the stands' shade gets none of it. ShadowPool.set, setShaded)
+          vec3 beam = directLight.color; if ( gBeam < 0.5 ) beam *= vLookZW.z; gBeam += 1.0;
           float nl = dot( geometryNormal, directLight.direction );
           float w = gWrap * ( 1.0 - 0.75 * gFar );     // (far figures: a harder terminator, so an arm in front of the body reads)
           float lit = 1.0 - gShade;
-          vec3 irr = directLight.color * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
+          vec3 irr = beam * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
           // skin: light scattered under the surface reddens the terminator
           // skin: light scattered under the surface: a wrapped falloff, tinted red, in the terminator's band only
-          irr += directLight.color * gSSS * vec3( 0.42, 0.13, 0.05 ) * max( 0.0, max( 0.0, ( nl + 0.5 ) / 1.5 ) - max( nl, 0.0 ) );
+          irr += beam * gSSS * vec3( 0.42, 0.13, 0.05 ) * max( 0.0, max( 0.0, ( nl + 0.5 ) / 1.5 ) - max( nl, 0.0 ) );
           reflectedLight.directDiffuse += irr * lit * BRDF_Lambert( material.diffuseColor );
           vec3 H = normalize( directLight.direction + geometryViewDir );
           float nh = max( dot( geometryNormal, H ), 0.0 );
           float sp = gSpec * pow( nh, gShin ) * ( gShin + 8.0 ) * 0.04 * smoothstep( -0.05, 0.25, nl );
           // (far figures: the sun catching their edges on its side)
-          if ( gFar > 0.0 ) { float ev = 1.0 - max( dot( geometryNormal, geometryViewDir ), 0.0 ); reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * gFar * 0.9 * ev * ev * ev * smoothstep( -0.1, 0.4, nl ) * lit; }
-          reflectedLight.directSpecular += directLight.color * sp * lit * gSpecC;
+          if ( gFar > 0.0 ) { float ev = 1.0 - max( dot( geometryNormal, geometryViewDir ), 0.0 ); reflectedLight.directDiffuse += beam * BRDF_Lambert( material.diffuseColor ) * gFar * 0.9 * ev * ev * ev * smoothstep( -0.1, 0.4, nl ) * lit; }
+          reflectedLight.directSpecular += beam * sp * lit * gSpecC;
         }
         void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
           reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor ) * ( 1.0 - 0.18 * gFar );
@@ -2097,6 +2099,7 @@ export class Humanoid {
     this._ms = new Int32Array(bones.length).fill(-1);      // (... and the version of the world matrices it was made at)
     this.root = new THREE.Group();
     this.root.add(this.mesh);
+    this.shaded = 0;                         // in the stands' shade: 0 none .. 1 (lighting.js standShade)
     this._lookV = 1; this._blockV = 0;          // (the look's version, and the one written into the bone texture)
     this.trackMatrices();
     this.baseScale = BASE_SCALE * scale;
@@ -2261,6 +2264,8 @@ export class Humanoid {
   }
   // A value of the figure's look changed: its block in the bone texture is written again (Humanoid.writeLook).
   lookChanged() { this._lookV++; }
+  // How deep he stands in the stands' shade (shadows.js, as he moves).
+  setShaded(v) { this.shaded = v; this._lookV++; }
   // The material it is drawn with: everyone's, or one of its own, by kind: 'fade' (alpha hash), or your body through your
   // own eyes (FP_BODY). That is 'desk' on a monitor and one of two in the headset: 'own' cuts nothing away, so the graphics
   // chip can leave out what is behind something nearer before working it out; 'cut' has the hole you see the ball and your
@@ -2523,7 +2528,7 @@ export class Humanoid {
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
-    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
+    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value; M[o + 66] = this.shaded;
   }
 
   // Route every matrix refresh of this figure through update() (see there), and skin from

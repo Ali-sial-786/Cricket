@@ -6,9 +6,10 @@
 // drifting slowly), the sky showing both. Two fetches, no loops. The clouds
 // lie on a flat layer (direction / height), so they shrink and flatten toward
 // the horizon like real ones. Plus a hazy distant skyline on an open cylinder
-// behind the stands.
+// behind the stands. Evening and night are the same shader with other colours
+// (lighting.js TIMES): a low gold sun; a dark sky, dim clouds and a moon.
 import * as THREE from 'three';
-import { SUN_DIR, HAZE_COLOR } from './lighting.js';
+import { LIGHT, lightOf } from './lighting.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -105,7 +106,7 @@ function cloudTexture() {
   // Density with defined, slightly soft edges; shading = how much less cloud
   // there is toward the sun (the sunward rim is bright, the far side and the
   // thick cores grey). Texel u, v follow world x, z.
-  const sx = SUN_DIR.x / Math.hypot(SUN_DIR.x, SUN_DIR.z), sz = SUN_DIR.z / Math.hypot(SUN_DIR.x, SUN_DIR.z), off = 12;
+  const { hx: sx, hz: sz } = lightOf('day'), off = 12;          // (the day's: the low sun is but 20 deg round from it)
   const ox = Math.round(sx * off), oy = Math.round(sz * off);
   const M = N - 1;
   // thickness: the raw density box-blurred (radius 14, both ways, wrapping)
@@ -171,27 +172,30 @@ function softened(px, ch, N, sigma) {
   return b;
 }
 
-const lin = (hex) => { const c = new THREE.Color(hex); return new THREE.Vector3(c.r, c.g, c.b); };
+const lin = (hex, out) => { const c = new THREE.Color(hex); return out.set(c.r, c.g, c.b); };
 
 // Quality hooks (uniforms: switching them recompiles nothing). uSkyDetail 1: the full sky; 0: one
 // cloud population and no screen-space shading of the cloud edges (the second fetch and the
 // derivatives skipped; flatter, softer-edged clouds).
 export const SKY_QUALITY = { uSkyDetail: { value: 1 } };
+// The sky's colours by the light it is lit by.
+function paintSky(u, L) {
+  const T = L.T;
+  u.uSunDir.value.copy(L.discDir);
+  lin(T.zenith, u.uZenith.value); lin(T.mid, u.uMid.value); lin(T.haze, u.uHorizon.value); lin(T.sunHaze, u.uSunHaze.value);
+  lin(T.disc, u.uSun.value); lin(T.cloudLit, u.uCloudLit.value); lin(T.cloudShade, u.uCloudShade.value);
+  u.uSunGlow.value = T.halo; u.uNight.value = L.lamps ? 1 : 0;
+}
 
 export function buildSky(parent, centreZ) {
   const uniforms = {
     uClouds: { value: cloudTexture() },        // (~80 ms in software GL)
     uTime: { value: 0 },
-    uSunDir: { value: SUN_DIR.clone() },
-    uZenith: { value: lin(0x2d62b4) },
-    uMid: { value: lin(0x6f9fdb) },
-    uHorizon: { value: new THREE.Vector3(HAZE_COLOR.r, HAZE_COLOR.g, HAZE_COLOR.b) },
-    uSunHaze: { value: lin(0xf3dcb8) },
-    uSun: { value: lin(0xfff6e2) },
-    uCloudLit: { value: lin(0xffffff) },
-    uCloudShade: { value: lin(0xa6b2c4) },
+    ...Object.fromEntries(['uSunDir', 'uZenith', 'uMid', 'uHorizon', 'uSunHaze', 'uSun', 'uCloudLit', 'uCloudShade'].map((k) => [k, { value: new THREE.Vector3() }])),
+    uSunGlow: { value: 1 }, uNight: { value: 0 },
     uSkyDetail: SKY_QUALITY.uSkyDetail,
   };
+  paintSky(uniforms, LIGHT);
   const mat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
@@ -205,7 +209,7 @@ export function buildSky(parent, centreZ) {
     fragmentShader: /* glsl */`
       uniform sampler2D uClouds; uniform float uTime; uniform vec3 uSunDir;
       uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uSunHaze; uniform vec3 uSun;
-      uniform vec3 uCloudLit; uniform vec3 uCloudShade; uniform float uSkyDetail;
+      uniform vec3 uCloudLit; uniform vec3 uCloudShade; uniform float uSkyDetail; uniform float uSunGlow; uniform float uNight;
       varying vec3 vWorld;
       #include <common>
       void main() {
@@ -232,7 +236,8 @@ export function buildSky(parent, centreZ) {
         // (The second fetch was the cirrus layer: its strands, seen in the layer's perspective, read
         // as god-ray streaks over the whole sky.)
         vec4 c1 = texture2D(uClouds, cp * 0.15 + vec2(0.31, 0.17));
-        if (uSkyDetail > 0.5) {
+        bool fine = uSkyDetail > 0.5 && uNight < 0.5;       // (dim clouds in a dark sky: the one look-up)
+        if (fine) {
           vec2 q = vec2(0.42 * cp.x + 0.91 * cp.y, -0.91 * cp.x + 0.42 * cp.y);
           vec4 c2 = texture2D(uClouds, q * 0.072 + vec2(0.6, 0.2) + vec2(0.0011, 0.0005) * uTime);
           // (the union: each texel the denser of the two, whole; fading either by height made ghosts,
@@ -255,7 +260,7 @@ export function buildSky(parent, centreZ) {
         // 2 x 2 blocks, and the blocks crawled along the roofline as the head turned.
         vec2 fwc = fwidth(cp) * 153.6;     // texels a pixel (0.15 x 1024)
         float magn = 1.0 - smoothstep(0.25, 0.7, max(fwc.x, fwc.y));
-        float gdir = uSkyDetail > 0.5 ? magn * gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
+        float gdir = fine ? magn * gy / (abs(gx) + abs(gy) + 0.004) : 0.0;
         float base = smoothstep(0.15, 0.8, gdir) * (1.0 - up), top = smoothstep(0.15, 0.8, -gdir);
         cr = mix(cr, smoothstep(0.28, 0.55, c1.r), base * 0.55);
         float dens = cr * fade * (1.0 - 0.3 * up);      // (overhead too: the catch puts your eyes there)
@@ -276,10 +281,12 @@ export function buildSky(parent, centreZ) {
         // The sun: a hot disc, a tight glow and a wide one, dimmed through cloud.
         float disc = smoothstep(0.99990, 0.99994, sd);
         float glow = pow(sd, 1200.0) * 0.9 + pow(sd, 90.0) * 0.28;
-        sky += uSun * glow * (1.0 - dens * 0.8);
+        sky += uSun * (glow * uSunGlow) * (1.0 - dens * 0.8);
         sky = mix(sky, uSun * 1.6, disc * (1.0 - dens * 0.92));
         gl_FragColor = vec4(min(sky, vec3(1.0)), 1.0);
         #include <colorspace_fragment>
+        // (a dark sky's slow gradient steps where the panel's 256 levels do: half a level of still, fine noise)
+        if (uNight > 0.5) gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
       }`,
   });
   // Only the dome above world y = -12 m: below that, from any camera in the ground, the turf, the
@@ -295,14 +302,23 @@ export function buildSky(parent, centreZ) {
   sky.frustumCulled = false;
   parent.add(sky);
 
+  const skylineMap = new THREE.CanvasTexture(canvas(2048, 512));
+  skylineMap.colorSpace = THREE.SRGBColorSpace;
+  skylineMap.anisotropy = 2;
+  for (const _ of paintSkyline(skylineMap.image, LIGHT));
   const skyline = new THREE.Mesh(skylineGeometry(),
-    new THREE.MeshBasicMaterial({ map: skylineTexture(), transparent: true, side: THREE.BackSide, depthWrite: false, fog: true }));
+    new THREE.MeshBasicMaterial({ map: skylineMap, transparent: true, side: THREE.BackSide, depthWrite: false, fog: true }));
   skyline.position.set(0, 26, centreZ);
   skyline.renderOrder = -9;
   skyline.name = 'skyline';
   parent.add(skyline);
 
-  return { sky, skyline, update(t) { uniforms.uTime.value = t % 10000; } };
+  return {
+    sky, skyline, update(t) { uniforms.uTime.value = t % 10000; },
+    // Another light (env.js): the skyline painted for it, a step at a time; then shown.
+    prepare: (L) => paintSkyline(skylineMap.image, L),
+    show(L) { paintSky(uniforms, L); skylineMap.needsUpdate = true; },
+  };
 }
 
 // The skyline's cylinder in two halves sharing one 2048 x 512 texture (the 4096 x 256 panorama
@@ -324,15 +340,18 @@ function skylineGeometry() {
 // roofs from up high and through the grass bank's gap (20-50 deg): layers of
 // hazy hills, a town in two clusters (behind the North End and the west side)
 // with varied silhouettes, sunlit faces and faint window rows, and a dense
-// treeline in front; the further, the paler (mixed toward the horizon haze).
-function skylineTexture() {
-  const W = 4096, H = 256, r = mulberry(77);
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
+// treeline in front; the further, the paler (mixed toward the horizon haze). By night dark shapes against the
+// glow of the town, their windows lit; at dusk the first of them. A generator, onto the canvas f: a step at a time.
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function* paintSkyline(f, L) {
+  const W = 4096, H = 256, r = mulberry(77), rw = mulberry(78), night = L.lamps, lit = night ? 0.34 : L.key === 'evening' ? 0.07 : 0;
+  const c = canvas(W, H);
   const g = c.getContext('2d');
   g.clearRect(0, 0, W, H);
   const groundY = H - Math.round((9 / 70) * H);            // y = 0 on the canvas
-  const haze = [HAZE_COLOR.r, HAZE_COLOR.g, HAZE_COLOR.b].map((v) => Math.round(255 * Math.pow(v, 1 / 2.2)));
-  const hz = (c3, k) => `rgb(${c3.map((v, i) => Math.round(v + (haze[i] - v) * k)).join(',')})`;
+  const haze = [L.haze.r, L.haze.g, L.haze.b].map((v) => Math.round(255 * Math.pow(v, 1 / 2.2)));
+  const dim = night ? 0.09 : 1;
+  const hz = (c3, k) => `rgb(${c3.map((v, i) => Math.round(v * dim + (haze[i] - v * dim) * k)).join(',')})`;
   const X = (deg) => (deg / 360) * W;
   const wrap = (fn) => { fn(0); fn(-W); fn(W); };
   // Hills: two ridgelines, the far one palest.
@@ -342,13 +361,18 @@ function skylineTexture() {
     for (let x = 0; x <= W; x += 8) g.lineTo(x, groundY - base - amp * (0.5 + 0.3 * Math.sin(x * 0.0021 * f + base) + 0.2 * Math.sin(x * 0.0063 * f + 1.7)));
     g.lineTo(W, H); g.fill();
   }
+  yield;
   // Town: blocks and towers in clusters.
   const building = (x, w, h, k, tone) => {
     const top = groundY - h, base = [tone - 8, tone, tone + 12];
     g.fillStyle = hz(base, k); g.fillRect(x, top, w, h);
     g.fillStyle = hz(base.map((v) => v + 34), k); g.fillRect(x, top, w * 0.42, h);            // the sunlit face
     g.fillStyle = `rgba(30,40,50,${0.10 * (1 - k)})`;
-    for (let y = top + 4; y < groundY - 3; y += 4) g.fillRect(x + 1, y, w - 2, 1);           // window rows
+    for (let y = top + 4; y < groundY - 3; y += 4) {                                         // window rows
+      g.fillRect(x + 1, y, w - 2, 1);
+      if (lit) for (let q = x + 1.5; q < x + w - 2; q += 2.6) if (rw() < lit) { const v = rw(); g.fillStyle = v < 0.7 ? 'rgba(255,206,132,0.85)' : v < 0.9 ? 'rgba(222,232,255,0.75)' : 'rgba(255,176,92,0.9)'; g.fillRect(q, y - 0.4, 1.4, 1.8); }
+      g.fillStyle = `rgba(30,40,50,${0.10 * (1 - k)})`;
+    }
     const roof = r();
     if (roof < 0.25) { g.fillStyle = hz(base, k); g.fillRect(x + w * 0.2, top - h * 0.12, w * 0.6, h * 0.12 + 1); g.fillRect(x + w * 0.35, top - h * 0.2, w * 0.3, h * 0.08 + 1); }   // setbacks
     else if (roof < 0.4) { g.fillStyle = hz(base, k); g.beginPath(); g.moveTo(x, top); g.lineTo(x + w, top); g.lineTo(x + w, top - w * 0.5); g.fill(); }   // a slanted crown
@@ -362,6 +386,7 @@ function skylineTexture() {
       }
     }
   });
+  yield;
   // Elsewhere, a few low roofs and a church spire among the trees (seen through the bank).
   wrap((o) => {
     for (let i = 0; i < 60; i++) { const x = o + r() * W; if ((x / W) * 360 % 360 > 150 && (x / W) * 360 % 360 < 305) continue; building(x, 8 + r() * 14, 8 + r() * 14, 0.5, 150); }
@@ -369,8 +394,10 @@ function skylineTexture() {
     g.fillStyle = hz([150, 146, 140], 0.45); g.fillRect(sx, groundY - 34, 7, 34);
     g.beginPath(); g.moveTo(sx - 1, groundY - 34); g.lineTo(sx + 8, groundY - 34); g.lineTo(sx + 3.5, groundY - 62); g.fill();
   });
+  yield;
   // Treeline: overlapping crowns, darker low down, a few tall poplars.
   for (let i = 0; i < 4200; i++) {
+    if (i % 600 === 599) yield;
     const x = r() * W, tall = r() < 0.06, tr = tall ? 4 + r() * 3 : 5 + r() * 9, y = groundY - (tall ? 18 + r() * 14 : 5 + r() * 14), v = r();
     g.fillStyle = hz([46 + v * 30, 70 + v * 34, 48 + v * 20], 0.32);
     g.beginPath();
@@ -379,12 +406,9 @@ function skylineTexture() {
   }
   g.fillStyle = hz([44, 66, 48], 0.32); g.fillRect(0, groundY - 8, W, H - groundY + 8);
   // folded into 2048 x 512 (skylineGeometry): 0-180 deg on top, 180-360 deg below it upside down
-  const f = document.createElement('canvas'); f.width = W / 2; f.height = H * 2;
+  yield;
   const fg = f.getContext('2d');
+  fg.clearRect(0, 0, W / 2, H * 2);
   fg.drawImage(c, 0, 0, W / 2, H, 0, 0, W / 2, H);
   fg.save(); fg.translate(0, H * 2); fg.scale(1, -1); fg.drawImage(c, W / 2, 0, W / 2, H, 0, 0, W / 2, H); fg.restore();
-  const t = new THREE.CanvasTexture(f);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 2;
-  return t;
 }
