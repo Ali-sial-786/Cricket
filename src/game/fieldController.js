@@ -17,6 +17,7 @@ import { HINTS } from '../ui/controllerHint.js';
 import { FIELDS } from './fields.js';
 import { FieldRead } from './gaps.js';
 import { SQUADS } from './squad.js';
+import { other } from './hands.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
@@ -256,7 +257,7 @@ export class FieldController {
     const L = this.logic, F = FIELDS[L.fieldKey];
     this.mapped = from || this.homes();
     this.game.ui.fieldMap.set({
-      label: F.label, powerplay: L.powerplay, note: this.note || '', button: this.playerBatting ? null : this.game.input.xr ? 'X' : 'F', you: this.playerBatting ? 'bat' : 'bowl', team: (this.playerBatting ? SQUADS.away : SQUADS.home).team,
+      label: F.label, powerplay: L.powerplay, note: this.note || '', button: this.playerBatting ? null : this.game.input.xr ? other('X') : 'F', you: this.playerBatting ? 'bat' : 'bowl', team: (this.playerBatting ? SQUADS.away : SQUADS.home).team,
       men: L.fielders.map((f, i) => ({ x: f.home.x, z: f.home.z, keeper: f.keeper, bowler: f.bowler, from: from && !f.keeper && !f.bowler && hypot2(from[i].x - f.home.x, from[i].z - f.home.z) > 3 ? from[i] : null })),
     });
   }
@@ -584,8 +585,8 @@ export class FieldController {
     }
     this.keepClear(dt);
     // (a huddle while you bat: the men coming past you go round your off side, HUDDLE_ROUTE wide)
-    // (side: away from the bat hand -- the game bats right-handed; a settings.batHand 'left' would mirror it)
-    if (this._route) { const hp = this.playerSpot(); this._route = !!hp && routeHuddle(L, hp, g.settings && g.settings.batHand === 'left' ? -1 : 1); }
+    // (side: away from the bat hand -- in the game underneath you always bat right-handed: hands.js)
+    if (this._route) { const hp = this.playerSpot(); this._route = !!hp && routeHuddle(L, hp, 1); }
     // Where the ball goes back to once it is dead: the AI bowler's hand (his own
     // figure, or his fielding one while he is out), or the turf in front of you when you bowl.
     if (L.bowlerFields) {

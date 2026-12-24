@@ -21,6 +21,7 @@ import { CONFIG } from '../config.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { flatIrradiance, shadeRatio, standShade, lightOf } from './lighting.js';
 import { SUN_BLOCKERS } from './stadium.js';
+import { flipAreas } from './mirror.js';
 
 const CZ = PITCH.centerZ;
 const MACRO_N = 2048, MACRO_S = 172;                 // texels, metres (the square the macro map covers, centred on the pitch)
@@ -580,6 +581,7 @@ function ropeTexture() {
   g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(0, 122, 1024, 6);     // grubby foot
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, 8, 8);                   // the discs' white
   const t = new THREE.CanvasTexture(c);
+  flipAreas(t, panels.map((_, i) => [i * 256, 64, 256, 64]));        // (they read in a left-hander's game too: mirror.js)
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping;
   t.anisotropy = 4;

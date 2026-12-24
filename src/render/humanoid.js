@@ -825,6 +825,8 @@ function sharedUniforms() {
     uGlyph: { value: ATLAS.glyph.clone() }, uMakerUV: { value: ATLAS.maker.clone() },
     uDetail: { value: 1 },        // quality.js: 0 skips the cloth's procedural folds and their bump (every figure)
   };
+  // (seen in a mirror, a left-hander's game, the badge is still over the heart and the maker's mark on the other side)
+  onMirror((on) => { const s = on ? -1 : 1, S = SHARED; S.uCrestAt.value.x = s * Math.abs(S.uCrestAt.value.x); S.uMakerAt.value.x = -s * Math.abs(S.uMakerAt.value.x); });
   return SHARED;
 }
 const KIT_GLSL_COMMON = /* glsl */`
@@ -2526,9 +2528,11 @@ export class Humanoid {
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, 0);
     c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, 0); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
-    { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
-    for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
-    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value; M[o + 66] = this.shaded;
+    // (in a left-hander's game the digits and the letters in the other order: each is turned in the atlas, playerLook.js)
+    const back = MIRROR.on, n = u.uNum.value, two = back && n.x >= 0, len = u.uNameLen.value;
+    { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = two ? n.y : n.x; }
+    for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[back && i < len ? len - 1 - i : i];
+    M[o + 64] = two ? n.x : n.y; M[o + 65] = u.uGrip.value; M[o + 66] = this.shaded;
   }
 
   // Route every matrix refresh of this figure through update() (see there), and skin from
@@ -2729,6 +2733,7 @@ export class Humanoid {
 // All actor shadows (sun shadows shaped by the bones + foot contact): one
 // instanced draw, render/shadows.js.
 import { ShadowPool } from './shadows.js';
+import { MIRROR, onMirror } from '../game/hands.js';
 export { ShadowPool };
 
 // Aim a bone's -Y axis along a world direction.
@@ -2865,6 +2870,7 @@ function setBoneWorld(bone, x, y, z) {
   bone.quaternion.copy(_pq).multiply(_hq);
 }
 Humanoid.all = [];
+onMirror(() => { for (const h of Humanoid.all) h.lookChanged(); });
 Humanoid.lodNear = 13;          // m: full detail inside this (the quality level sets it; render/quality.js)
 Humanoid.eye = null;            // your eyes (world; NearCull.update keeps it: the game's eye, the replay's or a ceremony's camera)
 Humanoid.frame = 0;

@@ -18,6 +18,8 @@
 import * as THREE from 'three';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { drawCrest } from './crests.js';
+import { MIRROR } from '../game/hands.js';
+import { flipAreas, flipParts } from './mirror.js';
 
 // ------------------------------------------------------------------ teams
 // Kit slots: kit1 shirt, kit2 trim / lettering, kit3 headgear, kit4 trousers,
@@ -128,6 +130,7 @@ export function lookFor(seed, team, role = 'player', kind = '') {
 // Rectangles in canvas pixels (x, y, w, h), y down; converted to uv rects for the shader.
 const AT = 1024;
 export const GLYPH = { x: 0, y: 0, w: 64, h: 96, cols: 16 };
+const LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.';
 const CREST = [[0, 288, 256, 256], [256, 288, 256, 256], [512, 288, 256, 256]];
 const MAKER = [768, 288, 256, 128];
 const SPONSOR = [[0, 544, 512, 128], [512, 544, 512, 128]];
@@ -156,7 +159,7 @@ export function dressSides(home, away) {
     Object.assign(K, { side: T }, T.kit);
     changed = true;
     const g = TEX && TEX.decal.image && TEX.decal.image.getContext && TEX.decal.image.getContext('2d');
-    if (g && g.fillRect) paintSide(g, i);
+    if (g && g.fillRect) { paintSide(g, i); if (MIRROR.on) flipParts(TEX.decal.image, [CREST[i], SPONSOR[i]]); }
   });
   if (changed && TEX) TEX.decal.needsUpdate = true;
   return changed;
@@ -170,7 +173,7 @@ function drawAtlas() {
   g.clearRect(0, 0, AT, AT);
   // Lettering: heavy, slightly condensed block characters. Fill in red, the
   // outline (fill + a rim) in green, so the shader picks both colours.
-  const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.';
+  const chars = LETTERS;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (let i = 0; i < chars.length; i++) {
     const cx = (i % GLYPH.cols) * GLYPH.w + GLYPH.w / 2, cy = Math.floor(i / GLYPH.cols) * GLYPH.h + GLYPH.h / 2;
@@ -344,7 +347,9 @@ export function lookTextures(F) {
   face.magFilter = THREE.LinearFilter; face.minFilter = THREE.LinearMipmapLinearFilter;
   face.generateMipmaps = true; face.anisotropy = 4;
   face.needsUpdate = true;
-  const decal = new THREE.CanvasTexture(drawAtlas());
+  // (in a left-hander's game every letter, badge and sponsor is turned about its own middle: mirror.js; the order of the
+  // letters and the digits on a back: Humanoid.writeLook)
+  const decal = flipAreas(new THREE.CanvasTexture(drawAtlas()), [...Array.from({ length: LETTERS.length }, (_, i) => [(i % GLYPH.cols) * GLYPH.w, Math.floor(i / GLYPH.cols) * GLYPH.h, GLYPH.w, GLYPH.h]), ...CREST, ...SPONSOR]);
   decal.colorSpace = THREE.SRGBColorSpace;
   decal.minFilter = THREE.LinearMipmapLinearFilter; decal.anisotropy = 4;
   decal.wrapS = decal.wrapT = THREE.ClampToEdgeWrapping;

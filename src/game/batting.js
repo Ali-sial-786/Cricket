@@ -42,7 +42,8 @@ const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
-import { releaseX, calledAs } from './aiBowler.js';
+import { releaseX, calledAs, spinName } from './aiBowler.js';
+import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
@@ -149,6 +150,7 @@ export class BattingSession {
   enter() {
     const g = this.game;
     g.setEnd('batting');
+    if (this.innings) this.innings.left = MIRROR.on;       // (played left-handed: its wagon wheel, broadcast.js)
     g.machine.setVisible(this.bowler === 'machine');
     g.machine.setRelease(g.settings.machine.release);
     g.machine.setCue(0);
@@ -191,7 +193,7 @@ export class BattingSession {
   }
 
   footer() {
-    if (this.game.input.xr) return this.field ? 'X run · Y back · hold L-trigger dive · stick click: menu' : 'X: next ball · left stick click: menu · hold left grip: recenter';
+    if (this.game.input.xr) return said(this.field ? 'X run · Y back · hold L-trigger dive · stick click: menu' : 'X: next ball · left stick click: menu · hold left grip: recenter');
     return this.field ? 'Space run · G back · V dive · Shift step out · S sweep · Esc menu' : 'Mouse: bat · Space: next ball · Shift step out · S sweep · Esc menu';
   }
 
@@ -1057,7 +1059,7 @@ export class BattingSession {
       const s = this.stats;
       score = `${s.balls} ball${s.balls === 1 ? '' : 's'}`;
       const m = g.settings.machine, timed = s.time + s.early + s.late;
-      sub = `Machine: ${Math.round(m.paceKmh)} km/h · ${lengthName(m.length)} · ${lineName(m.line)}${m.swing ? (m.swing > 0 ? ' · out-swing' : ' · in-swing') : ''}${m.seam ? ' · seam' : ''}${m.spinType !== 'none' ? ` · ${m.spinType}-spin` : ''}`;
+      sub = `Machine: ${Math.round(m.paceKmh)} km/h · ${lengthName(m.length)} · ${lineName(m.line)}${m.swing ? (m.swing > 0 ? ' · out-swing' : ' · in-swing') : ''}${m.seam ? ' · seam' : ''}${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''}`;
       g.ui.setBoard(['NETS', `${score} · ${s.fours}×4 · ${s.sixes}×6`, `Middled ${s.middled} · edges ${s.edges} · bowled ${s.bowled}`, timed ? `On time ${s.time} · early ${s.early} · late ${s.late}` : `Best carry ${Math.round(s.bestCarry)} m`]);
       g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), drs: '' });
     }

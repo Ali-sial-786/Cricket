@@ -175,10 +175,10 @@ export function mapRelease({ releasePos, handVel, handAngVel, palmDir = null, sw
     } else if (stock === 'off') {                                        // no roll, or a leg-spinner's roll
       name = 'arm ball'; kmh = Math.min(bowler.pace[1], kmh * 1.06);
       swing = 0.3;                                                       // drifts on with the arm
-      if (rollDir) note = 'An off-spinner cannot bowl a leg-break: arm ball';
+      if (rollDir) note = 'Off the fingers it does not turn that way: arm ball';
     } else if (rollDir) {                                                // leg-spinner rolling it the off-spinner's way
       spinType = 'top'; spinAmount = rolled; name = 'top-spinner';
-      note = 'A leg-spinner cannot bowl an off-break: top-spinner';
+      note = 'Out of the wrist it does not turn that way: top-spinner';
     } else {
       name = 'slider'; kmh = Math.min(bowler.pace[1], kmh * 1.05);
     }

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 
 import { C, font, rr, surface, shadow, vgrad, hgrad, drawIcon, chip } from './theme.js';
 import { oneFont, SHAPE_PX } from './oneFont.js';
+import { flipPlane } from '../render/mirror.js';
 
 export const FONT = font;
 export const UI_OVERFLOW = [];
@@ -120,7 +121,7 @@ export class CanvasPanel {
     this.tex.generateMipmaps = false;
     this.tex.minFilter = THREE.LinearFilter;
     this.mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
+      flipPlane(new THREE.PlaneGeometry(width, height)),
       new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, toneMapped: false, fog }),
     );
     // (fog: a panel by the player is never 140 m away, where the haze starts; the stadium screen can be)

@@ -10,6 +10,7 @@ import { reportOverflow } from './panel.js';
 import { RING_R, isOut } from '../game/fields.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
+import { MIRROR, onMirror } from '../game/hands.js';
 
 const W = 464, H = 556, PPM = 430;       // (a pixel here is as large to your eye as one of the score panel's: broadcast.js HUD_MIN)
 const R = 204, CX = W / 2, CY = 78 + R;  // the rope on it
@@ -24,6 +25,7 @@ export class FieldMap {
     this.d = null;                 // what is on it: { men, label, powerplay, note, team, you }
     this.last = null;              // the last hit: { x, z, runs, out }
     this.on = false;
+    onMirror(() => this.draw());
   }
 
   // The field for the next ball. men: [{ x, z, keeper, bowler, from: { x, z } | null }] (from: where he stood till now);
@@ -71,7 +73,7 @@ function drawMap(g, d, shot) {
   caps(g, d.label.toUpperCase(), 22, 42, 38, C.text, { weight: 900, track: 0.02, maxW: W - 22 - 20 - cw - 12 });
 
   const f = d.you === 'bowl' ? -1 : 1, CZ = PITCH.centerZ;
-  const X = (x) => CX + f * x * K, Y = (z) => CY + f * (z - CZ) * K;
+  const fx = MIRROR.on ? -f : f, X = (x) => CX + fx * x * K, Y = (z) => CY + f * (z - CZ) * K;       // (a left-hander sees the ground in a mirror: game/hands.js)
   // the turf, mown in bands; the rope; the circle; the pitch
   g.save();
   g.beginPath(); g.arc(CX, CY, R, 0, Math.PI * 2); g.fillStyle = '#2f7d45'; g.fill(); g.clip();

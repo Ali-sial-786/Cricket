@@ -504,7 +504,7 @@ export function drawResultBody(g, rect, { inn = null, lines = [] } = {}) {
   const shots = wagonShots(inn.log);
   let wheelDone = !shots.length;
   const wTop = yy + rh + 12, wFree = y + h - wTop;
-  if (!wheelDone && wFree >= WHEEL_MIN) { drawWheelBlock(g, x + 6, wTop, lw - 12, wFree, shots); wheelDone = true; }
+  if (!wheelDone && wFree >= WHEEL_MIN) { drawWheelBlock(g, x + 6, wTop, lw - 12, wFree, shots, inn.left); wheelDone = true; }
   // Bowling figures.
   let ry = y;
   caps(g, 'BOWLING', rx, ry + 17, 20, C.accent);
@@ -546,7 +546,7 @@ export function drawResultBody(g, rect, { inn = null, lines = [] } = {}) {
     }
     ry += rD + 14;
   }
-  if (!wheelDone && y + h - ry >= WHEEL_MIN_STACKED) drawWheelBlock(g, rx, ry, rw, y + h - ry, shots, true);
+  if (!wheelDone && y + h - ry >= WHEEL_MIN_STACKED) drawWheelBlock(g, rx, ry, rw, y + h - ry, shots, inn.left, true);
 }
 
 // ---------------------------------------------------------------- the wagon wheel
@@ -555,11 +555,11 @@ const WHEEL_MIN_STACKED = 142;   // (in the narrow column, its key under it)
 // A wheel and its key in a box (x, y, w, h): the ground from above, the bowler's end at the top, a line from the
 // striker's end to where each scoring shot went (to the rope for a boundary; 1-3 runs part of the way, longer for
 // more), coloured as the ball dots are. stacked: the key under the wheel (a narrow column), else beside it.
-function drawWheelBlock(g, x, y, w, h, shots, stacked = false) {
+function drawWheelBlock(g, x, y, w, h, shots, left, stacked = false) {
   const keyH = stacked ? 30 : 0;
   const R = Math.max(50, Math.min(stacked ? (w - 8) / 2 : 118, (h - keyH - 8) / 2));
   const cx = stacked ? x + w / 2 : x + R + 4, cy = y + R + 2;
-  drawWheel(g, cx, cy, R, shots);
+  drawWheel(g, cx, cy, R, shots, left);
   const n = (f) => shots.filter(f).length;
   const sixes = n((s) => s.boundary === 6), fours = n((s) => s.boundary === 4), rest = shots.length - sixes - fours;
   // (only the kinds there were: a '0 × 6' row read as a fault, REVIEW16 D4; none at all says so)
@@ -587,7 +587,8 @@ function drawWheelBlock(g, x, y, w, h, shots, stacked = false) {
   }
 }
 
-export function drawWheel(g, cx, cy, R, shots) {
+// left: the innings of left-handed batters (game/hands.js), whose off side is on the left from behind them.
+export function drawWheel(g, cx, cy, R, shots, left = false) {
   g.save();
   g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2);
   g.fillStyle = 'rgba(70,150,90,0.22)'; g.fill();
@@ -599,7 +600,7 @@ export function drawWheel(g, cx, cy, R, shots) {
   // (fours and sixes over the rest)
   const order = shots.slice().sort((a, b) => (a.boundary || 0) - (b.boundary || 0));
   for (const s of order) {
-    const dx = Math.sin(s.a), dy = -Math.cos(s.a);
+    const dx = left ? -Math.sin(s.a) : Math.sin(s.a), dy = -Math.cos(s.a);
     // (to the rope along this bearing from the striker's end: |S + t D| = R)
     const ox = sx - cx, oy = sy - cy, b = ox * dx + oy * dy, t = -b + Math.sqrt(Math.max(0, b * b - (ox * ox + oy * oy - R * R)));
     const f = s.boundary ? 1 : Math.min(0.85, 0.3 + 0.16 * s.runs);

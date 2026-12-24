@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Vec3, Quat, Pose, angularVelocityFromQuats, clamp, smoothstep, curve } from '../physics/math.js';
 import { CONFIG } from '../config.js';
+import { MIRROR, other, mirrorPose, mirrorSpin, mirrorMatrix } from '../game/hands.js';
 
 class Button {
   constructor() { this.pressed = false; this.value = 0; this.down = false; this.up = false; this.muted = false; }
@@ -111,6 +112,13 @@ export const MOTION_GAP = 0.25;    // s between samples: more than this and the 
 
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 const _rq = new THREE.Quaternion(), _v = new THREE.Vector3(), _rqv = new Quat();
+// Where a controller is in the world (o: its grip or its ray, a child of the rig); in a left-hander's game its place in the
+// mirror (game/hands.js): the left one is the game's right hand, and moved to your right it goes to the game's left.
+function worldPose(o, rig, out) {
+  if (MIRROR.on) { mirrorMatrix(_m.copy(o.matrix).elements); _m.premultiply(rig.matrixWorld).decompose(_p, _q, _s); } else o.matrixWorld.decompose(_p, _q, _s);
+  out.p.set(_p.x, _p.y, _p.z);
+  out.q.set(_q.x, _q.y, _q.z, _q.w);
+}
 
 export class InputManager {
   constructor(renderer, rig, camera, dom) {
@@ -136,6 +144,26 @@ export class InputManager {
 
   get xr() { return this.mode === 'xr'; }
 
+  // The controller you hold in the hand that is c's in the game (in a left-hander's game the other one).
+  slotOf(c) { const hand = other(c.hand); return this.slots.find((s) => s.source && s.source.handedness === hand); }
+
+  // The game has just gone over to the mirror, or back (game/hands.js): what it knows of where you are is told round, and the
+  // hands have changed places -- a trigger still held (the one that chose it in the menu) is not one pressed anew by the other.
+  changeHands() {
+    mirrorPose(this.headRef.p, this.headRef.q);
+    if (this.mode !== 'xr') return;
+    const L = this.left, R = this.right;
+    [L.buttons, R.buttons] = [R.buttons, L.buttons];
+    for (const c of [L, R]) {
+      c.resetMotion(); c.stick.x = c.stick.y = 0;
+      for (const b of Object.values(c.buttons)) b.swallow();
+      const slot = this.slotOf(c);
+      c.source = slot ? slot.source : null; c.connected = c.seen = c.tracked = !!slot;
+      if (slot) { slot.grip.matrix.decompose(_p, _q, _s); c.gripRef.p.set(_p.x, _p.y, _p.z); c.gripRef.q.set(_q.x, _q.y, _q.z, _q.w); if (MIRROR.on) mirrorPose(c.gripRef.p, c.gripRef.q); }
+    }
+    this.refreshHeadWorld();
+  }
+
   // Recompute the world head and controller poses from the reference-space
   // ones (after the rig moved: crease stick, charging, turning, recentering),
   // so the bat and your figure are posed this frame from where the rig is now,
@@ -150,7 +178,7 @@ export class InputManager {
     this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
     for (const c of [this.left, this.right]) {
       if (!c.connected || !c.seen) continue;
-      const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
+      const slot = this.slotOf(c);
       if (!slot) continue;
       if (!c.tracked) {              // (the headset has lost sight of it: it goes on with you, held where it was last)
         _p.set(c.gripRef.p.x, c.gripRef.p.y, c.gripRef.p.z).applyMatrix4(this.rig.matrixWorld);
@@ -159,12 +187,8 @@ export class InputManager {
         c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
         continue;
       }
-      slot.grip.matrixWorld.decompose(_p, _q, _s);
-      c.gripPose.p.set(_p.x, _p.y, _p.z);
-      c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
-      slot.ray.matrixWorld.decompose(_p, _q, _s);
-      c.rayPose.p.set(_p.x, _p.y, _p.z);
-      c.rayPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      worldPose(slot.grip, this.rig, c.gripPose);
+      worldPose(slot.ray, this.rig, c.rayPose);
     }
   }
 
@@ -184,9 +208,10 @@ export class InputManager {
         const ref = this.renderer.xr.getReferenceSpace();
         const vp = frame && ref ? frame.getViewerPose(ref) : null;
         if (vp) {
-          const tp = vp.transform.position, to = vp.transform.orientation;
-          this.headRef.p.set(tp.x, tp.y, tp.z);
-          this.headRef.q.set(to.x, to.y, to.z, to.w);
+          const P = this.headRef;
+          { const { position: a, orientation: b } = vp.transform; P.p.set(a.x, a.y, a.z); P.q.set(b.x, b.y, b.z, b.w); }
+          if (MIRROR.on) mirrorPose(P.p, P.q);
+          const tp = P.p, to = P.q;
           _p.set(tp.x, tp.y, tp.z).applyMatrix4(this.rig.matrixWorld);
           this.rig.getWorldQuaternion(_rq);
           _q.set(to.x, to.y, to.z, to.w).premultiply(_rq);
@@ -212,7 +237,7 @@ export class InputManager {
     this.rig.getWorldQuaternion(_rq);
     const useXR = CONFIG.bat.velocitySource !== 'pose';
     for (const c of [this.left, this.right]) {
-      const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
+      const slot = this.slotOf(c);
       if (!slot) {
         if (c.connected) c.releaseButtons();
         c.connected = false; c.source = null;
@@ -225,22 +250,21 @@ export class InputManager {
       c.tracked = slot.grip.visible !== false;
       if (!c.tracked) { c.linVel.set(0, 0, 0); c.angVel.set(0, 0, 0); c.hasXRVel = false; c.resetMotion(); c.releaseButtons(); continue; }
       c.seen = true;
-      slot.grip.matrixWorld.decompose(_p, _q, _s);
-      c.gripPose.p.set(_p.x, _p.y, _p.z);
-      c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      worldPose(slot.grip, this.rig, c.gripPose);
       slot.grip.matrix.decompose(_p, _q, _s);
       c.gripRef.p.set(_p.x, _p.y, _p.z);
       c.gripRef.q.set(_q.x, _q.y, _q.z, _q.w);
-      slot.ray.matrixWorld.decompose(_p, _q, _s);
-      c.rayPose.p.set(_p.x, _p.y, _p.z);
-      c.rayPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      if (MIRROR.on) mirrorPose(c.gripRef.p, c.gripRef.q);
+      worldPose(slot.ray, this.rig, c.rayPose);
       const g = slot.grip;
       const xrVel = useXR && g.hasLinearVelocity && g.hasAngularVelocity;
       c.hasXRVel = !!xrVel;
       if (xrVel) {
-        _v.copy(g.linearVelocity).applyQuaternion(_rq);
+        _v.copy(g.linearVelocity); if (MIRROR.on) _v.x = -_v.x;
+        _v.applyQuaternion(_rq);
         c.linVel.set(_v.x, _v.y, _v.z);
-        _v.copy(g.angularVelocity).applyQuaternion(_rq);
+        _v.copy(g.angularVelocity); if (MIRROR.on) mirrorSpin(_v);
+        _v.applyQuaternion(_rq);
         c.angVel.set(_v.x, _v.y, _v.z);
       }
       _rqv.set(_rq.x, _rq.y, _rq.z, _rq.w);
@@ -259,6 +283,7 @@ export class InputManager {
         const ax = gp.axes || [];
         c.stick.x = ax.length >= 4 ? ax[2] : (ax[0] || 0);
         c.stick.y = ax.length >= 4 ? ax[3] : (ax[1] || 0);
+        if (MIRROR.on) c.stick.x = -c.stick.x;
       }
     }
   }
@@ -334,6 +359,9 @@ export class DesktopControls {
     return false;
   }
   held(code) { return this.keys.has(code); }
+  // Where the pointer is across the picture, for the bat and the bowling arm: + is the game's off side, in a left-hander's game
+  // (seen in a mirror: game/hands.js) on the left. (The menus' pointer is a ray through the picture as it is: mouseRay.)
+  get across() { return MIRROR.on ? -this.nx : this.nx; }
   endFrame() { if (this.pressedKeys.size) this.pressedKeys.clear(); }   // (clear() makes a new table: only when there is something)
 
   mouseRay(o, d) {
@@ -353,7 +381,7 @@ export class DesktopControls {
     L.buttons.a.set(this.held('Space') || this.held('Enter'));                              // X: next ball / RUN
     L.buttons.b.set(this.held('KeyV'));                                                     // Y: dive
     L.buttons.stick.set(this.held('Escape') || this.held('KeyM'));                          // stick click: menu
-    L.stick.x = (this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0);
+    L.stick.x = ((this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0)) * (MIRROR.on ? -1 : 1);
     L.stick.y = (this.held('ArrowDown') ? 1 : 0) - (this.held('ArrowUp') ? 1 : 0);
     R.buttons.a.set(this.held('KeyZ'));
     R.buttons.b.set(this.held('KeyX'));
@@ -384,7 +412,7 @@ export class DesktopControls {
     const dt = this._lastT != null ? Math.max(0, t - this._lastT) : 0;
     this._lastT = t;
     const k = dt > 0 ? 1 - Math.exp(-dt / 0.015) : 1;
-    this.sx = this.sx == null ? this.nx : this.sx + (this.nx - this.sx) * k;
+    this.sx = this.sx == null ? this.across : this.sx + (this.across - this.sx) * k;
     this.sy = this.sy == null ? this.ny : this.sy + (this.ny - this.sy) * k;
     let alpha = this.swung(clamp(-this.sy, -1, 1) * 2.15, dt);      // up = backlift, down = follow-through
     this.lifting = this.angV < 0.5;                       // (whatever else it does: not a swing at the ball, BattingSession.bodyState())
@@ -476,7 +504,7 @@ export class DesktopControls {
   // arm through. Facing +Z (bowling end).
   bowlPose(R) {
     const phi = -clamp(this.ny, -1, 1) * 2.2 + 0.2;       // radians from vertical
-    const yaw = clamp(this.nx, -1, 1) * 0.14;
+    const yaw = clamp(this.across, -1, 1) * 0.14;
     const L = 0.72;
     const s = this.bowlShoulder;
     const lx = 0, ly = Math.cos(phi) * L, lz = Math.sin(phi) * L;

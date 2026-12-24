@@ -10,6 +10,7 @@
 // once it has gone behind it.
 import { frameAt, passOf } from '../game/edgeTrack.js';
 import { CONFIG } from '../config.js';
+import { MIRROR } from '../game/hands.js';
 
 const TELE = 7;             // m: the front-on camera's distance (perspective: a long lens)
 const VIEW_W = 0.5;         // m across the picture
@@ -58,15 +59,16 @@ function withPose(f) {
 export function cameraView(log, trace, cam, dims = batDims()) {
   const S = cam.w / VIEW_W, ox = cam.x + cam.w / 2, oy = cam.y + cam.h / 2;
   const f = log && log.frames.length ? withPose(frameAt(log, trace.tc)) : null;
-  if (!f) return { cx: 0, cy: 0.4, z0: -1.2, S, ox, oy };
+  const Sx = MIRROR.on ? -S : S;                    // (a left-hander's off side is on the right from there: game/hands.js)
+  if (!f) return { cx: 0, cy: 0.4, z0: -1.2, S, Sx, ox, oy };
   const bp = batPoint(f, Math.max(-dims.hx, Math.min(dims.hx, f.lx)), Math.max(dims.toeY + 0.05, Math.min(dims.shoulderY - 0.05, f.ly)), 0);
-  return { cx: f.x + (bp.x - f.x) * 0.45, cy: f.y + (bp.y - f.y) * 0.45, z0: bp.z, S, ox, oy };
+  return { cx: f.x + (bp.x - f.x) * 0.45, cy: f.y + (bp.y - f.y) * 0.45, z0: bp.z, S, Sx, ox, oy };
 }
 
 // Where a world point is in the picture: [x, y, scale].
 export function project(view, x, y, z) {
   const k = TELE / Math.max(1, TELE + (z - view.z0));
-  return [view.ox - (x - view.cx) * view.S * k, view.oy - (y - view.cy) * view.S * k, k];
+  return [view.ox - (x - view.cx) * view.Sx * k, view.oy - (y - view.cy) * view.S * k, k];
 }
 
 function rr(g, x, y, w, h, r) {

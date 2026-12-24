@@ -3,9 +3,11 @@
 //
 // hint = { hand: 'L' | 'R', button: 'trigger' | 'grip' | 'a' | 'b' | 'ab' | 'stick' |
 //          'stickX' | 'stickY' | 'click', label: 'RUN', sub: 'press X', key: 'Space' }
-// (On the left controller 'a' / 'b' are drawn as X / Y.)
+// (On the left controller 'a' / 'b' are drawn as X / Y. All of it as for a right-hander: a left-hander's is the other
+// controller, and its names, as it is drawn: hands.js.)
 import { fillFit } from './panel.js';
 import { font } from './theme.js';
+import { other, said } from '../game/hands.js';
 
 const LIT = '#ffc93c', LIT_GLOW = 'rgba(255,211,77,0.55)';
 const BODY = '#232a33', EDGE = '#8a96a3', DIM = '#46505c', TXT = '#e8eef5';
@@ -25,9 +27,9 @@ function glow(g, on) {
   g.shadowBlur = on ? 18 : 0;
 }
 
-// Front view of a Touch Plus controller, fitted in a box of size s, centred at (cx, cy).
-export function drawController(g, cx, cy, s, hand, button) {
-  const L = hand === 'L', m = L ? -1 : 1;           // mirror the left one
+// Front view of a Touch Plus controller, fitted in a box of size s, centred at (cx, cy). (left: drawn for a left-hander)
+export function drawController(g, cx, cy, s, hand, button, left) {
+  const L = other(hand, left) === 'L', m = L ? -1 : 1;           // mirror the left one
   const on = (b) => button === b || (button === 'ab' && (b === 'a' || b === 'b'));
   g.save();
   g.translate(cx, cy);
@@ -143,7 +145,7 @@ export function drawHintCard(g, x, y, w, h, hint, desktop) {
   g.fillStyle = TXT; g.textAlign = 'center'; g.textBaseline = 'middle';
   fillFit(g, hint.label, x + w / 2, y + h * 0.77, w - 20, 900, h * 0.13, 14, 'hints');
   g.fillStyle = '#a9b8ca';
-  fillFit(g, desktop && hint.key ? `key ${hint.key}` : hint.sub || '', x + w / 2, y + h * 0.9, w - 20, 600, h * 0.08, 12, 'hints');
+  fillFit(g, desktop && hint.key ? `key ${hint.key}` : said(hint.sub || ''), x + w / 2, y + h * 0.9, w - 20, 600, h * 0.08, 12, 'hints');
   g.restore();
 }
 

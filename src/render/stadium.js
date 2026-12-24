@@ -20,6 +20,8 @@ import { buildFoliage } from './trees.js';
 import { CONFIG } from '../config.js';
 import { KIND } from './crowd.js';
 import { houseLight, spillLight, lightOf } from './lighting.js';
+import { onMirror } from '../game/hands.js';
+import { flipAreas } from './mirror.js';
 
 const D = Math.PI / 180;
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -198,6 +200,7 @@ function stadiumAtlas() {
   };
   px(g);
   const t = new THREE.CanvasTexture(cc);
+  flipAreas(t, Array.from({ length: 8 }, (_, k) => [k * 128, BAND.BANNER[0] - 4, 128, BAND.BANNER[1] - BAND.BANNER[0] + 4]));      // (each banner reads in a left-hander's game too: mirror.js)
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
   t.anisotropy = 4;
@@ -1289,14 +1292,14 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
   // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
   // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
   const dark = new THREE.Color(BEHIND_ARM), rim = new THREE.Color(FASCIA).multiplyScalar(0.9);     // (the fascia round the ribbon, as lit)
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uMsgMap: { value: messageAtlas() }, uMsg: { value: new THREE.Vector3(0, 0, 0) }, uMsgA: { value: new THREE.Color(0xffffff) }, uMsgB: { value: new THREE.Color(0x000000) }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uBright: { value: 1 }, uPane: { value: 0 }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uMsgMap: { value: messageAtlas() }, uMsg: { value: new THREE.Vector3(0, 0, 0) }, uMsgA: { value: new THREE.Color(0xffffff) }, uMsgB: { value: new THREE.Color(0x000000) }, uFlip: { value: new THREE.Vector2() }, uSide: { value: 1 }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uBright: { value: 1 }, uPane: { value: 0 }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; uniform float uPane; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
+      uniform vec2 uFlip; uniform float uPane; uniform float uSide; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
       void main() {
-        vAng = atan(position.x, position.z);
+        vAng = atan(position.x * uSide, position.z);       // (uSide: -1 in a left-hander's game, where the ground is seen the other way round: mirror.js)
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
         vB = aLed.y; vScr = aScr; vRib = step(1.5, aLed.x);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -1328,7 +1331,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
         #include <fog_fragment>
       }`,
   });
-  const pos = [], uv = [], led = [], idx = [];
+  const pos = [], uv = [], led = [], idx = [], turned = [];        // (turned: each corner's u in a left-hander's game: every ad turned about its own middle)
   // A panel shows exactly one ad (u over a quarter of the texture), in a few
   // flat strips for the curve; the slide moves u on by a quarter, inside its row.
   const panel = (r, y0, y1, a0, a1, row, ad, which, bright) => {
@@ -1338,6 +1341,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
       pos.push(Math.sin(A0) * r, y0, Math.cos(A0) * r, Math.sin(A1) * r, y0, Math.cos(A1) * r, Math.sin(A1) * r, y1, Math.cos(A1) * r, Math.sin(A0) * r, y1, Math.cos(A0) * r);
       const u0 = (ad + 1 - k / n) / 4, u1 = (ad + 1 - (k + 1) / n) / 4;       // decreasing with angle: reads left to right from inside
       uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      for (const u of [u0, u1, u1, u0]) turned.push((2 * ad + 1) / 4 - u);
       for (let j = 0; j < 4; j++) led.push(which, bright);
       idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     }
@@ -1356,7 +1360,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
   const boards = pos.length / 3;
   for (const [q, v] of panes) {
     const b = pos.length / 3;
-    q.forEach((p, k) => { pos.push(...p); uv.push(k === 1 || k === 2 ? 1 : 0, k > 1 ? 1 : 0); led.push(0, v); });
+    q.forEach((p, k) => { const u = k === 1 || k === 2 ? 1 : 0; pos.push(...p); uv.push(u, k > 1 ? 1 : 0); turned.push(u); led.push(0, v); });
     // (seen from the field: wound so that it faces the middle)
     const nx = (q[1][1] - q[0][1]) * (q[2][2] - q[0][2]) - (q[1][2] - q[0][2]) * (q[2][1] - q[0][1]), nz = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
     if (nx * q[0][0] + nz * q[0][2] < 0) idx.push(b, b + 1, b + 2, b, b + 2, b + 3); else idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
@@ -1370,6 +1374,11 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
   geo.computeBoundingSphere();
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'led';
+  onMirror((on) => {
+    const a = mesh.geometry.attributes.uv;                      // (after the boards' corners the big screen's, once it is with them)
+    for (let i = 0; i < a.count; i++) { const u = a.getX(i); if (i < turned.length) { a.setX(i, turned[i]); turned[i] = u; } else a.setX(i, 1 - u); }
+    a.needsUpdate = true; uniforms.uSide.value = on ? -1 : 1;
+  });
   // Every 30 s the ads slide on by one (0.8 s); the ribbon a quarter-cycle later.
   const step = (t, off) => { const c = (t + off) / 30, k = Math.floor(c), f = (c - k) * 30; return (k + smooth(29.2, 30, f)) / 4; };
   // The stadium screen (ui.js, a canvas panel) joins this draw: its quad in the boards' frame, its

@@ -10,7 +10,7 @@ import { Scorecard } from './scorecard.js';
 import { SQUADS } from './squad.js';
 import { packGame } from './matchSave.js';
 import { TEAMS } from './teams.js';
-import { AIBowler } from './aiBowler.js';
+import { AIBowler, spinName } from './aiBowler.js';
 import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
 import { CatchPractice } from './catchPractice.js';
@@ -185,7 +185,7 @@ export function startWithIntro(game, kind) {
   if (kind === 'nets' || kind === 'bowlnets') {
     game.startSessionObj(createSession(game, kind));
     const m = game.settings.machine;
-    const sub = kind === 'nets' ? `Bowling machine ${Math.round(m.paceKmh)} km/h${m.spinType !== 'none' ? ` · ${m.spinType}-spin` : ''} · no fielders, no score` : 'Bowl at the batter · no fielders, no score';
+    const sub = kind === 'nets' ? `Bowling machine ${Math.round(m.paceKmh)} km/h${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''} · no fielders, no score` : 'Bowl at the batter · no fielders, no score';
     C.play('nets', { title: kind === 'nets' ? 'BATTING' : 'BOWLING', sub });
     return;
   }

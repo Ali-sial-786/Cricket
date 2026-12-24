@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { TEAMS } from '../game/teams.js';
 import { SUN_BLOCKERS } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
 import { houseLight, spillLight } from './lighting.js';
+import { flipAreas } from './mirror.js';
 
 const CW = 64, CH = 128, COLS = 16, ROWS = 12;
 const PPM = CH / 1.7;                         // cell = 0.85 m x 1.7 m (75 px/m)
@@ -429,6 +430,7 @@ function crowdAtlasData() {
     for (let k = 0; k < 4; k++) mean[b * 4 + k] = tot ? w[k] / tot : 0.25;
   }
   const t = new THREE.CanvasTexture(c);
+  flipAreas(t, BANNERS.map((_, b) => [NPEOPLE * CW, (SPECIAL.BANNER + b) * CH, CW, CH]));     // (what is written on them, in a left-hander's game: mirror.js)
   t.userData.mean = mean;
   t.premultiplyAlpha = true;
   t.flipY = false;                                 // cell rows counted from the top, as drawn

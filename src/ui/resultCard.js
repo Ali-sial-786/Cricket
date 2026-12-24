@@ -42,7 +42,7 @@ export function drawMatchCard(c, rect, { pair, win = null, superOver = null }) {
     const L = [`${inn.fours} four${inn.fours === 1 ? '' : 's'}`, `${inn.sixes} six${inn.sixes === 1 ? '' : 'es'}`, `${X} extra${X === 1 ? '' : 's'}`];
     if (free >= 92) {
       const Rw = Math.min(56, free / 2 - 6), my = top + free / 2;
-      drawWheel(c, cx + 34 + Rw, my, Rw, wagonShots(inn.log));
+      drawWheel(c, cx + 34 + Rw, my, Rw, wagonShots(inn.log), inn.left);
       L.forEach((t, k) => say(c, t, cx + 60 + 2 * Rw, my + (k - 1) * 30, cw - 2 * Rw - 80, 600, 23, 17, k === 0 ? C.four : k === 1 ? C.six : C.text2));
     } else if (free >= 30) say(c, L.join('  ·  '), cx + 18, top + free / 2, cw - 36, 600, 22, 16, C.text3);
     c.fillStyle = 'rgba(255,255,255,0.14)'; c.fillRect(cx + 16, by - 20, cw - 32, 2);

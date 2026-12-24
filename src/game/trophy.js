@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ballShadowMesh, placePostShadow } from '../render/shadows.js';
 import { HOLD } from '../render/catchHands.js';
+import { flipAreas } from '../render/mirror.js';
 
 const PI = Math.PI, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ease = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
 export const STAND_H = 0.94;         // m: the stand's top
@@ -53,7 +54,8 @@ function standTexture() {
   x.fillStyle = '#e8b93c'; x.fillRect(0, 8, 512, 9); x.fillRect(0, 238, 512, 9);
   x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffe9a8';
   for (const cx of [128, 384]) { x.font = '900 40px Inter, sans-serif'; x.fillText('CREASE', cx, 82); x.fillText('CUP', cx, 124); x.fillStyle = '#e8b93c'; for (const s of [-12, 0, 12]) x.fillRect(cx + s - 3, 156, 6, 52); x.fillRect(cx - 18, 150, 36, 6); x.fillStyle = '#ffe9a8'; }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return flipAreas(t, [[0, 0, 256, 256], [256, 0, 256, 256]]);        // (the name reads in a left-hander's game too: mirror.js)
 }
 
 // Where the cup is with your palms at a and b (either null: not on it). -> { x, y, z of its foot, yaw, roll }

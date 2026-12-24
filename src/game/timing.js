@@ -1,5 +1,6 @@
 import { intoSpeed } from './shotOffered.js';
 import { hypot3, clamp } from '../physics/math.js';
+import { said } from './hands.js';
 // Why a shot went the way it did: was the bat early or late, where on it did
 // the ball come, and when it did not, by how much and which side did it miss.
 // Read from the bat's own track and the ball's path (one sample a frame while
@@ -266,4 +267,4 @@ export const TIPS = {
   high: 'They hit the bat near your hands. Go back, give yourself room',
   low: 'Off the toe each time. Step out to the pitch ({step})',
 };
-export const tipOf = (key, xr) => (TIPS[key] || '').replace('{move}', xr ? 'left stick' : 'arrow keys').replace('{step}', xr ? 'right trigger' : 'Shift');
+export const tipOf = (key, xr) => (TIPS[key] || '').replace('{move}', xr ? said('left stick') : 'arrow keys').replace('{step}', xr ? said('right trigger') : 'Shift');

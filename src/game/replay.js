@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import { font, rr } from '../ui/theme.js';
 import { oneFont } from '../ui/oneFont.js';
 import { Humanoid } from '../render/humanoid.js';
+import { flipPlane } from '../render/mirror.js';
 import { headForward, yawOfForward, wrapAngle } from './calibration.js';
 import { Vec3, hypot2, hypot3 } from '../physics/math.js';
 import { PITCH } from '../physics/pitch.js';
@@ -902,7 +903,7 @@ function buildLabel() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.21, h = w * 120 / 576;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  const m = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(w, h)), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   m.userData = { canvas: c, ctx: oneFont(c.getContext('2d', { willReadFrequently: false })), tex, w, h };     // (redrawn in play: on the GPU, like the panels)
   m.renderOrder = 22;
   m.frustumCulled = false;
@@ -955,7 +956,7 @@ function buildSlowTag() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.13, h = w * 60 / 320;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
+  const m = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(w, h)), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
   m.userData = { w, h };
   m.renderOrder = 22;
   m.frustumCulled = false;

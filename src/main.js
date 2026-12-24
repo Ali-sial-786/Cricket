@@ -19,6 +19,8 @@ import { buildEnvironment } from './render/env.js';
 import { warmUp } from './render/warmup.js';
 import { loadSettings } from './game/settings.js';
 import { firstLight } from './game/season.js';
+import { setMirror, mirroredAt } from './game/hands.js';
+import { mirrorView } from './render/mirror.js';
 
 const container = document.getElementById('app');
 const statusEl = document.getElementById('status');
@@ -64,6 +66,9 @@ const rig = new THREE.Group();
 rig.name = 'playerRig';
 rig.add(camera);
 scene.add(rig);
+// A left-hander's game is this one in a mirror (game/hands.js): known before anything with lettering on it is painted.
+mirrorView(renderer, scene, camera);
+setMirror(mirroredAt(loadSettings(), 'batting'));
 
 // The headset check runs while we load; its answer is shown once we are ready.
 const vrBtn = document.getElementById('enter-vr');

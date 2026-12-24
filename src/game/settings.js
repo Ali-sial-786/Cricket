@@ -24,6 +24,8 @@ export function defaultSettings() {
     difficulty: 'medium',          // easy | medium | hard
     team: 'HK',                    // your side (teams.js), and the one you meet: 'next' (each of the others in turn) or a side
     rival: 'next',
+    batHand: 'right',              // the hand you bat with, and the arm you bowl with (hands.js): right | left
+    bowlArm: 'right',
     machine: { ...DEFAULT_MACHINE },
     autoFeed: true,
     batAngleDeg: 0,                // extra tilt of the bat relative to calibration

@@ -21,7 +21,8 @@ import { Innings, runsText, shotAngle, firstInningsAggression } from './scoring.
 import { FIELDS, YOUR_FIELDS, inPowerplay } from './fields.js';
 import { batProfile, SQUADS } from './squad.js';
 import { pitchNow, pitchLine, wearOf } from './pitches.js';
-import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
+import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh, ballName, ballCalled } from './bowlerTypes.js';
+import { MIRROR, said } from './hands.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
 import { HINTS } from '../ui/controllerHint.js';
@@ -257,6 +258,7 @@ export class BowlingSession {
   enter() {
     const g = this.game;
     g.setEnd('bowling');
+    if (this.innings) this.innings.left = MIRROR.on;       // (played to left-handers: its wagon wheel, broadcast.js)
     g.machine.setVisible(false);
     g.machine.setCue(0);
     g.aiBatter.setDifficulty(g.settings.difficulty);
@@ -313,18 +315,18 @@ export class BowlingSession {
     const g = this.game, run = g.settings.runUp;
     if (g.settings.bowlByFeel) {
       return g.input.xr
-        ? (this.bowler.spinner ? 'Roll the wrist at release · back of the hand = the wrong \'un' : 'Turn the wrist before you bowl (or A/B) = swing · roll at release = cutter · back of hand = slower')
+        ? (this.bowler.spinner ? 'Roll the wrist at release · back of the hand = the wrong \'un' : said('Turn the wrist before you bowl (or A/B) = swing · roll at release = cutter · back of hand = slower'))
         : 'Mouse: hold, sweep down, release · B auto-bowl · Q/E wrist roll (+H back of hand) · Z/X swing · 1–4 bowler';
     }
     if (this.field) { const F = FIELDS[this.fieldKey]; return `Field: ${F.label} · ${F.tip}`; }      // (how to bowl it is on the delivery card)
     return g.input.xr
-      ? `${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go · A / B: delivery`
+      ? said(`${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go · A / B: delivery`)
       : `${run ? 'Hold R to run in · ' : ''}mouse: hold, sweep down, release · Z / X: delivery · B: auto-bowl`;
   }
 
   footer() {
-    if (this.field) return this.game.input.xr ? 'Sticks: aim, look · A/B: delivery · X: field · B: appeal · A: review · Y: menu' : 'Arrows: aim · R: run in · Z/X: delivery · F: field · B: auto-bowl · Esc: menu';
-    return this.game.input.xr ? 'L / R stick: aim / look · A/B: delivery · B appeal · A review · Y: menu' : 'Arrows: aim · R: run in · Z/X: delivery · B: auto-bowl · 1–4: bowler · Esc: menu';
+    if (this.field) return this.game.input.xr ? said('Sticks: aim, look · A/B: delivery · X: field · B: appeal · A: review · Y: menu') : 'Arrows: aim · R: run in · Z/X: delivery · F: field · B: auto-bowl · Esc: menu';
+    return this.game.input.xr ? said('L / R stick: aim / look · A/B: delivery · B appeal · A review · Y: menu') : 'Arrows: aim · R: run in · Z/X: delivery · B: auto-bowl · 1–4: bowler · Esc: menu';
   }
 
   resetEnds() {
@@ -467,7 +469,7 @@ export class BowlingSession {
     g.input.right.pulse(CONFIG.haptics.releaseIntensity, CONFIG.haptics.releaseDurationMs);
     g.sample('whoosh', { gain: 0.5 }) || g.sfx.whoosh(d.speed * 0.5);
     this.path.length = 0; this.shotOffered = true;
-    g.say('release', { type: d.name.split(' ')[0].replace('off-break', 'off_spin').replace('leg-break', 'leg_spin').replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace('seam-up', 'fast'), length: d.fullToss ? 'full_toss' : d.length < 2 ? 'yorker' : d.length > 11 ? 'bouncer' : undefined, pace: d.paceKmh });
+    g.say('release', { type: ballCalled(d.name), length: d.fullToss ? 'full_toss' : d.length < 2 ? 'yorker' : d.length > 11 ? 'bouncer' : undefined, pace: d.paceKmh });
     this.launchT = g.world.time;
     // Where it would pass the stumps (for the one-line summary at the bounce).
     // And at the popping crease (the bouncer limit: the height it would have passed him at).
@@ -498,7 +500,7 @@ export class BowlingSession {
     g.aimMarker.visible = false;
     const run = this.run.enabled ? ` · run-up ${this.run.best.toFixed(1)} m/s (pace ×${this.run.paceFactor.toFixed(2)})` : '';
     // The big line is just the launch speed (always fits); what it was goes underneath.
-    g.ui.setHud({ big: `${Math.round(d.vel.length() * 3.6)} km/h`, bigColor: '#ffffff', last: `${cap(d.name)}${d.spinAmount ? ` · ${Math.round(d.spinAmount * 100)}% spin` : ''}${run}`, detail: '' });
+    g.ui.setHud({ big: `${Math.round(d.vel.length() * 3.6)} km/h`, bigColor: '#ffffff', last: `${cap(ballName(d.name))}${d.spinAmount ? ` · ${Math.round(d.spinAmount * 100)}% spin` : ''}${run}`, detail: '' });
     this.ballPace = d.paceKmh;
     if (d.paceKmh > this.stats.fastest) this.stats.fastest = d.paceKmh;
     if (g.bowlCalibPending) this.calibSamples.push(d.elevDeg);
@@ -960,7 +962,7 @@ export class BowlingSession {
 // d: the delivery; e: the bounce; where: its line.
 export function ballReport(d, e, where) {
   const len = -e.pos.z, dev = e.deviationDeg || 0, name = lengthName(len);
-  const did = [d && cap(d.name), Math.abs(dev) >= 0.5 && `${Math.abs(dev).toFixed(1)}° ${dev > 0 ? 'away' : 'in'}`, e.kept < 0.9 ? 'kept low' : e.kept > 1.07 && 'climbed'].filter(Boolean).join(' · ');
+  const did = [d && cap(ballName(d.name)), Math.abs(dev) >= 0.5 && `${Math.abs(dev).toFixed(1)}° ${dev > 0 ? 'away' : 'in'}`, e.kept < 0.9 ? 'kept low' : e.kept > 1.07 && 'climbed'].filter(Boolean).join(' · ');
   return `${did ? did + '\n' : ''}${cap(name === 'good' ? 'good length' : name)} (${len.toFixed(1)} m) · ${where}`;
 }
 

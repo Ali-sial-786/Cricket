@@ -28,6 +28,7 @@ import { HINTS } from '../ui/controllerHint.js';
 import { trackLbw, umpireDecision, reviewOutcome, lawOut, isMarginal } from './lbw.js';
 import { shouldAppeal } from './bowlingRules.js';
 import { hypot2 } from '../physics/math.js';
+import { other } from './hands.js';
 import {
   ContactLog, edgeTruth, edgeEvidence, edgeInvolved, umpireCaught, umpireHearsEdge, fieldersAppeal,
   appealWorthy, edgeQuestion, caughtReview, aiWillReview, EDGE,
@@ -289,7 +290,7 @@ export class LbwFlow {
         g.hint([HINTS.appeal], 0.4);
         if (!this.windowTold) {
           this.windowTold = true;
-          g.ui.prompt(`No appeal — ${g.input.xr ? 'B' : 'X'} to appeal`, APPEAL.window - 0.2, '#cfe3f5');
+          g.ui.prompt(`No appeal — ${g.input.xr ? other('B') : 'X'} to appeal`, APPEAL.window - 0.2, '#cfe3f5');
           g.ui.setHud({ big: 'Appeal?', bigColor: '#cfe3f5', detail: '' });
         }
       }

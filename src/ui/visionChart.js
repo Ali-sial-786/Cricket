@@ -2,6 +2,7 @@
 // easiest to judge), letters falling in size, a clock dial for astigmatism (the lines along your
 // axis look sharpest), fine stripes and a cricket ball. Tune your settings until it reads best.
 import * as THREE from 'three';
+import { flipPlane } from '../render/mirror.js';
 
 export function buildVisionChart() {
   const W = 1024, H = 1024;
@@ -41,7 +42,7 @@ export function buildVisionChart() {
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  const mesh = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(0.9, 0.9)), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
   mesh.name = 'visionChart';
   mesh.visible = false;
   mesh.renderOrder = 29;

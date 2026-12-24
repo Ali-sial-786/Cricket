@@ -5,6 +5,7 @@
 import { C, rr, vgrad, font } from './theme.js';
 import { fitText, reportOverflow } from './panel.js';
 import { TIMING } from '../game/timing.js';
+import { MIRROR } from '../game/hands.js';
 
 const GOOD = '#7dff8a', OFF = '#ffb347', BAD = '#ff8a80';
 export const CARD_ROW = 44;
@@ -79,7 +80,7 @@ function tone(r) {
 
 // Your bat as you see it (off side on the right), its middle lit, and the ball where they met; past it, the ball where it went by.
 function drawBat(g, x, y, w, h, r) {
-  const cx = x + w / 2, bw = w * 0.62, top = y + h * 0.16, bh = h * 0.84;
+  const cx = x + w / 2, bw = w * 0.62, top = y + h * 0.16, bh = h * 0.84, side = MIRROR.on ? -1 : 1;     // (a left-hander's: game/hands.js)
   g.save();
   rr(g, cx - bw * 0.13, y, bw * 0.26, h * 0.2, 4); g.fillStyle = '#c8433f'; g.fill();                     // the grip
   rr(g, cx - bw / 2, top, bw, bh, bw * 0.28); g.fillStyle = vgrad(g, top, top + bh, '#e9cf9c', '#cfa968'); g.fill();
@@ -88,11 +89,11 @@ function drawBat(g, x, y, w, h, r) {
   const Y = (along) => top + bh * (1 - (0.23 + along) / 0.67);
   g.beginPath(); g.ellipse(cx, Y(0), bw * 0.36, bh * 0.16, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(63,227,156,0.55)'; g.fill();
   let bx = null, by = null;
-  if (r.hit) { bx = cx - r.across * bw / 2; by = Y(Math.max(-0.21, Math.min(0.4, r.along))); }
+  if (r.hit) { bx = cx - side * r.across * bw / 2; by = Y(Math.max(-0.21, Math.min(0.4, r.along))); }
   else if (r.side) {
     // (on the side it went by, as near as there is room for)
     const k = Math.min(1, r.gap / 0.3);
-    if (r.side === 'inside' || r.side === 'outside') { bx = cx + (r.side === 'inside' ? 1 : -1) * (bw * 0.5 + 5 + k * 6); by = Y(0); }
+    if (r.side === 'inside' || r.side === 'outside') { bx = cx + side * (r.side === 'inside' ? 1 : -1) * (bw * 0.5 + 5 + k * 6); by = Y(0); }
     else { bx = cx; by = r.side === 'over' ? top + bh - 6 : y + 9; }
   }
   if (bx != null) {

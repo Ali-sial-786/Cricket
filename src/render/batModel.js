@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { BatGeometry } from '../physics/bat.js';
+import { flipAreas } from './mirror.js';
 
 // Texture layout (u around the section, v along the bat, toe = 0):
 //   left edge [0, .1) | face [.1, .5) | right edge [.5, .6) | back [.6, 1]
@@ -344,6 +345,8 @@ function batTexture(geo) {
   g.restore();
   g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(0, yg - 3, TEX_W, 3);
   _tex = new THREE.CanvasTexture(c);
+  const top = Math.ceil(yBladeTop);                      // (the stickers read in a left-hander's game too: each side of the blade about its own middle, mirror.js)
+  flipAreas(_tex, Object.values(U).map(([a, b]) => [Math.round(a * TEX_W), top, Math.round(b * TEX_W) - Math.round(a * TEX_W), TEX_H - top]));
   _tex.colorSpace = THREE.SRGBColorSpace;
   _tex.anisotropy = 4;
   return _tex;

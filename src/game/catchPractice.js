@@ -11,6 +11,7 @@ import { groundDistance, PITCH } from '../physics/pitch.js';
 import { Vec3, clamp, hypot2 } from '../physics/math.js';
 import { CatchRun, cutTime, shoulderStand, sampleAt } from './catching.js';
 import { SHOTS } from './aiBatter.js';
+import { said } from './hands.js';
 
 export const DRILLS = {
   mixed: { name: 'Mixed', sub: 'A bit of everything' },
@@ -261,7 +262,7 @@ export class CatchPractice {
     g.ui.showHud(true);
   }
 
-  footer() { return this.game.input.xr ? 'Reach for the ball with either hand (both together is safer) · Y: menu' : 'Mouse: your hand · Esc: menu'; }
+  footer() { return this.game.input.xr ? said('Reach for the ball with either hand (both together is safer) · Y: menu') : 'Mouse: your hand · Esc: menu'; }
   handleInput() { /* nothing to press: your hands do it */ }
   onEvent() { /* the ball's bounces: nothing to judge (the catch is CatchRun's) */ }
   canChangeBowler() { return false; }

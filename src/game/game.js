@@ -24,7 +24,7 @@ import { Replay, tailFor } from './replay.js';
 import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
 import { CrowdAudio } from '../audio/crowd.js';
 import { MRPlacer } from '../xr/mr.js';
-import { edgeDistance } from '../xr/playArea.js';
+import { edgeDistance, inMirror } from '../xr/playArea.js';
 import { VisionCorrector } from '../render/visionCorrect.js';
 import { eyeError } from './vision.js';
 import { AIBatter } from './aiBatter.js';
@@ -51,6 +51,7 @@ import { warmFigures, variants, ownKinds } from '../render/warmup.js';
 import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
+import { MIRROR, setMirror, mirroredAt, said } from './hands.js';
 import { noteCrowd } from '../render/gestures.js';
 import { PerfControl } from '../render/perf.js';
 
@@ -155,9 +156,9 @@ export class Game {
     this.ceremony = new Ceremony(this);   // the beats between pieces of play: intro, toss, wickets, the result (ceremony.js)
     this.timeScale = 1;              // current game-time scale (slow motion)
     this.timeScaleTarget = 1;
-    // The hand with the bat and the ball. The game reads both from the right controller
-    // (there is no left-handed setting yet); the other one is your off hand (its trigger
-    // skips to the next ball once the ball is dead, quickSkip.js, and dives while running).
+    // The hand with the bat and the ball. The game reads both from the right controller (a left-hander's
+    // game is this one in a mirror, where the left one is it: hands.js); the other one is your off hand
+    // (its trigger skips to the next ball once the ball is dead, quickSkip.js, and dives while running).
     this.mainHand = 'right';
     this.rigOffset = { x: 0, z: 0 }; // stick movement / coming down the pitch / the bowling run-up
     // Right stick: look around without turning your body. The rig turns by
@@ -460,7 +461,7 @@ export class Game {
   }
 
   footerText() {
-    if (this.input && this.input.xr) return 'Left trigger: select · X: next ball · Y: menu';
+    if (this.input && this.input.xr) return said('Left trigger: select · X: next ball · Y: menu');
     return 'Mouse: bat · Space: next ball · Esc: menu · C: camera · B: auto-bowl';
   }
 
@@ -468,6 +469,7 @@ export class Game {
   deskViewFor(end) { return this.settings.view === 'behind' ? (end === 'bowling' ? 3 : 0) : end === 'bowling' ? 0 : 1; }
 
   setEnd(end) {
+    this.changeHands(end);
     // (a monitor's camera is each end's own: the other end's number is another view)
     if (end !== this.end) { const V = this.desktopViews; V[this.end] = this.desktopView; this.desktopView = V[end] ?? this.deskViewFor(end); }
     this.end = end;
@@ -481,6 +483,25 @@ export class Game {
     }
     if (this.input.xr) this.recenter();
     else this.placeDesktopCamera();
+  }
+
+  // Batting left-handed or bowling with the left arm, the whole game is the right-hander's seen in a mirror (hands.js): over
+  // to that, or back, for this end. What is remembered of your room changes sides with you; the caller puts you in your place.
+  changeHands(end) {
+    if (!setMirror(mirroredAt(this.settings, end))) return;
+    this.input.changeHands();
+    for (const o of [this.homeRef, this.roomForward]) if (o) o.x = -o.x;
+    const P = this.mrPlacer;
+    if (P) { if (P.point) P.point.x = -P.point.x; if (P.placedRig) { P.placedRig.x = -P.placedRig.x; P.placedRig.yaw = -P.placedRig.yaw; } }
+  }
+  // The hand you play with changed in the settings: at once -- or, with a replay, a catch or a scene on, as soon as you are
+  // back in your place.
+  updateHands() {
+    if (mirroredAt(this.settings, this.end) === MIRROR.on || this.viewOverride || (this.replay && (this.replay.active || this.replay.pending)) || (this.ceremony && this.ceremony.active)) return;
+    this.setEnd(this.end);
+    if (this.session && this.session.innings) this.session.innings.left = MIRROR.on;
+    this.ui.refresh();
+    if (this.session && this.session.onSettingsChanged) this.session.onSettingsChanged();
   }
 
   // Re-anchor the world around where you stand. The pitch keeps the
@@ -510,6 +531,7 @@ export class Game {
   updatePlayArea(xrFrame) {
     const on = this.input.xr && !this.mr && this.xrManager && this.xrManager.playArea;
     let A = on ? this.xrManager.playArea(xrFrame) : null;
+    if (MIRROR.on) A = inMirror(A);
     const p = this.input.headRef.p;
     if (A && edgeDistance(A.poly, p.x, p.z) < -0.5) A = null;       // (you are well outside it: not an area to trust)
     this.playArea = A;
@@ -977,6 +999,7 @@ export class Game {
     this.realNow = now;
     this.input.update(now, xrFrame);
 
+    this.updateHands();
     this.updatePlayArea(xrFrame);
     if (this.pendingRecenter != null && this.input.xr) {
       if (--this.pendingRecenter <= 0) { this.pendingRecenter = null; this.recenter(); this.afterXRSettled(); }
@@ -1611,6 +1634,8 @@ function makeActions(game) {
       if (key === 'time') timePicked(g);
       persist();
     },
+    // The hand you bat with, the arm you bowl with, or both (hands.js; the game goes over to the mirror, or back: updateHands).
+    hand: (...keys) => { const s = g.settings, to = s[keys[0]] === 'left' ? 'right' : 'left'; for (const k of keys) s[k] = to; persist(); },
     toggle: (key) => { g.settings[key] = !g.settings[key]; if (key === 'sound') g.sfx.setEnabled(g.settings.sound); persist(); },
     // Vision page: a field of settings.vision (eye: 'L' | 'R' for the prescription), or turn it on / off.
     vision: (key, d, lo, hi, eye = null) => {

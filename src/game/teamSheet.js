@@ -8,12 +8,14 @@
 // Pure JS: it only calls wear() on the figures (Humanoid).
 import { surname, shirtNumber } from './teams.js';
 import { SQUADS } from './squad.js';
+import { MIRROR } from './hands.js';
 
 // What your four bowlers (bowlerTypes.js) are in a side's list of five (teams.js), best match first.
-// (a left-armer's shirt only if there is nobody else)
+// (a left-armer's shirt only if there is nobody else; bowling with your left arm, his first)
+const LEFT = { fast: 'leftfast', offspin: 'leftspin', legspin: 'leftspin' };
 const YOURS = { fast: ['fast', 'swing', 'leftfast'], medium: ['seam', 'swing', 'fast', 'leftfast'], offspin: ['offspin', 'legspin', 'leftspin'], legspin: ['legspin', 'offspin', 'leftspin'] };
-export function yourBowler(team, key) {
-  for (const type of YOURS[key] || YOURS.fast) { const b = team.bowlers.find((x) => x[1] === type); if (b) return b[0]; }
+export function yourBowler(team, key, left = false) {
+  for (const type of [...(left && LEFT[key] ? [LEFT[key]] : []), ...(YOURS[key] || YOURS.fast)]) { const b = team.bowlers.find((x) => x[1] === type); if (b) return b[0]; }
   return team.bowlers[0][0];
 }
 
@@ -25,7 +27,7 @@ export class TeamSheet {
   side(playerBats) {
     const g = this.g, T = (playerBats ? SQUADS.away : SQUADS.home).team, A = g.fieldView.actors, n = A.length;
     this.team = T; this.playerBats = playerBats;
-    const at = playerBats ? T.bowlers[0][0] : yourBowler(T, g.settings.bowlerType);
+    const at = playerBats ? T.bowlers[0][0] : yourBowler(T, g.settings.bowlerType, MIRROR.on);
     const rest = []; for (let i = 0; i < T.players.length; i++) if (i !== T.keeper && i !== at) rest.push(i);
     this.men = A.map((a, i) => (i === 0 ? T.keeper : i === n - 1 ? at : rest[(i - 1) % rest.length]));
     for (let i = 0; i < n; i++) this.wear(A[i], T, this.men[i]);

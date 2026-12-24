@@ -10,6 +10,7 @@
 import { MIX, groupGains, airCutoff, travelDelay, clipCurve, SPACE } from './mix.js';
 import { VoicePool, VoiceBudget } from './pool.js';
 import { hypot3 } from '../physics/math.js';
+import { onMirror } from '../game/hands.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -40,6 +41,7 @@ export class Sfx {
       const L = this.levels;
       // master -> limiter -> soft clip -> out: nothing reaches full scale however much piles up.
       const clip = c.createWaveShaper(); clip.curve = clipCurve(); clip.connect(c.destination);
+      onMirror((on) => this.overEars(clip, on));
       const lim = this.limiter = c.createDynamicsCompressor();
       const P = MIX.limiter;
       lim.threshold.value = P.threshold; lim.knee.value = P.knee; lim.ratio.value = P.ratio; lim.attack.value = P.attack; lim.release.value = P.release;
@@ -107,6 +109,20 @@ export class Sfx {
     p.panningModel = model; p.distanceModel = 'inverse'; p.refDistance = SPACE.ref; p.rolloffFactor = rolloff; p.maxDistance = 10000;
     g.connect(lp).connect(p).connect(bus);
     return { g, lp, p };
+  }
+
+  // A left-hander's game is seen in a mirror (game/hands.js), and heard in one: what each ear would have had goes to the
+  // other, at the very end of everything.
+  overEars(last, on) {
+    const c = this.ctx;
+    if (!c || !c.createChannelSplitter) return;
+    if (on && !this.ears) {
+      const both = c.createGain(), split = c.createChannelSplitter(2), join = c.createChannelMerger(2);
+      both.channelCount = 2; both.channelCountMode = 'explicit';      // (a voice in the middle of your head stays in both)
+      both.connect(split); split.connect(join, 0, 1); split.connect(join, 1, 0); join.connect(c.destination);
+      this.ears = both;
+    }
+    last.disconnect(); last.connect(on ? this.ears : c.destination);
   }
 
   static place(p, x, y, z) {

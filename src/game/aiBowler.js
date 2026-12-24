@@ -6,6 +6,7 @@ import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
 import { TEAMS } from './teams.js';
 import { lengthOn, lineOn, swingOn } from './pitches.js';
+import { MIRROR } from './hands.js';
 
 // length: metres from the batter's stumps; line: x at the stumps (+ = off side).
 const D = (name, weight, o) => ({ name, weight, ...o });
@@ -87,14 +88,44 @@ export const BOWLER_TYPES = {
   },
 };
 
+// You bat left-handed (the game in a mirror: hands.js). Each still bowls with the arm he is listed with, which in the
+// right-hander's game underneath is the other one: so he bowls what a man of that arm bowls to a right-hander, under his own
+// names for it. The right-arm quick slants it across you as a left-armer does to the others, the left-armer does not; the
+// off-break turns away from you, the leg-break and the slow left-armer's in to you.
+const renamed = (type, names, not = null) => BOWLER_TYPES[type].deliveries.filter((d) => d.name !== not).map((d) => ({ ...d, name: names[d.name] || d.name }));
+const TO_LEFT_HANDER = {
+  fast: { arm: 'left', deliveries: BOWLER_TYPES.leftfast.deliveries },
+  swing: { arm: 'left' },
+  seam: { arm: 'left', deliveries: renamed('seam', { 'off-cutter': 'leg-cutter', 'leg-cutter': 'off-cutter' }) },
+  offspin: { arm: 'left', from: 'around', deliveries: renamed('leftspin', { 'turning away': 'off-break', 'flighted, turning away': 'flighted off-break' }) },
+  legspin: {
+    arm: 'left',
+    deliveries: [
+      D('leg-break', 6, { length: 4.8, line: 0.2, spinType: 'off', spinAmount: 0.85 }),
+      D('googly', 3, { length: 4.8, line: 0.02, spinType: 'leg', spinAmount: 0.7 }),
+      D('top-spinner', 2, { length: 5.4, line: 0.06, spinType: 'off', spinAmount: 0.15, pace: 1.04 }),
+      D('flipper', 1, { length: 6.4, line: 0.04, spinType: 'none', pace: 1.14 }),
+      D('tossed-up leg-break', 2, { length: 3.4, line: 0.22, spinType: 'off', spinAmount: 1.0, pace: 0.9 }),
+    ],
+  },
+  leftfast: { arm: 'right', deliveries: BOWLER_TYPES.fast.deliveries },
+  leftspin: { arm: 'right', from: null, deliveries: renamed('offspin', { 'off-break': 'turning in', 'flighted off-break': 'flighted, turning in' }, 'doosra') },
+};
+const toYou = (b) => (MIRROR.on ? { ...b, ...TO_LEFT_HANDER[b.type] } : b);
+// The machine's spin as you know it: what turns in to a right-hander is an off-break, to a left-hander a leg-break.
+export const spinName = (type) => (MIRROR.on ? (type === 'off' ? 'leg' : type === 'leg' ? 'off' : type) : type);
+
 // Where he lets the ball go (x, + = a right-hander's off side): just past the stumps from over the wicket, wider from
 // round it; a left-armer the other way about.
 export const releaseX = (s) => (s.arm === 'left' ? -1 : 1) * (s.release === 'around' ? -CONFIG.bowlerAI.aroundX : CONFIG.machine.releaseX);
 // The kind of ball the commentator calls (commentary.js).
 export function calledAs(s) {
   if (s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name)) return s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_');
-  if (s.bowlerType === 'leftspin') return 'left_spin';
-  return s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast';
+  if (s.bowlerType === 'leftspin') return MIRROR.on ? 'left_in' : 'left_spin';
+  if (s.bowlerType === 'offspin') return MIRROR.on ? 'off_away' : 'off_spin';
+  if (s.bowlerType === 'legspin') return MIRROR.on ? 'leg_in' : 'leg_spin';
+  const spin = spinName(s.spinType);
+  return spin === 'off' ? (MIRROR.on ? 'off_away' : 'off_spin') : spin === 'leg' ? (MIRROR.on ? 'leg_in' : 'leg_spin') : s.bowlerType === 'swing' ? 'swing' : 'fast';
 }
 
 // One bowler per over; a five-over innings sees all five of the side's bowlers (teams.js: who, and what each bowls),
@@ -198,7 +229,7 @@ export class AIBowler {
     const legal = innings ? innings.legal : 0;
     if (innings && innings.ballsLimit) this.setOvers(Math.ceil(innings.ballsLimit / 6));
     const newBowler = this.startOver(Math.floor(legal / 6));
-    const b = this.current;
+    const b = toYou(this.current);
     const death = innings && innings.ballsLeft <= 6 && !b.spinner, L = this.L;
     let list = b.deliveries.map((d, i) => ({ ...d, weight: d.weight * (i < 2 ? L.stock : L.vary) }));
     if (death) list = list.map((d) => ({ ...d, weight: d.weight * (d.name.includes('yorker') ? L.death : d.name.includes('slower') ? (1 + L.death) / 2 : 1) }));

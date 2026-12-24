@@ -10,11 +10,13 @@
 // edge and the front (left) pad is the left one.
 import { makeRng } from '../physics/math.js';
 import { batDims } from './snicko.js';
+import { MIRROR } from '../game/hands.js';
 
 const BAT_TOE_Y = 0.03;        // m: the toe off the ground in the picture (the bat as it meets the ball)
 
-export function hotspotLayout(rect, { marks = [], dims = batDims() } = {}) {
-  const { x, y, w, h } = rect;
+// (left: a left-hander, the whole picture the other way round: game/hands.js)
+export function hotspotLayout(rect, { marks = [], dims = batDims(), left = MIRROR.on } = {}) {
+  const { x, y, w, h } = rect, side = left ? -1 : 1;
   const capH = Math.round(h * 0.13);
   const main = { x: x + 12, y: y + 10, w: Math.round(w * 0.56), h: h - capH - 22 };
   const zoom = { x: main.x + main.w + 16, y: main.y, w: x + w - (main.x + main.w + 16) - 12, h: main.h };
@@ -24,10 +26,10 @@ export function hotspotLayout(rect, { marks = [], dims = batDims() } = {}) {
   const S = (main.h - 24) / 1.2, ground = main.y + main.h - 14, cx = main.x + main.w / 2;
   const sy = (m) => ground - m * S;
   const pads = [
-    { leg: 'front', x: cx - 0.13 * S, w: 0.17 * S, top: sy(0.68), bottom: sy(0.06) },
-    { leg: 'back', x: cx + 0.13 * S, w: 0.17 * S, top: sy(0.68), bottom: sy(0.06) },
+    { leg: 'front', x: cx - side * 0.13 * S, w: 0.17 * S, top: sy(0.68), bottom: sy(0.06) },
+    { leg: 'back', x: cx + side * 0.13 * S, w: 0.17 * S, top: sy(0.68), bottom: sy(0.06) },
   ];
-  const bat = { x: cx - 0.03 * S - dims.hx * S, y: sy(BAT_TOE_Y + dims.bladeLength), w: 2 * dims.hx * S, h: dims.bladeLength * S, cx: cx - 0.03 * S };
+  const bat = { x: cx - side * 0.03 * S - dims.hx * S, y: sy(BAT_TOE_Y + dims.bladeLength), w: 2 * dims.hx * S, h: dims.bladeLength * S, cx: cx - side * 0.03 * S };
   bat.handle = { x: bat.cx - dims.handleR * S, w: 2 * dims.handleR * S, top: sy(BAT_TOE_Y + dims.bladeLength + 0.3), bottom: bat.y };
 
   // the close-up: the blade, big
@@ -45,21 +47,21 @@ export function hotspotLayout(rect, { marks = [], dims = batDims() } = {}) {
       if (m.where === 'glove' || m.where === 'handle' || vb > 1) {
         // on the handle (gloves): above the blade
         const up = Math.min(0.28, Math.max(0.02, (vb - 1) * dims.bladeLength));
-        spots.push({ view: 'main', x: bat.cx - Math.sign(wx) * 0.01 * S, y: bat.y - up * S, r: r * S, heat: m.heat, mark: m });
+        spots.push({ view: 'main', x: bat.cx - side * Math.sign(wx) * 0.01 * S, y: bat.y - up * S, r: r * S, heat: m.heat, mark: m });
         spots.push({ view: 'zoom', x: zBat.cx, y: zBat.y - Math.min(0.1, up) * S2, r: r * S2, heat: m.heat, mark: m });
         continue;
       }
-      const ax = Math.max(-1.02, Math.min(1.02, wx));
+      const ax = side * Math.max(-1.02, Math.min(1.02, wx));
       spots.push({ view: 'main', x: bat.cx - ax * dims.hx * S, y: bat.y + bat.h * (1 - vb), r: r * S, heat: m.heat, mark: m });
       spots.push({ view: 'zoom', x: zBat.cx - ax * dims.hx * S2, y: zBat.y + zBat.h * (1 - vb), r: r * S2, heat: m.heat, mark: m });
     } else {
       const pad = pads[m.leg === 'back' ? 1 : 0];
-      const off = Math.max(-0.07, Math.min(0.07, (m.u || 0) * 0.04));
+      const off = side * Math.max(-0.07, Math.min(0.07, (m.u || 0) * 0.04));
       const r = 0.03 + 0.03 * m.size;
       spots.push({ view: 'main', x: pad.x - off * S, y: sy(Math.max(0.1, Math.min(0.95, m.v))), r: r * S, heat: m.heat, mark: m });
     }
   }
-  return { main, zoom, caption, S, S2, ground, cx, pads, bat, zBat, spots };
+  return { main, zoom, caption, S, S2, ground, cx, pads, bat, zBat, spots, edges: left ? ['INSIDE EDGE (LEG)', 'OUTSIDE EDGE (OFF)'] : ['OUTSIDE EDGE (OFF)', 'INSIDE EDGE (LEG)'] };
 }
 
 // Across the bat toward the off side (+) or the leg side (-), ±1 = the edges.
@@ -155,8 +157,8 @@ export function drawHotspot(g, rect, { marks = [], reveal = 1, seed = 7, dims = 
   g.fillStyle = '#9fb2c4'; g.font = '700 16px system-ui, sans-serif'; g.textBaseline = 'middle';
   // the edges named, clear of the blade (and of any mark on it)
   const lx = Math.max(L.zoom.x + 14, zb.x - 34), rx = Math.min(L.zoom.x + L.zoom.w - 14, zb.x + zb.w + 34);
-  g.save(); g.translate(lx, zb.y + zb.h * 0.55); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText('◂ OUTSIDE EDGE (OFF)', 0, 0); g.restore();
-  g.save(); g.translate(rx, zb.y + zb.h * 0.55); g.rotate(Math.PI / 2); g.textAlign = 'center'; g.fillText('INSIDE EDGE (LEG) ▸', 0, 0); g.restore();
+  g.save(); g.translate(lx, zb.y + zb.h * 0.55); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText(`◂ ${L.edges[0]}`, 0, 0); g.restore();
+  g.save(); g.translate(rx, zb.y + zb.h * 0.55); g.rotate(Math.PI / 2); g.textAlign = 'center'; g.fillText(`${L.edges[1]} ▸`, 0, 0); g.restore();
   g.textAlign = 'center'; g.fillText('TOE', zb.cx, zb.y + zb.h + 16);
   // caption
   const C = L.caption, text = reveal > 0 ? hotspotCaption(marks, dims) : 'HOT SPOT';
