@@ -9,6 +9,7 @@ import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { PLAYER_BOWLERS, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
 import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
+import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
 import { CONFIG } from '../config.js';
 import { buildVisionChart } from './visionChart.js';
 import { QUALITY_NAMES, SHARPNESS_NAMES, sharpnessScale } from '../render/quality.js';
@@ -75,7 +76,7 @@ const VISION_YAW = 14 * Math.PI / 180, CHART_YAW = 31 * Math.PI / 180, CHART_W =
 const _UP = new THREE.Vector3(0, 1, 0);
 
 // Settings, by tab: [tab id, label, icon].
-const SET_TABS = [['gameplay', 'Gameplay'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
+const SET_TABS = [['gameplay', 'Match'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['ball', 'Ball'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
 
 const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 
@@ -558,7 +559,7 @@ export class UI {
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
       mode(3, 'machine', 'Ball machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
-      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
+      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs, PITCHES[S.pitch(s.pitch)].par)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
       mode(6, 'match', 'Match', `${s.overs} ov · ${foe.name}`, 'stumps', () => g.actions.play('match'));
       mode(7, 'cup', 'Crease Cup', cupLine(S), 'trophy', () => this.go('cup'));
@@ -709,8 +710,10 @@ export class UI {
         if (tab === 'gameplay') {
           add('step', 'diff', 'Difficulty', 'How good the bowlers, batters and fielders are', { value: s.difficulty, dec: () => g.actions.difficulty(-1), inc: () => g.actions.difficulty(1) });
           add('step', 'overs', 'Overs', `Length of a run chase or match innings: ${wicketsForOvers(s.overs)} wickets a side`, { value: String(s.overs), dec: () => stepOvers(g, -1), inc: () => stepOvers(g, 1) });
+          add('step', 'pitch', 'Pitch', PITCHES[s.pitch] ? pitchLine(s.pitch) : 'Whatever the day brings: a different one each game', { value: PITCHES[s.pitch] ? PITCHES[s.pitch].short.toLowerCase() : 'surprise me', dec: () => g.actions.cycle('pitch', PITCH_PICKS, -1), inc: () => g.actions.cycle('pitch', PITCH_PICKS, 1) });
           add('step', 'replay', 'Replays', 'A replay from the bowler’s end', { value: REPLAY_NAMES[s.replay] || s.replay, dec: () => g.actions.cycle('replay', REPLAYS, -1), inc: () => g.actions.cycle('replay', REPLAYS, 1) });
           add('step', 'cere', 'Ceremonies', 'Toss, walk-out, wicket and result scenes', { value: CEREMONY_NAMES[s.ceremonies] || 'full', dec: () => g.actions.cycle('ceremonies', CEREMONIES, -1), inc: () => g.actions.cycle('ceremonies', CEREMONIES, 1) });
+        } else if (tab === 'ball') {
           add('tog', 'trail', 'Ball trail', 'A streak behind the ball in flight', { on: s.trail, fn: () => g.actions.toggle('trail') });
           add('tog', 'boost', 'Big ball', 'The ball never looks smaller than a dot far away', { on: s.ballBoost, fn: () => g.actions.toggle('ballBoost') });
           add('tog', 'finder', 'Ball finder', 'Arrow, halo and landing ring after a hit', { on: s.ballFinder, fn: () => g.actions.toggle('ballFinder') });
@@ -801,6 +804,8 @@ export class UI {
       // (a match: your field too, in a row under the bowlers -- picking the bowler closes the page)
       const field = !!(ses && ses.isBowling && ses.field && ses.setField);
       header(field ? 'Your bowler and field' : 'Choose your bowler', 'ball');
+      // (what he bowls on)
+      if (ses && ses.innings && ses.pitch) { const [n, t] = pitchLine(ses.pitch.key, wearOf(ses)).split(': '); label(PW - M, 38, n.toUpperCase(), { align: 'right', size: 25, weight: 900, bold: true, color: C.accentHi, maxW: 310 }); label(PW - M, 70, t, { align: 'right', size: 22, color: C.text2, maxW: 310 }); }
       const cw = (CW - 16) / 2, chh = field ? 172 : 196, y0 = field ? 110 : 116;
       PLAYER_BOWLER_ORDER.forEach((k, i) => {
         const b = PLAYER_BOWLERS[k], r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen;
@@ -903,7 +908,7 @@ export class UI {
   buildCompact(W, r, btn, custom) {
     const g = this.game, P = this.menu, PW = P.W, PH = P.H, M = 30, CW = PW - 2 * M;
     const lines = r.lines.filter(Boolean), call = r.toss === 'call';
-    const sub = call ? lines[1] || 'Call it.' : lines[lines.length - 1] || '';
+    const sub = call ? lines[1] || 'Call it.' : r.pitch || lines[lines.length - 1] || '';        // (what the pitch is like: what you decide on)
     custom((c) => {
       surface(c, M, M, CW, 250, 26, { top: '#18263f', bottom: '#111c30', lift: false });
       c.fillStyle = r.color || C.accent; c.fillRect(M, M + 246, CW, 4);

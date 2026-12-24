@@ -22,6 +22,7 @@ import { planRuns } from '../src/game/running.js';
 import { FIELD_CLEAR, FAST_CLEAR } from '../src/game/playerSpace.js';
 import { chooseCatch, planFrom } from '../src/game/catching.js';
 import { FieldRead } from '../src/game/gaps.js';
+import { lineOn, lengthOn } from '../src/game/pitches.js';
 
 const DT = 1 / 72;
 const UMPIRE = { easy: 0.8, medium: 0.86, hard: 0.92 };      // (lbwFlow.js ACC)
@@ -41,6 +42,8 @@ export function mixAim(kind, rng) {
   else if (u < 0.8) { _mix.x = j(-0.08, 0.08); _mix.len = spin ? j(2.4, 3.4) : j(2.8, 4.0); _mix.cls = 'full'; }
   else if (u < 0.9) { _mix.x = j(-0.1, 0.25); _mix.len = spin ? j(6.5, 7.5) : j(8.5, 10); _mix.cls = 'short'; }
   else { _mix.x = j(-0.1, 0.05); _mix.len = j(0.6, 1.4); _mix.cls = 'yorker'; }
+  // (as this pitch wants it: pitches.js; the good one changes nothing)
+  _mix.len = lengthOn(_mix.len); if (spin) _mix.x = lineOn(_mix.x, 'off', 0.8);
   return _mix;
 }
 const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter', 'legcutter', 'slower'], spin: ['offbreak', 'offbreak', 'offbreak', 'armball', 'doosra'] };

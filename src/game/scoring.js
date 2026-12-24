@@ -100,9 +100,10 @@ export const OVERS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20];
 export function wicketsForOvers(overs) { return overs >= 10 ? 10 : overs > 5 ? 7 : Math.max(2, Math.min(5, overs + 1)); }
 
 // Run-chase target for difficulty and overs (the longer the innings, the fewer a ball: 1 % for each over past five).
-export function chaseTarget(difficulty, overs) {
+// par: what the pitch makes of it (pitches.js).
+export function chaseTarget(difficulty, overs, par = 1) {
   const perBall = { easy: 1.35, medium: 1.4, hard: 1.6 }[difficulty] || 1.4;      // (what a good batter makes against the captain's fields)
-  return Math.round(perBall * overs * 6 * (1 - 0.01 * Math.max(0, overs - 5)));
+  return Math.round(perBall * par * overs * 6 * (1 - 0.01 * Math.max(0, overs - 5)));
 }
 
 // How hard a side goes in the first innings (0 .. 1), from what it has left: `base` in a short innings (five overs or

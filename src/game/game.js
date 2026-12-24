@@ -33,6 +33,7 @@ import { BatterCrew } from '../render/crew.js';
 import { FIELD } from './fielding.js';
 import { SQUADS, setFixture } from './squad.js';
 import { Season } from './season.js';
+import { layFor } from './pitches.js';
 import { TeamSheet } from './teamSheet.js';
 import { dressSides } from '../render/playerLook.js';
 import { Particles } from '../render/particles.js';
@@ -870,6 +871,7 @@ export class Game {
   // A ball of a game is dead and scored: into the records, and the game written down (season.js; a moment later).
   ballScored(session, x) {
     const L = session.innings && session.innings.log;
+    layFor(session);                        // (the pitch a ball older)
     if (L && L.length) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
   }
   // What is new in the book is told between balls, when nothing else is up.
@@ -888,6 +890,7 @@ export class Game {
     this.ballOverride = null;
     this.session = session;
     this.state = 'play';
+    layFor(session);                        // (the pitch: pitches.js)
     this.ui.setHud({ big: '', last: '', detail: '', players: '' });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
     this.session.enter();

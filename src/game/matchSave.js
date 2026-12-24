@@ -38,7 +38,7 @@ export function packGame({ kind, match = null, session, home, away, when = 0 }) 
   return {
     v: VERSION, kind, home, away, when, stage,
     match: match ? { ...match, first: packInnings(match.first), main: packPair(match.main), last: packPair(match.last) } : null,
-    inn: packInnings(session.innings),
+    inn: packInnings(session.innings), pitch: session.pitch ? session.pitch.key : 'balanced',
     reviews: session.reviews ? { player: session.reviews.player, ai: session.reviews.ai } : null,
     bowler: b ? { offset: b.offset, plan: b.plan, planFor: b.planFor } : null,
   };
@@ -49,7 +49,7 @@ export function unpackGame(o) {
     if (!o || o.v !== VERSION || !TEAMS[o.home] || !TEAMS[o.away] || !o.inn || !Number.isFinite(o.inn.runs) || !Array.isArray(o.inn.log) || !o.inn.card) return null;
     const m = o.match;
     return {
-      kind: o.kind, home: o.home, away: o.away, stage: o.stage, reviews: o.reviews, bowler: o.bowler,
+      kind: o.kind, home: o.home, away: o.away, stage: o.stage, reviews: o.reviews, bowler: o.bowler, pitch: o.pitch || 'balanced',
       match: m ? { ...m, first: unpackInnings(m.first), main: unpackPair(m.main), last: unpackPair(m.last) } : null,
       inn: unpackInnings(o.inn),
     };

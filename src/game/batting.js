@@ -41,6 +41,7 @@ const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
+import { pitchLine, wearOf } from './pitches.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3(), _padAt = new THREE.Vector3();
@@ -489,8 +490,10 @@ export class BattingSession {
     g.world.removeBall();
     // A new ball: the last one's result, delivery and shot lines go (an appeal
     // or a review of this one writes its own; the result writes the verdict).
-    g.ui.setHud({ big: '', last: '', detail: this.newBatter ? `New batter in: ${this.newBatter}` : '' });
-    this.newBatter = null;
+    // (the first ball: what you are batting on)
+    const first = this.innings && !this.innings.log.length && this.pitch ? pitchLine(this.pitch.key, wearOf(this)) : '';
+    g.ui.setHud({ big: '', last: '', detail: this.newBatter ? `New batter in: ${this.newBatter}` : first });
+    this.newBatter = null; this.kept = 1;
     if (!this.planned) this.planNext();
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
@@ -775,7 +778,7 @@ export class BattingSession {
   onEvent(e) {
     const g = this.game;
     if (this.state !== 'live' && this.state !== 'settle') return;
-    if (e.type === 'bounce' && !e.batted && !this.firstBounce) this.firstBounce = e.pos.clone();
+    if (e.type === 'bounce' && !e.batted && !this.firstBounce) { this.firstBounce = e.pos.clone(); this.kept = e.kept ?? 1; }
     // (a touch of the bat once the ball is dead -- back off broken stumps, a dead ball you tap away -- is
     // nothing: no read-out, no "MIDDLED", no shot, no stats)
     if (e.type === 'bat' && this.state !== 'live') return;
@@ -991,7 +994,9 @@ export class BattingSession {
       g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;
-    const detail = this.shotDetail() || (res.kind === 'beaten' ? 'Played and missed' : '');
+    // (one that did not come up as it should: a worn pitch)
+    const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';
+    const detail = this.shotDetail() || [res.kind === 'beaten' ? 'Played and missed' : '', odd].filter(Boolean).join(' · ');
     g.ui.setHud({ big, bigColor: color, last: ballText, detail: this.newBatter ? `New batter in: ${this.newBatter}${detail ? '\n' + detail.split('\n')[0] : ''}` : detail });
     if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     else if (outcome.noBall) g.ui.prompt(`NO BALL${this.noBallWhy ? ` — ${this.noBallWhy}` : ''} — free hit next`, 2.6, '#ffb347');

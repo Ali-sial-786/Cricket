@@ -12,6 +12,7 @@ import { Vec3, Quat, Pose, clamp, lerp, smoothstep, angularVelocityFromQuats, hy
 import { BatGeometry } from '../physics/bat.js';
 import { predict, crossingAtZ } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
+import { pitchNow } from './pitches.js';
 
 export const AI_HOME = { x: -0.42, z: -1.0 };       // body position in stance (pads / LBW)
 // Where the feet are in the stance (x, z): front (left) and back (right) foot.
@@ -431,7 +432,7 @@ export class AIBatter {
     // (Cp: where he reads it -- his feet and pads go there; C: where the bat goes, with the misplay)
     const Cp = new Vec3(clamp(c.x + gauss() * ps, REACH.leg + sx, offReach(shot.type) + sx), clamp(c.y + gauss() * ps * 0.7, 0.06, REACH.high), c.z);
     const C = new Vec3(clamp(Cp.x + ex.dx, REACH.leg + sx, offReach(shot.type) + sx), clamp(Cp.y + ex.dy, 0.04, REACH.high), c.z);
-    const Tc = t0 + c.t + gauss() * this.skill.timingSigma * (halfVolley ? HALF_VOLLEY_POS : shot.type === 'sweep' ? sure : 1) + ex.dt;
+    const Tc = t0 + c.t + gauss() * this.skill.timingSigma * pitchNow().late * (halfVolley ? HALF_VOLLEY_POS : shot.type === 'sweep' ? sure : 1) + ex.dt;
     this.buildSwing(plan, T, shot, C, Tc, Cp);
     this.plan = plan;
     this.seen(this._true.pred, t0);
@@ -478,7 +479,8 @@ export class AIBatter {
     // (to a spinner he has longer to see it: a misplay is rarer -- the men round the bat punish the ones he makes)
     // (errFull: a better batter is surer against the full straight one -- his misplays come more at a good length)
     const fullStraight = (info.hitsStumps || Math.abs(info.xb) < 0.12) && rel.length >= 0 && (rel.length < 1.6 || fullness(rel.length, speed) > 0);
-    const p = clamp(this.skill.err * (fullStraight ? this.skill.errFull ?? 1 : 1) * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * (this.eagerNow ?? this.aggression)) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
+    // (and what this pitch does to that kind of bowling: pitches.js)
+    const p = clamp(this.skill.err * (speed < 27.5 ? pitchNow().spin : pitchNow().pace) * (fullStraight ? this.skill.errFull ?? 1 : 1) * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * (this.eagerNow ?? this.aggression)) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
     ex.p = p; ex.H = H;
     // The slog skied: going over the top (a lofted drive) he gets under it, off the bottom of the bat --
     // up, and not far: a skier for the man in the deep or the one running back from the ring. More when

@@ -46,6 +46,7 @@ export const CONFIG = {
     spinTurnScale: 1.6,      // >1 exaggerates spin turn (energy neutral) — game feel
     seamMaxDeg: 3.0,         // seam slider at ±1 deflects this much off the pitch
     seamRandomDeg: 0.6,      // natural random seam wobble (1 sigma)
+    unevenBounce: 0,         // how much one ball's bounce off the pitch differs from the next's (1 sigma, a part of it). All of these: the good pitch; game/pitches.js lays the others
   },
 
   bat: {

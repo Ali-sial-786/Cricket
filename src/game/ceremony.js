@@ -1318,16 +1318,17 @@ function coinAtlas() {
 // ---------------------------------------------------------------- what the cards say
 // Each returns a card spec for drawBeatCard: { tag, title, sub, color, teams, chips, balls }.
 const homeT = () => teamByName(HOME.name), awayT = () => teamByName(AWAY.name);
+const onIt = (c) => (c.pitch ? ` on the ${c.pitch.toLowerCase()}` : '');          // ("will bowl first on the green pitch")
 export const CARDS = {
   title: (c) => c.mode === 'chase'
-    ? { tag: 'RUN CHASE', title: `${cap1(HOME.name)} NEED ${c.target}`, sub: `off ${c.balls} balls · ${c.wickets} wickets · ${VENUE}`, teams: [homeT(), awayT()], color: homeT().c2 }
+    ? { tag: 'RUN CHASE', title: `${cap1(HOME.name)} NEED ${c.target}`, sub: `off ${c.balls} balls · ${c.wickets} wickets · ${c.pitch || VENUE}`, teams: [homeT(), awayT()], color: homeT().c2 }
     : c.mode === 'over'
-      ? { tag: 'BOWL AN OVER', title: `DEFEND ${c.target - 1}`, sub: `${AWAY.name} need ${c.target} off 6 balls · ${VENUE}`, teams: [homeT(), awayT()], color: C.accent }
-      : { tag: c.cup ? `CREASE CUP · ${cap1(c.cup)}` : 'MATCH DAY', title: `${cap1(HOME.name)}  v  ${cap1(AWAY.name)}`, sub: `${c.overs} over${c.overs === 1 ? '' : 's'} a side · ${c.wickets} wickets · ${VENUE}`, teams: [homeT(), awayT()], color: C.accent },
+      ? { tag: 'BOWL AN OVER', title: `DEFEND ${c.target - 1}`, sub: `${AWAY.name} need ${c.target} off 6 balls · ${c.pitch || VENUE}`, teams: [homeT(), awayT()], color: C.accent }
+      : { tag: c.cup ? `CREASE CUP · ${cap1(c.cup)}` : 'MATCH DAY', title: `${cap1(HOME.name)}  v  ${cap1(AWAY.name)}`, sub: `${c.overs} over${c.overs === 1 ? '' : 's'} a side · ${c.wickets} wickets · ${c.pitch || VENUE}`, teams: [homeT(), awayT()], color: C.accent },
   tossResult: (c) => ({
     tag: `THE TOSS · ${cap1(c.coin)}`, color: c.won ? homeT().c2 : awayT().c2,
     title: c.won ? `${cap1(HOME.name)} WIN THE TOSS` : `${cap1(AWAY.name)} WIN THE TOSS`,
-    sub: c.won ? 'You called it: bat or bowl?' : c.aiBats ? `${AWAY.name} will bat first: you bowl` : `${AWAY.name} will bowl first: you bat`,
+    sub: c.won ? 'You called it: bat or bowl?' : c.aiBats ? `${AWAY.name} will bat first${onIt(c)}: you bowl` : `${AWAY.name} will bowl first${onIt(c)}: you bat`,
     coin: c.coin,
   }),
   innings: (c) => {

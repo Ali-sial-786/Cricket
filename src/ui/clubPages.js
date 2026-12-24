@@ -5,7 +5,8 @@ import { fillFit, fitText } from './panel.js';
 import { drawCrest } from '../render/crests.js';
 import { TEAMS, TEAM_ORDER } from '../game/teams.js';
 import { OVERS, wicketsForOvers } from '../game/scoring.js';
-import { table, nextGame, lastResults, yours, STAGES } from '../game/cup.js';
+import { table, nextGame, lastResults, yours, STAGES, pitchOf } from '../game/cup.js';
+import { pitchName } from '../game/pitches.js';
 import { describeGame } from '../game/matchSave.js';
 import { MILESTONES, BESTS, countDone } from '../game/records.js';
 
@@ -96,7 +97,7 @@ export function cupPage(ui, h) {
       caps(c, 'V', cx, 220, 28, C.text3, { align: 'center', weight: 900 });
       text(c, TEAMS[n.against].name, cx, 302, 32, C.text, { weight: 800, align: 'center', maxW: rw - 30 });
       text(c, TEAMS[n.against].style, cx, 336, 22, C.text2, { weight: 500, align: 'center', maxW: rw - 30, min: 17 });
-      text(c, left ? describeGame(left) : `${cup.overs} over${cup.overs === 1 ? '' : 's'} a side · ${s.difficulty}`, cx, 376, 24, left ? C.accentHi : C.text3, { weight: 700, align: 'center', maxW: rw - 30, min: 18 });
+      text(c, left ? describeGame(left) : `${cup.overs} over${cup.overs === 1 ? '' : 's'} · ${pitchName(pitchOf(cup)).toLowerCase()} · ${s.difficulty}`, cx, 376, 24, left ? C.accentHi : C.text3, { weight: 700, align: 'center', maxW: rw - 30, min: 18 });
     } else {
       const won = cup.champion === cup.team;
       const gl = c.createRadialGradient(cx, 210, 10, cx, 210, 150); gl.addColorStop(0, won ? 'rgba(255,201,60,0.35)' : 'rgba(255,255,255,0.10)'); gl.addColorStop(1, 'rgba(0,0,0,0)');

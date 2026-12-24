@@ -6,6 +6,7 @@ import { TEAMS, TEAM_ORDER } from './teams.js';
 import * as R from './records.js';
 import { newCup, nextGame, played, validCup } from './cup.js';
 import { packGame, unpackGame } from './matchSave.js';
+import { pitchFor } from './pitches.js';
 
 const KEY = { records: 'creasevr.records.v1', cup: 'creasevr.cup.v1', game: 'creasevr.game.v1', cupGame: 'creasevr.cupgame.v1' };
 const WRITE_AFTER = 0.9;             // s after the ball
@@ -31,6 +32,8 @@ export class Season {
     const order = TEAM_ORDER.filter((t) => t !== team), i = Math.max(0, order.indexOf(FIRST_RIVAL));
     return order[(i + this.records.fixture) % order.length];
   }
+  // The pitch of your next game: the one picked in Settings, or each in turn (the cup has its own: cup.js pitchOf).
+  pitch(pick) { return pitchFor(pick, this.records.fixture); }
 
   // ---- during a game
   // A ball of a game is dead. session: whose innings it was; x: what the records want to know of it; make(): the game

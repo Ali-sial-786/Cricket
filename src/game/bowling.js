@@ -20,6 +20,7 @@ import { Reviews } from './reviews.js';
 import { Innings, runsText, shotAngle, firstInningsAggression } from './scoring.js';
 import { FIELDS, YOUR_FIELDS, inPowerplay } from './fields.js';
 import { batProfile, SQUADS } from './squad.js';
+import { pitchNow, pitchLine, wearOf } from './pitches.js';
 import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
@@ -284,7 +285,7 @@ export class BowlingSession {
     this.resetEnds();
     this.updateAim();
     this.updateHud();
-    g.ui.setHud({ big: 'Your ball', bigColor: '#ffd34d', last: this.howTo(), detail: '' });
+    g.ui.setHud({ big: 'Your ball', bigColor: '#ffd34d', last: this.howTo(), detail: this.innings && this.pitch ? pitchLine(this.pitch.key, wearOf(this)) : '' });
     this.chooseBowler();
   }
 
@@ -530,7 +531,7 @@ export class BowlingSession {
 
   aggressionNow() {
     const inn = this.innings;
-    if (!inn || inn.target == null) return firstInningsAggression(inn, this.baseAggression);
+    if (!inn || inn.target == null) return firstInningsAggression(inn, this.baseAggression + pitchNow().go);
     const need = inn.runsNeeded, balls = Math.max(1, inn.ballsLeft);
     const rate = need / balls;                 // runs per ball required
     const wk = inn.wicketsLimit - inn.wickets;
@@ -757,7 +758,7 @@ export class BowlingSession {
       // What you bowled and where it went: on the score display, which comes back once the ball is
       // dead (not a card floating over the pitch while the batters run).
       const d = this.delivery, sl = stumpLine(this.atStumps);
-      g.ui.setHud({ last: `${d ? cap(d.name) + ' · ' + Math.round(this.delivery.vel.length() * 3.6) + ' km/h · ' : ''}Pitched: ${lengthName(-e.pos.z)} (${(-e.pos.z).toFixed(1)} m) · ${sl || ln} · moved ${e.deviationDeg.toFixed(1)}°` });
+      g.ui.setHud({ last: `${d ? cap(d.name) + ' · ' + Math.round(this.delivery.vel.length() * 3.6) + ' km/h · ' : ''}Pitched: ${lengthName(-e.pos.z)} (${(-e.pos.z).toFixed(1)} m) · ${sl || ln} · moved ${e.deviationDeg.toFixed(1)}°${e.kept < 0.9 ? ' · kept low' : e.kept > 1.07 ? ' · climbed' : ''}` });
     }
     if (e.type === 'bat' && e.batId === 'ai' && !this.hit) {
       const pred = predict(g.world.ball, { maxTime: 8, h: 1 / 240 });

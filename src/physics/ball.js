@@ -119,7 +119,14 @@ const _a1 = new Vec3(), _a2 = new Vec3(), _vm = new Vec3(), _p0 = new Vec3(), _v
 export function applyBounce(ball, surfaceName, P, rng) {
   const cfg = P.cfg;
   const s = cfg.surfaces[surfaceName] || cfg.surfaces.outfield;
-  const e = s.restitution, mu = s.friction;
+  const mu = s.friction;
+  let e = s.restitution;
+  // (a pitch that is breaking up, pitches.js: the odd one keeps low, or climbs: nobody knows until it has pitched)
+  const uneven = surfaceName === 'pitch' ? cfg.surfaces.unevenBounce : 0;
+  if (uneven > 0 && rng && !ball.batted && ball.pitchBouncesBeforeBat === 0 && ball.seamRandomScale > 0) {
+    const g = rng.gauss();
+    e *= Math.max(0.55, 1 + uneven * g * (g < 0 ? 1.35 : 0.65));
+  }
   const v = ball.vel, w = ball.spin, R = P.r, k = P.inertiaK;
   const speedIn = v.length();
   const vn = v.y;                       // < 0 when moving into the ground
@@ -170,7 +177,7 @@ export function applyBounce(ball, surfaceName, P, rng) {
     deviationDeg = d * 180 / Math.PI;
   }
 
-  return { surface: surfaceName, speedIn, speedOut: v.length(), rolled, deviationDeg };
+  return { surface: surfaceName, speedIn, speedOut: v.length(), rolled, deviationDeg, kept: e / s.restitution };
 }
 
 // Advance a free ball by dt (one fixed substep). Handles ground contact and

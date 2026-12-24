@@ -27,6 +27,16 @@ export function newCup({ team = 'HK', overs = 5, seed = 1, when = 0 } = {}) {
 }
 export const strength = (id) => TEAMS[id].bat + TEAMS[id].bowl;
 
+// The pitch of your game in this round: a cup goes over all five, the four that do something in an order of its own
+// (from its seed, not its dice), and the final is on a good one.
+export function pitchOf(cup, round = cup.round) {
+  if (round >= 4) return 'balanced';
+  const L = ['green', 'hard', 'dry', 'slow'];
+  let s = (cup.seed ^ 0x9e3779b9) >>> 0;
+  for (let i = 3; i > 0; i--) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; const j = (s >>> 16) % (i + 1); [L[i], L[j]] = [L[j], L[i]]; }
+  return L[round];
+}
+
 export const yours = (cup, g) => g.a === cup.team || g.b === cup.team;
 // Your next game: { round, name, against, group }, or null (you are out, or the cup is over).
 export function nextGame(cup) {
