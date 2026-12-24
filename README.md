@@ -13,6 +13,10 @@ tested without a headset.
   and throw; batters run, turn and dive; umpires signal.
 * **A live ground:** about 25,000 spectators who stand, bounce and do the Mexican wave, recorded crowd reactions
   (oohs, gasps, cheers, groans) and a terrace of clapping chants, drums and whistles.
+* **Smart opponents:** their captain changes his field to your score and your shots (with a powerplay in longer
+  games), their batters look for the gaps in the field you set, and every side has a left-arm bowler.
+* **Five pitches:** a good one, a green one that seams, a hard one that is quick and climbs, a dry one that turns more
+  and more, a slow one that holds the ball up. They wear as the game goes on.
 * **Full match rules:** bowled, caught, LBW (DRS with Snicko, Hot Spot and ball tracking, 2 reviews per side per
   innings), stumped and run out; wides, no-balls and free
   hits; a third umpire for close run-outs and stumpings (your bat grounded behind the line counts, even after
@@ -51,7 +55,16 @@ the menu takes you back to where you left it, even after closing the page.
 
 **The AI attack** (one bowler per over): swing (126–138 km/h: out-swinger, in-swinger, yorker), express pace
 (136–150: bouncer, yorker, back of a length), seam (114–127: off-cutter, leg-cutter, slower ball), off-spin
-(78–92: off-break, arm ball, doosra) and leg-spin (74–89: leg-break, googly, top-spinner, flipper).
+(78–92: off-break, arm ball, doosra) and leg-spin (74–89: leg-break, googly, top-spinner, flipper). One of each
+side's five bowls left-arm: a quick (134–147: across you from over the wicket, or swinging back in) or a spinner
+(77–91: from round the wicket, turning away, with an arm ball).
+
+**The field** is told on a map beside the pitch. On *Easy* it stays where it is; on *Medium* and *Hard* their captain moves
+it: catchers in for the new ball and a new batter, men back on the rope later, and on *Hard* wherever you keep scoring.
+In matches of two overs or more the first three tenths are the **powerplay** (a yellow **P** on the score display): only two men back.
+
+**The pitch** (Settings → Match → Pitch: one you pick, or a surprise) is told at the toss, and it matters there: bat first
+on a dry one, bowl first on a green one.
 
 ## Playing on Quest
 
@@ -91,7 +104,9 @@ the menu takes you back to where you left it, even after closing the page.
 
 1. **Choose your bowler** — a page opens when you start bowling and before the first ball of every over: *Fast*,
    *Medium-fast*, *Off-spin* or *Leg-spin*. In the nets you can change any time from the menu (**Change bowler**);
-   in a match only at the start of an over.
+   in a match only at the start of an over. **Your field** is on the same page, and at your mark **X** goes through the
+   fields (*Standard, Attacking, Spread, Off side, Leg side, Spin*): the men walk there and the map beside the pitch
+   shows them. Men up bring wickets and fours, men back save runs; the batter sees your field and looks for the gaps.
 2. **Pick the delivery** with **A** (next) / **B** (previous). A **delivery card** low on your left while you wait at
    your mark shows your bowler and pace range, the deliveries with the picked one lit and what it does, the target
    in words ("good length · off stump") and the controls.
@@ -109,8 +124,8 @@ the menu takes you back to where you left it, even after closing the page.
 
 * **Pace:** how quickly you bring the ball down in the moment before you let go, spread across your bowler's pace
   range, times your run-up: a full run gives full pace; from a standstill a seamer loses about 14%, a spinner 5%.
-* After each ball a line near the middle of your view says what you bowled and where it went, e.g. *Out-swinger ·
-  128 km/h · good length · 30 cm outside off*.
+* After each ball the score display says what you bowled, what it did off the pitch and where it went, e.g. *Out-swinger ·
+  1.2° away* and *Good length (6.5 m) · 30 cm outside off*, with its speed above.
 * **Bounce** comes from pace and length together: at 140 km/h a good length arrives about bail height and a ball
   pitched 10–11 m from the batter about chest height. Lengths stop at 12 m (fast), 11.5 m (medium) and 10.5 m
   (spin), and a ball that passes over the batter's head is a **wide**.
@@ -250,7 +265,8 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | `R` (hold) | — | Run in |
 | `B` | — | Run in and bowl a clean delivery at the aim marker by itself |
 | `1`–`4` | — | Bowler: fast, medium-fast, off-spin, leg-spin (also on the bowler page) |
-| `Q` / `E` (+ `F`) | — | Wrist roll clockwise / anticlockwise (`F` = back of the hand) |
+| `Q` / `E` (+ `H`) | — | Wrist roll clockwise / anticlockwise (`H` = back of the hand) |
+| `F` | — | Your field: the next one |
 | `Z` / `X` | Review (`Z`) | Next / previous delivery (by feel: seam out / in) · throw to keeper / bowler's end · after the ball: appeal (`X`), review (`Z`) |
 | `Esc` or `M` | Menu (click buttons with the mouse) | Menu |
 | `C` / `T` | Cycle cameras (the second is your own eyes, with your arms and gloves on the bat; it goes down with you for a sweep) / toggle ball trail | |
@@ -295,6 +311,7 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       lbw.js + lbwFlow.js (appeal, decision, review), edgeTrack.js (what the ball touched: Snicko,
                       Hot Spot), reviews.js, thirdUmpire.js, scoring.js, scorecard.js,
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
+                      fields.js (places, fields, the captain), gaps.js (what a batter makes of a field), pitches.js,
                       teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
                       matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
@@ -306,7 +323,7 @@ src/render/           env (stadium), objects (bat/ball/stumps/machine), humanoid
                       viewModes (helmet grille, your bowling body, hiding bodies inside your head)
                       headMesh (every figure's head: a signed-distance sculpt meshed at load; the hair, six cuts,
                       is drawn on the scalp in humanoid's shader; per-player look: 19 of 24 texels in the bone texture)
-src/ui/               canvas-texture panels: menus, HUD, scoreboard, laser pointer
+src/ui/               canvas-texture panels: menus, HUD, scoreboard, field map, laser pointer
 src/xr/               session.js (VR/MR, frame rate, foveation), input.js (controllers + desktop emulation), mr.js
 src/audio/            sfx.js (synthesised), samples.js (recorded effects), commentary.js (two-voice engine),
                       crowd.js (crowd reactions and terrace)

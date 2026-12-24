@@ -1361,7 +1361,7 @@ export const BOARDS = {
   innings: (c) => (c.resumed ? { lines: ['PLAY GOES ON', `${cap1(c.batting)} ${c.resumed.score}`, c.resumed.need != null ? `Need ${c.resumed.need} off ${c.resumed.left}` : `${c.resumed.left} balls left`, VENUE], secs: 5 } : { lines: [c.superOver ? 'SUPER OVER' : c.second ? '2ND INNINGS' : c.mode === 'match' ? '1ST INNINGS' : cap1(c.modeName), `${cap1(c.playerBats ? AWAY.name : HOME.name)} TAKE THE FIELD`, c.target != null ? `Target ${c.target}` : `${c.openers}`, `${c.overs} over${c.overs === 1 ? '' : 's'} · ${VENUE}`], secs: 5 }),
   dismissal: (c) => (c.out ? { lines: ['WICKET', `${cap1(c.out.name)}  ${c.out.runs} (${c.out.balls})`, c.out.how || 'out', `FOW ${c.fow} · ${c.team} ${c.score}`], secs: 5 } : null),
   over: (c) => ({ lines: [`END OF OVER ${c.n}`, `${c.team.short} ${c.score}`, `This over: ${c.balls.join('  ')}`, [c.bowler, c.chase].filter(Boolean).join(' · ')], secs: 5 }),
-  break: (c) => (c.superOver ? { lines: [c.superOver > 1 ? 'LEVEL AGAIN' : 'MATCH TIED', 'SUPER OVER', `${c.first} bat first`, 'Six balls, two wickets a side'], secs: 8 } : { lines: ['INNINGS BREAK', `${c.team.toUpperCase()} ${c.score}`, c.best, `${c.chasing} need ${c.target} off ${c.balls}`], secs: 8 }),
+  break: (c) => (c.superOver ? { lines: [c.superOver > 1 ? 'LEVEL AGAIN' : 'MATCH TIED', 'SUPER OVER', `${c.first} bat first`, 'Six balls, two wickets a side'], secs: 8 } : { lines: ['INNINGS BREAK', `${c.team.toUpperCase()} ${c.score}`, c.names || c.best, `${c.chasing} need ${c.target} off ${c.balls}`], secs: 8 }),
   result: (c) => ({ sting: { kind: 'milestone', word: c.word, sub: c.margin || c.title }, secs: 6 }),
   champions: () => ({ sting: { kind: 'milestone', word: 'CHAMPIONS', sub: HOME.name }, secs: 20 }),
 };

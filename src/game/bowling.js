@@ -757,8 +757,7 @@ export class BowlingSession {
       const ln = lineName(e.pos.x).replace('wide outside off', 'well outside off');
       // What you bowled and where it went: on the score display, which comes back once the ball is
       // dead (not a card floating over the pitch while the batters run).
-      const d = this.delivery, sl = stumpLine(this.atStumps);
-      g.ui.setHud({ last: `${d ? cap(d.name) + ' · ' + Math.round(this.delivery.vel.length() * 3.6) + ' km/h · ' : ''}Pitched: ${lengthName(-e.pos.z)} (${(-e.pos.z).toFixed(1)} m) · ${sl || ln} · moved ${e.deviationDeg.toFixed(1)}°${e.kept < 0.9 ? ' · kept low' : e.kept > 1.07 ? ' · climbed' : ''}` });
+      g.ui.setHud({ last: ballReport(this.delivery, e, stumpLine(this.atStumps) || ln), speed: this.delivery ? Math.round(this.delivery.vel.length() * 3.6) : null });
     }
     if (e.type === 'bat' && e.batId === 'ai' && !this.hit) {
       const pred = predict(g.world.ball, { maxTime: 8, h: 1 / 240 });
@@ -905,9 +904,9 @@ export class BowlingSession {
       score = `${this.innings.scoreText}  (${this.innings.overs})`;
       sub = this.innings.target != null
         ? `Defend: they need ${this.innings.runsNeeded} off ${this.innings.ballsLeft} · ${sw}`
-        : `Conceded ${this.innings.runs} · ${this.innings.wickets} wkt · ${sw}`;
+        : `${this.innings.legal ? `Rate ${(this.innings.runs * 6 / this.innings.legal).toFixed(1)} · ` : ''}${sw}`;
       const card = this.innings.card;
-      g.ui.setBoard([this.title.toUpperCase(), score, card ? card.pairText() : sub.split(' · ').slice(0, 1).join(''), card ? `${card.bowlerText()}   ·   ${this.innings.thisOver.join(' ') || '-'}` : `This over: ${this.innings.thisOver.join(' ') || '-'}`]);
+      g.ui.setBoard([this.title.toUpperCase(), score, card ? card.pairText() : sub.split(' · ')[0], card ? `${card.bowlerText()}   ·   ${this.innings.thisOver.join(' ') || '-'}` : `This over: ${this.innings.thisOver.join(' ') || '-'}`]);
       g.ui.setHud({ players: card ? `${card.pairText()}${this.innings.freeHit ? '   ·   FREE HIT' : ''}` : '' });
       g.ui.setHud({ drs: this.reviews.text() });       // reviews left (lbwFlow.js / reviews.js)
     } else {
@@ -954,6 +953,15 @@ export class BowlingSession {
 
   // (the batters are the game's; under a card your hands move on, and the ball with them)
   updateViews(dt, paused) { if (paused && this.state === 'ready') this.holdBall(); }
+}
+
+// What you bowled and what it did, in two lines for the score display (its speed has a box of its own there): only what
+// there is to say, so a ball that went straight on and came through as it should has just its name on the first line.
+// d: the delivery; e: the bounce; where: its line.
+export function ballReport(d, e, where) {
+  const len = -e.pos.z, dev = e.deviationDeg || 0, name = lengthName(len);
+  const did = [d && cap(d.name), Math.abs(dev) >= 0.5 && `${Math.abs(dev).toFixed(1)}° ${dev > 0 ? 'away' : 'in'}`, e.kept < 0.9 ? 'kept low' : e.kept > 1.07 && 'climbed'].filter(Boolean).join(' · ');
+  return `${did ? did + '\n' : ''}${cap(name === 'good' ? 'good length' : name)} (${len.toFixed(1)} m) · ${where}`;
 }
 
 // What you are told when the batter shows his hand at release (aiBatter.js planDelivery): set up for the

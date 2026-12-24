@@ -1008,6 +1008,7 @@ export class UI {
   // The score bug (score, overs, the chase, batters, bowler, this over),
   // then this ball's result, the lines under it and the controls footer.
   setHud(patch) {
+    if ('last' in patch && !('speed' in patch)) this.hudData.speed = null;      // (the ball's speed goes with what is said about the ball)
     Object.assign(this.hudData, patch);
     const d = { ...this.hudData }, P = this.hud, st = matchState(this.game);
     P.set([{ type: 'custom', draw: (g) => drawHud(g, P.W, P.H, d, st) }], '');

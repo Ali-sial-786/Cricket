@@ -362,5 +362,6 @@ function inningsBreak(game, i, next, card) {
   game.ceremony.play('inningsBreak', {
     team: i.label || (c && c.team) || '', score: i.scoreText, overs: i.overs, target: i.runs + 1, balls: i.ballsLimit, chasing,
     best: [top && `top score ${top}`, best && `best bowling ${best}`].filter(Boolean).join(' · ') || `${i.fours} fours · ${i.sixes} sixes`,
+    names: [top, best].filter(Boolean).join(' · ') || `${i.fours} fours · ${i.sixes} sixes`,      // (the big screen's row has no room for the words)
   }, () => begin(game, next(), { second: true }));
 }

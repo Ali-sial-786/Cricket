@@ -140,7 +140,7 @@ export function drawScoreBug(g, W, H, d, st) {
   // Score band: team block, score, overs; the last ball's speed on the right.
   // (None in the menus / mixed-reality set-up: nothing to score yet.)
   const by = 58, bh = st || d.score ? 76 : -12;
-  const speed = bh > 0 ? speedOf(d.last, d.big) : null;
+  const speed = bh > 0 ? d.speed || speedOf(d.last, d.big) : null;
   let right = W - M;
   if (speed) {
     const lw = caps(g, 'LAST BALL', right, by + 16, F, C.text2, { align: 'right' });
@@ -179,7 +179,7 @@ export function drawScoreBug(g, W, H, d, st) {
     bar(50, C.accent);
     let rx = W - M - 14;
     if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 7, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;
-    if (st.rrr != null && !st.freeHit) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, F, C.text]], rx, y + 26, 200, 'right', 0.28, F) + 16;
+    if (st.rrr != null && !st.freeHit) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(st.rrr < 10 ? 2 : 1), 800, F, C.text]], rx, y + 26, 200, 'right', 0.28, F) + 16;
     runs(g, [['NEED', 800, F, C.text2, 1], [String(st.need), 900, 36, C.accentHi], ['OFF', 800, F, C.text2, 1], [String(st.ballsLeft), 900, 36, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, F, C.text2, 1]], M + 20, y + 26, rx - M - 30, 'left', 0.28, F);
     y += 58;
   } else if (d.sub) {
