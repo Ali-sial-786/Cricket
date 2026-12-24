@@ -224,10 +224,10 @@ test('a day-night match: the first innings in the evening, night from the break 
 
 test('the pitch you see is the one you play on, older with every ball; in the menu the one to come', () => {
   const g = newGame(memory(), {}), seen = []; g.settings.pitch = 'dry';
-  g.env = { setPitch: (look, now) => seen.push({ ...look, now }) }; g.daylight = { ahead() {}, set() {} }; g.script = () => ({ runs: 0 });
+  g.env = { setPitch: (look, now) => seen.push({ ...look, now }) }; g.daylight = { ahead() {}, set() {} }; g.script = (s) => ({ runs: s.isBowling ? 0 : 1 });
   g.ui.menuOpen = true; g.lookAhead(); g.lookAhead(); assert.equal(seen.length, 1); assert.equal(seen[0].now, true, 'at once, the first time');
   g.play('match'); assert.equal(run(g), 'result');
-  const c = seen.map((l) => l.cracks); for (let i = 1; i < c.length; i++) assert.ok(c[i] >= c[i - 1], `${i}: ${c}`); assert.ok(c.at(-1) > c[0] + 1); assert.ok(seen.every((l) => l.dust > 0.4));
+  const c = seen.map((l) => l.cracks); for (let i = 1; i < c.length; i++) assert.ok(c[i] >= c[i - 1], `${i}: ${c}`); assert.ok(c.at(-1) > c[0] + 0.6 && new Set(c).size >= 7, 'a step with each ball of both innings'); assert.ok(seen.every((l) => l.dust > 0.4));
   // the result: as it was left; back in the menu: the next game's
   let n = seen.length; g.ui.page = 'result'; g.lookAhead(); assert.equal(seen.length, n);
   g.settings.pitch = 'green'; g.leave(); g.lookAhead(); assert.equal(seen.length, n + 1); assert.equal(seen.at(-1).grass, 1); assert.equal(seen.at(-1).now, false);
