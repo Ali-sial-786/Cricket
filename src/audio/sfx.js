@@ -405,6 +405,22 @@ export class Sfx {
     this.noise(0.12, { pos, freq: 700, q: 0.8, gain: Math.min(0.35, speed / 80), attack: 0.04, sweep: 2.2, prio: 0 });
   }
 
+  // A firework (nightShow.js) going up from the roof, a thud and a hiss, or bursting: a boom that rolls round the ground, some of them
+  // crackling out. A long way off: as late as it takes to get to you, under the crowd.
+  firework(pos = null, bursts = true, crackles = false) {
+    if (!this.ok) return;
+    const a = this.at(pos, { dur: bursts ? 2.2 : 0.9, prio: 1 }), o = { out: a.out, prio: 1, when: a.delay }, t = a.delay;
+    if (!bursts) {
+      this.tone(rnd(84, 98), 0.16, { ...o, gain: 0.8, slide: 0.5 });
+      this.noise(0.7, { ...o, when: t + 0.05, freq: 900, q: 1.4, gain: 0.22, attack: 0.1, sweep: 1.9, prio: 0 });
+      return;
+    }
+    this.tone(rnd(62, 74), 0.5, { ...o, gain: 2.2, slide: 0.55 });
+    this.noise(0.7, { ...o, type: 'lowpass', freq: rnd(480, 680), q: 0.6, gain: 3, attack: 0.004, sweep: 0.3 });
+    this.noise(1.3, { ...o, when: t + 0.28, type: 'lowpass', freq: 260, q: 0.6, gain: 1.2, attack: 0.08, pink: true, prio: 0 });      // (off the far stand)
+    if (crackles) for (let i = 0; i < 9; i++) this.noise(0.02, { ...o, when: t + 0.7 + i * 0.11 + rnd(0, 0.08), type: 'highpass', freq: 2600, gain: rnd(0.7, 1.6), prio: 0 });
+  }
+
   // The bowling machine: wheels humming while it is set, a thunk as it fires.
   machineThunk(pos = null) {
     if (!this.ok) return;

@@ -33,7 +33,7 @@ import { BatterCrew } from '../render/crew.js';
 import { FIELD } from './fielding.js';
 import { SQUADS, setFixture } from './squad.js';
 import { Season } from './season.js';
-import { layFor, pitchLook } from './pitches.js';
+import { layFor, pitchLook, pitchNow } from './pitches.js';
 import { Daylight } from './daylight.js';
 import { TeamSheet } from './teamSheet.js';
 import { dressSides } from '../render/playerLook.js';
@@ -124,6 +124,7 @@ export class Game {
     this.playerBowler.h.copyLook(this.playerBody.actor.h);   // (the same you)
     this.sheet = new TeamSheet(this);                        // who is who: the names and numbers on the shirts
     this.particles = new Particles(scene);
+    if (this.env.night) this.env.night.sound = (p, kind, bursts) => { if (this.settings.sound) this.sfx.firework(p, bursts, kind === 3); };      // (render/nightShow.js)
     // The headset camera hangs off its own rig so it can sit behind your
     // player while the controllers (and the game) stay at the crease.
     this.camRig = new THREE.Group();
@@ -377,8 +378,17 @@ export class Game {
     try { this.audio.cue(kind, ctx || {}); } catch { /* optional: the crowd's mood follows the match */ }
   }
   sample(name, opts) { try { return this.audio.sample(name, opts); } catch { return false; } }
+  // A big moment for a side ('home' yours, 'away'; else nobody's): the boards round the ground say so, and after dark there is
+  // something in the sky (env.js moment). Not on a training day in the nets.
+  moment(kind, side, at = null) {
+    if (!this.particles.celebrations) return;
+    const S = SQUADS[side];
+    try { this.env.moment?.(kind, S ? S.team.fans : null, at); } catch { /* optional */ }
+  }
   crowdReact(kind, strength) {
     noteCrowd(kind, this.simTime);              // (the players' body language: src/render/gestures.js)
+    if (kind === 'wicketFor' || kind === 'wicketAgainst') this.moment('wicket', kind === 'wicketFor' ? 'home' : 'away');
+    else if (kind === 'milestone') this.moment('milestone', 'home');
     try { this.env.crowdReact?.(kind, strength, this.world.ball.pos); } catch { /* optional: the stands react even with the sound off */ }
     try { if (this.settings.sound) this.audio.react(kind, strength, this.world.ball.pos); } catch { /* optional */ }
   }
@@ -888,9 +898,14 @@ export class Game {
   }
   // What is new in the book is told between balls, when nothing else is up.
   tellNews() {
-    const S = this.season, s = this.session, u = this.ui;
-    if (!S.news.length || !s || !s.innings || u.menuOpen || u.promptShown || u.quiet || (this.replay && this.replay.active) || this.ceremony.cardUp) return;
+    const S = this.season, s = this.session, u = this.ui, wet = pitchNow().dew > 0.5 && s && !s.dewTold;
+    if (!(S.news.length || wet) || !s || !s.innings || u.menuOpen || u.promptShown || u.quiet || (this.replay && this.replay.active) || this.ceremony.cardUp) return;
     if (s.state === 'live' || s.state === 'review' || (this.crew && this.crew.pending)) return;
+    if (wet) {                             // (at night, some way into a chase: timeOfDay.js; a game that starts so late says nothing of it)
+      s.dewTold = true;
+      if (s.innings.log.length > 1) u.prompt('Dew on the grass\nThe ball skids on and turns less', 2.8, '#9fd8ff', { kind: 'milestone' });
+      return;
+    }
     const n = S.tell(), big = n.kind === 'milestone';
     u.prompt(`${n.title}\n${n.text}`, big ? 3.2 : 2.6, '#ffd34d', { kind: 'milestone' });
     if (big) this.sample('chime', { gain: 0.6 });
@@ -919,7 +934,7 @@ export class Game {
     this.world.removeBall();
     this.ballView.setVisible(false);
     this.ballOverride = null;
-    this.particles.clear();             // (a six's confetti, dust, sparkle: nothing of this game left in the air)
+    this.particles.clear(); this.env.night?.clear();       // (a six's confetti, dust, sparkle, fireworks: nothing of this game left in the air)
     this.pitchMark.clear();
     this.stumps.batting.reset(); this.stumps.bowling.reset(); this.world.resetWickets();   // (no stumps left lying where a wicket fell)
     try { this.commentary.stop(); } catch { /* optional */ }   // (no call of this game's last ball over the menu)
@@ -1026,6 +1041,7 @@ export class Game {
     const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
     this.env.crowd.userData.dress?.();                             // (two new sides: their supporters' colours, a sector a frame)
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
+    if (this.env.night) this.nightCrowd(nets);
     cu.uTime.value = now;
     cu.uCheer.value = Math.max(0, cu.uCheer.value - dt * 0.35);
     // Now and then a Mexican wave goes round the ground.
@@ -1040,6 +1056,12 @@ export class Game {
       cu.uWaveOn.value = Math.max(0, Math.min(1, this.waveLeft / 2, (16 - this.waveLeft) / 2));
     } else cu.uWaveOn.value = 0;
     this.input.desktop.endFrame();
+  }
+
+  // At night: phone lights in the stands, many more of them in the last over of a chase; none on a training day (render/nightShow.js).
+  nightCrowd(nets) {
+    const N = this.env.night, i = this.session && this.session.innings;
+    N.on = !nets; N.floor = i && i.target != null && i.ballsLeft <= 6 && !this.session.done ? 0.25 : 0.045;
   }
 
   // After a hit: an arrow to the ball when it's out of view, a halo when it's
@@ -1222,6 +1244,7 @@ export class Game {
       this.particles.splinters({ x: 0, z: e.end === 'batting' ? 0 : -20.12 });
     } else if (e.type === 'boundary' && e.batted) {
       this.particles.celebrate(e.pos, !!e.onFull);         // (roof cannons: five for a six, two for a four)
+      this.moment(e.onFull ? 'six' : 'four', this.session && this.session.isBowling ? 'away' : 'home', e.pos);
     }
     if (this.session) this.session.onEvent(e);
   }
@@ -1282,7 +1305,9 @@ export class Game {
     } else this.catchHands.hide();
     // Particles (point size needs the per-eye half height).
     this.particles.pollContacts(this.contacts);     // (dust where the bat's toe hits the turf)
-    this.particles.update(pdtFx(paused, dt), this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2);
+    const halfH = this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2;
+    this.particles.update(pdtFx(paused, dt), halfH);
+    if (this.env.night) this.env.night.halfH = halfH;
     // People.
     const lookBall = b.active ? _look.set(b.pos.x, b.pos.y, b.pos.z) : (this.ballOverride ? _look.set(this.ballOverride.pos.x, this.ballOverride.pos.y, this.ballOverride.pos.z) : null);
     const pdt = paused ? 0 : dt;

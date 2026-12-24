@@ -261,6 +261,7 @@ export class PerfControl {
     GROUND_QUALITY.uDetFar.value = L.turfFar;
     SKY_QUALITY.uSkyDetail.value = L.sky;
     if (g.particles) g.particles.keep = Math.min(L.particles, C.particles);
+    if (g.env && g.env.night) g.env.night.setQuality(L.particles);
     if (g.vision && g.vision.setCap) g.vision.setCap(L.visionSteps, L.visionRegion);
     Object.assign(ANIM_LOD, ANIM_LEVELS[C.anim] || ANIM_LEVELS[0]);   // (far, calm fielders posed less often: render/humanoid.js)
   }

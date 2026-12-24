@@ -2,7 +2,8 @@
 //
 //   PITCHES           what each kind does (factors on the good pitch: CONFIG.surfaces, which is the balanced one number for number)
 //   layPitch(key, w)  makes it the pitch everything is bowled on (the ball, the bowlers' and the batters' own reckoning, the replays'
-//                     ball-tracking all read CONFIG.surfaces). w: how worn it is, 0 new .. 1 the end of the match
+//                     ball-tracking all read CONFIG.surfaces). w: how worn it is, 0 new .. 1 the end of the match. air: and what the
+//                     night does to the ball (timeOfDay.js airAt)
 //   pitchFor(pick, n) which one today: the one picked in Settings, or each in turn (n: games played), a good one first
 //   strip(...)        a game's pitch as its session keeps it (session.pitch), and layFor(session): that one, as worn as it is by now
 //
@@ -16,6 +17,7 @@
 // par: what a chase asks for on it.   bat: how often a captain who wins the toss bats.   tip, worn: what it is like, new and old.
 import { CONFIG } from '../config.js';
 import { clamp } from '../physics/math.js';
+import { airAt } from './timeOfDay.js';
 
 export const PITCHES = {
   balanced: { name: 'Good pitch', short: 'Good', tip: 'something in it for everyone', bounce: 1, grip: 1, turn: 1, seam: 1, nip: 1, uneven: 0,
@@ -53,22 +55,24 @@ export function pitchLine(key, wear = 0) { const p = PITCHES[key] || PITCHES.bal
 
 const S = CONFIG.surfaces, BASE = { bounce: S.pitch.restitution, grip: S.pitch.friction, turn: S.spinTurnScale, seam: S.seamMaxDeg, nip: S.seamRandomDeg };
 
-const NOW = { key: 'balanced', wear: 0, pace: 1, spin: 1, late: 1, go: 0 };
+const NOW = { key: 'balanced', wear: 0, pace: 1, spin: 1, late: 1, go: 0, swing: 1, dew: 0 }, DAY = airAt('day');
 export const pitchNow = () => NOW;
 
-export function layPitch(key, wear = 0) {
+export function layPitch(key, wear = 0, air = DAY) {
   const p = PITCHES[key] || PITCHES.balanced, w = clamp(wear, 0, 1), at = (v) => (Array.isArray(v) ? v[0] + (v[1] - v[0]) * w : v);
-  S.pitch.restitution = BASE.bounce * at(p.bounce); S.pitch.friction = BASE.grip * at(p.grip);
-  S.spinTurnScale = BASE.turn * at(p.turn); S.seamMaxDeg = BASE.seam * at(p.seam); S.seamRandomDeg = BASE.nip * at(p.nip);
+  S.pitch.restitution = BASE.bounce * at(p.bounce); S.pitch.friction = BASE.grip * at(p.grip) * air.grip;
+  S.spinTurnScale = BASE.turn * at(p.turn) * air.turn; S.seamMaxDeg = BASE.seam * at(p.seam); S.seamRandomDeg = BASE.nip * at(p.nip);
   S.unevenBounce = at(p.uneven);
   NOW.key = PITCHES[key] ? key : 'balanced'; NOW.wear = w;
   for (const k of ['pace', 'spin', 'late', 'go']) NOW[k] = at(p[k]);
+  NOW.spin *= air.spin; NOW.swing = air.swing; NOW.dew = air.dew;
   return NOW;
 }
 
 // How the computer's bowlers use it (aiBowler.js): fuller when it climbs, shorter when it does not (a bouncer is to be head high
 // on any pitch); a spinner starts it wider the more it turns, so that it still comes back at the stumps.
 export function lengthOn(length) { return length > 4 ? length * (1 - 0.6 * (S.pitch.restitution / BASE.bounce - 1)) : length; }
+export const swingOn = (swing) => swing * NOW.swing;
 export function lineOn(line, spinType, spinAmount) {
   if (spinType !== 'off' && spinType !== 'leg') return line;
   const more = (S.spinTurnScale * Math.sqrt(S.pitch.friction / BASE.grip) / BASE.turn - 1) * 0.19 * (spinAmount || 0);
@@ -78,8 +82,10 @@ export function lineOn(line, spinType, spinAmount) {
 // The pitch of a game, as its session keeps it: which one, how worn it is when this innings begins and by how much more at its end.
 // (A match goes from new to worn over its two innings; a chase is the second half of one.)
 export const strip = (key, from = 0, span = 0) => ({ key, from, span });
-export function wearOf(session) {
-  const p = session && session.pitch, i = session && session.innings;
-  return p ? p.from + p.span * (i && i.ballsLimit ? Math.min(1, i.legal / i.ballsLimit) : 0) : 0;
+const gone = (session) => { const i = session && session.innings; return i && i.ballsLimit ? Math.min(1, i.legal / i.ballsLimit) : 0; };
+export function wearOf(session) { const p = session && session.pitch; return p ? p.from + p.span * gone(session) : 0; }
+// (six balls of a super over are nobody's new ball: they get the end of the night)
+export function layFor(session) {
+  const p = session && session.pitch;
+  return layPitch(p ? p.key : 'balanced', wearOf(session), session && session.innings ? airAt(session.time, session.late, session.innings.ballsLimit > 6 ? gone(session) : 1) : DAY);
 }
-export function layFor(session) { const p = session && session.pitch; return layPitch(p ? p.key : 'balanced', wearOf(session)); }

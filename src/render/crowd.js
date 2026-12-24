@@ -451,6 +451,7 @@ const VERT = /* glsl */`
   uniform vec2 uWind;     // flag direction (xz, unit)
   uniform vec4 uMeanW[16];   // per atlas column: the mean share x shading of each colour slot
   uniform vec3 uSunDir;   // toward the sun (world)
+  uniform float uHouse;   // what is left of the stands' light (nightShow.js)
   attribute vec4 aFace;   // facing (xz, toward the pitch), card scale, angle round the ground
   attribute vec4 aInfo;   // body type, team, kind, rnd           (bytes)
   attribute vec4 aLight;  // baked light (rgb / 1.6), rnd2        (bytes)
@@ -597,7 +598,7 @@ const VERT = /* glsl */`
     }
     vUv = vec2((col + 0.5 + cx * mir * 0.492) / 16.0, (row + 1.0 - cy * 0.996 - 0.002) / ${ROWS}.0);
     vC0 = pow(aC0.rgb, vec3(2.2)); vC1 = pow(aC1.rgb, vec3(2.2)); vC2 = pow(aC2.rgb, vec3(2.2)); vC3 = pow(aC3.rgb, vec3(2.2));
-    vLight = aLight.rgb * 1.6;
+    vLight = aLight.rgb * (1.6 * uHouse);
     vSun = kind < 0.5 ? uSunCol * aC0.a : vec3(0.0);
     // The figure's mean colour (each slot's usual share of a figure, the form shading's mean): far off
     // the texels fade toward it (uFarContrast), the fan's own colour kept, the strokes inside him gone.
@@ -727,7 +728,7 @@ export function buildCrowd(spots, { blocks, light, sunSeen, maxCount = 26000, se
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
     map: { value: atlas }, uMeanW: { value: Array.from({ length: 16 }, (_, b) => new THREE.Vector4().fromArray(atlas.userData.mean, b * 4)) },
-    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 }, uHeat: { value: new THREE.Vector2(0, 0) },
+    uTime: { value: 0 }, uCheer: { value: 0 }, uWave: { value: 0 }, uWaveOn: { value: 0 }, uAnim: { value: 1 }, uHouse: { value: 1 }, uOcc: { value: 1 }, uFarContrast: { value: 0.5 }, uHeat: { value: new THREE.Vector2(0, 0) },
     uEvt: { value: new THREE.Vector4(-100, 0, 1, 0) }, uMode: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWind: { value: new THREE.Vector2(wind[0], wind[1]).normalize() },
     // the key light (the sun), as the baked light has it: its colour x intensity / pi, and its direction

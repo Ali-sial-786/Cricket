@@ -5,7 +5,7 @@
 import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
 import { TEAMS } from './teams.js';
-import { lengthOn, lineOn } from './pitches.js';
+import { lengthOn, lineOn, swingOn } from './pitches.js';
 
 // length: metres from the batter's stumps; line: x at the stumps (+ = off side).
 const D = (name, weight, o) => ({ name, weight, ...o });
@@ -228,7 +228,7 @@ export class AIBowler {
       // (as this pitch wants it: pitches.js)
       line: clamp(lineOn(d.line, d.spinType, d.spinAmount) + noise(0.16), -0.5, 0.75),
       length: clamp(lengthOn(d.length) + noise(d.length < 2 ? 0.7 : 1.2), 0.3, 13),
-      swing: (d.swing || 0) * (0.5 + 0.5 * this.q.variation + 0.3 * this.rng()),
+      swing: swingOn((d.swing || 0) * (0.5 + 0.5 * this.q.variation + 0.3 * this.rng())),
       seam: clamp((d.seam || 0) * (0.5 + 0.5 * this.q.variation), -1, 1),
       spinType: d.spinType || 'none',
       spinAmount: d.spinAmount || 0,

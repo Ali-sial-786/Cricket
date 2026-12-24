@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { classify, missBy, direct, planAt, replayMode, wants, segsLength, takeOK, replayTakes, BUDGET, DIRECTOR, MODES, CANON } from '../src/game/replayDirector.js';
-import { pathStats, replayAt, tailFor, TAIL, TAIL_OUT, nearestOnBody, CLEAR, viewShares } from '../src/game/replayFraming.js';
+import { pathStats, replayAt, tailFor, TAIL, TAIL_OUT, TAIL_FOR, nearestOnBody, CLEAR, viewShares } from '../src/game/replayFraming.js';
 import { hypot2 } from '../src/physics/math.js';
 
 const DT = 1 / 90, PRE = 2, T0 = 100, D2R = Math.PI / 180, CZ = -10.06;
@@ -508,6 +508,9 @@ test('replayAt / tailFor: shortly after the result once the aftermath is on the 
   assert.equal(tailFor({ caught: 3 }), TAIL_OUT);
   assert.equal(tailFor({ break: 3 }), TAIL_OUT);
   assert.equal(tailFor({}), TAIL);
+  // (a six is seen into the stands first, a four and flying stumps a moment longer than the rest)
+  for (const story of ['six', 'four', 'bowled']) { assert.ok(tailFor({ story }) > TAIL + 0.4 && tailFor({ story }) === TAIL_FOR[story]); assert.equal(replayAt({ dead: 5, story }, 5), 5 + TAIL_FOR[story] + 0.05); }
+  assert.equal(tailFor({ story: 'six', caught: 3 }), TAIL_OUT);
 });
 
 test('settings: old saves ("bowler", the old default and the only "on") become highlights once; off stays off; a choice made since is kept', async () => {

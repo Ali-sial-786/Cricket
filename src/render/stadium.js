@@ -1250,10 +1250,34 @@ export function buildStadium(root, L0) {
     group, spots, blocks, screenPos, screenLook, ledTex: led.tex, adoptScreen: led.adoptScreen,
     standTop: BOWL.top, standBack: BOWL.outerR,
     update(t) { led.update(t); },
+    message: led.message, house(k) { sectors[0].material.color.setScalar(k); },
     // Another light (env.js): worked out a few hundred vertices at a time, out of sight; then shown.
     * prepare(L) { for (const m of sectors) { yield* bake(m, L); yield; } },
     show(L) { for (const m of sectors) { m.geometry.attributes.color.needsUpdate = true; m.geometry.attributes.aFar.needsUpdate = true; } show(L); },
   };
+}
+
+// What the boards say when something has happened (ink in red on black, one word to a cell; as many cells round the ground as fit).
+export const MESSAGES = ['SIX', 'FOUR', 'WICKET', 'WINNERS'], MSG_N = 104;
+function messageAtlas() {
+  const W = 512, h = 128, H = h * MESSAGES.length, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#f00';
+  MESSAGES.forEach((t, k) => {
+    // (drawn narrow: a cell is four metres by under one)
+    g.save(); g.translate(W / 2, k * h + h / 2 + 5); g.scale(0.92, 1);
+    g.font = '900 italic 104px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = Math.min(400, g.measureText(t).width || 0); g.fillText(t, 0, 0, 400); g.restore();
+    // slanted bars either side of it, as far as the cell goes
+    for (let x = W / 2 + w * 0.46 + 26; x < W - 14; x += 34) for (const s of [0, 1]) {
+      const q = s ? W - x - 16 : x;
+      g.beginPath(); g.moveTo(q + 12, k * h + 30); g.lineTo(q + 28, k * h + 30); g.lineTo(q + 10, k * h + 98); g.lineTo(q - 6, k * h + 98); g.closePath(); g.fill();
+    }
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4;
+  return t;
 }
 
 // The LED face of the boards (and the ribbon along the upper tier front): its
@@ -1265,13 +1289,14 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
   // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
   // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
   const dark = new THREE.Color(BEHIND_ARM), rim = new THREE.Color(FASCIA).multiplyScalar(0.9);     // (the fascia round the ribbon, as lit)
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uBright: { value: 1 }, uPane: { value: 0 }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uMsgMap: { value: messageAtlas() }, uMsg: { value: new THREE.Vector3(0, 0, 0) }, uMsgA: { value: new THREE.Color(0xffffff) }, uMsgB: { value: new THREE.Color(0x000000) }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uBright: { value: 1 }, uPane: { value: 0 }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; uniform float uPane; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
+      uniform vec2 uFlip; uniform float uPane; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
       void main() {
+        vAng = atan(position.x, position.z);
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
         vB = aLed.y; vScr = aScr; vRib = step(1.5, aLed.x);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -1281,11 +1306,17 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
       }`,
     fragmentShader: `#include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; uniform float uBright; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
+      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; uniform float uBright; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
+      uniform sampler2D uMsgMap; uniform vec3 uMsg; uniform vec3 uMsgA; uniform vec3 uMsgB;     // (uMsg: which message, how far it has run round, how far it has rolled up over the ads)
       void main() {
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
         // (vScr 2: a lit window: warm, its lamps up by the ceiling, the room and the people in it darker below)
         vec3 c = vB < 0.0 ? uDark : vScr > 1.5 ? mix(vec3(0.16, 0.075, 0.026), vec3(1.0, 0.62, 0.27), vUv.y * vUv.y) * min(vB, 1.0) : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * (vB * uBright);
+        if (uMsg.z > 0.0 && vScr < 0.5 && vB > 0.0) {
+          float up = fract(vUv.y * 8.0), a = uMsg.y - vAng * ${(MSG_N / (2 * Math.PI)).toFixed(4)}, odd = mod(floor(a), 2.0);
+          float ink = texture2D(uMsgMap, vec2(a, 1.0 - (uMsg.x + 1.0 - up) / ${MESSAGES.length}.0)).r;
+          c = mix(c, mix(mix(uMsgA, uMsgB, odd), mix(uMsgB, uMsgA, odd), ink) * (vB * uBright), step(up, uMsg.z));
+        }
         // The ribbon's long top and bottom edges: the face meets the dark fascia over a pixel and a half
         // inside the panel (its row's v, in pixels), not at the polygon's edge. A bright face cut off at
         // a nearly level polygon edge is a staircase, and from the crease (110 m) the steps ran along
@@ -1356,7 +1387,21 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
     uniforms.uScreen.value = panel.tex;
     panel.mesh.layers.set(31);
   };
-  return { mesh, tex, adoptScreen, light(boards, rooms) { uniforms.uBright.value = boards; uniforms.uPane.value = rooms; }, update(t) { uniforms.uFlip.value.set(step(t, 0) % 1, step(t, 7.5) % 1); } };
+  // A message all the way round in place of the ads, for secs: it rolls up into the panels, runs round the ground, and rolls down again.
+  // a, b: a side's two colours (sRGB hex); every other word has them the other way round.
+  let left = 0, last = 0;
+  const message = (what, a, b, secs = 5) => {
+    const k = MESSAGES.indexOf(what);
+    if (k < 0) return;
+    left = secs; uniforms.uMsg.value.x = k; uniforms.uMsgA.value.setHex(a); uniforms.uMsgB.value.setHex(b);
+  };
+  const update = (t) => {
+    uniforms.uFlip.value.set(step(t, 0) % 1, step(t, 7.5) % 1);
+    const dt = Math.min(0.1, Math.max(0, t - last)), M = uniforms.uMsg.value; last = t;
+    if (left <= 0 && M.z <= 0) return;
+    left -= dt; M.z = Math.max(0, Math.min(1, M.z + (left > 0 ? dt / 0.35 : -dt / 0.35))); M.y = (M.y + dt * 0.55) % 2;
+  };
+  return { mesh, tex, adoptScreen, message, light(boards, rooms) { uniforms.uBright.value = boards; uniforms.uPane.value = rooms; }, update };
 }
 
 // The lamp heads' glow without post-processing: one camera-facing card per

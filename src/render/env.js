@@ -13,8 +13,9 @@ import { buildLights, aimLights, setLight, lightOf } from './lighting.js';
 import { ShadowPool } from './shadows.js';
 import { buildSky } from './sky.js';
 import { buildGround, SIGHTSCREEN } from './ground.js';
-import { buildStadium, sunVisibility } from './stadium.js';
+import { buildStadium, sunVisibility, SUN_BLOCKERS } from './stadium.js';
 import { buildCrowd } from './crowd.js';
+import { buildNight } from './nightShow.js';
 import { freezeStatic } from './drawCost.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -134,6 +135,12 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
   const crowd = buildCrowd(bowl.spots, { blocks: bowl.blocks, light: L0, sunSeen: sunVisibility, maxCount: CONFIG.render.crowdMax });
   bowlRoot.add(crowd);
   const screenPos = bowl.screenPos.clone().setZ(bowl.screenPos.z + CZ);
+  // What there is after dark (nightShow.js), on the stands' own frame: over some seats, on the masts' heads, along the roofs' edge.
+  const S = SUN_BLOCKERS, night = buildNight(bowlRoot, {
+    centreZ: CZ, people: crowd.children, house: (k) => { bowl.house(k); crowd.userData.uniforms.uHouse.value = k; },
+    masts: S.towers.map((t) => ({ x: t.cx * 0.99, y: t.H + 8.4, z: t.cz * 0.99 })),
+    lips: [326, 338, 350, 10, 18, 56, 74, 106, 124, 148, 166, 194, 212, 262, 281, 300].map((a) => ({ x: Math.sin(a * Math.PI / 180) * (S.roof.rF + 0.6), y: S.roof.yF + 0.4, z: Math.cos(a * Math.PI / 180) * (S.roof.rF + 0.6) })),
+  });
 
   // ---------------------------------------------------------- sightscreens
   // Black for a white ball, but a real structure: a lit, slatted face (dark
@@ -173,6 +180,7 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
   }
   stadium.add(groundFurniture(rope, faces, merge(ss), ssTex));
 
+  night.show(L0);
   scene.add(root);
   // Nothing built here moves (the crowd and the LED boards move in their shaders; MR moves
   // the rig, not this): matrices once, not every frame (drawCost.js). Things added later
@@ -214,7 +222,7 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
       env.prepare(L.key); env.work(Infinity);
       setLight(L.key); env.time = L.key;
       aimLights(lights, scene);
-      for (const part of [skyView, bowl, crowd.userData, field]) part.show(L);
+      for (const part of [skyView, bowl, crowd.userData, field, night]) part.show(L);
       ShadowPool.relight();
       return true;
     },
@@ -231,9 +239,18 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
       bowl.update(t);
       skyView.update(t);
       field.update(dt);
+      night.update(dt);
     },
     // What kind of pitch it is, as it looks (game/pitches.js pitchLook). now: at once.
     setPitch: (look, now) => field.setPitch(look, now),
+    night,
+    // A big moment ('six' 'four' 'wicket' 'win' and more: nightShow.js), fans: the colours of the side it is for (teams.js), at: where the ball
+    // went. The boards say so all round the ground, and after dark there is something in the sky.
+    moment(kind, fans, at = null) {
+      const word = { six: 'SIX', four: 'FOUR', wicket: 'WICKET', win: 'WINNERS' }[kind];
+      if (fans) { night.colours(fans.a[0], fans.b[0]); if (word) bowl.message(word, fans.a[0], fans.b[0], kind === 'win' ? 12 : 5.5); }
+      night.moment(kind, at);
+    },
     // The crowd's visual reaction (game.crowdReact): boundaries spread from where the ball went.
     crowdReact(kind, strength, ballPos) {
       const ang = ballPos && Math.hypot(ballPos.x, ballPos.z - CZ) > 40 ? Math.atan2(ballPos.x, ballPos.z - CZ) : null;

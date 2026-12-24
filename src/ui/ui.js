@@ -926,7 +926,8 @@ export class UI {
       c.fillStyle = '#ffffff'; c.textAlign = 'left'; c.textBaseline = 'middle';
       fillFit(c, call ? `${SQUADS.home.name} to call` : String(r.toss).toUpperCase(), tx, M + 130, tw, 900, 62, 34, 'menu');
       c.fillStyle = C.text2;
-      fillFit(c, sub, tx, M + 198, tw, 600, 36, 22, 'menu');
+      fillFit(c, sub, tx, M + (r.air ? 184 : 198), tw, 600, r.air ? 32 : 36, 22, 'menu');
+      if (r.air) fillFit(c, r.air, tx, M + 222, tw, 600, 32, 22, 'menu');
     });
     const ch = r.choices || [], bw = (CW - 24) / Math.max(1, ch.length), by = M + 290, bh = 170;
     ch.forEach((x, i) => btn('choice' + i, { x: M + i * (bw + 24), y: by, w: bw, h: bh }, x.text, x.fn, { active: true, variant: 'primary', size: 60 }));
@@ -1126,8 +1127,8 @@ function drawTossBody(c, rect, r, lines) {
   c.save(); c.shadowColor = 'rgba(0,0,0,0.5)'; c.shadowBlur = 18; c.shadowOffsetY = 6;
   drawCoinIcon(c, cx, cy, 74, face);
   c.restore();
-  if (r.toss === 'heads' || r.toss === 'tails') caps(c, r.toss.toUpperCase(), cx, cy + 108, 30, C.accent, { align: 'center', weight: 900 });
   const rest = lines.slice(1);
+  if ((r.toss === 'heads' || r.toss === 'tails') && rest.length < 3) caps(c, r.toss.toUpperCase(), cx, cy + 108, 30, C.accent, { align: 'center', weight: 900 });      // (the title says it too)
   const y0 = y + h - 34 - (rest.length - 1) * 44;
   rest.forEach((ln, i) => {
     c.fillStyle = i === rest.length - 1 ? '#ffffff' : C.text2; c.textAlign = 'center'; c.textBaseline = 'middle';

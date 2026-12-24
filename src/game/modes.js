@@ -16,7 +16,7 @@ import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
 import { CatchPractice } from './catchPractice.js';
 import { PITCHES, strip, pitchFor, pitchLine, pitchName } from './pitches.js';
 import { pitchOf, timeOf } from './cup.js';
-import { GAME_TIMES, timeFor, lightAt, timeLine } from './timeOfDay.js';
+import { GAME_TIMES, timeFor, lightAt, timeLine, airLine, batFirst } from './timeOfDay.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
 const HOME = SQUADS.home, AWAY = SQUADS.away;
@@ -210,19 +210,19 @@ function newMatch(game, cup) {
 export function startMatch(game, { intro = false, cup = false } = {}) {
   const M = game.match = newMatch(game, cup);
   dawn(game, lightAt(M.time));
-  const scene = intro && beats(game) && ceremonyMode(game) === 'on';
+  const scene = intro && beats(game) && ceremonyMode(game) === 'on', air = airLine(M.time), ground = pitchLine(M.pitch) + (air ? ` · ${air}` : '');
   const start = (youBat) => begin(game, matchInnings(game, youBat, null));
   const decide = (side) => {
     const coin = game.rng() < 0.5 ? 'heads' : 'tails';
     const won = coin === side;
-    // (they know a pitch when they see one: first use of a dry one, a bowl on a green one)
-    return { side, coin, won, aiBats: won ? null : game.rng() < PITCHES[M.pitch].bat, pitch: pitchName(M.pitch) };
+    // (they know a pitch when they see one: first use of a dry one, a bowl on a green one; and at night they would rather chase)
+    return { side, coin, won, aiBats: won ? null : game.rng() < PITCHES[M.pitch].bat * batFirst(M.time), pitch: pitchName(M.pitch) };
   };
   const choose = (o) => {
     if (o.won) {
       game.showResult({
         title: `${o.coin.toUpperCase()} — you win the toss`, color: '#7dff8a', toss: o.coin, compact: scene,
-        lines: [`${HOME.name} v ${AWAY.name}`, `${plural(M.overs, 'over')} a side · ${wicketsForOvers(M.overs)} wickets${timeLine(M.time, ' · ')}`, pitchLine(M.pitch), 'Bat first or bowl first?'], pitch: pitchLine(M.pitch),
+        lines: [`${HOME.name} v ${AWAY.name}`, `${plural(M.overs, 'over')} a side · ${wicketsForOvers(M.overs)} wickets${timeLine(M.time, ' · ')}`, ground, 'Bat first or bowl first?'], pitch: pitchLine(M.pitch), air: air && `Under the lights: ${air}`,
         choices: [
           { text: 'Bat first', fn: () => start(true) },
           { text: 'Bowl first', fn: () => start(false) },
@@ -235,7 +235,7 @@ export function startMatch(game, { intro = false, cup = false } = {}) {
       const aiBats = o.aiBats;
       game.showResult({
         title: `${o.coin.toUpperCase()} — ${AWAY.name} win the toss`, color: '#ffd34d', toss: o.coin,
-        lines: [`${HOME.name} v ${AWAY.name}`, pitchLine(M.pitch), aiBats ? 'They will bat first. You bowl.' : 'They put you in. You bat first.'],
+        lines: [`${HOME.name} v ${AWAY.name}`, ground, aiBats ? 'They will bat first. You bowl.' : 'They put you in. You bat first.'],
         choices: [{ text: aiBats ? 'Take the ball' : 'Pad up', fn: () => start(!aiBats) }],
       });
     }
@@ -248,7 +248,7 @@ export function startMatch(game, { intro = false, cup = false } = {}) {
   };
   const ask = () => game.showResult({
     title: M.round || 'The toss', color: '#ffd34d', toss: 'call', compact: scene,
-    lines: scene ? [`${HOME.name} (you) v ${AWAY.name}`, `${AWAY.name}' captain tosses. Call it.`] : [`${HOME.name} (you) v ${AWAY.name}`, pitchLine(M.pitch), 'Call it.'],
+    lines: scene ? [`${HOME.name} (you) v ${AWAY.name}`, `${AWAY.name}' captain tosses. Call it.`] : [`${HOME.name} (you) v ${AWAY.name}`, ground, 'Call it.'],
     choices: [{ text: 'Heads', fn: () => call('heads') }, { text: 'Tails', fn: () => call('tails') }],
   });
   if (scene) game.ceremony.play('toss', {}, ask);

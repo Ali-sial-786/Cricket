@@ -162,6 +162,7 @@ export const BEATS = {
     { t: 0.32, cue: 'walkout', scene: 1 },
     { t: 0.35, cue: 'fade', in: 0.5, scene: 1 },
     { t: 0.35, cue: 'crowd', mood: 'build', scene: 1 },
+    { t: 0.35, cue: 'moment', what: 'intro', scene: 1 },
     { t: 0.5, cue: 'crowd', mood: 'applause', scene: 1 },
     { t: 0.5, ts: 0, cue: 'board', board: 'title' },
     { t: 0.7, ts: 0, cue: 'card', card: 'title' },
@@ -247,6 +248,7 @@ export const BEATS = {
     { t: 0.37, cue: 'vantage', spot: 'gate', scene: 1 },
     { t: 0.37, cue: 'guard', scene: 1 },
     { t: 0.4, cue: 'fade', in: 0.45, scene: 1 },
+    { t: 0.4, cue: 'moment', what: 'break', scene: 1 },
     { t: 0.45, cue: 'crowd', mood: 'applause', scene: 1 },
     { t: 0.5, ts: 0, cue: 'board', board: 'break' },
     { t: 0.6, ts: 0, cue: 'card', card: 'break' },
@@ -642,7 +644,8 @@ export class Ceremony {
         case 'settle': this.settle(); break;
         case 'guard': this.guard(ctx); break;
         case 'scene': this.resultScene(ctx); break;
-        case 'confetti': this.confetti(); break;
+        case 'confetti': this.confetti(ctx.winner || 'home'); break;
+        case 'moment': if (g.moment) g.moment(s.what, 'home'); break;
         default:
       }
     } catch (e) { console.warn('ceremony', s.cue, e); }
@@ -782,7 +785,7 @@ export class Ceremony {
     this.goTo(P);
     if (g.viewOverride) g.viewOverride.hands = !!(g.input && g.input.xr);
     this.trophy.start(P);
-    this._up = this._up || (() => { this.hideCard(false); this.crowd('result', { winner: 'home' }); this.confetti(); if (g.sfx && g.settings.sound) g.sfx.sting('win'); });
+    this._up = this._up || (() => { this.hideCard(false); this.crowd('result', { winner: 'home' }); this.confetti('home'); if (g.sfx && g.settings.sound) g.sfx.sting('win'); });
   }
 
   // The match intro: the other captain and the umpire walk out of the gate
@@ -988,13 +991,15 @@ export class Ceremony {
     }
     void t;
   }
-  // Paper from the roof in front of you and either side (render/particles.js finale).
-  confetti() {
+  // Paper from the roof in front of you and either side (render/particles.js finale); the boards say who won, and at night there are
+  // fireworks over it.
+  confetti(winner) {
     const g = this.g, e = g.eye;
     if (!g.particles || !g.particles.finale || !e) return;
     _q.set(e.q.x, e.q.y, e.q.z, e.q.w);
     _f.set(0, 0, -1).applyQuaternion(_q);
     g.particles.finale(e.p.x, e.p.z, _f.x, _f.z);
+    if (g.moment) g.moment('win', winner, { x: e.p.x + _f.x * 95, z: e.p.z + _f.z * 95 });
   }
 
   // ---------------------------------------------------------------- the toss figures
