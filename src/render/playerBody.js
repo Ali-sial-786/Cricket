@@ -567,7 +567,7 @@ export class PlayerBodyView {
     const o = this._ways || (this._ways = { L: 0, R: 0, kL: 0, kR: 0 }), W = this._way1 || (this._way1 = { L: 0, R: 0 });
     let lc = 0, ls = 0, rc = 0, rs = 0;
     for (let i = on ? -1 : 0; i < list.length; i++) {
-      const c = i < 0 ? on : list[i], w = elbowWays(c.name, c.u, W), k = c.w * engage * (on && i >= 0 ? 1 - on.w : 1); if (!w) continue;
+      const c = i < 0 ? on : list[i], w = elbowWays(c.name, c.u, W, true), k = c.w * engage * (on && i >= 0 ? 1 - on.w : 1); if (!w) continue;
       lc += Math.cos(w.L) * k; ls += Math.sin(w.L) * k; rc += Math.cos(w.R) * k; rs += Math.sin(w.R) * k;
     }
     o.L = Math.atan2(ls, lc); o.R = Math.atan2(rs, rc); o.kL = hyp(lc, ls); o.kR = hyp(rc, rs);

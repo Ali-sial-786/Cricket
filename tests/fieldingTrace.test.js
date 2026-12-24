@@ -27,16 +27,19 @@
 // so the ball comes down into his hands, not onto his forearms. Same outcomes; seed 2 is one frame longer.
 // Seed 3 once in round 20: when you bowl a seamer, square leg stands back at deep midwicket (CONFIG.field.aiBatting,
 // DECISIONS CM5), so he walks and fields from there. Same outcomes and frame count.
+// Seeds 2 and 5 once more when the keeper standing up, and his slip, stopped getting to an edge 2 m away in the 0.15 s
+// it takes to react (fielding.js catchReach: as far as their hands get in the time). The same outcomes but for one edge
+// between the two of them (seed 2, ball 10), which slip now has, not the keeper; the takes come a few frames later.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
   [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, '62634636', 11800],
+  [{ seed: 2, balls: 14, spinner: true }, '9ab844f0', 11808],
   [{ seed: 3, balls: 14, bowlerFields: false }, '6ebeb24c', 12050],
   [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '2d3e29cd', 12484],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '02b23fef', 12486],
   [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],
 ];
 

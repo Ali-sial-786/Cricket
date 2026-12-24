@@ -443,7 +443,7 @@ export class Commentary {
     if (six) {
       if (this.shotName === 'pull') return 'pull';
       if (this.hitSpeed > 42 && this.rng() < 0.6) return 'big';
-      if (Number.isNaN(a)) return '';
+      if (Number.isNaN(a) || this.shotName === 'sweep') return '';      // (off his knee: no short ball, and nobody pulled it)
       if (Math.abs(a) < 25) return 'straight';
       return a < 0 ? 'cover' : 'pull';
     }

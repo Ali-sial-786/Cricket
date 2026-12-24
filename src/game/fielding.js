@@ -656,7 +656,7 @@ export class Fielding {
         // edge ballooning into the ring is the ring's: square and behind, it can be his)
         if ((f.keeper || f.cordon) && airborne && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;
         const d = hyp(s.x - f.pos.x, s.z - f.pos.z);
-        const reach = airborne ? F.diveReach : F.reach;
+        const reach = airborne ? this.catchReach(f, s.t, F.diveReach) : F.reach;
         const need = this.runTime(Math.max(0, d - reach), react);
         if (need <= s.t) {
           const cand = { fi, t: s.t, x: s.x, y: s.y, z: s.z, airborne, slack: s.t - need, dist: d, si, take: null };
@@ -1249,12 +1249,12 @@ export class Fielding {
       // (it has already beaten him -- until it has all but stopped: then it is his to pick up like anyone's)
       if (this.byes && f.keeper && hyp(ball.vel.x, ball.vel.z) > LOOSE_SLOW) continue;
       if (airborne) {
-        const reach = f.state === 'chase' ? F.diveReach : F.reach;
+        const reach = this.catchReach(f, t - (this.hitT ?? t), f.state === 'chase' ? F.diveReach : F.reach);
         // Take the catch when the ball arrives (within normal reach), or dive
         // at the last moment when it is about to go past.
         const prev = f.prevDist ?? Infinity;
         f.prevDist = dxz;
-        let arriving = dxz < F.reach || (dxz < reach && dxz > prev);
+        let arriving = dxz < Math.min(F.reach, reach) || (dxz < reach && dxz > prev);
         // (a man still under it waits for it to come down to his hands, unless it is going past him)
         if (arriving && dxz <= prev && ball.pos.y > TAKE_Y + TAKE_HANDS && this.isUnder(f)) arriving = false;
         if (arriving && ball.pos.y < F.catchHeightMax && ball.pos.y > 0.05) {
@@ -1347,6 +1347,14 @@ export class Fielding {
     f.action = dive;                                 // (down full length; up, then the throw)
     this.throw.tStart += 0.75; this.throw.tPick += 0.75; this.throw.hurried = true;
     return true;
+  }
+
+  // How far (m) from where he stands he catches one s after it left the bat, of the `full` reach he has given time: up at the
+  // stumps the keeper and his slip have a fifth of a second, and get to what their hands get to in it, not to a full dive.
+  catchReach(f, s, full) {
+    if (!this.keeperUp || !(f.keeper || f.cordon)) return full;
+    const F = this.cfg.field;
+    return Math.min(full, F.upReach + F.upGlove * Math.max(0, s - F.keeperReaction));
   }
 
   tryCatch(f, ball, dist, plan, t) {
