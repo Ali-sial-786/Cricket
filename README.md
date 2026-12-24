@@ -16,7 +16,9 @@ tested without a headset.
 * **Smart opponents:** their captain changes his field to your score and your shots (with a powerplay in longer
   games), their batters look for the gaps in the field you set, and every side has a left-arm bowler.
 * **Five pitches:** a good one, a green one that seams, a hard one that is quick and climbs, a dry one that turns more
-  and more, a slow one that holds the ball up. They wear as the game goes on.
+  and more, a slow one that holds the ball up. They wear as the game goes on, and look it.
+* **Day, evening and night:** a low golden sun, floodlights with four shadows a man, day-night matches and a cup final under
+  the lights, with phone lights in the stands, light beams and fireworks for a six.
 * **Full match rules:** bowled, caught, LBW (DRS with Snicko, Hot Spot and ball tracking, 2 reviews per side per
   innings), stumped and run out; wides, no-balls and free
   hits; a third umpire for close run-outs and stumpings (your bat grounded behind the line counts, even after
@@ -65,6 +67,9 @@ In matches of two overs or more the first three tenths are the **powerplay** (a 
 
 **The pitch** (Settings → Match → Pitch: one you pick, or a surprise) is told at the toss, and it matters there: bat first
 on a dry one, bowl first on a green one.
+
+**The time of day** (Settings → Match → Time of day: day, evening, day-night, night, or a surprise). Under the lights the new
+ball swings more, and later in a chase dew makes it skid on and turn less.
 
 ## Playing on Quest
 
@@ -312,12 +317,13 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       Hot Spot), reviews.js, thirdUmpire.js, scoring.js, scorecard.js,
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
                       fields.js (places, fields, the captain), gaps.js (what a batter makes of a field), pitches.js,
+                      timeOfDay.js (when a game is, and the night air), daylight.js (when the light changes),
                       teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
                       matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
                       playerSpace.js (the player's space: how near a figure may come, walking or fast)
                       calibration.js, settings.js
-src/render/           env (stadium), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
+src/render/           env (stadium), lighting (the three lights), nightShow (after dark), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
                       actors + people + anim, clips (authored animation clips), umpires, drsView (review board + ball tracking;
                       snicko / hotspot draw its screen),
                       viewModes (helmet grille, your bowling body, hiding bodies inside your head)

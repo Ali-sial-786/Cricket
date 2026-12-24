@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after round two of five: fields, pitches, sweeps, left-armers._
+_Last updated after round three of five: evening and night, day-night matches, pitches you can tell apart, a night show._
 
 ## Five rounds of overall improvement (in progress)
 - **Round 1: something to play for.** Eight teams with their own players, kits, crests, supporters and strengths; 1 to 20
@@ -11,7 +11,10 @@ _Last updated after round two of five: fields, pitches, sweeps, left-armers._
   when you bowl (X, or `F`); the computer's batter looks for the gaps and sweeps the spinners; five pitches that wear; a
   left-arm bowler in every side; chase targets to match (DECISIONS.md, CF / GP / SW / KR / CT / PT / LA). Not done:
   left-handed batters on the computer's side.
-- Round 3: the ground (evening and night, looks of the pitch, atmosphere).
+- **Round 3: the ground.** Evening games, games under the lights and day-night matches, the cup final at night; the light
+  changes only in the dark; five pitches you can tell apart and that age ball by ball; at night phone lights, beams and
+  fireworks; boards that say SIX, FOUR, WICKET and WINNERS; early swing and later dew under the lights; loading in half the
+  time (DECISIONS.md, TD / PL / NS, P27, P28).
 - Round 4: feel and learning (timing, left-handed play, challenges, hits on the body, match charts).
 - Round 5: movement and polish (fielders' pick-up and throw, your delivery stride, offline install).
 
