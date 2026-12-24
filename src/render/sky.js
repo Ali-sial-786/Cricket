@@ -235,7 +235,9 @@ export function buildSky(parent, centreZ) {
         // stay isotropic (a stretched one cost more anisotropic taps: ~5% of a sky-filling frame).
         // (The second fetch was the cirrus layer: its strands, seen in the layer's perspective, read
         // as god-ray streaks over the whole sky.)
-        vec4 c1 = texture2D(uClouds, cp * 0.15 + vec2(0.31, 0.17), uNight * 4.0);      // (after dark from small mips: soft, and no single puffs hanging there)
+        vec2 cu = cp * 0.15 + vec2(0.31, 0.17); vec4 c1;
+        // (after dark from small mips: soft, and no single puffs hanging there. A branch, not a bias of 0 by day: that look-up is dearer)
+        if (uNight > 0.5) c1 = texture2D(uClouds, cu, 4.0); else c1 = texture2D(uClouds, cu);
         bool fine = uSkyDetail > 0.5 && uNight < 0.5;       // (dim clouds in a dark sky: the one look-up)
         if (fine) {
           vec2 q = vec2(0.42 * cp.x + 0.91 * cp.y, -0.91 * cp.x + 0.42 * cp.y);
