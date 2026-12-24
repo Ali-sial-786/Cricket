@@ -56,14 +56,9 @@ export function padHit(ball, bx, bz, { halfX = 0.2, front = 0.24, back = 0.24, t
   return hit;
 }
 
-// The ball changed course off the pad after the bat: the fielders plan again
-// (a catch you were waiting for that has not started yet is dropped).
+// The ball changed course off the pad after the bat: the fielders plan again (you, if it was your catch, too: onHit).
 export function replanAfterPad(field, ball, t) {
-  if (!field || !field.onHit) return;
-  const c = field.catch;
-  if (c && c.state === 'live') return;                    // already under it
-  if (c && c.state === 'pending') { c.f.playerControlled = false; field.catch = null; }
-  field.onHit(ball, t, predict(ball, { maxTime: 9, h: 1 / 240 }));
+  if (field && field.onHit) field.onHit(ball, t, predict(ball, { maxTime: 9, h: 1 / 240 }));
 }
 
 const ACC = { easy: 0.8, medium: 0.86, hard: 0.92 };

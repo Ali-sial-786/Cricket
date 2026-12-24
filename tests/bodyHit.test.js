@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BodyShape, meeting, turnBall, PARTS, SAID, TAKES } from '../src/game/bodyHit.js';
-import { Seen, meets, pathTo, strikes, judge, edgeOnto, shapeNow, BLOWS, FEEL, LOOSE } from '../src/game/struck.js';
+import { Seen, meets, pathTo, strikes, judge, edgeOnto, inHisWay, shapeNow, BLOWS, FEEL, LOOSE } from '../src/game/struck.js';
+import { predict } from '../src/physics/trajectory.js';
 import { BallState } from '../src/physics/ball.js';
 import { Vec3, makeRng } from '../src/physics/math.js';
 
@@ -270,4 +271,21 @@ test('the tape: the frames in which the ball went on through him are put right, 
   const q = { x: -0.3, y: 1.3, z: -1.1 }, took = 1.2 / 72; R.struck(t, p, v, took, q);
   assert.ok(Math.abs(R.buf[17 * stride + 8] - 1.25) < 1e-5 && Math.abs(R.buf[17 * stride + 9] + 1.15) < 1e-5, 'half way to the second');
   assert.ok(Math.abs(R.buf[19 * stride + 9] - (-1.1 - 4 * (2.6 - 1.2) / 72)) < 1e-5 && Math.abs(R.buf[19 * stride + 8] - 1.3) < 1e-5);
+});
+
+test('off him and then his bat, before anyone had said anything: it is in play off the bat, no leg byes and no shout', () => {
+  for (const yours of [false, true]) for (const y of [0.3, 1.2, 1.64]) {
+    const { s, g, log } = session({ yours }), b = g.world.ball;
+    b.active = true; b.pos.set(-0.3, y, -0.8); b.vel.set(0, -1, 33);
+    strikes(s, meets(b, seenAt({ x: -0.3, y, z: -1.9 }, b.pos, 1, 1.014), man()), 1.02, { offered: true, yours });
+    s.hit = { t: 1.025 };                                    // (the bat met it in the same frame: the fielders are after it already)
+    assert.equal(judge(s, 1.034), 'play'); assert.equal(s.judging, null); assert.equal(s.byes, null);
+    assert.ok(!log.hits.length && !log.lbw && !log.finish, 'not planned again as a ball that never touched the bat');
+  }
+});
+
+test('whether he is in the way of a ball off the edge, and until when', () => {
+  const path = (x, y, vx, vy, vz) => { const b = ball(x, y, -1.9, vx, vy, vz); b.batted = true; b.bouncesSinceBat = 0; return predict(b, { maxTime: 2 }).samples; };
+  const t = inHisWay(man(), path(-0.3, 0.5, 0, 0, 25)); assert.ok(t > 0.01 && t < 0.05, `onto his pad: ${t}`);
+  assert.equal(inHisWay(man(), path(0.1, 0.9, 1.5, 1, 25)), 0, 'past him to slip'); assert.equal(inHisWay(man(), path(-0.3, 0.5, 0, 0, 25), 0), 0, 'not within the time'); assert.equal(inHisWay(null, path(-0.3, 0.5, 0, 0, 25)), 0, 'no figure');
 });

@@ -11,6 +11,7 @@ export const width = 960, height = 540;
 
 export default async function ({ page, errors, log }) {
   const E = process.env, seed = +(E.SEED || 1);
+  await page.evaluate(async () => { window.__CH = Object.keys((await import('/src/game/challenges.js')).CHALLENGES); });
   await page.evaluate(install, { every: +(E.DRAW_EVERY || 12), miss: +(E.MISS || 0), skip: E.SKIP === '1', again: E.AGAIN === '1' });
   const all = await page.evaluate(({ cer, level }) => {
     const g = window.__game; g.settings.ceremonies = cer; g.settings.replay = 'off'; g.settings.difficulty = level; g.applyDifficulty();
@@ -59,8 +60,9 @@ function install({ every, miss, skip, again }) {
   const arm = (s, m) => {
     if (s.state !== 'ready' || g.ceremony.holding) { D.mouseDown = false; D.keys.delete('KeyR'); D.ny = 0.95; gone = false; sweep = 0.95; return; }
     D.keys.add('KeyR'); D.nx = 0; if (!gone) D.mouseDown = true;
-    const at = (0.2 + (-8 - (m.length - 6.5) / 0.15) * Math.PI / 180 * 1) / 2.2;
-    if (s.run.canRelease && s.holding && !gone) { sweep -= 5 / HZ; if (sweep <= -at * -1) { D.mouseDown = false; gone = true; } }
+    // (CONFIG.bowling: 8 degrees below level is 6.5 m, 0.15 m a degree; the mouse at D.ny has the arm at 2.2 D.ny - 0.2 rad: xr/input.js)
+    const at = (0.2 + (-8 - (m.length - 6.5) / 0.15) * Math.PI / 180) / 2.2;
+    if (s.run.canRelease && s.holding && !gone) { sweep -= 5 / HZ; if (sweep <= at) { D.mouseDown = false; gone = true; } }
     D.ny = Math.max(-1, sweep);
   };
   // The hand: where the ball will be there to take, as the mouse points at it.
@@ -86,7 +88,7 @@ function install({ every, miss, skip, again }) {
   const until = (n, ok) => { for (let i = 0; i < n; i++) { if (ok()) return true; frame(); } return ok(); };
   let C0 = null, t0 = 0;
   window.__challenges = {
-    order: () => [...g.ui.constructor.challengeIds || ['gate', 'sixes', 'lastover', 'newball', 'dust', 'target', 'timber', 'burst', 'web', 'hands', 'high', 'reflex']],
+    order: () => window.__CH,
     start(id) {
       f = 0; asked = -1; skipped = replays = 0; was = ''; gone = false; t0 = g.simTime;
       g.actions.challenge(id);

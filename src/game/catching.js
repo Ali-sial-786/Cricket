@@ -277,11 +277,11 @@ const SIDES = ['left', 'right'];
 
 export class CatchRun {
   // spec: from chooseCatch (its times from hitT); opts: { radius: x CONFIG.catching.handRadius,
-  // view: put you at spec.stand (false: you are there already -- a return catch off your own bowling) }
-  constructor(game, spec, hitT, { radius = 1, view = true } = {}) {
+  // view: put you at spec.stand (false: you are there already -- a return catch off your own bowling); there: a view that is up already }
+  constructor(game, spec, hitT, { radius = 1, view = true, there = false } = {}) {
     this.g = game; this.spec = spec; this.hitT = hitT;
     this.tArrive = hitT + spec.tArrive; this.tStart = hitT + spec.tStart;
-    this.radius = radius; this.view = view;
+    this.radius = radius; this.view = view; this.there = there;
     this.state = 'pending';
     this.prev = null;                 // the ball where it was last frame {x, y, z}
     this.fumbleT = null;              // a fumble: when it popped up (a second grab until fumbleT + C.juggle)
@@ -297,7 +297,7 @@ export class CatchRun {
   begin() {
     const g = this.g, s = this.spec, C = CONFIG.catching;
     this.state = 'live';
-    if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
+    if (this.view && !this.there) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
     g.timeScaleTarget = this.sky ? C.skyScale : (s.scale || C.slowMo);
     if (this.view) g.timeScale = g.timeScaleTarget;    // (the view cuts: straight into it -- the time you have is all slowed)
     if (!this.sky) {

@@ -4,7 +4,7 @@
 //   meets()     the first of him -- pads, boots, thigh, trunk, arms, helmet: capsules where he is drawn, bodyHit.js -- that the
 //               ball got to on its way through this frame
 //   strikes()   the ball turned off him (turnOff), what is felt and seen of it
-//   judge()     a frame later: a shout if it could be out; else, if it runs away from him, it is in play for leg byes; else
+//   judge()     a frame later: nothing, if his bat has met it since; a shout if it could be out; else, if it runs away from him, it is in play for leg byes; else
 //               it is dead
 //   edgeOnto()  an edge into him: on the pads maybe a shout; else the ball goes on from there, still off the bat
 //
@@ -107,6 +107,7 @@ export function strikes(ses, S, t, { offered = true, yours = false } = {}) {
 export function judge(ses, t) {
   const { S, path, offered, yours } = ses.judging, g = ses.game, b = g.world.ball, part = S.part;
   ses.judging = null;
+  if (ses.hit) return 'play';                            // (off him and then the bat: in play off the bat, planned as it left it)
   g.eventFrame = true;
   const res = yours ? { kind: 'beaten', padded: true, part } : { kind: 'dot', padded: true, part };
   // Off him onto his own stumps: bowled, whatever else it was.
@@ -154,6 +155,12 @@ export function edgeOnto(ses, shape, seen, since, t, { offered = true, yours = f
   ses.lbw.notePad(impact);
   replanAfterPad(ses.field, b, t);
   return 'play';
+}
+
+// When a ball on its way along `samples` (predict()) will have met him, s; 0: he is not in its way.
+export function inHisWay(shape, samples, within = EDGE.batPadGap) {
+  for (let i = 1; shape && shape.n && i < samples.length && samples[i - 1].t < within; i++) if (shape.sweep(samples[i - 1], samples[i], R, _m)) return samples[i].t;
+  return 0;
 }
 
 // How far from his stumps it gets.
