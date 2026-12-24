@@ -1,4 +1,4 @@
-// What is kept between games: your records (records.js), the cup you are in (cup.js), a game left half-way
+// What is kept between games: your records (records.js), your best at each challenge (challenges.js), the cup you are in (cup.js), a game left half-way
 // (matchSave.js) and who you meet next. Written to localStorage a moment after a ball is dead, never in the frame it
 // is worked out in; read once, at the start.
 import { loadJSON, saveJSON, removeKey } from './settings.js';
@@ -6,10 +6,11 @@ import { TEAMS, TEAM_ORDER } from './teams.js';
 import * as R from './records.js';
 import { newCup, nextGame, played, validCup } from './cup.js';
 import { packGame, unpackGame } from './matchSave.js';
+import { readBook, written } from './challenges.js';
 import { pitchFor } from './pitches.js';
 import { timeFor, lightAt } from './timeOfDay.js';
 
-const KEY = { records: 'creasevr.records.v1', cup: 'creasevr.cup.v1', game: 'creasevr.game.v1', cupGame: 'creasevr.cupgame.v1' };
+const KEY = { records: 'creasevr.records.v1', cup: 'creasevr.cup.v1', game: 'creasevr.game.v1', cupGame: 'creasevr.cupgame.v1', challenges: 'creasevr.challenges.v1' };
 const WRITE_AFTER = 0.9;             // s after the ball
 const FIRST_RIVAL = 'SS';
 
@@ -18,6 +19,7 @@ export class Season {
     this.store = store;
     this.records = R.readRecords(store.load(KEY.records));
     if (!Number.isFinite(this.records.fixture)) this.records.fixture = 0;          // (how many games ago the round of the other seven began)
+    this.challenges = readBook(store.load(KEY.challenges));                       // (your best at each challenge: challenges.js)
     const c = store.load(KEY.cup); this.cup = validCup(c) ? c : null;
     this.saved = { game: store.load(KEY.game), cupGame: store.load(KEY.cupGame) };
     for (const k of ['game', 'cupGame']) if (!unpackGame(this.saved[k])) this.saved[k] = null;
@@ -76,6 +78,9 @@ export class Season {
     const i = Math.max(0, this.news.findIndex((n) => n.kind === 'milestone'));
     return this.news.splice(i, 1)[0];
   }
+
+  // A challenge is over: into its book. Returns challenges.js written().
+  challengeOver(c) { const w = written(this.challenges, c); this.store.save(KEY.challenges, this.challenges); return w; }
 
   // ---- the cup
   startCup({ team, overs, seed, when = 0 }) { this.cup = newCup({ team, overs, seed, when }); this.forget('cupGame'); this.saveCup(); return this.cup; }

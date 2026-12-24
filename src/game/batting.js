@@ -45,6 +45,7 @@ import { Captain, inPowerplay } from './fields.js';
 import { releaseX, calledAs, spinName } from './aiBowler.js';
 import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
+import { opened, called, callText, plus, boardOf } from './challengePlay.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3();
@@ -125,7 +126,8 @@ export function releasePath(d) {
 }
 
 export class BattingSession {
-  constructor(game, { kind = 'nets', title = 'Nets · Batting', innings = null, bowler = 'machine', fielders = null, aiBowler = null, onDone = null } = {}) {
+  // challenge: the one this is (challenges.js), or null; fieldKey: their field, all the way through (else their captain sets it)
+  constructor(game, { kind = 'nets', title = 'Nets · Batting', innings = null, bowler = 'machine', fielders = null, aiBowler = null, onDone = null, challenge = null, fieldKey = null } = {}) {
     this.game = game;
     this.kind = kind;
     this.title = title;
@@ -133,7 +135,8 @@ export class BattingSession {
     this.bowler = bowler;          // 'machine' | 'ai'
     this.field = fielders;         // FieldController or null
     this.aiBowler = aiBowler;
-    this.captain = innings && aiBowler && fielders ? new Captain(game.settings.difficulty) : null;     // (the other side's: his field for every ball)
+    this.challenge = challenge; this.fieldKey = fieldKey;
+    this.captain = innings && aiBowler && fielders && !fieldKey ? new Captain(game.settings.difficulty) : null;     // (the other side's: his field for every ball)
     this.bowlerFig = null;
     this.onDone = onDone;
     this.isBowling = false;
@@ -178,15 +181,16 @@ export class BattingSession {
     g.nonStrikerView.reset();
     g.umpires.place(false);
     g.umpires.show(!!this.field);
-    this.captainSets();
+    this.captainSets(); if (this.fieldKey && this.field) this.field.setField(this.fieldKey, {});
     if (this.field) this.field.enter();
     this.resetEnds();
     this.updateHud();
-    if (this.innings) {
+    if (this.innings && !this.challenge) {
       g.say('toss', { choice: this.innings.target != null ? 'bowl' : 'bat' });
       g.say('innings', { chase: this.innings.target != null });
     }
     g.coach('bat', [HINTS.stepOut, HINTS.sweep, !g.input.xr ? HINTS.loft : this.field ? HINTS.move : HINTS.next], 7);
+    if (this.challenge) this.timer = Math.max(this.timer, opened(g, this.challenge));
   }
 
   exit() {
@@ -201,6 +205,7 @@ export class BattingSession {
     g.setRigOffset(0, 0);
     g.playerBat.mods = null;
     g.drs.hide();
+    if (this.challenge) g.marks.clear();
     g.ui.setHud({ players: '' });
     g.ui.showHud(true);
   }
@@ -339,6 +344,8 @@ export class BattingSession {
   afterReplay() { if (this.state === 'settle' && this.nextAsked) this.timer = 0; }
 
   autoNext() { return this.kind !== 'nets' || this.game.settings.autoFeed; }
+  // No ball after this one: the innings is over, or a challenge without one.
+  get over() { return this.innings ? this.innings.complete : !!this.challenge && this.challenge.done; }
 
   // ------------------------------------------------------------- per frame (game time)
   update(dt, t) {
@@ -351,7 +358,7 @@ export class BattingSession {
     this.creasePin = clamp(this.creasePin + (this.stumpAt && (this.state === 'live' || this.state === 'review') ? 6 : -3) * (g.realDt || dt), 0, 1);
     g.timeScaleTarget = this.state === 'live' && !this.hit && !this.byes && !g.world.ball.padded && g.world.ball.active && g.world.ball.pos.z < 0.5 ? g.diff.timeScale : 1;   // (the slow-down is for the ball coming at you: past you, it is over)
     if (this.state === 'idle') {
-      if (this.innings && this.innings.complete) { this.complete(); return; }   // (never a ball after the last one)
+      if (this.over) { this.complete(); return; }   // (never a ball after the last one)
       if (this.autoNext() || this.timer <= 0) this.timer -= dt;
       // The next ball is decided now, so that everyone can walk to where it
       // needs him (the bowler to his mark, the umpire and the non-striker to
@@ -360,6 +367,7 @@ export class BattingSession {
       if (this.tellShort && !(g.replay && (g.replay.active || g.replay.pending))) { this.tellShort = false; g.coach('short', SHORT_HINTS, 6); }     // (after the first short ball: what the mouse does with one)
       this.waitField = (this.waitField || 0) + dt;
       if (this.timer <= 0 && g.replay && g.replay.pending) { /* (the last ball's replay first: Replay.dueAt) */ }
+      else if (this.challenge && g.ceremony && g.ceremony.holding) { /* (its title card first) */ }
       else if (this.timer <= 0 && !this.announced && this.announce()) { /* (the card is up: the field walks back meanwhile) */ }
       else if (this.timer <= 0 && this.peopleReady()) { this.waitField = 0; this.prepare(t); }
     } else if (this.state === 'cue') {
@@ -389,7 +397,7 @@ export class BattingSession {
       this.timer -= dt;
       if (this.timer <= 0) {
         g.machine.setCue(0);
-        if (this.innings && this.innings.complete) { this.complete(); return; }
+        if (this.over) { this.complete(); return; }
         this.timer = this.nextAsked ? 0 : this.autoNext() ? 0.3 : 1e9;
         this.state = 'idle'; this.nextAsked = false; this.idleN = 0;
       }
@@ -408,7 +416,7 @@ export class BattingSession {
     if (!this.planned) this.planNext();
     const next = this.planned.settings;
     this.announced = true;
-    const freeHit = !!(this.innings && this.innings.freeHit), lines = [];
+    const freeHit = !!(this.innings && this.innings.freeHit), lines = (this.challenge && this.challenge.tell()) || [];
     if (next.newBowler) {
       lines.push(`${next.bowler} — ${next.bowlerLabel}`);
       g.say('over', { style: next.spinner ? 'SPIN' : next.bowlerType === 'swing' ? 'SWING' : 'FAST', balls: this.innings ? this.innings.ballsLeft : 6 });
@@ -436,7 +444,7 @@ export class BattingSession {
     if (this.done) return null;
     if (this.state === 'settle') { g.machine.setCue(0); this.state = 'idle'; this.nextAsked = false; }
     if (this.state !== 'idle') return null;
-    if (this.innings && this.innings.complete) { this.complete(); return 'done'; }
+    if (this.over) { this.complete(); return 'done'; }
     g.timeScaleTarget = 1;
     if (this.fieldDue) this.captainSets();
     if (!this.planned) this.planNext();
@@ -469,7 +477,8 @@ export class BattingSession {
   planNext() {
     const g = this.game;
     g.eventFrame = true;                        // (work enough for one frame: no canvas is painted in it, ui.js update)
-    const settings = this.aiBowler ? this.aiBowler.next(this.innings) : g.settings.machine;
+    const C = this.challenge, settings = this.aiBowler ? this.aiBowler.next(this.innings) : C ? C.settings() : g.settings.machine;
+    if (C && C.machine) { g.marks.gate(C.gate); if (C.gate && (C.gate.key === 'pull' || C.gate.key === 'cut') && !g.input.xr && !g.coachSeen.has('short')) this.tellShort = true; }
     const rel = this.bowler === 'ai'
       ? new Vec3(releaseX(settings), settings.spinner ? CONFIG.bowlerAI.releaseHeight : CONFIG.bowlerAI.releaseHeightPace, CONFIG.machine.releaseZ)
       : null;
@@ -515,6 +524,7 @@ export class BattingSession {
     g.ui.setHud({ big: '', last: '', detail: this.newBatter ? `New batter in: ${this.newBatter}` : first, shot: null });
     this.newBatter = null; this.kept = 1; this.swingOn = false; this.shot = null; this.logged = null;
     if (!this.planned) this.planNext();
+    if (this.challenge) this.challenge.begin();
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
     this.planned = null;
@@ -665,6 +675,7 @@ export class BattingSession {
       this.finish({ kind: this.offer.offered ? 'beaten' : 'left' });
       return;
     }
+    if (b.batted && this.challenge && this.challenge.machine) { this.watchChallenge(t); return; }
     if (b.batted && !this.field) {
       const far = groundDistance(b.pos.x, b.pos.z) > 95;
       if (b.stopped || far || t - this.hit.t > 6 || (b.crossedBoundary && t - this.hit.t > 1.2)) {
@@ -673,6 +684,14 @@ export class BattingSession {
       }
     }
     if (t - this.launchT > (b.batted ? 12 : UNHIT_DEAD)) this.finish({ kind: b.batted ? 'hit' : this.offer.offered ? 'beaten' : 'left' });
+  }
+
+  // A challenge at the machine: the ball counts, and is done with, as it goes by its gate; as it is a six, or comes down short of one.
+  watchChallenge(t) {
+    const g = this.game, b = g.world.ball, C = this.challenge, since = t - this.hit.t;
+    if (C.gate) { if (C.watch(b.pos, b.bouncesSinceBat > 0, t) || b.stopped || since > 5) this.finish({ kind: 'hit', runs: 0 }); }
+    else if (b.crossedBoundary) this.finish(this.netsHitResult(b));
+    else if (b.stopped || since > 9 || (since > 0.7 && b.bouncesSinceBat > 0 && !(this.hit.pred.boundary && this.hit.pred.boundary.onFull))) this.finish({ kind: 'hit', runs: 0 });
   }
 
   // The ball has gone past the bat and the keeper: it is in play, like a hit.
@@ -944,7 +963,7 @@ export class BattingSession {
     if (this.state === 'settle') return;
     if (this.field) this.field.endDelivery();
     this.state = 'settle'; g.eventFrame = true;
-    this.timer = this.kind === 'nets' ? CONFIG.machine.autoFeedDelay : 3.0;
+    this.timer = this.kind === 'nets' || (this.challenge && this.challenge.machine) ? CONFIG.machine.autoFeedDelay : 3.0;
     g.timeScaleTarget = 1;
     const d = this.delivery, s = this.settingsUsed;
     this.stats.balls++;
@@ -1042,13 +1061,24 @@ export class BattingSession {
       this.fieldDue = true;                     // (his field for the next ball: a frame on, update())
       g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
+    // (a challenge: what this ball is worth)
+    const C = this.challenge, inn = this.innings, H = this.hit, own = !!(outcome.wicket || outcome.boundary) && !!inn;
+    const won = C && C.ball({ kind: res.kind, hit: !!H, edge: !!H && H.edge, quality: H ? H.quality : 0, carry: H ? H.carry : 0, six: outcome.boundary === 6, left: res.kind === 'left', struck: this.struck || res.padded, beaten: res.kind === 'beaten',
+      runs: outcome.runs, boundary: outcome.boundary, wicket: outcome.wicket, extra: outcome.wide || outcome.noBall, total: inn ? inn.runs : 0, wickets: inn ? inn.wickets : 0 });
+    if (won) {
+      const said = callText(C, won);
+      if (!inn) { big = said; color = won.color; } else if (said && won.pts) big += ` · ${plus(won.pts)}`;
+      if (C.machine) g.marks.light(won.mark);
+    }
+    const told = won && called(g, C, won, { own });
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;
     // (one that did not come up as it should: a worn pitch)
     const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';
     // (what you did to it is on the shot card, readSwing: here only where there is none)
     const detail = this.newBatter ? `New batter in: ${this.newBatter}` : res.plumb ? 'LBW, in a match' : odd;      // (nets: struck.js)
     g.ui.setHud({ big, bigColor: color, last: ballText, detail: detail || (this.hit && !this.shot && !this.swingOn ? shotNumbers(this.hit)[0] : '') });
-    if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
+    if (told) { /* (the challenge's card) */ }
+    else if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     else if (outcome.noBall) g.ui.prompt(`NO BALL${this.noBallWhy ? ` — ${this.noBallWhy}` : ''} — free hit next`, 2.6, '#ffb347');
     else if (this.bouncerNote && this.innings) g.ui.prompt(this.bouncerNote, 2.2, '#ffd34d');
     this.updateHud();
@@ -1063,8 +1093,12 @@ export class BattingSession {
       sub = inn.target != null ? `Need ${inn.runsNeeded} off ${inn.ballsLeft} · ${inn.wicketsLeft} wkts left` : `${inn.ballsLeft} balls left · ${inn.wicketsLeft} wkts in hand`;
       const card = inn.card;
       g.ui.setBoard([this.title.toUpperCase(), score, card ? card.pairText() : sub, card && card.bowler ? `${card.bowlerText()}   ·   ${inn.thisOver.join(' ') || '-'}` : `This over: ${inn.thisOver.join(' ') || '-'}`]);
-      g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), players: card ? `${card.pairText()}${inn.freeHit ? '   ·   FREE HIT' : ''}` : '' });
+      g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), players: card ? `${card.pairText()}${inn.freeHit ? '   ·   FREE HIT' : ''}` : '', challenge: this.challenge && this.challenge.view() });
       g.ui.setHud({ drs: this.reviews.text() });       // reviews left (lbwFlow.js / reviews.js)
+    } else if (this.challenge) {
+      const C = this.challenge;
+      g.ui.setBoard(boardOf(C));
+      g.ui.setHud({ title: this.title, score: C.view().text, sub: '', footer: this.footer(), drs: '', challenge: C.view() });
     } else {
       const s = this.stats;
       score = `${s.balls} ball${s.balls === 1 ? '' : 's'}`;

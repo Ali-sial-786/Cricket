@@ -20,6 +20,7 @@ import { CEREMONIES, CEREMONY_NAMES, drawCoinIcon } from '../game/ceremony.js';
 import { SQUADS } from '../game/squad.js';
 import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
+import { challengesPage, drawChallengeBody } from './challengePage.js';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { FieldMap } from './fieldMap.js';
 import { drawShot } from './shotCard.js';
@@ -588,7 +589,7 @@ export class UI {
       mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
-      mode(3, 'machine', 'Ball machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
+      mode(3, 'challenge', 'Challenges', 'Win the medals', 'medal', () => this.go('challenges'));
       mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs, PITCHES[S.pitch(s.pitch)].par)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
       mode(6, 'match', 'Match', `${s.overs} ov · ${foe.name}`, 'stumps', () => g.actions.play('match'));
@@ -596,10 +597,12 @@ export class UI {
       // Secondary.
       const sy = 450, sh = 60;
       // (How to play is lit green until you have seen it)
-      btn('howto', { ...span(0, 1), y: sy, h: sh }, 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
-      btn('teams', { ...span(1, 1), y: sy, h: sh }, `Teams · ${s.team}`, () => this.go('teams'), { icon: 'shirt', size: 25 });
-      btn('records', { ...span(2, 1), y: sy, h: sh }, 'Records', () => this.go('records'), { icon: 'medal', size: 25 });
-      btn('settings', { ...span(3, 1), y: sy, h: sh }, 'Settings', () => this.go('settings'), { icon: 'gear', size: 25 });
+      const fw = (CW - 4 * 12) / 5, five = (i) => ({ x: M + i * (fw + 12), y: sy, w: fw, h: sh });
+      btn('howto', five(0), 'How to play', () => this.go('howto'), { active: !s.seenHowTo, size: 23 });
+      btn('teams', five(1), `Teams · ${s.team}`, () => this.go('teams'), { size: 23 });
+      btn('machine', five(2), 'Ball machine', () => this.go('machine'), { size: 23 });
+      btn('records', five(3), 'Records', () => this.go('records'), { size: 23 });
+      btn('settings', five(4), 'Settings', () => this.go('settings'), { size: 23 });
       // Primary row: back into the game, or mixed reality.
       const py = 526, ph = 70;
       if (playing && g.session.isBowling) {
@@ -623,6 +626,9 @@ export class UI {
     } else if (this.page === 'teams' || this.page === 'cup' || this.page === 'records') {
       const h = { P, M, CW, PW, PH, btn, step, label, custom, header, hint };
       if (this.page === 'teams') teamsPage(this, h); else if (this.page === 'cup') cupPage(this, h); else recordsPage(this, h);
+      P.set(W, '');
+    } else if (this.page === 'challenges') {
+      challengesPage(this, { P, M, CW, PW, PH, btn, step, label, custom, header, hint });
       P.set(W, '');
     } else if (this.page === 'howto') {
       const tab = this.howTab || 0;
@@ -664,9 +670,9 @@ export class UI {
           { icon: 'shirt', title: 'YOUR SIDE', text: 'Teams: who you play for and whom you meet. Eight sides, each good at something else.' },
           { icon: 'trophy', title: 'CREASE CUP', text: 'Three group games, a semi-final, the final. Win it and lift the trophy.' },
           { icon: 'play', title: 'CARRY ON', text: 'Stop whenever you like: the green button takes you back to the same ball.' },
-          { icon: 'stumps', title: 'SUPER OVER', text: 'Level at the end? Six balls and two wickets a side settle it.' },
-          { icon: 'ball', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. From ten overs a side has all its wickets.' },
-          { icon: 'medal', title: 'RECORDS', text: 'Your bests and 24 milestones, kept in this browser.' },
+          { icon: 'medal', title: 'CHALLENGES', text: 'Twelve short tasks with bat, ball and hands: bronze, silver and gold, at each level.' },
+          { icon: 'ball', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. Level at the end? A super over settles it.' },
+          { icon: 'stumps', title: 'RECORDS', text: 'Your bests and 24 milestones, kept in this browser.' },
         ]],
       ];
       const done = () => { s.seenHowTo = true; g.saveSettings(); this.go('main'); };
@@ -832,7 +838,7 @@ export class UI {
     } else if (this.page === 'bowler') {
       // The tick marks who bowls: the bowler you just picked (shown for a
       // moment before the page closes), else the current one. Hover is blue.
-      const ses = g.session, cur = s.bowlerType;
+      const ses = g.session, cur = ses && ses.isBowling ? ses.bowler.key : s.bowlerType, kinds = (ses && ses.kinds) || PLAYER_BOWLER_ORDER;     // (a challenge may be for some of them only)
       const chosen = this.pendingPick ? this.pendingPick.key : cur;
       const canChange = !ses || !ses.canChangeBowler || ses.canChangeBowler();
       // (a match: your field too, in a row under the bowlers -- picking the bowler closes the page)
@@ -844,7 +850,7 @@ export class UI {
       PLAYER_BOWLER_ORDER.forEach((k, i) => {
         const b = playerBowler(k), r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen;
         const ru = CONFIG.bowling.runUp[k], tw = r.w - 44;
-        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: !canChange && k !== cur });
+        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: (!canChange && k !== cur) || !kinds.includes(k) });
         custom((c) => {
           c.beginPath(); c.arc(r.x + 44, r.y + 46, 24, 0, Math.PI * 2);
           c.fillStyle = here ? 'rgba(255,255,255,0.22)' : 'rgba(255,201,60,0.16)'; c.fill();
@@ -879,7 +885,7 @@ export class UI {
       const ses = g.session, pair = r.innings || null, view = pair ? this.resView || 0 : 0;
       const inn = pair ? (view ? pair[view - 1] : null) : ses && ses.innings && ses.innings.card ? ses.innings : null;
       const color = r.color || C.accent;
-      const sub = !pair && (inn || r.catching) ? lines[0] : null;
+      const sub = !pair && (inn || r.catching || r.challenge) ? lines[0] : null;
       const cta = lines.filter((l) => /^Now /.test(l)).join(' ');
       // Result banner.
       custom((c) => {
@@ -900,10 +906,11 @@ export class UI {
       });
       const bodyTop = sub ? 158 : 138, btnY = PH - 98;
       // (under it: what comes next, or the player of the match, the cup, the milestones of this game)
-      const feet = cta || view || r.choices ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
+      const feet = cta || view || r.choices || r.challenge ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
       const foot = cta ? 52 : feet.length ? 10 + feet.length * FOOT : 16;
       const body = { x: M + 4, y: bodyTop, w: CW - 8, h: btnY - bodyTop - foot };
-      if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
+      if (r.challenge) custom((c) => drawChallengeBody(c, body, r.challenge));
+      else if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
       else if (r.toss && !inn) custom((c) => drawTossBody(c, body, r, lines));
       else if (pair && !view) custom((c) => drawMatchCard(c, body, { pair, win: r.winner, superOver: r.superOver }));
       else if (inn) custom((c) => drawCard(c, body, inn));
@@ -916,6 +923,13 @@ export class UI {
         const Rr = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
         r.choices.forEach((ch, i) => btn('choice' + i, Rr(i), ch.text, ch.fn, { active: true, variant: 'primary', size: 30 }));
         btn('menu', Rr(Math.max(1, r.choices.length)), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+      } else if (r.challenge) {
+        // A challenge: again, the next one, all of them, the menu.
+        const n = r.challenge, bw = (CW - 3 * 14) / 4, at = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
+        btn('again', at(0), 'Again', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
+        btn('nextch', at(1), 'Next one', () => g.actions.challenge(n.next), { icon: 'next', size: 27 });
+        btn('allch', at(2), 'Challenges', () => { this.chTab = null; g.actions.page('challenges'); }, { icon: 'medal', size: 27 });
+        btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 27 });
       } else if (pair) {
         // A match: again (or on to the cup), its scorecards one after the other, the menu.
         const bw = (CW - 2 * 14) / 3;
@@ -991,7 +1005,7 @@ export class UI {
   // Bowler page: show the tick on the pick for a moment, then take it.
   pickBowler(k) {
     const ses = this.game.session;
-    if (ses && ses.canChangeBowler && !ses.canChangeBowler() && k !== this.game.settings.bowlerType) { this.refresh(); return; }
+    if (ses && ses.canChangeBowler && !ses.canChangeBowler() && k !== ses.bowler.key) { this.refresh(); return; }
     this.pendingPick = { key: k, at: this.clock + 0.35 };
     this.refresh();
   }

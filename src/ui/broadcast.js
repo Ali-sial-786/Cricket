@@ -7,6 +7,8 @@ import { fitText, reportOverflow } from './panel.js';
 import { wagonShots } from '../game/scoring.js';
 import { inPowerplay } from '../game/fields.js';
 import { SQUADS } from '../game/squad.js';
+import { CHALLENGES } from '../game/challenges.js';
+import { challengeBar, ballRow } from './challengePage.js';
 
 const oversOf = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
@@ -150,8 +152,9 @@ export function drawScoreBug(g, W, H, d, st) {
     right -= Math.max(lw, kw + 8 + g.measureText(speed).width) + 22;
     g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(right + 8, by + 8, 2, bh - 16);
   }
-  const team = st ? st.team : TEAMS.NETS;
-  if (bh > 0) teamBlock(g, team, M, by + 2, 112, bh - 4, team.short.length > 2 ? 32 : 44);
+  const team = st ? st.team : TEAMS.NETS, ch = d.challenge;
+  if (bh > 0 && ch && !st) { slant(g, M, by + 2, 112, bh - 4, 13); g.fillStyle = hgrad(g, M, M + 112, '#8a5d08', '#d99a17'); g.fill(); drawIcon(g, ch.icon, M + 56, by + bh / 2, 48, '#ffffff', { weight: 2.6 }); }     // (a challenge without an innings: what kind it is)
+  else if (bh > 0) teamBlock(g, team, M, by + 2, 112, bh - 4, team.short.length > 2 ? 32 : 44);
   const sx = M + 128;
   if (st) {
     g.font = font(900, 70); g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -175,7 +178,13 @@ export function drawScoreBug(g, W, H, d, st) {
     rr(g, M, y, W - 2 * M, h, 10); g.fillStyle = 'rgba(255,255,255,0.08)'; g.fill();
     g.save(); rr(g, M, y, W - 2 * M, h, 10); g.clip(); g.fillStyle = col; g.fillRect(M, y, 6, h); g.restore();
   };
-  if (st && st.target != null) {
+  if (ch) {
+    // A challenge: which medal is next, and how near it is; at the start how it counts, then its balls (challengePage.js).
+    y += challengeBar(g, M, y, W - 2 * M, ch, F, !!st) + 12;
+    if (st && st.freeHit) { chip(g, 'FREE HIT', M, y, 44, { bg: C.warn, fg: '#1a1205', px: F }); y += 54; }
+    if (!st && ch.n) { ballRow(g, M, y + 28, W - 2 * M, ch); y += 66; }
+    else if (!st) { const r = fitText(g, CHALLENGES[ch.id].rule, { maxW: W - 2 * M, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 }); if (!r.fits) reportOverflow(N, CHALLENGES[ch.id].rule, r.width, W - 2 * M); g.fillStyle = C.text2; g.textAlign = 'left'; r.lines.slice(0, 2).forEach((ln, i) => g.fillText(ln, M, y + F / 2 + i * r.lh)); y += F + r.lh * (Math.min(2, r.lines.length) - 1) + 14; }
+  } else if (st && st.target != null) {
     bar(50, C.accent);
     let rx = W - M - 14;
     if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 7, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;

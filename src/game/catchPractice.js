@@ -12,6 +12,8 @@ import { Vec3, clamp, hypot2 } from '../physics/math.js';
 import { CatchRun, cutTime, shoulderStand, sampleAt } from './catching.js';
 import { SHOTS } from './aiBatter.js';
 import { said } from './hands.js';
+import { MEDALS } from './challenges.js';
+import { opened, called, boardOf, finished } from './challengePlay.js';
 
 export const DRILLS = {
   mixed: { name: 'Mixed', sub: 'A bit of everything' },
@@ -183,11 +185,12 @@ function shoulderBall(rng, r, side, level, L, eyeY, C) {
 
 // The kinds of a set's balls: one drill's all the way, or Mixed -- each kind once in every four, the
 // order shuffled, never the same kind twice running (10 balls: 3, 3, 2, 2).
-export function drillKinds(drill, n, rng) {
-  if (drill !== 'mixed') return new Array(n).fill(drill);
+// kinds: the ones a mix is made of (a challenge has its own).
+export function drillKinds(drill, n, rng, kinds = drill === 'mixed' ? MIX : null) {
+  if (!kinds) return new Array(n).fill(drill);
   const out = [];
   while (out.length < n) {
-    const bag = MIX.slice();
+    const bag = kinds.slice();
     for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const x = bag[i]; bag[i] = bag[j]; bag[j] = x; }
     if (out.length && bag[0] === out[out.length - 1]) bag.push(bag.shift());
     out.push(...bag);
@@ -207,11 +210,13 @@ function saveBest(b) { try { globalThis.localStorage?.setItem(BEST_KEY, JSON.str
 const _c = new Vec3();
 
 export class CatchPractice {
-  constructor(game, { drill = 'mixed', seed = null } = {}) {
+  // challenge: the one this is (challenges.js), or null; kinds: what it mixes, if not one kind or all of them
+  constructor(game, { drill = 'mixed', kinds = null, seed = null, challenge = null } = {}) {
     this.game = game;
     this.kind = 'catching';
-    this.drill = DRILLS[drill] ? drill : 'mixed';
-    this.title = `Catching · ${DRILLS[this.drill].name}`;
+    this.challenge = challenge; this.kinds = kinds || undefined;
+    this.drill = DRILLS[drill] || kinds ? drill : 'mixed';
+    this.title = challenge ? `Challenge · ${challenge.def.name}` : `Catching · ${DRILLS[this.drill].name}`;
     this.isBowling = true;           // (no bat in your hand, no helmet: you are fielding)
     this.state = 'intro';
     this.seed = seed ?? Math.floor((game.rng ? game.rng() : Math.random()) * 1e9);
@@ -242,8 +247,9 @@ export class CatchPractice {
     // The set, worked out now (a few ms a ball: the flights are solved with the game's drag), not between balls in play.
     const eye = g.input.xr ? clamp(g.standEye ?? 1.62, 1.2, 1.95) : 1.62;
     this.balls = [];
-    for (const k of drillKinds(this.drill, SET_BALLS, this.rng)) this.balls.push(practiceBall(this.rng, k, this.level, eye));
+    for (const k of drillKinds(this.drill, SET_BALLS, this.rng, this.kinds)) this.balls.push(practiceBall(this.rng, k, this.level, eye));
     this.state = 'intro'; this.timer = 1.2;
+    if (this.challenge) { this.board(); this.timer = Math.max(this.timer, opened(g, this.challenge)); return; }
     g.ui.prompt(`CATCHING · ${DRILLS[this.drill].name.toUpperCase()}  ${SET_BALLS} balls · ${this.level}`, 2.6, '#ffd34d', { gaze: true });
   }
 
@@ -305,8 +311,8 @@ export class CatchPractice {
     this.hitT = t + 1.9;
     this.planSwing(this.hitT);
     this.state = 'wait';
-    const best = this.best[this.bestKey] || 0;
-    g.ui.prompt(`Ball ${this.n} of ${SET_BALLS} · ${b.over ? 'OVER THE SHOULDER' : b.wide ? 'WIDE OF YOU' : KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff', { gaze: true });
+    const best = this.best[this.bestKey] || 0, C = this.challenge, G = C && C.goal;
+    g.ui.prompt(C ? `Ball ${this.n} of ${SET_BALLS} · ${b.over ? 'OVER THE SHOULDER' : b.wide ? 'WIDE OF YOU' : KIND_NAME[kind]}   ${C.score} held${G ? ` · ${MEDALS[G.medal].name.toLowerCase()} at ${G.at}` : ''}` : `Ball ${this.n} of ${SET_BALLS} · ${b.over ? 'OVER THE SHOULDER' : b.wide ? 'WIDE OF YOU' : KIND_NAME[kind]}   Streak ${this.streak}${best ? ` · best ${best}` : ''}`, 1.8, '#ffffff', { gaze: true });
   }
 
   planSwing(Tc) {
@@ -337,26 +343,33 @@ export class CatchPractice {
 
   result(ok, t) {
     const g = this.game, b = this.ball;
+    const C = this.challenge, won = C && C.ball({ ok, juggled: !!(this.run && this.run.fumbleT != null) });
     this.log.push({ kind: b.kind, ok, two: !!(this.run && this.run.two), juggled: !!(this.run && this.run.fumbleT != null) });
     if (ok) {
       this.caught++; this.streak++;
       this.bestRun = Math.max(this.bestRun, this.streak);
-      if (this.streak > (this.best[this.bestKey] || 0)) { this.best[this.bestKey] = this.streak; saveBest(this.best); }
-      g.ui.prompt(`${this.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}   Streak ${this.streak}`, 1.8, '#7dff8a', { gaze: true, kind: 'catch' });
+      if (!C && this.streak > (this.best[this.bestKey] || 0)) { this.best[this.bestKey] = this.streak; saveBest(this.best); }
+      if (!C || !called(g, C, won, { own: true })) g.ui.prompt(`${this.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}   ${C ? `${C.score} of ${C.n}` : `Streak ${this.streak}`}`, 1.8, '#7dff8a', { gaze: true, kind: 'catch' });
       g.cheer(this.run.great ? 0.9 : 0.6);
     } else {
       this.streak = 0;
-      g.ui.prompt(this.run && this.run.fumbleT != null ? 'Put down…  streak back to 0' : 'Dropped…  streak back to 0', 1.8, '#ff9f43', { gaze: true });
+      const put = this.run && this.run.fumbleT != null ? 'Put down…' : 'Dropped…';
+      g.ui.prompt(`${put}  ${C ? `${C.score} of ${C.n}` : 'streak back to 0'}`, 1.8, '#ff9f43', { gaze: true });
       g.crowdReact('dropped');
     }
+    if (C) this.board();
     this.state = 'after';
-    this.timer = ok ? 1.8 : 2.0;
+    this.timer = (ok ? 1.8 : 2.0) + (won && won.medal ? 1.2 : 0);
   }
+
+  // The big screen of a challenge.
+  board() { this.game.ui.setBoard(boardOf(this.challenge)); }
 
   finishSet() {
     const g = this.game, best = this.best[this.bestKey] || 0;
     this.done = true; this.state = 'done';
     g.endViewOverride();
+    if (this.challenge) { finished(g, this.challenge); return; }
     const by = {};
     for (const l of this.log) { const k = by[l.kind] || (by[l.kind] = [0, 0]); k[1]++; if (l.ok) k[0]++; }
     const parts = Object.entries(by).map(([k, [a, n]]) => `${KIND_NAME[k].toLowerCase()} ${a}/${n}`);

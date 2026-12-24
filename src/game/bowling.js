@@ -27,6 +27,7 @@ import { MIRROR, said } from './hands.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
 import { HINTS } from '../ui/controllerHint.js';
+import { opened, called, callText, plus, boardOf } from './challengePlay.js';
 
 const _palm = new Vec3();
 const RUN_BUTTONS = ['grip', 'ltrig', 'key'];
@@ -35,8 +36,11 @@ const S2 = Math.SQRT1_2;
 const SEAM_CANT = 0.5;           // rad: the seam turned off straight for full swing
 
 export class BowlingSession {
-  constructor(game, { kind = 'bowlnets', title = 'Nets · Bowling', innings = null, fielders = null, aggression = 0.35, onDone = null } = {}) {
+  // challenge: the one this is (challenges.js), or null
+  constructor(game, { kind = 'bowlnets', title = 'Nets · Bowling', innings = null, fielders = null, aggression = 0.35, onDone = null, challenge = null } = {}) {
     this.game = game;
+    this.challenge = challenge;
+    this.own = this.kinds && !this.kinds.includes(game.settings.bowlerType) ? this.kinds[0] : null;      // (the bowler a challenge asks for: the one of your settings stays)
     this.kind = kind;
     this.title = title;
     this.innings = innings;
@@ -52,7 +56,7 @@ export class BowlingSession {
     this.done = false;
     const s = game.settings;
     this.aim = { x: 0.08, z: -6.5 };
-    this.assist = s.aimMarker;
+    this.assist = this.aimOn;
     this.reviews = new Reviews(CONFIG.match.reviews);   // 2 per side this innings
     this.lbw = new LbwFlow(game, this.reviews);
     this.third = new ThirdUmpireFlow(game);
@@ -73,7 +77,14 @@ export class BowlingSession {
     this.cardKey = '';
   }
 
-  get bowler() { return playerBowler(this.game.settings.bowlerType); }
+  get bowler() { return playerBowler(this.own || this.game.settings.bowlerType); }
+  // The bowlers you can be: a challenge may be for the quicks or the spinners alone (null: any). At a mat there is no aim marker
+  // to put the ball on, and nobody bats.
+  get kinds() { const c = this.challenge; return c ? c.def.bowlers || null : null; }
+  get atMat() { return !!this.challenge && this.challenge.def.how === 'mat'; }
+  get aimOn() { return !!this.game.settings.aimMarker && !this.atMat; }
+  // No ball after this one: the innings is over, or a challenge without one.
+  get over() { return this.innings ? this.innings.complete : !!this.challenge && this.challenge.done; }
   // The delivery to bowl: the picked one, or null when the wrist decides (Settings: by feel).
   get choice() { return this.game.settings.bowlByFeel ? null : deliveryInfo(this.bowler, this.pick).key; }
   // Seam position for this ball: A / B plus the wrist turn. -1 inswing .. +1 outswing.
@@ -91,9 +102,11 @@ export class BowlingSession {
   }
   setBowler(key) {
     const g = this.game;
-    if (key === g.settings.bowlerType) return true;
+    if (key === this.bowler.key) return true;
+    if (this.kinds && !this.kinds.includes(key)) { g.ui.prompt(`This one is for ${playerBowler(this.kinds[0]).spinner ? 'the spinners' : 'the quicks'}`, 1.8, '#ffb347'); return false; }
     if (!this.canChangeBowler()) { g.ui.prompt('You can change bowler at the start of an over', 1.8, '#ffb347'); return false; }
-    g.settings.bowlerType = key; g.saveSettings();
+    this.own = this.kinds ? key : null;
+    if (!this.kinds) { g.settings.bowlerType = key; g.saveSettings(); }
     this.swingChoice = 0; this.seamYaw = 0; this.pick = null;
     this.keeperUp = this.bowler.spinner;
     if (this.field && this.state === 'ready') this.field.setSpinner(this.keeperUp);
@@ -169,6 +182,7 @@ export class BowlingSession {
   }
   onMenuChanged(open) {
     if (open) return;
+    if (this.challenge && this.run && !this.told) { this.told = true; opened(this.game, this.challenge); }      // (the bowler page is closed: now it can be read)
     this.latchRunButtons();
     // Back from the menu mid run-up: a moment to find the button again before it is a pull-out.
     if (this.run && this.run.enabled && this.state === 'ready') this.run.grace(CONFIG.bowling.runUp.menuGrace);
@@ -266,11 +280,11 @@ export class BowlingSession {
     g.aiBatter.setDifficulty(g.settings.difficulty);
     g.aiBatter.reset();
     g.aiBatter.forget();          // (a new innings: he has not seen your yorkers yet -- his expectation starts again)
-    g.aiBat.enabled = true;
+    g.aiBat.enabled = !this.atMat;
     g.setTeams(false);
     g.batterView.runnerOnly = false;
     g.batterView.running = null;
-    g.batterView.show(true);
+    g.batterView.show(!this.atMat);
     g.nonStrikerView.show(!!this.innings);
     // Wider of the stumps than usual, so he is not at the edge of your view at the crease.
     this.nsHome = g.nonStrikerView.home.clone();
@@ -282,7 +296,8 @@ export class BowlingSession {
     this.keeperUp = this.bowler.spinner;
     if (this.field) this.field.setSpinner(this.keeperUp);
     this.setField();
-    if (this.innings) { g.say('toss', { choice: 'bowl' }); g.say('innings', { chase: this.innings.target != null }); }
+    if (this.innings && !this.challenge) { g.say('toss', { choice: 'bowl' }); g.say('innings', { chase: this.innings.target != null }); }
+    if (this.atMat) this.layMat();
     // By feel there is no delivery card: show the old hints.
     if (g.settings.bowlByFeel) g.coach('bowl', this.bowler.spinner ? [HINTS.bowl] : [HINTS.bowl, HINTS.outswing, HINTS.inswing], 8);
     this.toMark();
@@ -298,6 +313,7 @@ export class BowlingSession {
     g.aiBat.enabled = false;
     g.batterView.show(false);
     g.aimMarker.visible = false;
+    if (this.challenge) g.marks.clear();
     g.ui.setBowlCard(null);
     this.dropHeldBall();
     g.showRunMarks(null);
@@ -323,11 +339,12 @@ export class BowlingSession {
     if (this.field) { const F = FIELDS[this.fieldKey]; return `Field: ${F.label} · ${F.tip}`; }      // (how to bowl it is on the delivery card)
     return g.input.xr
       ? said(`${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go · A / B: delivery`)
-      : `${run ? 'Hold R to run in · ' : ''}mouse: hold, sweep down, release · Z / X: delivery · B: auto-bowl`;
+      : `${run ? 'Hold R: run in · ' : ''}hold the mouse, sweep down, let go · Z/X: delivery${this.atMat ? '' : ' · B: auto-bowl'}`;
   }
 
   footer() {
     if (this.field) return this.game.input.xr ? said('Sticks: aim, look · A/B: delivery · X: field · B: appeal · A: review · Y: menu') : 'Arrows: aim · R: run in · Z/X: delivery · F: field · B: auto-bowl · Esc: menu';
+    if (this.atMat) return this.game.input.xr ? said('R stick: look · A/B: delivery · Y: menu') : 'R: run in · Z/X: delivery · 1–4: bowler · Esc: menu';      // (no aim marker there)
     return this.game.input.xr ? said('L / R stick: aim / look · A/B: delivery · B appeal · A review · Y: menu') : 'Arrows: aim · R: run in · Z/X: delivery · B: auto-bowl · 1–4: bowler · Esc: menu';
   }
 
@@ -347,7 +364,7 @@ export class BowlingSession {
   // and not with a card or menu up (it drew over the result card from the desktop camera, REVIEW16 D4).
   aimShown() {
     const g = this.game;
-    return !!g.settings.aimMarker && !this.done && this.state !== 'live' && this.state !== 'review'
+    return this.aimOn && !this.done && this.state !== 'live' && this.state !== 'review'
       && !(g.ceremony && g.ceremony.active) && !(g.replay && g.replay.active) && !(g.ui && g.ui.menuOpen);
   }
 
@@ -378,8 +395,9 @@ export class BowlingSession {
       }
       if (this.holding && R.buttons.trigger.up) this.attemptRelease();
       if (!input.xr && D.took('KeyB')) {
-        // Auto-bowl: run in by itself, then let it go at the crease.
-        if (this.run.canRelease) this.autoBowl();
+        // Auto-bowl: run in by itself, then let it go at the crease. (At a mat it is your aim that counts.)
+        if (this.atMat) g.ui.prompt('This one is yours to bowl: hold the button, sweep down, let go', 2.2, '#ffb347');
+        else if (this.run.canRelease) this.autoBowl();
         else this.autoRun = true;
       }
     }
@@ -454,8 +472,8 @@ export class BowlingSession {
       bowler: this.bowler,
       choice: this.choice,
       paceScale: this.run.paceFactor,
-      aim: g.settings.aimMarker ? this.aim : null,      // (the marker on = the ball pitches on it)
-      assist: g.settings.aimMarker,
+      aim: this.aimOn ? this.aim : null,      // (the marker on = the ball pitches on it)
+      assist: this.aimOn,
       neutralElevDeg: this.neutralElev(),
       rng: g.rng,
     });
@@ -508,6 +526,7 @@ export class BowlingSession {
   readBall() {
     const g = this.game, u = this.unread, diff = g.settings.difficulty;
     this.unread = null; g.eventFrame = true;                 // (no canvas is painted in this frame: ui.js update)
+    if (this.atMat) return;
     const card = this.innings && this.innings.card;
     const prof = card && card.onStrike ? batProfile(card.onStrike.position, SQUADS.away.team) : null;
     g.aiBatter.setProfile(diff, prof);
@@ -559,7 +578,7 @@ export class BowlingSession {
     g.aimMarker.visible = this.aimShown();
     if (this.done) return;
     const L = g.input.left;
-    if (this.state !== 'live' && g.settings.aimMarker && (Math.abs(L.stick.x) > 0.15 || Math.abs(L.stick.y) > 0.15)) {
+    if (this.state !== 'live' && this.aimOn && (Math.abs(L.stick.x) > 0.15 || Math.abs(L.stick.y) > 0.15)) {
       this.aim.x = clamp(this.aim.x - L.stick.x * 0.8 * dt, -1.0, 1.0);
       this.aim.z = clamp(this.aim.z - L.stick.y * 3.0 * dt, -13, -0.3);
       this.updateAim();
@@ -597,7 +616,7 @@ export class BowlingSession {
         if (!ready && this.waitPeople > WAIT_HURRY) this.field.hurry(cap - this.waitPeople);
       }
       if (this.timer <= 0 && ready) {
-        if (this.innings && this.innings.complete) { this.complete(); return; }
+        if (this.over) { this.complete(); return; }
         this.nextBall();
       }
     }
@@ -615,8 +634,9 @@ export class BowlingSession {
       g.ui.prompt('FREE HIT — only a run-out counts', 3.5, '#ffd34d');
     } else if (this.innings && this.innings.thisOver.length === 0 && this.innings.legal > 0) {
       g.ui.prompt(`New over · ${this.bowler.label}`, 2.5, '#ffd34d');
-      this.chooseBowler();
+      if (!this.challenge) this.chooseBowler();
     }
+    if (this.atMat) this.layMat();
     this.seamYaw = 0; this.holding = false;
     this.toMark();
     this.resetEnds();
@@ -633,12 +653,19 @@ export class BowlingSession {
   skipToNext() {
     const g = this.game;
     if (this.done || this.state !== 'settle') return null;
-    if (this.innings && this.innings.complete) { this.complete(); return 'done'; }
+    if (this.over) { this.complete(); return 'done'; }
     if (this.field) { this.field.setSpinner(this.keeperUp); this.field.settleNow(); }
     g.ballOverride = null;
     g.ballView.clearTrail();
     this.nextBall();
     return 'next';
+  }
+
+  // The mat for your next ball, and what it is called.
+  layMat() {
+    const g = this.game, C = this.challenge, m = C.mat, [what, where] = C.tell();
+    g.marks.mat(m.x, PITCH.battingStumpsZ - m.length);
+    if (C.n) g.ui.prompt(`${what}\n${where}`, 2, '#ffd34d', { kind: 'info' });
   }
 
   checkLive(t) {
@@ -792,7 +819,7 @@ export class BowlingSession {
     if (this.state === 'settle') return;
     if (this.field) this.field.endDelivery();
     this.state = 'settle'; g.eventFrame = true;
-    this.timer = this.kind === 'bowlnets' ? 2.4 : 3.2;
+    this.timer = this.kind === 'bowlnets' || this.atMat ? 2.4 : 3.2;
     const outcome = { runs: 0, wide: false, wicket: null, boundary: 0 };
     if (this.hit && this.hit.dir) outcome.dir = shotAngle(this.hit.dir);      // (the wagon wheel: scoring.js shotAngle)
     let big = '', color = '#ffffff';
@@ -867,8 +894,16 @@ export class BowlingSession {
       g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, blow: BLOWS.has(this.struck), overDone: r.overDone });
       g.ballScored?.(this, { pace: this.ballPace || 0, yours: res.by === 'you' });     // (the records; the game kept: season.js)
     }
+    // (a challenge: what this ball is worth)
+    const C = this.challenge, inn = this.innings, H = this.hit, P = this.firstBounce, own = !!(outcome.wicket || outcome.boundary);
+    const won = C && C.ball({ kind: res.kind, hit: !!H, edge: !!H && H.edge, struck: this.struck || res.padded, beaten: !H && !!g.aiBatter.plan && g.aiBatter.plan.shot.type !== 'leave', runs: outcome.runs, boundary: outcome.boundary, wicket: outcome.wicket,
+      extra, total: inn ? inn.runs : 0, wickets: inn ? inn.wickets : 0, pitch: P && { x: P.x, length: PITCH.battingStumpsZ - P.z } });
+    if (won) {
+      if (!inn) { big = callText(C, won); color = won.color; g.marks.light(won.mark); } else if (won.pts && C.def.by === 'spell') big += ` · ${plus(won.pts)}`;
+    }
+    const told = won && called(g, C, won, { own });
     g.ui.setHud({ big, bigColor: color });
-    if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
+    if (!told && own) g.ui.prompt(big, 2.4, color);
     this.updateHud();
     if (this.setField()) g.ui.setHud({ detail: 'Powerplay over: five men can go back' });
     if (g.bowlCalibPending && this.calibSamples.length >= g.bowlCalibPending) this.finishReleaseCalibration();
@@ -908,13 +943,18 @@ export class BowlingSession {
       g.ui.setBoard([this.title.toUpperCase(), score, card ? card.pairText() : sub.split(' · ')[0], card ? `${card.bowlerText()}   ·   ${this.innings.thisOver.join(' ') || '-'}` : `This over: ${this.innings.thisOver.join(' ') || '-'}`]);
       g.ui.setHud({ players: card ? `${card.pairText()}${this.innings.freeHit ? '   ·   FREE HIT' : ''}` : '' });
       g.ui.setHud({ drs: this.reviews.text() });       // reviews left (lbwFlow.js / reviews.js)
+    } else if (this.challenge) {
+      const v = this.challenge.view();
+      score = v.text; sub = '';
+      g.ui.setHud({ players: '', drs: '' });
+      g.ui.setBoard(boardOf(this.challenge));
     } else {
       g.ui.setHud({ players: '', drs: '' });
       score = `${s.runs}/${s.wickets} (${Math.floor(s.balls / 6)}.${s.balls % 6})`;
       sub = `${sw} · difficulty ${g.settings.difficulty}${g.bowlCalibPending ? ` · calibrating release ${this.calibSamples.length}/${g.bowlCalibPending}` : ''}`;
       g.ui.setBoard(['BOWLING NETS', score, `Dots ${s.dots} · beaten ${s.beaten} · edges ${s.edges}`, `Fastest ${Math.round(s.fastest)} km/h`]);
     }
-    g.ui.setHud({ title: this.title, score, sub, footer: this.footer() });
+    g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), challenge: this.challenge && this.challenge.view() });
   }
 
   onSettingsChanged() {
@@ -929,17 +969,17 @@ export class BowlingSession {
     const btn = this.runButtons(g.input);
     const show = this.state === 'ready' && !this.runStarted() && !RUN_BUTTONS.some((k) => btn[k] && !this.latched[k]);
     if (!show) { if (this.cardKey) { this.cardKey = ''; g.ui.setBowlCard(null); } return; }
-    const len = lengthName(PITCH.battingStumpsZ - this.aim.z);
-    const target = `${len === 'good' ? 'good length' : len} · ${lineName(this.aim.x)}`;
+    const m = this.atMat ? this.challenge.mat : null, len = lengthName(m ? m.length : PITCH.battingStumpsZ - this.aim.z);
+    const target = `${len === 'good' ? 'good length' : len} · ${lineName(m ? m.x : this.aim.x)}`;
     const sel = this.choice;
-    const key = [b.key, sel, target, s.bowlByFeel, s.runUp, s.aimMarker, g.input.xr].join('|');
+    const key = [b.key, sel, target, s.bowlByFeel, s.runUp, this.aimOn, g.input.xr].join('|');
     if (key === this.cardKey) return;
     this.cardKey = key;
     g.ui.setBowlCard({
       title: b.label, pace: `${b.pace[0]}–${b.pace[1]} km/h`, byFeel: s.bowlByFeel, runUp: s.runUp,
       list: b.deliveryList.map((d) => ({ label: d.label, sel: !s.bowlByFeel && d.key === sel })),
       effect: s.bowlByFeel ? 'By feel: your wrist action decides the delivery' : deliveryInfo(b, sel).effect,
-      target: s.aimMarker ? target : 'where you throw it',
+      target: this.aimOn || m ? target : 'where you throw it',
     });
   }
 

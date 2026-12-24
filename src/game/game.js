@@ -9,6 +9,7 @@ import { SwingLoad } from '../physics/swingLoad.js';
 import { PITCH } from '../physics/pitch.js';
 import { buildEnvironment } from '../render/env.js';
 import { buildBatMesh, addBatMark, BallView, StumpsView, MachineView, PitchMark, buildRingMarker } from '../render/objects.js';
+import { ChallengeMarks } from '../render/challengeMarks.js';
 import { toV3, toQ } from '../render/util.js';
 import { InputManager } from '../xr/input.js';
 import { UI } from '../ui/ui.js';
@@ -111,6 +112,7 @@ export class Game {
     this.aimMarker = buildRingMarker(0x1e8bff, 0.38, 0xffffff, 0.5);   // (0.5 m: its top stays below the batter's feet as seen from the crease)   // blue, so it stands out on the pitch and the grass
     this.aimMarker.visible = false;
     scene.add(this.aimMarker);
+    this.marks = new ChallengeMarks(scene);              // a challenge's gate out in the field, or its mat on the pitch
     this.batterView = new BatterView(scene, this.aiBatter);
     this.figures = { bowler: new BowlerView(scene) };
     this.fieldView = new FieldView(scene, FIELD);
@@ -199,6 +201,7 @@ export class Game {
     this.lastNow = null;
     this.session = null;
     this.lastMode = 'nets';
+    this.challengePick = null;       // the challenge played last (challenges.js)
     this.paused = false;
     this.state = 'menu';             // 'menu' | 'safety' | 'calibrate' | 'play' | 'mrplace'
     this.end = 'batting';
@@ -922,10 +925,11 @@ export class Game {
     this.endSession();
   }
   // A ball of a game is dead and scored: into the records, and the game written down (season.js; a moment later).
+  // (A challenge has a book of its own: season.js challengeOver.)
   ballScored(session, x) {
     const L = session.innings && session.innings.log;
     this.layPitch(session);                 // (a ball older)
-    if (L && L.length) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
+    if (L && L.length && !session.challenge) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
   }
   // The pitch of a game, as worn as it is by now: how it plays (pitches.js), and how it looks (render/ground.js).
   layPitch(session) { const p = layFor(session); this.pitchSeen = null; if (this.env) this.env.setPitch(pitchLook(p.key, p.wear)); }
@@ -959,7 +963,7 @@ export class Game {
     this.layPitch(session);
     this.daylight.set(lightOf(session));    // (and the light; the second innings of a day-night match will be at night)
     this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
-    this.ui.setHud({ big: '', last: '', detail: '', players: '', shot: null });   // a new game: nothing left over from the last one
+    this.ui.setHud({ big: '', last: '', detail: '', players: '', shot: null, challenge: null });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
     this.eventFrame = true;
     this.session.enter();
@@ -1079,7 +1083,7 @@ export class Game {
     try { this.audio.update(realDt); } catch (err) { console.warn('audio', err); }   // the listener in your head, the crowd, what has no event of its own
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
-    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
+    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || (this.session.kind === 'catching' && !this.session.challenge)));
     this.env.crowd.userData.dress?.();                             // (two new sides: their supporters' colours, a sector a frame)
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
     if (this.env.night) this.nightCrowd(nets);
@@ -1332,7 +1336,7 @@ export class Game {
     if (!paused) {
       this.stumps.batting.update(dt);
       this.stumps.bowling.update(dt);
-      this.pitchMark.update(dt);
+      this.pitchMark.update(dt); this.marks.update(dt);
     }
     if (this.session && this.session.updateViews) this.session.updateViews(dt, paused);
     Humanoid.updateLods(this.input.headPose.p);
@@ -1578,6 +1582,7 @@ function makeActions(game) {
     play: (kind) => { g.sfx.init(); if (g.session) g.leaveGame(); g.pickSides(kind); g.startSession(kind, { intro: true }); },     // (from the menu: with its intro)
     again: () => { g.sfx.init(); g.startSession(g.lastMode, { intro: true }); },                      // (the same two sides)
     resume: (slot = 'game') => { g.sfx.init(); if (!g.resumeGame(slot)) g.ui.refresh(); },            // (a game left half-way)
+    challenge: (id) => { g.sfx.init(); if (g.session) g.leaveGame(); g.challengePick = id; g.pickSides('challenge'); g.startSession('challenge', { intro: true }); },     // (challenges.js)
     page: (name) => { g.actions.quit(); g.ui.go(name); },                                              // (out of the game, to a page of the menu)
     // The teams page: your side, the one you meet ('next': each of the others in turn).
     team: (id) => { const s = g.settings; s.team = id; if (s.rival === id) s.rival = 'next'; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },

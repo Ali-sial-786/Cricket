@@ -10,15 +10,18 @@ import { Scorecard } from './scorecard.js';
 import { SQUADS } from './squad.js';
 import { packGame } from './matchSave.js';
 import { TEAMS } from './teams.js';
-import { AIBowler, spinName } from './aiBowler.js';
+import { AIBowler, BOWLER_TYPES, spinName } from './aiBowler.js';
 import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
 import { CatchPractice } from './catchPractice.js';
 import { PITCHES, strip, pitchFor, pitchLine, pitchName } from './pitches.js';
 import { pitchOf, timeOf } from './cup.js';
 import { GAME_TIMES, timeFor, lightAt, timeLine, airLine, batFirst } from './timeOfDay.js';
+import { CHALLENGES, MEDALS, Challenge, bestOf } from './challenges.js';
+import { finished } from './challengePlay.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
+const PART_TIMER = 3;                 // the place in the eleven of a batter who bowls a bit (theirAttack)
 const HOME = SQUADS.home, AWAY = SQUADS.away;
 const homeCard = () => new Scorecard(HOME.batters, { team: HOME.name });
 const awayCard = () => new Scorecard(AWAY.batters, { team: AWAY.name });
@@ -109,6 +112,9 @@ export function createSession(game, kind) {
     case 'match':
       return null;          // starts with the toss: see startMatch()
 
+    case 'challenge':       // a set task with a medal (challenges.js): the one picked on its page
+      return challengeSession(game, game.challengePick);
+
     case 'catching':        // Catching practice (catchPractice.js): the drill picked on its menu page
       return new CatchPractice(game, { drill: game.catchDrill || 'mixed' });
 
@@ -141,6 +147,34 @@ function chaseSession(game, saved = null) {
       finale(game, info, { winner: r === 'won' ? 'home' : r === 'tied' ? 'tie' : 'away', fieldingWon: r === 'lost', potm, margin, word: r === 'won' ? `${HOME.short} WIN` : r === 'tied' ? 'TIED' : `${AWAY.short} WIN`, title: r === 'tied' ? 'MATCH TIED' : `${(r === 'won' ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}` });
     },
   }), saved), time, true);
+}
+
+// A challenge: its own balls, bowlers, field, batters, pitch and hour; what counts is what challenges.js makes of each ball.
+function challengeSession(game, id) {
+  const s = game.settings, def = CHALLENGES[id] || CHALLENGES.gate, level = s.difficulty;
+  const c = new Challenge(id, { level, best: game.season ? bestOf(game.season.challenges, id, level) : null });
+  const played = strip(def.pitch || 'balanced', ...(def.wear || [0, 0])), time = def.time || lightAt(hour(game)), title = `Challenge · ${def.name}`, o = { kind: 'challenge', title, challenge: c, onDone: () => finished(game, c) };
+  const innings = (batting, card) => new Innings({ balls: def.balls, wickets: def.wickets, batting, card });
+  if (def.how === 'catching') return on(played, holdSession(game, new CatchPractice(game, { drill: def.drill, kinds: def.kinds, challenge: c })), time);
+  if (def.how === 'machine') return on(played, bat(game, o), time);
+  if (def.how === 'mat') return on(played, bowl(game, o), time);
+  if (def.how === 'attack') {
+    const ai = theirAttack(game, def.bowlers);
+    return on(played, bat(game, { ...o, innings: innings('player', homeCard()), bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), fieldKey: def.fieldKey }), time);
+  }
+  const card = new Scorecard(AWAY.batters, { team: AWAY.name, order: def.order || null });
+  return on(played, bowl(game, { ...o, innings: innings('ai', card), aggression: def.aggression, fielders: fieldForBowling(game) }), time);
+}
+// Its title card: what it is about, and what the medals take.
+const introOf = (c) => ({ tag: `CHALLENGE · ${c.level.toUpperCase()}`, title: c.def.name.toUpperCase(), sub: c.def.task, color: MEDALS[3].color, chips: [1, 2, 3].map((m) => [MEDALS[m].name, c.def.goals[m - 1]]) });
+// Whom you face in one: 'quick' their fast bowlers, 'spin' their spinners, 'death' the one who bowls the last over.
+function theirAttack(game, who) {
+  const ai = new AIBowler(game.settings.difficulty, game.rng, AWAY.team);
+  if (who === 'death') { ai.plan = [superBowler(ai.attack, { bowlers: [] })]; ai.planFor = 1; return ai; }
+  const them = ai.attack = ai.attack.filter((b) => !!b.spinner === (who === 'spin'));
+  // (a side with one spinner: nobody bowls two overs running, so one of their batters turns his arm over)
+  if (them.length === 1) { const type = them[0].type === 'offspin' ? 'legspin' : 'offspin'; them.push({ type, place: PART_TIMER, name: AWAY.team.players[PART_TIMER], ...BOWLER_TYPES[type] }); }
+  return ai;
 }
 
 // A session carried on from where it was left: the reviews and the bowlers' order with it.
@@ -182,6 +216,12 @@ export function startWithIntro(game, kind) {
   const C = game.ceremony;
   if (kind === 'match' || kind === 'cup') { const c = introCtx(game, kind); dawn(game, c.light); C.play('intro', c, () => startMatch(game, { intro: true, cup: kind === 'cup' })); return; }
   if (kind === 'catching') { game.startSessionObj(createSession(game, kind)); return; }     // (its own prompt says what it is)
+  if (kind === 'challenge') {
+    const session = createSession(game, kind);
+    dawn(game, lightOf(session));
+    C.play('challenge', { ...introOf(session.challenge), begin: () => game.startSessionObj(session) });
+    return;
+  }
   if (kind === 'nets' || kind === 'bowlnets') {
     game.startSessionObj(createSession(game, kind));
     const m = game.settings.machine;

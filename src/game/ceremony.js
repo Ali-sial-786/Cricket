@@ -293,6 +293,14 @@ export const BEATS = {
     { t: 0.3, cue: 'card', card: 'nets' },
     { t: 3.2, cue: 'cardOff' },
   ] },
+  // A challenge: you are put in your place in the dark; what it asks and what the medals take; then its first ball.
+  challenge: { dur: 4.2, short: 3.4, hold: true, steps: [
+    { t: 0, cue: 'fade', out: 0.3, scene: 1 },
+    { t: 0.33, ts: 0, cue: 'call', fn: 'begin' },
+    { t: 0.36, cue: 'fade', in: 0.4, scene: 1 },
+    { t: 0.55, ts: 0.2, cue: 'card', card: 'nets' },
+    { t: 3.95, ts: 3.2, cue: 'cardOff' },
+  ] },
 };
 // Cues that leave the game in a state (done at once when a beat is skipped); the rest are effects.
 // The beats on the way into play: a skip goes through them at once (rush).
@@ -349,7 +357,7 @@ export function holdSession(game, s) {
     const f = s.peopleReady;
     s.peopleReady = function (...a) { const r = f.apply(this, a); return r && !held(); };
   }
-  for (const k of ['prepare', 'nextBall']) {
+  for (const k of ['prepare', 'nextBall', 'place']) {      // (place: catchPractice.js)
     const f = s[k];
     if (typeof f !== 'function') continue;
     s[k] = function (...a) { if (held()) return undefined; return f.apply(this, a); };
@@ -1358,7 +1366,7 @@ export const CARDS = {
   break: (c) => (c.superOver ? { tag: c.superOver > 1 ? 'LEVEL AGAIN' : `MATCH TIED · ${c.level} RUNS EACH`, title: 'SUPER OVER', sub: `Six balls and two wickets a side · ${c.first} bat first`, color: C.accent, teams: [homeT(), awayT()] } : { tag: 'INNINGS BREAK', title: `${cap1(c.team)} ${c.score}`, sub: `${c.overs} overs · ${c.best}`, color: C.accent, chips: [['TARGET', c.target], [cap1(c.chasing), `NEED ${c.target} OFF ${c.balls}`]] }),
   result: (c) => ({ tag: 'RESULT', title: c.title, sub: c.potm ? `Player of the match: ${c.potm.name} · ${c.potm.text}` : c.sub || '', color: c.winner === 'home' ? C.ok : c.winner === 'tie' ? C.accent : C.wicket }),
   champions: (c) => ({ tag: 'THE CREASE CUP', title: `${cap1(HOME.name)} ARE CHAMPIONS`, sub: c.xr ? 'Take the cup and lift it high · A or X goes on' : `Won the final ${c.margin}`, color: C.accent }),
-  nets: (c) => ({ tag: 'NETS', title: c.title, sub: c.sub, color: C.primary }),
+  nets: (c) => ({ tag: c.tag || 'NETS', title: c.title, sub: c.sub, color: c.color || C.primary, chips: c.chips }),       // (chips: a challenge's three goals)
 };
 
 // What the big screen shows (ui.boardCard: [header, big, row, row]; ui.bigSting: a sting).
