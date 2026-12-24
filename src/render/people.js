@@ -241,9 +241,10 @@ export class BowlerView {
   }
   show(v) { this.actor.visible = v; }
   setTeam(team) { this.actor.h.setTeam(team); }
-  startRunup(t, releasePos, kind) { this.actor.startRunup(t, releasePos, kind); }
+  // left: a left-armer (BowlerActor.planRunup)
+  startRunup(t, releasePos, kind, left = false) { this.actor.startRunup(t, releasePos, kind, left); }
   // The next ball's run-up: he walks to the top of it and turns; atMark(): he is there.
-  setMark(releasePos, kind) { this.actor.setMark(releasePos, kind); }
+  setMark(releasePos, kind, left = false) { this.actor.setMark(releasePos, kind, left); }
   atMark() { return !this.actor.visible || this.actor.atMark(); }
   hurry() { this.actor.hurry = true; }
   placeAtMark() { this.actor.placeAtMark(); }
@@ -253,7 +254,7 @@ export class BowlerView {
     const r = this.actor.update(dt, t);
     // his fingers round the ball from the top of his run-up; at the release they open and the wrist comes through (0.1 s)
     const g = this.grip = this.actor.holdingBall() ? Math.min(1, this.grip + dt / 0.3) : Math.max(0, this.grip - dt / 0.1);
-    this.actor.h.setGrip(g);
+    this.actor.h.setGrip(this.actor.hand === 'L' ? -g : g);
     return r;
   }
   holdingBall() { return this.actor.visible && this.actor.holdingBall(); }
@@ -263,13 +264,13 @@ export class BowlerView {
   // release frame.
   handPos(out) {
     this._ballOut = out;
-    this.actor.h.gripBall(out);
+    this.actor.h.gripBall(out, this.actor.hand);
     const r = this.actor.run;
     if (r && !r.released && this._t != null) { const k = sstep(-RELEASE_ROLL, 0, this._t - r.tr); if (k > 0) out.lerp(this.actor.handPos(_roll), k); }
     return out;
   }
   // (and its seam along his fingers: Humanoid.gripSeam)
-  seam(q) { return this.actor.h.gripSeam(q); }
+  seam(q) { return this.actor.h.gripSeam(q, this.actor.hand); }
 }
 
 // Fielders (+ keeper + bowler-fielder).

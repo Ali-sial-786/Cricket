@@ -41,6 +41,7 @@ const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
+import { releaseX, calledAs } from './aiBowler.js';
 import { pitchLine, wearOf } from './pitches.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
@@ -451,18 +452,18 @@ export class BattingSession {
     const g = this.game;
     const settings = this.aiBowler ? this.aiBowler.next(this.innings) : g.settings.machine;
     const rel = this.bowler === 'ai'
-      ? new Vec3((settings.release === 'around' ? -1 : 1) * CONFIG.machine.releaseX, settings.spinner ? CONFIG.bowlerAI.releaseHeight : CONFIG.bowlerAI.releaseHeightPace, CONFIG.machine.releaseZ)
+      ? new Vec3(releaseX(settings), settings.spinner ? CONFIG.bowlerAI.releaseHeight : CONFIG.bowlerAI.releaseHeightPace, CONFIG.machine.releaseZ)
       : null;
     const delivery = machineDelivery(settings, g.rng, CONFIG, rel);
     this.planned = { settings, delivery };
     // The umpire and the non-striker stay out of the bowler's way.
     if (this.bowler === 'ai') {
-      const side = settings.release === 'around' ? -1 : 1;
-      if (this.lastSide != null && side !== this.lastSide && !settings.newBowler) g.say('wicket_side', { around: side < 0 });
-      this.lastSide = side;
+      const side = rel.x < 0 ? -1 : 1, from = settings.release;
+      if (this.lastFrom && from !== this.lastFrom && !settings.newBowler) g.say('wicket_side', { around: from === 'around' });
+      this.lastFrom = from;
       g.umpires.place(false, side);
       if (this.innings) g.nonStrikerView.setSide(side);
-      if (this.bowlerFig && this.bowlerFig.setMark) this.bowlerFig.setMark(delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup);     // (the wrist-spinner's own action)
+      if (this.bowlerFig && this.bowlerFig.setMark) this.bowlerFig.setMark(delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup, settings.arm === 'left');     // (the wrist-spinner's own action)
       if (this.field) this.field.setSpinner(!!settings.spinner);      // (the keeper up to the stumps, or back)
     }
   }
@@ -520,7 +521,7 @@ export class BattingSession {
     } else {
       this.state = 'runup';
       this.runupT = t;
-      this.bowlerFig.startRunup(t, this.delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup);
+      this.bowlerFig.startRunup(t, this.delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup, settings.arm === 'left');
       if (!settings.newBowler) g.say('runup');
     }
     // The delivery has started: nothing in the view until the ball has reached you
@@ -551,8 +552,7 @@ export class BattingSession {
     // (A no-ball is called and signalled; its words wait for the result: nothing is written over the ball in flight.)
     if (this.noBall) { g.umpires.signal('noball', g.clock); g.sample('umpire_not_out', { gain: 0.6 }); }
     const len = d.length;
-    g.say('release', { type: s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name) ? s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_') : s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast',
-      length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
+    g.say('release', { type: calledAs(s), length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
   }
 
   checkLive(t) {

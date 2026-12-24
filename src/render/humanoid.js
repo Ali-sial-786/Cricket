@@ -942,7 +942,7 @@ function figureValues() {
     uShades: { value: 0 },         // 1: sunglasses (geometry near, painted far)
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)
+    uGrip: { value: 0 },           // the bowling hand round the ball: 0 open .. 1 holding, below 0 a left-armer's (setGrip; FIG(16).y)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -1100,7 +1100,7 @@ function kitMaterial(fig = null, kind = '') {
         #endif
         vArmW = upperW + foreW;
         // The hands (bind space, the normals turned with them): at rest the fingers a little curled from the
-        // knuckles (HAND.rest); the bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip)
+        // knuckles (HAND.rest); the bowling hand round the ball (FIG(16).y: 0 open .. 1 holding, below 0 the left hand; Humanoid.setGrip)
         // a seam grip -- index and middle bent round it from the knuckles, the ring and little fingers curled
         // tighter at its side, the thumb in across the palm under it, the wrist cocked back (the ball drawn
         // there: Humanoid.gripBall). The left hand is the right mirrored (uGrip*: the right's frame).
@@ -1119,7 +1119,7 @@ function kitMaterial(fig = null, kind = '') {
             cup = smoothstep(${f4(CUP.far)}, ${f4(CUP.near)}, distance(hL, hR));
           }
           #endif
-          float gg = gripS > 0.0 ? FIG(16).y : 0.0, cu = max(gg, mix(${f4(HAND.rest)}, ${f4(CUP.curl)}, cup));
+          float gg = max(0.0, gripS * FIG(16).y), cu = max(gg, mix(${f4(HAND.rest)}, ${f4(CUP.curl)}, cup));
           vec3 pm = vec3(position.x * gripS, position.yz), d = pm - uGripO;
           float t = dot(d, uGripA), n0 = dot(d, uGripN), z = dot(d, gZ), s = t - ${f4(KNUCKLE)}, t2 = t, z2 = z;
           float n = n0 + cup * (1.0 - gg) * ${f4(CUP.hollow)} * min(1.0, z * z / 0.0016) * smoothstep(0.015, 0.05, t), n2 = n;
@@ -2252,9 +2252,9 @@ export class Humanoid {
     this.lookChanged();
   }
   // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
-  // steps of 1/16, so the look block is written again only while it opens or closes).
+  // steps of 1/16, so the look block is written again only while it opens or closes). Below 0: the left hand.
   setGrip(g) {
-    g = Math.round(Math.max(0, Math.min(1, g)) * 16) / 16;
+    g = Math.round(Math.max(-1, Math.min(1, g)) * 16) / 16 + 0;
     if (this.u.uGrip.value === g) return;
     this.u.uGrip.value = g;
     this.lookChanged();
@@ -2610,6 +2610,21 @@ export class Humanoid {
     this.bones.hips.position.lerpVectors(snap.hipsP, this.bones.hips.position, w);
   }
 
+  // The pose turned into its mirror image about the figure's own middle, where it stands: left and right change over (a
+  // right-armer's delivery made a left-armer's: actors.js BowlerActor). The skeleton is the same on both sides, so each
+  // joint takes its twin's turn, reflected; the man himself -- his face, his number and name -- is as he was.
+  mirrorPose() {
+    const L = this.boneList, T = RIG.twins || (RIG.twins = RIG.bones.map((b) => RIG.index[/L$/.test(b) ? b.slice(0, -1) + 'R' : /R$/.test(b) ? b.slice(0, -1) + 'L' : b]));
+    for (let i = 0; i < L.length; i++) {
+      const j = T[i], a = L[i].quaternion;
+      if (j < i) continue;
+      const b = L[j].quaternion, x = a.x, y = a.y, z = a.z, w = a.w;
+      a.set(b.x, -b.y, -b.z, b.w);
+      if (j !== i) b.set(x, -y, -z, w);
+    }
+    this.bones.hips.position.x *= -1;
+  }
+
   // Turn neck + head toward a world point (after the body is posed).
   lookAt(target, amount = 1, maxYaw = 1.4) {
     this.update();
@@ -2626,27 +2641,32 @@ export class Humanoid {
   worldPos(name, out) { return this.bones[name].getWorldPosition(out); }
   // Where the ball is drawn in the right hand (world, into out): out along the hand where Actor.handPos has
   // it (the release solver's point) while the hand is open, in the seam grip's fingers as it closes
-  // (uGrip; the kit shader's HAND pose, the same numbers).
-  gripBall(out) {
-    this.update();
-    const G = RIG.grip, g = this.u.uGrip.value;
+  // (uGrip; the kit shader's HAND pose, the same numbers). side: 'L' for a left-armer (the same, mirrored: handSpace).
+  gripBall(out, side = 'R') {
+    const G = RIG.grip, g = Math.abs(this.u.uGrip.value);
     out.copy(G.o).addScaledVector(G.a, 0.06).lerp(gripPoint(), g);
-    return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    return out.applyMatrix4(this.handSpace(side));
+  }
+  // From the right hand's bind space (RIG.grip) to that hand in the world; for the left hand by way of its mirror image.
+  handSpace(side) {
+    this.update();
+    const n = side === 'L' ? 'handL' : 'handR';
+    _wl.multiplyMatrices(this.bones[n].matrixWorld, RIG.inverses[RIG.index[n]]);
+    if (side === 'L') { const e = _wl.elements; e[0] = -e[0]; e[1] = -e[1]; e[2] = -e[2]; }
+    return _wl;
   }
   // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
   // than life (game.js's visibility boost) is moved out along it, so it sits in the fingers, not over them.
-  gripOut(out) {
-    this.update();
+  gripOut(out, side = 'R') {
     const G = RIG.grip;
     if (!RIG.gripOutB) { const d = gripPoint().clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
-    return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    return out.copy(RIG.gripOutB).transformDirection(this.handSpace(side));
   }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
   // index and middle (its axis across the hand), into q.
-  gripSeam(q) {
-    this.update();
+  gripSeam(q, side = 'R') {
     const G = RIG.grip;
-    _v.crossVectors(G.a, G.n).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    _v.crossVectors(G.a, G.n).transformDirection(this.handSpace(side));
     return q.setFromUnitVectors(_v2.set(0, 1, 0), _v);
   }
 

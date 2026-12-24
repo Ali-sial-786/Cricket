@@ -1042,6 +1042,7 @@ export class BowlerActor extends Actor {
     this.snap = null;
     this.style = BOWL.pace;
     this.side = 1;
+    this.hand = 'R';                   // the one he bowls with
     this.state = 'idle';
     // (what the frame code sets later, declared now as it was -- unset -- so every bowler has one shape)
     this.next = undefined; this.hurry = undefined; this._fkLeg = undefined; this._fkA = undefined; this._ikA = undefined;
@@ -1052,8 +1053,10 @@ export class BowlerActor extends Actor {
   // `dur` s after it starts. kind: 'long' | 'medium' (seamers / quicks) |
   // 'short' (spinners). Nothing that can be seen is changed: the figure is
   // posed to take the measurements and put back as it was.
-  planRunup(releasePos, kind = 'long') {
-    const h = this.h;
+  // left: a left-armer. His run-up and delivery are the right-armer's in a mirror: everything of the run (its line, the
+  // release, how wide he swings) is worked out over there, x turned round, and mirrored() turns what is seen back.
+  planRunup(releasePos, kind = 'long', left = false) {
+    const h = this.h, m = left ? -1 : 1, relX = m * releasePos.x;
     const keep = { snap: h.snapshot(), pos: this.pos.clone(), heading: this.heading, scale: h.root.scale.x, run: this.run, style: this.style, side: this.side,
       rp: h.root.position.clone(), rq: h.root.quaternion.clone() };
     const st = this.style = kind === 'leg' ? BOWL.leg : kind === 'short' ? BOWL.spin : kind === 'medium' ? BOWL.medium : BOWL.pace;
@@ -1079,7 +1082,7 @@ export class BowlerActor extends Actor {
     const lift = clamp(releasePos.y - reachY * scale, 0, 0.12);
     h.root.scale.setScalar(h.baseScale * scale);
     const reach = reach1 * scale;
-    const rootX = releasePos.x - S.x * scale;
+    const rootX = relX - S.x * scale;
     const rootZ = releasePos.z - (S.z * scale + reach * Math.sin(psiR));
     // Speed profile → position table.
     const N = 240, prof = [];
@@ -1101,10 +1104,10 @@ export class BowlerActor extends Actor {
     // dv/dt of the approach (m/s^2), for the lean that goes with it
     const aAt = (u) => (u < -0.62 ? vTop * pAcc * (1 - clamp((u + dur) / T, 0, 1)) ** (pAcc - 1) / T : 0);
     const run = this.run = { t0: 0, tr: dur, dur, prof, rootX, reach, lift: lift / (h.baseScale * scale), released: false, vAt, aAt, gait: false, style: st, scale: h.baseScale * scale,
-      kind, rel: { x: releasePos.x, y: releasePos.y, z: releasePos.z } };
+      kind, left, m, rel: { x: releasePos.x, y: releasePos.y, z: releasePos.z } };
     const z0 = this.zAt(0);
     for (const p of prof) p.z += rootZ - z0;
-    this.side = run.side = releasePos.x < 0 ? -1 : 1;
+    this.side = run.side = relX < 0 ? -1 : 1;
     run.wide = 0; run.wide2 = 0;
     run.wide = this.stumpClearance(-0.62, -0.1, wideAt, 0.4);
     run.wide2 = this.stumpClearance(-0.14, 0.2, wide2At, 0.08);
@@ -1121,9 +1124,9 @@ export class BowlerActor extends Actor {
   // The next ball will be bowled from this run-up: he walks to the top of it
   // (his mark) and turns to face the batter. The session starts the run-up
   // once he is there (atMark()).
-  setMark(releasePos, kind = 'long') {
-    this.next = this.planRunup(releasePos, kind);
-    this.home.set(this.next.rootX, 0, this.next.prof[0].z);
+  setMark(releasePos, kind = 'long', left = false) {
+    this.next = this.planRunup(releasePos, kind, left);
+    this.home.set(this.next.m * this.next.rootX, 0, this.next.prof[0].z);
     if (this.state === 'idle') this.state = 'walkback';
   }
   atMark() {
@@ -1133,19 +1136,19 @@ export class BowlerActor extends Actor {
   // Start the run-up: the ball in the bowling hand passes through `releasePos`
   // at `t + duration`. He should be standing on his mark (setMark() / atMark());
   // if he is not (nobody waited for him) he is stood there.
-  startRunup(t, releasePos, kind = 'long') {
+  startRunup(t, releasePos, kind = 'long', left = false) {
     const h = this.h, n = this.next;
-    const same = n && n.kind === kind && Math.abs(n.rel.x - releasePos.x) < 1e-6 && Math.abs(n.rel.y - releasePos.y) < 1e-6 && Math.abs(n.rel.z - releasePos.z) < 1e-6;
-    const run = same ? n : this.planRunup(releasePos, kind);
+    const same = n && n.kind === kind && n.left === left && Math.abs(n.rel.x - releasePos.x) < 1e-6 && Math.abs(n.rel.y - releasePos.y) < 1e-6 && Math.abs(n.rel.z - releasePos.z) < 1e-6;
+    const run = same ? n : this.planRunup(releasePos, kind, left), x = run.m * run.rootX;
     this.next = null;
     run.t0 = t; run.tr = t + run.dur; run.released = false; run.lag = 0; run.gait = false;
     this.run = run;
     this.style = run.style;
-    this.side = run.side;
+    this.side = run.m * run.side; this.hand = left ? 'L' : 'R';
     h.root.scale.setScalar(run.scale);
-    const onMark = hyp(run.rootX - this.pos.x, run.prof[0].z - this.pos.z) < 0.45;
-    this.pos.set(run.rootX, 0, run.prof[0].z);
-    this.home.set(run.rootX, 0, run.prof[0].z);
+    const onMark = hyp(x - this.pos.x, run.prof[0].z - this.pos.z) < 0.45;
+    this.pos.set(x, 0, run.prof[0].z);
+    this.home.set(x, 0, run.prof[0].z);
     this.heading = 0;
     this.state = 'runup';
     this.hurry = false;
@@ -1185,6 +1188,10 @@ export class BowlerActor extends Actor {
     }
     return out * Math.min(cap, A);
   }
+  // A left-armer: he has just been posed as his mirror image (planRunup); turned round, he and where he is.
+  mirrored() { const p = this.h.root.position; this.h.mirrorPose(); p.x = -p.x; this.pos.x = -this.pos.x; }
+  // (the ball in the hand he bowls with)
+  handPos(out, side = this.hand) { return super.handPos(out, side); }
   wideOff(u) { const r = this.run; return (r.wide || 0) * wideAt(u) + (r.wide2 || 0) * wide2At(u); }
 
   zAt(u) {
@@ -1320,7 +1327,7 @@ export class BowlerActor extends Actor {
     _W.copy(_T);
     for (let i = 0; i < 3; i++) {             // solve for the wrist that puts the ball on target
       h.ikArm('R', _W, pole);
-      this.handPos(_c);
+      this.handPos(_c, 'R');
       _W.add(_c.subVectors(_T, _c));
     }
     if (w < 1) ARM_J.forEach((b, i) => { _q.copy(h.bones[b].quaternion); h.bones[b].quaternion.copy(fk[i]).slerp(_q, w); });
@@ -1388,6 +1395,7 @@ export class BowlerActor extends Actor {
           this.liftFoot('L'); this.liftFoot('R');      // the landing / trailing / swinging leg
           this.bowlingArmIK(u);
         }
+        if (r.left) this.mirrored();
         // eyes on the target through the delivery, then on the ball he has let go
         lookSteady(h, u > 0.2 && live.ball ? live.ball : _gaze, u < 0.3 ? 0.9 : 0.75, dt, this._gs);
         this.smooth(dt, 0.18, u < -0.75 || u > 0.3);
@@ -1396,6 +1404,7 @@ export class BowlerActor extends Actor {
       }
       this.state = 'runoff';
       this.speed = r.vAt(st.ft);
+      if (r.left) this.phase = (this.phase + Math.PI) % TAU;       // (the other foot is the one in front)
     }
     // Run off the pitch, ease up, turn and walk back to the mark (moving along
     // the way he faces, so the turn is a curve, not a spin on the spot).

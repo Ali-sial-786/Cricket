@@ -10,7 +10,8 @@ import { surname, shirtNumber } from './teams.js';
 import { SQUADS } from './squad.js';
 
 // What your four bowlers (bowlerTypes.js) are in a side's list of five (teams.js), best match first.
-const YOURS = { fast: ['fast', 'swing'], medium: ['seam', 'swing', 'fast'], offspin: ['offspin', 'legspin'], legspin: ['legspin', 'offspin'] };
+// (a left-armer's shirt only if there is nobody else)
+const YOURS = { fast: ['fast', 'swing', 'leftfast'], medium: ['seam', 'swing', 'fast', 'leftfast'], offspin: ['offspin', 'legspin', 'leftspin'], legspin: ['legspin', 'offspin', 'leftspin'] };
 export function yourBowler(team, key) {
   for (const type of YOURS[key] || YOURS.fast) { const b = team.bowlers.find((x) => x[1] === type); if (b) return b[0]; }
   return team.bowlers[0][0];

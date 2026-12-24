@@ -1,6 +1,7 @@
-// AI bowling attack (pure JS). Five bowler types, each with its own pace
-// band and repertoire of named deliveries; one bowler per over, rotating.
-// next() returns machine-style settings (+ name / bowler info) for the solver.
+// AI bowling attack (pure JS). Seven bowler types, two of them left-armers, each
+// with its own pace band and repertoire of named deliveries; one bowler per over,
+// rotating. next() returns machine-style settings (+ name / bowler info) for the
+// solver; releaseX() is where across the pitch the ball is let go.
 import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
 import { TEAMS } from './teams.js';
@@ -62,7 +63,39 @@ export const BOWLER_TYPES = {
       D('tossed-up leg-break', 2, { length: 3.4, line: 0.0, spinType: 'leg', spinAmount: 1.0, pace: 0.9 }),
     ],
   },
+  // The left-armers, from the other side of the stumps. The quick goes across a right-hander with the angle, over the
+  // wicket, or swings it back in to him; the spinner comes round the wicket: in with the arm, and away off the pitch.
+  leftfast: {
+    label: 'Left-arm fast', pace: [134, 147], runup: 'long', arm: 'left',
+    deliveries: [
+      D('angled across', 5, { length: 6.4, line: 0.24 }),
+      D('inswinger', 4, { length: 5.2, line: 0.12, swing: -0.8 }),
+      D('back of a length', 2, { length: 8.6, line: 0.18 }),
+      D('inswinging yorker', 2, { length: 1.0, line: 0.02, swing: -0.9 }),
+      D('bouncer', 2, { length: 11.2, line: 0.0 }),
+      D('slower ball', 1, { length: 6.0, line: 0.16, pace: 0.8 }),
+    ],
+  },
+  leftspin: {
+    label: 'Left-arm spin', pace: [77, 91], runup: 'short', spinner: true, arm: 'left', from: 'around',
+    deliveries: [
+      D('turning away', 6, { length: 4.8, line: 0.02, spinType: 'leg', spinAmount: 0.7 }),
+      D('arm ball', 3, { length: 5.2, line: 0.08, spinType: 'off', spinAmount: 0.1, pace: 1.06 }),
+      D('flighted, turning away', 2, { length: 3.6, line: 0.04, spinType: 'leg', spinAmount: 0.8, pace: 0.9 }),
+      D('quicker one', 2, { length: 6.0, line: 0.06, spinType: 'leg', spinAmount: 0.35, pace: 1.12 }),
+    ],
+  },
 };
+
+// Where he lets the ball go (x, + = a right-hander's off side): just past the stumps from over the wicket, wider from
+// round it; a left-armer the other way about.
+export const releaseX = (s) => (s.arm === 'left' ? -1 : 1) * (s.release === 'around' ? -CONFIG.bowlerAI.aroundX : CONFIG.machine.releaseX);
+// The kind of ball the commentator calls (commentary.js).
+export function calledAs(s) {
+  if (s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name)) return s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_');
+  if (s.bowlerType === 'leftspin') return 'left_spin';
+  return s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast';
+}
 
 // One bowler per over; a five-over innings sees all five of the side's bowlers (teams.js: who, and what each bowls),
 // starting anywhere in their order. A longer one is planned: planOvers.
@@ -73,12 +106,12 @@ export const BOWLER_TYPES = {
 // the medium-pacer bowl the middle.
 export function planOvers(overs, bowlers) {
   const n = bowlers.length, most = Math.ceil(overs / n), left = bowlers.map(() => most), plan = [];
-  const quick = (b) => b.type === 'fast' || b.type === 'swing', pace = (b) => !b.spinner;
+  const quick = (b) => b.type === 'fast' || b.type === 'swing' || b.type === 'leftfast', pace = (b) => !b.spinner;
   const start = Math.round(overs * 0.3), death = Math.round(overs * 0.2), quicks = Math.max(1, bowlers.filter(quick).length);
   const keep = Math.min(most - 1, Math.ceil(death / quicks));
   const want = (b, i, o) => {
     if (o === overs - 2 && pace(b) && left[i] === 1 && !bowlers.some((c, j) => j !== i && left[j] && pace(c))) return -1;     // (the last of the quicker men with an over left: he has the last one)
-    if (o >= overs - death) return (b.type === 'fast' ? 3 : b.type === 'swing' ? 2.6 : b.type === 'seam' ? 1.5 : 0) + 0.3 * left[i];
+    if (o >= overs - death) return (b.type === 'fast' || b.type === 'leftfast' ? 3 : b.type === 'swing' ? 2.6 : b.type === 'seam' ? 1.5 : 0) + 0.3 * left[i];
     if (quick(b) && left[i] <= keep) return -2;                                   // (his last overs are for the end)
     if (o < start) return (quick(b) ? 3 : b.type === 'seam' ? 1 : 0) - 0.01 * i;
     return (b.spinner ? 2 : b.type === 'seam' ? 2 : 0) + 0.5 * left[i] - 0.01 * i;
@@ -199,7 +232,8 @@ export class AIBowler {
       seam: clamp((d.seam || 0) * (0.5 + 0.5 * this.q.variation), -1, 1),
       spinType: d.spinType || 'none',
       spinAmount: d.spinAmount || 0,
-      release: b.spinner || this.rng() < 0.85 ? 'over' : 'around',
+      release: b.from ? (this.rng() < 0.85 ? b.from : 'over') : b.spinner || this.rng() < 0.85 ? 'over' : 'around',
+      arm: b.arm || 'right',
       variation: 0,
       // info for the HUD / commentary / figure
       name: d.name, bowler: b.name, bowlerType: b.type, bowlerLabel: b.label, runup: b.runup, spinner: !!b.spinner, newBowler,

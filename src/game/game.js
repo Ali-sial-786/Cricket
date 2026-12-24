@@ -1242,10 +1242,10 @@ export class Game {
     if (k > 1 && this.ballOverride) {
       const bw = this.figures.bowler;
       if (bw._ballOut === this.ballOverride.pos && bw.holdingBall()) {
-        const m = this.ballView.mesh.position, h = bw.actor.h;
-        const gp = h.gripBall(_bbG), rp = bw.actor.handPos(_bbR), span = gp.distanceTo(rp);
+        const m = this.ballView.mesh.position, h = bw.actor.h, hand = bw.actor.hand;
+        const gp = h.gripBall(_bbG, hand), rp = bw.actor.handPos(_bbR), span = gp.distanceTo(rp);
         const rolled = span > 1e-4 ? Math.min(1, m.distanceTo(gp) / span) : 0;
-        m.addScaledVector(h.gripOut(_bbO), (k - 1) * CONFIG.ball.radius * (1 - rolled));
+        m.addScaledVector(h.gripOut(_bbO, hand), (k - 1) * CONFIG.ball.radius * (1 - rolled));
       }
     }
     if (!paused) {

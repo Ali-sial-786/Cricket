@@ -10,6 +10,7 @@
 import { CONFIG } from '../config.js';
 import { MIX } from './mix.js';
 import { surfaceAt } from '../physics/pitch.js';
+import { calledAs } from '../game/aiBowler.js';
 import { Vec3, hypot2, hypot3, distGT, distLT } from '../physics/math.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -132,8 +133,7 @@ export class AudioDirector {
     this._warmed = d;
     const len = d.length;
     try {
-      C.warmRelease({ type: s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name) ? s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_') : s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast',
-        length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
+      C.warmRelease({ type: calledAs(s), length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
     } catch { /* (only a warm-up) */ }
   }
 

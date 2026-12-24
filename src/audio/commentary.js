@@ -82,6 +82,8 @@ const DELIVERY = ['deliv_seam', 'deliv_outswing', 'deliv_off_break', 'deliv_leg_
 const DELIVERY_NAMES = ['fast', 'swing', 'off_spin', 'leg_spin', 'seam', 'outswing', 'inswing', 'slower_ball', 'arm_ball',
   'doosra', 'googly', 'bouncer'];
 const PACE_KINDS = [0, 1, 4, 5, 6, 7, 11];
+// A slow left-armer turns it away as a leg-spinner does, but it is no leg-break: of the lines recorded, the ones that fit him.
+const LEFT_SPIN = /^(big turn|spinning away|tossed up|nice loop)/i;
 // Running gags: a chat that sticks its neck out, and what pays it off within PREDICT_BALLS balls.
 const PREDICT = { chat_predict_wicket: 'wicket', chat_predict_six: 'six', chat_praise_batter: 'praise' };
 const PREDICT_BALLS = 3;
@@ -159,7 +161,8 @@ export class Commentary {
         m = await r.json();
       }
       if (!m || typeof m.clips !== 'object') throw new Error('bad manifest');
-      this.manifest = { voices: {}, need: {}, numbers: [], fragments: {}, ...m };
+      const C = m.clips, slow = [...(C.deliv_leg_break || []), ...(C.deliv_off_break || [])].filter((x) => LEFT_SPIN.test(x[0][1]));
+      this.manifest = { voices: {}, need: {}, numbers: [], fragments: {}, ...m, clips: slow.length ? { deliv_left_spin: slow, ...C } : C };
       return true;
     } catch (e) {
       console.warn('Commentary unavailable', e);

@@ -294,6 +294,7 @@ export const CONFIG = {
     hard:   { accuracy: 0.88, variation: 0.75 },
     releaseHeight: 1.98,     // spinners
     releaseHeightPace: 2.15, // seamers and quicks
+    aroundX: 0.9,            // m from the middle, bowling round the wicket (over it: machine.releaseX)
   },
 
   // What each difficulty changes for the PLAYER.

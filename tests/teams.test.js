@@ -29,8 +29,8 @@ test('every side\'s overs, 1 to 20 a side: all of them bowled, nobody two in a r
     assert.ok(plan.every((p) => p >= 0), `${id} ${overs}`);
     assert.ok(plan.every((p, i) => i === 0 || p !== plan[i - 1]), `${id} ${overs}: two in a row`);
     assert.ok(Math.max(...n) <= Math.ceil(overs / 5), `${id} ${overs}: ${n}`);
-    if (overs >= 10) assert.ok(['fast', 'swing', 'seam'].includes(A[plan[overs - 1]].type), `${id} ${overs}: a spinner has the last over`);
-    if (overs >= 10) assert.ok(['fast', 'swing'].includes(A[plan[0]].type), `${id} ${overs}: a quick bowler has the new ball`);
+    if (overs >= 10) assert.ok(['fast', 'swing', 'leftfast', 'seam'].includes(A[plan[overs - 1]].type), `${id} ${overs}: a spinner has the last over`);
+    if (overs >= 10) assert.ok(['fast', 'swing', 'leftfast'].includes(A[plan[0]].type), `${id} ${overs}: a quick bowler has the new ball`);
   }
 });
 
