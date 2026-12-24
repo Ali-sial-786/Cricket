@@ -276,6 +276,7 @@ export class BatterCrew {
     }
     void prevN;
     for (const a of this.pool) a.h.setTeam(this.team);
+    g.sheet?.batters();                                  // (their own names on their backs, the new man's too)
   }
 
   // A new batter comes out of the gate. With `to`: to that spot; without: the

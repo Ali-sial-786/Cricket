@@ -2,8 +2,8 @@
 
 An original WebXR cricket game for **Meta Quest 3 / 3S** (Quest Browser). Bat against a
 bowling machine or an AI bowler with your controller held like a bat handle, bowl overarm
-to a physics-driven AI batter, and play short run chases and two-innings matches with
-fielders. It also runs in a normal desktop browser in a debug mode, so everything can be
+to a physics-driven AI batter, and play run chases, two-innings matches of 1 to 20 overs a side and
+a cup against seven other teams. It also runs in a normal desktop browser in a debug mode, so everything can be
 tested without a headset.
 
 * **Static site, no build step:** `index.html` + ES modules in `src/`; three.js r180 comes from
@@ -31,13 +31,23 @@ tested without a headset.
 | Nets: Bowling | Bowl to the AI batter from the bowler's end. Stats on dots, beaten balls and edges. |
 | Run Chase | Chase a target against a rotating attack of five AI bowlers, with fielders, a keeper and two umpires. 5 overs, 5 wickets by default. |
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |
-| Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 5 overs, 5 wickets. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page. |
+| Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 1 to 20 overs a side (Settings → Overs; 5 overs and 5 wickets by default, all ten wickets from ten overs). Level at the end: a super over. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page. |
+| Crease Cup | Eight teams, two groups: three group games, a semi-final and the final. Win it and the cup is yours to pick up and hold over your head. |
 | Mixed reality nets | Passthrough. Place the stumps on your real floor; the pitch runs off into the room. |
 
 **Difficulty** (Settings): *Easy* plays the ball in flight at 70% speed (a 140 km/h ball feels like ~100), with a
 55% bigger sweet spot, slower bowlers, slower fielders and no LBW against you. *Medium* is 85% speed with a 25%
 bigger sweet spot. *Hard* is real time and real size. The slow motion gives you more time, never more power: your
 bat's speed is always measured in real time.
+
+**Teams** (menu → Teams): eight invented sides, each with its own players, kit, crest, supporters in the stands and
+strengths. Pick the one you play for and whom you meet, or take the others as they come.
+
+**Records** (menu → Records): your best scores, hits and bowling, and 24 milestones to reach. They are kept in this
+browser on this device.
+
+**Leave whenever you like:** a match, a chase or a cup game is kept after every ball. The green *Carry on* button in
+the menu takes you back to where you left it, even after closing the page.
 
 **The AI attack** (one bowler per over): swing (126–138 km/h: out-swinger, in-swinger, yorker), express pace
 (136–150: bouncer, yorker, back of a length), seam (114–127: off-cutter, leg-cutter, slower ball), off-spin
@@ -285,6 +295,8 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       lbw.js + lbwFlow.js (appeal, decision, review), edgeTrack.js (what the ball touched: Snicko,
                       Hot Spot), reviews.js, thirdUmpire.js, scoring.js, scorecard.js,
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
+                      teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
+                      matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
                       playerSpace.js (the player's space: how near a figure may come, walking or fast)
                       calibration.js, settings.js

@@ -6,6 +6,8 @@
 // Sizes are canvas pixels; the panels keep text at least as big (in degrees)
 // as before: on a Quest 3S ~20 px a degree, body text >= ~1.5°.
 
+import { TEAMS as SIDES } from '../game/teams.js';
+
 // System fonts only (the page loads no web fonts): Roboto on the Quest,
 // Segoe UI / SF on desktops.
 export const FONT_STACK = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -25,11 +27,10 @@ export const C = {
   four: '#2fb8ff', six: '#e85cf2', wicket: '#ff4d5e',
 };
 
-// Fictional sides (src/game/squad.js): the batting side's colour on the
-// score bug and the big screen. Home in blue, away in red, as their kit.
+// The sides (src/game/teams.js): the batting side's colour on the
+// score bug and the big screen, as its kit.
 export const TEAMS = {
-  HK: { name: 'Harbour Kings', short: 'HK', c1: '#1f5fd1', c2: '#3d8bff', ink: '#ffffff' },
-  SS: { name: 'Summit Stars', short: 'SS', c1: '#b3122f', c2: '#ff4d5e', ink: '#ffffff' },
+  ...SIDES,
   NETS: { name: 'Nets', short: 'NETS', c1: '#0f7a4f', c2: '#1db978', ink: '#ffffff' },
 };
 export function teamByName(name) {
@@ -358,6 +359,13 @@ export function drawIcon(g, name, cx, cy, s, color = C.text, { weight = 2.2 } = 
       F(() => circ(14.5, 9.6, 2.4));
       P(() => { g.moveTo(5, 14.5); g.bezierCurveTo(6, 21.5, 18, 21.5, 19, 14.5); });
       P(() => { g.moveTo(12, 19.8); g.lineTo(12, 22); });
+      break;
+    case 'shirt':
+      P(() => { g.moveTo(8.5, 4); g.quadraticCurveTo(12, 8, 15.5, 4); g.lineTo(21, 7); g.lineTo(19, 12); g.lineTo(16.8, 11); g.lineTo(16.8, 20.5); g.lineTo(7.2, 20.5); g.lineTo(7.2, 11); g.lineTo(5, 12); g.lineTo(3, 7); g.closePath(); });
+      break;
+    case 'medal':
+      P(() => { g.moveTo(8.6, 9.2); g.lineTo(5.4, 2.8); g.moveTo(15.4, 9.2); g.lineTo(18.6, 2.8); g.moveTo(10.2, 2.8); g.lineTo(12, 6.4); g.lineTo(13.8, 2.8); });
+      P(() => circ(12, 15, 6.3)); F(() => circ(12, 15, 2.6));
       break;
     case 'lock':
       P(() => { rrPath(g, 5, 10.5, 14, 10, 2); });

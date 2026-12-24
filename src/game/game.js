@@ -16,7 +16,7 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { createSession, startMatch, startWithIntro } from './modes.js';
+import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
@@ -31,6 +31,10 @@ import { AIBatter } from './aiBatter.js';
 import { BatterView, BowlerView, FieldView, NonStrikerView, PlayerBodyView } from '../render/people.js';
 import { BatterCrew } from '../render/crew.js';
 import { FIELD } from './fielding.js';
+import { SQUADS, setFixture } from './squad.js';
+import { Season } from './season.js';
+import { TeamSheet } from './teamSheet.js';
+import { dressSides } from '../render/playerLook.js';
 import { Particles } from '../render/particles.js';
 import { Samples } from '../audio/samples.js';
 import { Commentary } from '../audio/commentary.js';
@@ -67,6 +71,9 @@ export class Game {
     this.xrManager = null;
 
     this.settings = loadSettings();
+    this.season = new Season();                                    // your records, the cup, a game left half-way (season.js)
+    this.match = null;                                             // (the match being played: modes.js newMatch)
+    this.gameOver = true;                                          // (nothing to carry on: no game, or its result is in the book)
     this.applySettingsToConfig();
     const cal = loadCalibration();
     this.calibration = cal ? new Quat(cal.offset.x, cal.offset.y, cal.offset.z, cal.offset.w).normalize() : null;
@@ -113,6 +120,7 @@ export class Game {
     this.playerBody = new PlayerBodyView(scene);
     this.playerBowler = new PlayerBowlerActor(scene);   // your body when you bowl (your own arms and legs, third person, replays)
     this.playerBowler.h.copyLook(this.playerBody.actor.h);   // (the same you)
+    this.sheet = new TeamSheet(this);                        // who is who: the names and numbers on the shirts
     this.particles = new Particles(scene);
     // The headset camera hangs off its own rig so it can sit behind your
     // player while the controllers (and the game) stay at the crease.
@@ -197,6 +205,9 @@ export class Game {
     this.mrPlacer = null;
 
     this.setEnd('batting');
+    this.pickSides(); this.dressTeams();
+    // (the headset taken off for good, the page closed: the last ball is written down first)
+    if (globalThis.addEventListener) globalThis.addEventListener('pagehide', () => this.season.write());
     this.ui.setHud({ title: 'Crease VR', sub: 'Choose a mode from the menu', footer: this.footerText() });
     this.ui.setBoard(['CREASE VR', 'Welcome', 'Nets · Run Chase · Bowl an Over · Match']);
     this.ui.openMenu('main');
@@ -815,13 +826,55 @@ export class Game {
   // ------------------------------------------------------------- sessions
   // intro: started from the menu (the intro and the toss when Ceremonies are on); a direct start has none.
   startSession(kind, { intro = false } = {}) {
-    if (this.session) this.endSession();
+    if (this.session) this.leaveGame();
     this.ceremony.stop();
     this.lastMode = kind;
     this.coachSeen.clear();                 // a new game: show each control hint again
+    this.gameOver = false; this.season.fresh = [];
     if (intro && ceremonyMode(this) !== 'off') { this.state = 'play'; this.ui.closeMenu(); startWithIntro(this, kind); return; }
-    if (kind === 'match') { this.state = 'menu'; this.setEnd('batting'); startMatch(this); return; }
+    if (kind === 'match' || kind === 'cup') { this.state = 'menu'; this.setEnd('batting'); startMatch(this, { cup: kind === 'cup' }); return; }
     this.startSessionObj(createSession(this, kind));
+  }
+
+  // The sides of the game about to start from the menu: yours, and the one you meet (the teams page; the cup's draw).
+  // They change into their kit in the dark, as the game begins (dressTeams).
+  pickSides(kind = '') {
+    const S = this.season, c = kind === 'cup' ? S.cupGame() : null, home = c ? S.cup.team : this.settings.team;
+    setFixture(home, c ? c.against : S.rival(home, this.settings.rival));
+  }
+  // A game left half-way, carried on (slot: season.js saved).
+  resumeGame(slot = 'game') {
+    const saved = this.season.resume(slot);
+    if (!saved) return false;
+    if (this.session) this.leaveGame();
+    this.ceremony.stop();
+    this.lastMode = slot === 'cupGame' ? 'cup' : saved.kind;
+    this.coachSeen.clear(); this.gameOver = false; this.season.fresh = [];
+    setFixture(saved.home, saved.away);
+    if (ceremonyMode(this) !== 'off') { this.state = 'play'; this.ui.closeMenu(); }
+    resumeGame(this, saved);
+    return true;
+  }
+  // The session is left (the menu, another game): if there is a game in it to come back to, it is written down.
+  leaveGame() {
+    const s = this.session, inn = s && s.innings, M = this.match;
+    if (inn && !this.gameOver && (inn.log.length || (s.kind === 'match' && M && (M.first || M.n)))) this.season.keep(slotOf(this), () => gameNow(this));
+    else this.season.write();
+    this.endSession();
+  }
+  // A ball of a game is dead and scored: into the records, and the game written down (season.js; a moment later).
+  ballScored(session, x) {
+    const L = session.innings && session.innings.log;
+    if (L && L.length) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
+  }
+  // What is new in the book is told between balls, when nothing else is up.
+  tellNews() {
+    const S = this.season, s = this.session, u = this.ui;
+    if (!S.news.length || !s || !s.innings || u.menuOpen || u.promptShown || u.quiet || (this.replay && this.replay.active) || this.ceremony.cardUp) return;
+    if (s.state === 'live' || s.state === 'review' || (this.crew && this.crew.pending)) return;
+    const n = S.tell(), big = n.kind === 'milestone';
+    u.prompt(`${n.title}\n${n.text}`, big ? 3.2 : 2.6, '#ffd34d', { kind: 'milestone' });
+    if (big) this.sample('chime', { gain: 0.6 });
   }
 
   startSessionObj(session) {
@@ -852,7 +905,7 @@ export class Game {
   }
 
   showResult(info) {
-    this.resultInfo = info;
+    this.resultInfo = info; this.ui.resView = 0;
     this.ui.openMenu('result');
   }
 
@@ -892,6 +945,7 @@ export class Game {
 
     this.ceremony.input();                   // (a beat's skip press first, then the skip to the next ball: each uses its press up)
     this.quickSkip.update(realDt);           // (first: a press it uses is gone before anything else reads it)
+    if (!this.session || this.session.state !== 'live') { this.season.update(realDt); this.tellNews(); }     // (the book: written, and read out, between balls)
     this.handleGlobalInput(dt);
     this.updateRigDrop(realDt);
     if (!this.input.xr && (this.desktopView % 5) === 1 && this.end === 'batting' && !this.viewOverride && !(this.replay && this.replay.active) && (this.deskDrop > 0 || (this.session && this.session.sweepK > 0))) this.deskEyes(realDt);
@@ -946,6 +1000,7 @@ export class Game {
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
     const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
+    this.env.crowd.userData.dress?.();                             // (two new sides: their supporters' colours, a sector a frame)
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
     cu.uTime.value = now;
     cu.uCheer.value = Math.max(0, cu.uCheer.value - dt * 0.35);
@@ -1196,10 +1251,10 @@ export class Game {
     // (your hands: while the chance is on, and while the ball you caught is still in them)
     const run = this.catchRun(), bo = this.ballOverride;
     const caughtIn = !!(run && run.held && bo && Math.abs(bo.pos.x - run.holdPos.x) + Math.abs(bo.pos.y - run.holdPos.y) + Math.abs(bo.pos.z - run.holdPos.z) < 1e-3);
-    const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
+    const cup = !!(this.viewOverride && this.viewOverride.hands), catching = cup || (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;       // (cup: the trophy is yours to pick up, trophy.js)
     if ((catching || caughtIn) && !(this.replay && this.replay.active)) {
       if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value, this.playerBowler.h.u.uKit2.value);   // (your skin; your team's trim on the sweatbands)
-      this.catchHands.update(paused ? 0 : dt, this.input, run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
+      this.catchHands.update(paused ? 0 : dt, this.input, cup ? this.ceremony.trophy.run : run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
     } else this.catchHands.hide();
     // Particles (point size needs the per-eye half height).
     this.particles.pollContacts(this.contacts);     // (dust where the bat's toe hits the turf)
@@ -1298,14 +1353,24 @@ export class Game {
     return a.visible ? out.set(a.pos.x, 1.5, a.pos.z) : null;
   }
 
+  // The two sides of the next game (teams.js ids): kits, badges, the crowd's colours. Yours is 'home'.
+  setSides(home, away) { setFixture(home, away); this.dressTeams(); }
+  dressTeams() {
+    const H = SQUADS.home.team, A = SQUADS.away.team;
+    if (dressSides(H, A)) Humanoid.refreshKits();
+    this.env.crowd.userData.setTeams?.(H.fans, A.fans);          // (put on over the next few frames: frame())
+  }
+
   // Kit colours: the player's team is 'home'.
   setTeams(playerBatting) {
+    this.dressTeams();
     const bat = playerBatting ? 'home' : 'away', bowl = playerBatting ? 'away' : 'home';
     this.fieldView.setTeam(bowl);
     this.figures.bowler.setTeam(bowl);
     this.batterView.setTeam(bat);
     this.nonStrikerView.setTeam(bat);
     this.crew.setTeam(bat);
+    this.sheet.side(playerBatting);
   }
 
   // After an odd number of runs the batters have changed ends.
@@ -1418,8 +1483,17 @@ function makeActions(game) {
   const persist = () => { g.saveSettings(); g.ui.refresh(); if (g.session && g.session.onSettingsChanged) g.session.onSettingsChanged(); };
   return {
     start: (kind) => { g.sfx.init(); g.startSession(kind); },
-    play: (kind) => { g.sfx.init(); g.startSession(kind, { intro: true }); },     // (from the menu: with its intro)
-    quit: () => { g.ceremony.stop(); g.endSession(); g.state = 'menu'; g.setEnd('batting'); g.ui.openMenu('main'); g.ui.setHud({ title: 'Crease VR', score: '', sub: 'Choose a mode', big: '', last: '', detail: '' }); },
+    play: (kind) => { g.sfx.init(); if (g.session) g.leaveGame(); g.pickSides(kind); g.startSession(kind, { intro: true }); },     // (from the menu: with its intro)
+    again: () => { g.sfx.init(); g.startSession(g.lastMode, { intro: true }); },                      // (the same two sides)
+    resume: (slot = 'game') => { g.sfx.init(); if (!g.resumeGame(slot)) g.ui.refresh(); },            // (a game left half-way)
+    page: (name) => { g.actions.quit(); g.ui.go(name); },                                              // (out of the game, to a page of the menu)
+    // The teams page: your side, the one you meet ('next': each of the others in turn).
+    team: (id) => { const s = g.settings; s.team = id; if (s.rival === id) s.rival = 'next'; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },
+    rival: (id) => { const s = g.settings; if (id !== s.team) s.rival = id; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },
+    // The cup (season.js, cup.js).
+    cupNew: () => { g.season.startCup({ team: g.settings.team, overs: g.settings.overs, seed: (Math.random() * 0xffffffff) >>> 0, when: Date.now() }); g.ui.refresh(); },
+    cupEnd: () => { g.season.endCup(); g.ui.refresh(); },
+    quit: () => { g.ceremony.stop(); if (g.session) g.leaveGame(); g.pickSides(); g.state = 'menu'; g.setEnd('batting'); g.ui.openMenu('main'); g.ui.setHud({ title: 'Crease VR', score: '', sub: 'Choose a mode', big: '', last: '', detail: '' }); },
     safetyOk: () => {
       g.settings.seenSafety = true; g.saveSettings();
       if (!g.calibration && g.input.xr) g.beginCalibration();

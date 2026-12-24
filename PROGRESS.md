@@ -1,6 +1,16 @@
 # Progress
 
-_Last updated after the hands-and-grip round (how everybody holds the bat) and the running between the wickets._
+_Last updated after round one of five: teams, the cup, records, longer games._
+
+## Five rounds of overall improvement (in progress)
+- **Round 1: something to play for.** Eight teams with their own players, kits, crests, supporters and strengths; 1 to 20
+  overs a side; super overs; the Crease Cup (three group games, semi-final, final) with a trophy to pick up and lift;
+  records and 24 milestones; any game left at any ball and carried on later; a result page about the whole match
+  (DECISIONS.md, TM / LG / SO / CU / RC / SV / RS).
+- Round 2: smarter cricket (fields that change, your own field, sweeps, pitches, left-handers and left-armers).
+- Round 3: the ground (evening and night, looks of the pitch, atmosphere).
+- Round 4: feel and learning (timing, left-handed play, challenges, hits on the body, match charts).
+- Round 5: movement and polish (fielders' pick-up and throw, your delivery stride, offline install).
 
 ## Done
 - **Phase 1: Nets (batting core)**

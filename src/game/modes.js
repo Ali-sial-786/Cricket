@@ -8,6 +8,8 @@ import { BowlingSession } from './bowling.js';
 import { Innings, wicketsForOvers, chaseTarget } from './scoring.js';
 import { Scorecard } from './scorecard.js';
 import { SQUADS } from './squad.js';
+import { packGame } from './matchSave.js';
+import { TEAMS } from './teams.js';
 import { AIBowler } from './aiBowler.js';
 import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
@@ -30,7 +32,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // The end of a game: the result beat (the winning moment, the banner), then the result page.
 function finale(game, info, ctx) {
   if (!beats(game)) return game.showResult(info);
-  game.ceremony.play('result', ctx, () => game.showResult(info));
+  const page = () => game.showResult(info);
+  game.ceremony.play('result', ctx, ctx.champion ? () => game.ceremony.play('champions', { margin: ctx.margin, xr: !!game.input.xr }, page) : page);      // (the final won: the cup, trophy.js)
 }
 
 // A new innings: with ceremonies, the take-the-field beat starts it (in the dark); else at once.
@@ -39,8 +42,9 @@ function begin(game, session, ctx = {}) {
   const inn = session.innings, playerBats = !session.isBowling, card = inn && inn.card;
   const openers = card ? [card.onStrike, card.offStrike].filter(Boolean).map((b) => b.name).join(' and ') : '';
   if (game.ui && game.ui.menuOpen) game.ui.closeMenu();          // (the card it was picked on: the beat takes over)
+  const again = ctx.again && inn ? { score: inn.scoreText, done: inn.overs, need: inn.runsNeeded, left: inn.ballsLeft } : null;     // (carried on: where it stands)
   game.ceremony.play('takeField', {
-    playerBats, openers, overs: inn ? inn.ballsLimit / 6 : 1, target: inn ? inn.target : null, balls: inn ? inn.ballsLimit : 0,
+    playerBats, openers, resumed: again, overs: inn ? inn.ballsLimit / 6 : 1, target: inn ? inn.target : null, balls: inn ? inn.ballsLimit : 0,
     batting: playerBats ? HOME.name : AWAY.name, mode: session.kind, modeName: session.title, ...ctx,
     begin: () => game.startSessionObj(session),
   });
@@ -66,32 +70,14 @@ export function createSession(game, kind) {
             color: won ? '#7dff8a' : '#ff8080',
             lines: [`${inn.runs} runs conceded · ${inn.wickets} wicket${inn.wickets === 1 ? '' : 's'}`, `Over: ${inn.log.map((l) => l.sym).join('  ')}`, ...inn.card.lines({ bowlers: 1 })],
           };
+          kept(game, inn, { kind: 'over', won, against: AWAY.id });
           finale(game, info, { winner: won ? 'home' : 'away', fieldingWon: won, title: won ? 'OVER DEFENDED' : `${AWAY.name.toUpperCase()} GOT THERE`, word: won ? 'DEFENDED' : 'CHASED', margin: `${inn.runs} off the over · target ${target}`, sub: info.lines[0] });
         },
       });
     }
 
-    case 'chase': {
-      const overs = s.overs;
-      const target = chaseTarget(diff, overs);
-      const inn = new Innings({ balls: overs * 6, wickets: wicketsForOvers(overs), target, batting: 'player', card: homeCard() });
-      return bat(game, {
-        kind: 'chase', title: `Run Chase · ${target} off ${overs * 6}`, innings: inn,
-        bowler: 'ai', aiBowler: new AIBowler(diff, game.rng), fielders: new FieldController(game),
-        onDone: (i) => {
-          const r = i.chaseResult;
-          const info = {
-            title: r === 'won' ? 'Chased it down!' : r === 'tied' ? 'Tied!' : 'Fell short',
-            color: r === 'won' ? '#7dff8a' : r === 'tied' ? '#ffd34d' : '#ff8080',
-            lines: [`${i.scoreText} in ${i.overs} overs (target ${target})`, `4s: ${i.fours} · 6s: ${i.sixes}`, ...i.card.lines({ bowlers: 2 })],
-          };
-          const margin = r === 'won' ? `by ${plural(i.wicketsLeft, 'wicket')}` : r === 'tied' ? '' : `by ${plural(target - 1 - i.runs, 'run')}`;
-          const potm = playerOfMatch([i], r === 'won' ? HOME.name : AWAY.name);
-          if (potm) info.potm = potm;
-          finale(game, info, { winner: r === 'won' ? 'home' : r === 'tied' ? 'tie' : 'away', fieldingWon: r === 'lost', potm, margin, word: r === 'won' ? `${HOME.short} WIN` : r === 'tied' ? 'TIED' : `${AWAY.short} WIN`, title: r === 'tied' ? 'MATCH TIED' : `${(r === 'won' ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}` });
-        },
-      });
-    }
+    case 'chase':
+      return chaseSession(game);
 
     case 'match':
       return null;          // starts with the toss: see startMatch()
@@ -105,12 +91,59 @@ export function createSession(game, kind) {
   }
 }
 
+// A run chase. saved: one left half-way (matchSave.js unpackGame).
+function chaseSession(game, saved = null) {
+  const s = game.settings, diff = s.difficulty;
+  const overs = saved ? saved.inn.ballsLimit / 6 : s.overs, target = saved ? saved.inn.target : chaseTarget(diff, overs);
+  const inn = saved ? saved.inn : new Innings({ balls: overs * 6, wickets: wicketsForOvers(overs), target, batting: 'player', card: homeCard() });
+  return restore(bat(game, {
+    kind: 'chase', title: `Run Chase · ${target} off ${overs * 6}`, innings: inn,
+    bowler: 'ai', aiBowler: new AIBowler(diff, game.rng, AWAY.team), fielders: new FieldController(game),
+    onDone: (i) => {
+      const r = i.chaseResult;
+      const info = {
+        title: r === 'won' ? 'Chased it down!' : r === 'tied' ? 'Tied!' : 'Fell short',
+        color: r === 'won' ? '#7dff8a' : r === 'tied' ? '#ffd34d' : '#ff8080',
+        lines: [`${i.scoreText} in ${i.overs} overs (target ${target})`, `4s: ${i.fours} · 6s: ${i.sixes}`, ...i.card.lines({ bowlers: 2 })],
+      };
+      const margin = r === 'won' ? `by ${plural(i.wicketsLeft, 'wicket')}` : r === 'tied' ? '' : `by ${plural(target - 1 - i.runs, 'run')}`;
+      const potm = playerOfMatch([i], r === 'won' ? HOME.name : AWAY.name);
+      if (potm) info.potm = potm;
+      kept(game, i, { kind: 'chase', won: r === 'won', tied: r === 'tied', against: AWAY.id, chase: i, hard: diff === 'hard' });
+      finale(game, info, { winner: r === 'won' ? 'home' : r === 'tied' ? 'tie' : 'away', fieldingWon: r === 'lost', potm, margin, word: r === 'won' ? `${HOME.short} WIN` : r === 'tied' ? 'TIED' : `${AWAY.short} WIN`, title: r === 'tied' ? 'MATCH TIED' : `${(r === 'won' ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}` });
+    },
+  }), saved);
+}
+
+// A session carried on from where it was left: the reviews and the bowlers' order with it.
+function restore(session, saved) {
+  if (!saved) return session;
+  if (saved.reviews && session.reviews) Object.assign(session.reviews, saved.reviews);
+  if (saved.bowler && session.aiBowler) Object.assign(session.aiBowler, saved.bowler);
+  return session;
+}
+
+// ---------------------------------------------------------------- what is kept (season.js)
+// An innings and, with g, the game are over: into the records.
+function kept(game, inn, g = null, slot = 'game') {
+  const S = game.season; if (!S) return;
+  if (inn) S.inningsOver(inn, (inn.batting === 'player' ? AWAY : HOME).name);
+  if (g) { S.over(g, slot); game.gameOver = true; }
+}
+// The game as it stands, to be carried on later: a run chase, a match, a cup game (null: not one of those).
+export function gameNow(game) {
+  const s = game.session, inn = s && s.innings, kind = s && s.kind;
+  if (!inn || (kind !== 'chase' && kind !== 'match')) return null;
+  return packGame({ kind, match: kind === 'match' ? game.match : null, session: s, home: HOME.id, away: AWAY.id, when: Date.now() });
+}
+export const slotOf = (game) => (game.session && game.session.kind === 'match' && game.match && game.match.cup ? 'cupGame' : 'game');
+
 // What the intro's title card says for a mode.
 export function introCtx(game, kind) {
-  const s = game.settings, overs = s.overs;
+  const s = game.settings, cup = kind === 'cup' ? game.season.cupGame() : null, overs = cup ? game.season.cup.overs : s.overs;
   if (kind === 'chase') return { mode: 'chase', target: chaseTarget(s.difficulty, overs), balls: overs * 6, wickets: wicketsForOvers(overs) };
   if (kind === 'over') return { mode: 'over', target: DEFEND[s.difficulty] || 12 };
-  return { mode: 'match', overs, wickets: wicketsForOvers(overs), toss: true };
+  return { mode: 'match', overs, wickets: wicketsForOvers(overs), toss: true, cup: cup ? cup.name : '' };
 }
 
 // A game started from the menu with ceremonies on: the intro, then the game
@@ -118,7 +151,7 @@ export function introCtx(game, kind) {
 // (Game.startSession(kind) without intro: the harness, tests) skip all this.
 export function startWithIntro(game, kind) {
   const C = game.ceremony;
-  if (kind === 'match') { C.play('intro', introCtx(game, 'match'), () => startMatch(game, { intro: true })); return; }
+  if (kind === 'match' || kind === 'cup') { C.play('intro', introCtx(game, kind), () => startMatch(game, { intro: true, cup: kind === 'cup' })); return; }
   if (kind === 'catching') { game.startSessionObj(createSession(game, kind)); return; }     // (its own prompt says what it is)
   if (kind === 'nets' || kind === 'bowlnets') {
     game.startSessionObj(createSession(game, kind));
@@ -133,12 +166,22 @@ export function startWithIntro(game, kind) {
 }
 
 // ---------------------------------------------------------------- match
-// Coin toss, then one innings each (N overs, 5 wickets). The call and its
-// outcome are the same either way: with ceremonies (`intro`) the call is
-// made in the middle with the other captain and a real coin (ceremony.js),
-// and the cards go compact; without, the toss is a card.
-export function startMatch(game, { intro = false } = {}) {
+// The match being played (game.match): what is not in its innings. cup: it is a cup game (season.js), round: which.
+// first: its first innings, once that is over. n: which super over this is (0: the match itself); main, last: the
+// match's own two innings and the last pair played, { home, away, homeFirst }.
+function newMatch(game, cup) {
+  const c = cup && game.season ? game.season.cupGame() : null;
+  return { cup: !!c, round: c ? c.name : '', overs: c ? game.season.cup.overs : game.settings.overs, first: null, n: 0, main: null, last: null };
+}
+
+// Coin toss, then one innings each. The call and its outcome are the same
+// either way: with ceremonies (`intro`) the call is made in the middle with
+// the other captain and a real coin (ceremony.js), and the cards go compact;
+// without, the toss is a card.
+export function startMatch(game, { intro = false, cup = false } = {}) {
+  const M = game.match = newMatch(game, cup);
   const scene = intro && beats(game) && ceremonyMode(game) === 'on';
+  const start = (youBat) => begin(game, matchInnings(game, youBat, null));
   const decide = (side) => {
     const coin = game.rng() < 0.5 ? 'heads' : 'tails';
     const won = coin === side;
@@ -148,21 +191,21 @@ export function startMatch(game, { intro = false } = {}) {
     if (o.won) {
       game.showResult({
         title: `${o.coin.toUpperCase()} — you win the toss`, color: '#7dff8a', toss: o.coin, compact: scene,
-        lines: [`${HOME.name} v ${AWAY.name}`, `${game.settings.overs} overs a side · ${wicketsForOvers(game.settings.overs)} wickets`, 'Bat first or bowl first?'],
+        lines: [`${HOME.name} v ${AWAY.name}`, `${plural(M.overs, 'over')} a side · ${wicketsForOvers(M.overs)} wickets`, 'Bat first or bowl first?'],
         choices: [
-          { text: 'Bat first', fn: () => begin(game, battingInnings(game, null)) },
-          { text: 'Bowl first', fn: () => begin(game, bowlingInnings(game, null)) },
+          { text: 'Bat first', fn: () => start(true) },
+          { text: 'Bowl first', fn: () => start(false) },
         ],
       });
     } else if (scene) {
       // (the card on the coin said it: they bat or bowl, and on we go)
-      begin(game, o.aiBats ? bowlingInnings(game, null) : battingInnings(game, null));
+      start(!o.aiBats);
     } else {
       const aiBats = o.aiBats;
       game.showResult({
         title: `${o.coin.toUpperCase()} — ${AWAY.name} win the toss`, color: '#ffd34d', toss: o.coin,
         lines: [`${HOME.name} v ${AWAY.name}`, aiBats ? 'They will bat first. You bowl.' : 'They put you in. You bat first.'],
-        choices: [{ text: aiBats ? 'Take the ball' : 'Pad up', fn: () => begin(game, aiBats ? bowlingInnings(game, null) : battingInnings(game, null)) }],
+        choices: [{ text: aiBats ? 'Take the ball' : 'Pad up', fn: () => start(!aiBats) }],
       });
     }
   };
@@ -173,7 +216,7 @@ export function startMatch(game, { intro = false } = {}) {
     game.ceremony.play('flip', o, () => choose(o));
   };
   const ask = () => game.showResult({
-    title: 'The toss', color: '#ffd34d', toss: 'call', compact: scene,
+    title: M.round || 'The toss', color: '#ffd34d', toss: 'call', compact: scene,
     lines: [`${HOME.name} (you) v ${AWAY.name}`, scene ? `${AWAY.name}' captain tosses. Call it.` : 'Call it.'],
     choices: [{ text: 'Heads', fn: () => call('heads') }, { text: 'Tails', fn: () => call('tails') }],
   });
@@ -181,31 +224,121 @@ export function startMatch(game, { intro = false } = {}) {
   else ask();
 }
 
-function matchResult(game, home, away, homeBattedFirst) {
-  const first = homeBattedFirst ? home : away, second = homeBattedFirst ? away : home;
+// An innings of the match: yours (you bat) or theirs (you bowl). first: the other side's, completed, if this one is
+// the chase, else null. saved: this one was left half-way (matchSave.js unpackGame).
+// A super over (match.n > 0): six balls, two wickets; the three who go in are the side's best of the match, and
+// their one bowler is their best with the ball (the quicks first), not the one who bowled the last super over.
+function matchInnings(game, youBat, first, saved = null) {
+  const M = game.match, s = game.settings, so = M.n > 0, overs = so ? 1 : M.overs;
+  const side = youBat ? HOME : AWAY, target = first ? first.runs + 1 : null;
+  const inn = saved ? saved.inn : new Innings({
+    balls: overs * 6, wickets: so ? 2 : wicketsForOvers(overs), target, batting: youBat ? 'player' : 'ai', label: side.name,
+    card: new Scorecard(side.batters, { team: side.name, order: so ? bestThree(M.main[youBat ? 'home' : 'away'].card) : null }),
+  });
+  const what = so ? (M.n > 1 ? `Super over ${M.n}` : 'Super over') : M.round || 'Match';
+  const onDone = (i) => {
+    if (!so) kept(game, i);
+    if (first) return matchOver(game, youBat ? i : first, youBat ? first : i, !youBat);
+    M.first = i;
+    game.say('innings_break');
+    inningsBreak(game, i, () => matchInnings(game, !youBat, i), {
+      title: youBat ? `You made ${i.scoreText}` : `${AWAY.name} made ${i.scoreText}`,
+      lines: [`${i.overs} overs · 4s: ${i.fours} · 6s: ${i.sixes}`, ...i.card.lines({ bowlers: youBat ? 2 : 1 }), youBat ? `Now bowl — ${AWAY.name} need ${i.runs + 1} to win.` : `Now bat — you need ${i.runs + 1} to win.`],
+      nextText: youBat ? 'Bowl 2nd innings' : 'Bat 2nd innings',
+      next: () => game.startSessionObj(matchInnings(game, !youBat, i)),
+    });
+  };
+  if (youBat) {
+    const ai = new AIBowler(s.difficulty, game.rng, AWAY.team);
+    if (so && !saved) { M.soBowler = superBowler(ai.attack, M.main.home.card, M.soBowler); ai.plan = [M.soBowler]; ai.planFor = 1; }
+    return restore(bat(game, { kind: 'match', title: first ? `${what} · chase ${target}` : so ? `${what} · you bat first` : `${what} · 1st innings (you bat)`, innings: inn, bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), onDone }), saved);
+  }
+  return restore(bowl(game, { kind: 'match', title: first ? `${what} · defend ${first.runs}` : so ? `${what} · you bowl first` : `${what} · 1st innings (you bowl)`, innings: inn, aggression: so ? 0.85 : first ? 0.35 : 0.5, fielders: fieldForBowling(game), onDone }), saved);
+}
+
+// The three who bat in a super over: who made most of the match's runs (then the order they are in), as places in the eleven.
+export function bestThree(card) {
+  return card.batters.slice().sort((a, b) => b.runs - a.runs || a.balls - b.balls || a.position - b.position).slice(0, 3).map((b) => b.position);
+}
+// Who bowls it: his place in the attack (aiBowler.js); most wickets in the match, then fewest runs a ball; a quick one if there is one.
+export function superBowler(attack, card, not = -1) {
+  const of = (b) => card.bowlers.find((x) => x.name === b.name) || { wickets: 0, runs: 9, balls: 6 };
+  const rank = (b, i) => { const f = of(b); return (i === not ? -100 : 0) + (b.spinner ? -3 : b.type === 'seam' ? -1 : 0) + f.wickets - (f.balls ? f.runs / f.balls : 1.5) * 0.8; };
+  let best = 0;
+  attack.forEach((b, i) => { if (rank(b, i) > rank(attack[best], best)) best = i; });
+  return best;
+}
+
+// Both innings are over (home, away: yours and theirs; homeFirst: you batted first): the result, or a super over.
+function matchOver(game, home, away, homeFirst, { quiet = false } = {}) {
+  const M = game.match, first = homeFirst ? home : away, second = homeFirst ? away : home;
+  if (M.n === 0) M.main = { home, away, homeFirst };
+  M.last = { home, away, homeFirst };
   const r = second.chaseResult;                       // 'won' | 'lost' | 'tied' for the side batting second
-  const homeWon = homeBattedFirst ? r === 'lost' : r === 'won';
-  const margin = r === 'won' ? `by ${second.wicketsLeft} wicket${second.wicketsLeft === 1 ? '' : 's'}` : `by ${first.runs - second.runs} run${first.runs - second.runs === 1 ? '' : 's'}`;
-  game.say('result', { winner: homeWon ? 0 : 1, tie: r === 'tied', by: r === 'won' ? 'wickets' : 'runs' });
-  const potm = playerOfMatch([first, second], r === 'tied' ? null : homeWon ? HOME.name : AWAY.name);
+  if (r === 'tied') return superOver(game);
+  const so = M.n > 0, homeWon = homeFirst ? r === 'lost' : r === 'won', A = M.main;
+  const margin = so ? 'in a super over' : r === 'won' ? `by ${plural(second.wicketsLeft, 'wicket')}` : `by ${plural(first.runs - second.runs, 'run')}`;
+  game.say('result', { winner: homeWon ? 0 : 1, tie: false, by: r === 'won' ? 'wickets' : 'runs' });
+  const potm = playerOfMatch(so ? [A.home, A.away, home, away] : homeFirst ? [home, away] : [away, home], homeWon ? HOME.name : AWAY.name);
   const info = {
-    title: r === 'tied' ? 'Match tied!' : homeWon ? `You win ${margin}!` : `${AWAY.name} win ${margin}`,
-    color: r === 'tied' ? '#ffd34d' : homeWon ? '#7dff8a' : '#ff8080',
+    title: homeWon ? `You win ${margin}!` : `${AWAY.name} win ${margin}`,
+    color: homeWon ? '#7dff8a' : '#ff8080',
     lines: [
-      `${HOME.short} ${home.scoreText} (${home.overs})   ·   ${AWAY.short} ${away.scoreText} (${away.overs})`,
-      `${HOME.short}: ${home.card.topBatters(2).join(' · ')}`,
-      `${AWAY.short}: ${away.card.topBatters(2).join(' · ')}`,
-      `Best bowling: ${[...away.card.topBowlers(1), ...home.card.topBowlers(1)].join(' · ')}`,
+      `${HOME.short} ${A.home.scoreText} (${A.home.overs})   ·   ${AWAY.short} ${A.away.scoreText} (${A.away.overs})${so ? `   ·   super over ${home.scoreText} – ${away.scoreText}` : ''}`,
+      `${HOME.short}: ${A.home.card.topBatters(2).join(' · ')}`,
+      `${AWAY.short}: ${A.away.card.topBatters(2).join(' · ')}`,
+      `Best bowling: ${[...A.away.card.topBowlers(1), ...A.home.card.topBowlers(1)].join(' · ')}`,
     ],
   };
   if (potm) info.potm = potm;
+  // (for the page: the match's own two innings, the first first, and the super over's in the same order)
+  const inOrder = (p) => (A.homeFirst ? [p.home, p.away] : [p.away, p.home]);
+  info.innings = inOrder(A); info.superOver = so ? inOrder({ home, away }) : null; info.winner = homeWon ? HOME.name : AWAY.name;
+  const S = game.season, was = M.cup && S && S.cupGame() ? S.cup : null;
+  let end = null;
+  if (was) {
+    const of = (i) => ({ r: i.runs, w: i.wickets, b: i.legal, out: i.wickets >= i.wicketsLimit });
+    end = S.cupPlayed({ you: of(A.home), them: of(A.away), won: homeWon, by: so ? 'a super over' : margin.replace(/^by /, ''), so });
+    info.cupLine = end.champion ? `${HOME.name} win the Crease Cup!` : end.out ? (end.place ? `Out of the cup: ${['', 'first', 'second', 'third', 'last'][end.place]} in the group` : `Out of the cup in the ${M.round.toLowerCase()}`) : `Next: ${S.cupGame().name.toLowerCase()} v ${TEAMS[S.cupGame().against].name}`;
+    info.cup = end;
+    info.nextText = 'The cup'; info.next = () => game.actions.page('cup');
+  }
+  // (your innings chased: the last-ball and no-wicket-lost ones)
+  kept(game, null, { kind: 'match', won: homeWon, against: AWAY.id, chase: A.homeFirst ? null : A.home, hard: game.settings.difficulty === 'hard', superOver: so, cup: end && (end.champion ? 'won' : end.out ? 'lost' : null) }, M.cup ? 'cupGame' : 'game');
+  if (quiet) return game.showResult(info);
   // (the side batting second won with the ball in their hands' opponents': the fielding side won when the side batting last lost)
   const fieldingWon = r === 'lost';
   finale(game, info, {
-    winner: r === 'tied' ? 'tie' : homeWon ? 'home' : 'away', fieldingWon, potm, margin: r === 'tied' ? '' : margin,
-    word: r === 'tied' ? 'TIED' : `${homeWon ? HOME.short : AWAY.short} WIN`,
-    title: r === 'tied' ? 'MATCH TIED' : `${(homeWon ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}`,
+    winner: homeWon ? 'home' : 'away', fieldingWon, potm, margin,
+    word: end && end.champion ? 'CHAMPIONS' : `${homeWon ? HOME.short : AWAY.short} WIN`, champion: !!(end && end.champion),
+    title: end && end.champion ? `${HOME.name.toUpperCase()} WIN THE CUP` : `${(homeWon ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}`,
   });
+}
+
+// Level: a super over each, the side that batted second going in first; and again until there is a winner.
+function superOver(game) {
+  const M = game.match, homeFirst = !M.last.homeFirst, level = M.last.home.runs;
+  M.n++; M.first = null;
+  const start = () => matchInnings(game, homeFirst, null), side = homeFirst ? HOME.name : AWAY.name;
+  game.say('innings_break');
+  if (!beats(game)) return game.showResult({
+    title: M.n > 1 ? 'Level again!' : 'Match tied!', color: '#ffd34d',
+    lines: [`${HOME.name} (you) v ${AWAY.name}`, M.n > 1 ? `The super over was level too: ${level} each.` : `${level} runs each.`, `Super over: six balls and two wickets a side. ${side} bat first.`],
+    nextText: homeFirst ? 'Pad up' : 'Take the ball', next: () => game.startSessionObj(start()),
+  });
+  game.ceremony.play('inningsBreak', { superOver: M.n, level, first: side, team: HOME.name, chasing: side }, () => begin(game, start(), { superOver: M.n }));
+}
+
+// A game left half-way, carried on (saved: season.js resume): straight back to the middle.
+export function resumeGame(game, saved) {
+  if (saved.kind === 'chase') return begin(game, chaseSession(game, saved), { again: true });
+  const M = game.match = saved.match, inn = saved.inn, youBat = inn.batting === 'player';
+  if (!inn.complete) return begin(game, matchInnings(game, youBat, M.first, saved), { again: true });
+  // (left between the last ball of an innings and what comes after it: a super over, the result, the other innings)
+  if (saved.stage === 'super') return begin(game, matchInnings(game, !M.last.homeFirst, null), { superOver: M.n });
+  if (saved.stage === 'play' && M.first) return matchOver(game, youBat ? inn : M.first, youBat ? M.first : inn, !youBat, { quiet: true });
+  M.first = inn;
+  return begin(game, matchInnings(game, !youBat, inn), { second: true });
 }
 
 // The innings break: with ceremonies a scene (the score and the target on
@@ -219,47 +352,4 @@ function inningsBreak(game, i, next, card) {
     team: i.label || (c && c.team) || '', score: i.scoreText, overs: i.overs, target: i.runs + 1, balls: i.ballsLimit, chasing,
     best: [top && `top score ${top}`, best && `best bowling ${best}`].filter(Boolean).join(' · ') || `${i.fours} fours · ${i.sixes} sixes`,
   }, () => begin(game, next(), { second: true }));
-}
-
-// You bat. `first` = the AI's completed innings if you are chasing, else null.
-function battingInnings(game, first) {
-  const s = game.settings, overs = s.overs, wk = wicketsForOvers(overs);
-  const target = first ? first.runs + 1 : null;
-  const inn = new Innings({ balls: overs * 6, wickets: wk, target, batting: 'player', label: HOME.name, card: homeCard() });
-  return bat(game, {
-    kind: 'match', title: first ? `Match · chase ${target}` : 'Match · 1st innings (you bat)', innings: inn,
-    bowler: 'ai', aiBowler: new AIBowler(s.difficulty, game.rng), fielders: new FieldController(game),
-    onDone: (i) => {
-      if (first) return matchResult(game, i, first, false);
-      game.say('innings_break');
-      inningsBreak(game, i, () => bowlingInnings(game, i), {
-        title: `You made ${i.scoreText}`,
-        lines: [`${i.overs} overs · 4s: ${i.fours} · 6s: ${i.sixes}`, ...i.card.lines({ bowlers: 2 }), `Now bowl — ${AWAY.name} need ${i.runs + 1} to win.`],
-        nextText: 'Bowl 2nd innings',
-        next: () => game.startSessionObj(bowlingInnings(game, i)),
-      });
-    },
-  });
-}
-
-// You bowl. `first` = your completed innings if you are defending, else null.
-function bowlingInnings(game, first) {
-  const s = game.settings, overs = s.overs, wk = wicketsForOvers(overs);
-  const target = first ? first.runs + 1 : null;
-  const inn = new Innings({ balls: overs * 6, wickets: wk, target, batting: 'ai', label: AWAY.name, card: awayCard() });
-  return bowl(game, {
-    kind: 'match', title: first ? `Match · defend ${first.runs}` : 'Match · 1st innings (you bowl)', innings: inn,
-    aggression: first ? 0.35 : 0.5,
-    fielders: fieldForBowling(game),
-    onDone: (i) => {
-      if (first) return matchResult(game, first, i, true);
-      game.say('innings_break');
-      inningsBreak(game, i, () => battingInnings(game, i), {
-        title: `${AWAY.name} made ${i.scoreText}`,
-        lines: [`${i.overs} overs · 4s: ${i.fours} · 6s: ${i.sixes}`, ...i.card.lines({ bowlers: 1 }), `Now bat — you need ${i.runs + 1} to win.`],
-        nextText: 'Bat 2nd innings',
-        next: () => game.startSessionObj(battingInnings(game, i)),
-      });
-    },
-  });
 }

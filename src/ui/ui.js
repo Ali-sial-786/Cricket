@@ -8,12 +8,15 @@ import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, dr
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { PLAYER_BOWLERS, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { chaseTarget } from '../game/scoring.js';
+import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
 import { CONFIG } from '../config.js';
 import { buildVisionChart } from './visionChart.js';
 import { QUALITY_NAMES, SHARPNESS_NAMES, sharpnessScale } from '../render/quality.js';
 import { CEREMONIES, CEREMONY_NAMES, drawCoinIcon } from '../game/ceremony.js';
 import { SQUADS } from '../game/squad.js';
+import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
+import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
+import { TEAMS as SIDES } from '../game/teams.js';
 import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -26,7 +29,7 @@ const REPLAYS = ['off', 'highlights', 'every'];
 const REPLAY_NAMES = { off: 'off', highlights: 'highlights', every: 'every ball', bowler: 'highlights' };
 const TURNS = ['smooth', 'snap', 'off'];
 // The result page's "change mode": the mode it offers after each.
-const NEXT_MODE = { chase: 'over', over: 'match', match: 'chase', nets: 'chase', bowlnets: 'over' };
+const NEXT_MODE = { chase: 'over', over: 'match', match: 'chase', cup: 'chase', nets: 'chase', bowlnets: 'over' };
 const MODE_NAMES = { chase: 'Run Chase', over: 'Bowl an Over', match: 'Match', nets: 'Nets', bowlnets: 'Bowling nets' };
 // Graphics setting: 'auto' shows the level the governor is on now.
 const sharpName = (g, v) => { const xm = g.xrManager, pc = Math.round(sharpnessScale(v, xm && xm.nativeScale) * 100); return v === 'lighter' ? 'Lighter · 100%' : v === 'high' ? `High · ${pc}%` : `Standard · ${pc}%`; };
@@ -152,7 +155,7 @@ export class UI {
     this.anchorYaw = null;       // where the floating panels were put (see updatePrompt): [left side, right side]
     this.pendingPick = null;     // bowler page: the bowler just picked, confirmed before it closes
     this.pressUntil = 0;
-    this.prevInnings = null;     // a match's other innings, for the final scorecard
+    this.resView = 0;            // the result page: a match's summary (0), its first innings in full (1), its second (2)
     this.markAlpha = 1;          // the bowler's-mark fade (see markFade)
     this.cardWakeUntil = 0; this._cardSel = -1;
     this._mf = new THREE.Vector3(); this._md = new THREE.Vector3(); this._mq = new THREE.Quaternion();
@@ -535,15 +538,14 @@ export class UI {
       });
       btn('realign', { x: PW - M - 224, y: 22, w: 224, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
       btn('recenter', { x: PW - M - 224 - 12 - 180, y: 22, w: 180, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
-      // Play modes: big cards -- the practice (four) over the games (three) -- and the rows under them,
-      // all on one four-column grid (every edge shared: REVIEW13 #18); Match, the full game, two columns.
+      // Play modes: big cards -- the practice (four) over the games (four) -- and the rows under them,
+      // all on one four-column grid (every edge shared: REVIEW13 #18).
       const G = 14, colW = (CW - 3 * G) / 4, colX = (c) => M + c * (colW + G), span = (c0, n) => ({ x: colX(c0), w: n * colW + (n - 1) * G });
       const chh = 136, cy0 = 130;
-      const cardR = (i) => {
-        const top = i < 4, c0 = top ? i : [0, 1, 2][i - 4], n = !top && i === 6 ? 2 : 1;
-        return { ...span(c0, n), y: cy0 + (top ? 0 : chh + 14), h: chh };
-      };
-      const cur = playing ? g.session.kind : null;
+      const cardR = (i) => ({ ...span(i % 4, 1), y: cy0 + (i < 4 ? 0 : chh + 14), h: chh });
+      const cur = playing ? (g.session.kind === 'match' && g.match && g.match.cup ? 'cup' : g.session.kind) : null, S = g.season;
+      // (whom you meet: known before you start)
+      const foe = SIDES[S.rival(s.team, s.rival)];
       const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 26, subSize: i < 4 ? 20 : 22,     // (one title size for every tile: REVIEW14 #8)
         tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
       mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
@@ -552,13 +554,15 @@ export class UI {
       mode(3, 'machine', 'Ball machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
       mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
-      mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
+      mode(6, 'match', 'Match', `${s.overs} ov · ${foe.name}`, 'stumps', () => g.actions.play('match'));
+      mode(7, 'cup', 'Crease Cup', cupLine(S), 'trophy', () => this.go('cup'));
       // Secondary.
       const sy = 450, sh = 60;
       // (How to play is lit green until you have seen it)
       btn('howto', { ...span(0, 1), y: sy, h: sh }, 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
-      btn('settings', { ...span(1, 2), y: sy, h: sh }, `Settings · ${s.difficulty}`, () => this.go('settings'), { icon: 'gear', size: 25 });
-      btn('calib', { ...span(3, 1), y: sy, h: sh }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
+      btn('teams', { ...span(1, 1), y: sy, h: sh }, `Teams · ${s.team}`, () => this.go('teams'), { icon: 'shirt', size: 25 });
+      btn('records', { ...span(2, 1), y: sy, h: sh }, 'Records', () => this.go('records'), { icon: 'medal', size: 25 });
+      btn('settings', { ...span(3, 1), y: sy, h: sh }, 'Settings', () => this.go('settings'), { icon: 'gear', size: 25 });
       // Primary row: back into the game, or mixed reality.
       const py = 526, ph = 70;
       if (playing && g.session.isBowling) {
@@ -568,11 +572,20 @@ export class UI {
         btn('quit', { ...span(3, 1), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
       } else if (playing) {
         btn('resume', { ...span(0, 2), y: py, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
-        btn('quit', { ...span(2, 2), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
+        btn('calib', { ...span(2, 1), y: py, h: ph }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
+        btn('quit', { ...span(3, 1), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 25 });
       } else {
-        btn('mr', { x: M, y: py, w: CW, h: ph }, g.mr ? 'Mixed reality: re-place the stumps' : (g.input.xr ? 'Switch to mixed reality nets' : 'Mixed reality nets (in headset)'), () => g.actions.mr(), { icon: 'mr', size: 27 });
+        // (a game left half-way, the cup's or another, is what the green button is for: the newer of the two)
+        const A = S.saved.game, B = S.saved.cupGame, slot = B && (!A || (B.when || 0) >= (A.when || 0)) ? 'cupGame' : A ? 'game' : null, sv = slot && S.saved[slot];
+        if (sv) btn('carry', { ...span(0, 2), y: py, h: ph }, `Carry on: ${describeGame(sv, true)}`, () => g.actions.resume(slot), { active: true, variant: 'primary', icon: 'play', size: 26 });
+        btn('mr', { ...span(sv ? 2 : 0, sv ? 1 : 3), y: py, h: ph }, sv ? 'Mixed reality' : g.mr ? 'Mixed reality: re-place the stumps' : (g.input.xr ? 'Switch to mixed reality nets' : 'Mixed reality nets (in headset)'), () => g.actions.mr(), { icon: 'mr', size: sv ? 25 : 27 });
+        btn('calib', { ...span(3, 1), y: py, h: ph }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
       }
       hint(g.input.xr ? 'Point with either controller · trigger selects · click the left stick to close' : 'Click to select · Esc / M closes the menu');
+      P.set(W, '');
+    } else if (this.page === 'teams' || this.page === 'cup' || this.page === 'records') {
+      const h = { P, M, CW, PW, PH, btn, step, label, custom, header, hint };
+      if (this.page === 'teams') teamsPage(this, h); else if (this.page === 'cup') cupPage(this, h); else recordsPage(this, h);
       P.set(W, '');
     } else if (this.page === 'howto') {
       const tab = this.howTab || 0;
@@ -610,11 +623,19 @@ export class UI {
           { hand: 'R', button: 'a', title: 'REVIEW', text: 'Turned-down LBW? A reviews it.' },
           { hand: 'L', button: 'click', title: 'MENU', text: 'Click the left stick: the menu (play pauses).' },
         ]],
+        ['Games', 'trophy', [
+          { icon: 'shirt', title: 'YOUR SIDE', text: 'Teams: who you play for and whom you meet. Eight sides, each good at something else.' },
+          { icon: 'trophy', title: 'CREASE CUP', text: 'Three group games, a semi-final, the final. Win it and lift the trophy.' },
+          { icon: 'play', title: 'CARRY ON', text: 'Stop whenever you like: the green button takes you back to the same ball.' },
+          { icon: 'stumps', title: 'SUPER OVER', text: 'Level at the end? Six balls and two wickets a side settle it.' },
+          { icon: 'ball', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. From ten overs a side has all its wickets.' },
+          { icon: 'medal', title: 'RECORDS', text: 'Your bests and 24 milestones, kept in this browser.' },
+        ]],
       ];
       const done = () => { s.seenHowTo = true; g.saveSettings(); this.go('main'); };
       header('How to play', 'help', done);
-      const tw = (CW - 3 * 12) / 4;
-      pages.forEach((pg, i) => btn('tab' + i, { x: M + i * (tw + 12), y: 110, w: tw, h: 56 }, pg[0], () => { this.howTab = i; this.go('howto'); }, { active: i === tab, variant: 'tab', icon: pg[1], size: 25 }));
+      const tw = (CW - (pages.length - 1) * 12) / pages.length;
+      pages.forEach((pg, i) => btn('tab' + i, { x: M + i * (tw + 12), y: 110, w: tw, h: 56 }, pg[0], () => { this.howTab = i; this.go('howto'); }, { active: i === tab, variant: 'tab', icon: pg[1], size: 24 }));
       const tiles = pages[tab][2];
       custom((c) => {
         const top = 180, gap = 12, cols = 2, rows = Math.ceil(tiles.length / cols);
@@ -681,7 +702,7 @@ export class UI {
         const add = (kind, id, labelT, desc, extra) => rows.push({ kind, id, label: labelT, desc, ...extra });
         if (tab === 'gameplay') {
           add('step', 'diff', 'Difficulty', 'How good the bowlers, batters and fielders are', { value: s.difficulty, dec: () => g.actions.difficulty(-1), inc: () => g.actions.difficulty(1) });
-          add('step', 'overs', 'Overs', 'Length of a run chase or match innings', { value: String(s.overs), dec: () => g.actions.setting('overs', -1, 1, 5), inc: () => g.actions.setting('overs', 1, 1, 5) });
+          add('step', 'overs', 'Overs', `Length of a run chase or match innings: ${wicketsForOvers(s.overs)} wickets a side`, { value: String(s.overs), dec: () => stepOvers(g, -1), inc: () => stepOvers(g, 1) });
           add('step', 'replay', 'Replays', 'A replay from the bowler’s end', { value: REPLAY_NAMES[s.replay] || s.replay, dec: () => g.actions.cycle('replay', REPLAYS, -1), inc: () => g.actions.cycle('replay', REPLAYS, 1) });
           add('step', 'cere', 'Ceremonies', 'Toss, walk-out, wicket and result scenes', { value: CEREMONY_NAMES[s.ceremonies] || 'full', dec: () => g.actions.cycle('ceremonies', CEREMONIES, -1), inc: () => g.actions.cycle('ceremonies', CEREMONIES, 1) });
           add('tog', 'trail', 'Ball trail', 'A streak behind the ball in flight', { on: s.trail, fn: () => g.actions.toggle('trail') });
@@ -798,15 +819,12 @@ export class UI {
       const r = g.resultInfo || { title: 'Done', lines: [] };
       const lines = r.lines.filter(Boolean);
       if (r.compact) { this.buildCompact(W, r, btn, custom); P.set(W, ''); return; }
-      // The innings just played (its scorecard), and in a match the other one.
-      const ses = g.session, inn = ses && ses.innings && ses.innings.card ? ses.innings : null;
-      let prev = null;
-      if (inn && ses.kind === 'match') {
-        if (this.prevInnings && this.prevInnings.session !== ses && inn.target != null) prev = this.prevInnings.innings;
-        if (!prev) this.prevInnings = { session: ses, innings: inn };
-      }
+      // A match that is over: its two innings (modes.js), or one of them in full (resView 1, 2); else the innings
+      // just played.
+      const ses = g.session, pair = r.innings || null, view = pair ? this.resView || 0 : 0;
+      const inn = pair ? (view ? pair[view - 1] : null) : ses && ses.innings && ses.innings.card ? ses.innings : null;
       const color = r.color || C.accent;
-      const sub = inn || prev || r.catching ? lines[0] : null;
+      const sub = !pair && (inn || r.catching) ? lines[0] : null;
       const cta = lines.filter((l) => /^Now /.test(l)).join(' ');
       // Result banner.
       custom((c) => {
@@ -826,29 +844,29 @@ export class UI {
         void tr;
       });
       const bodyTop = sub ? 158 : 138, btnY = PH - 98;
-      const foot = cta || r.potm ? 52 : 16;
+      // (under it: what comes next, or the player of the match, the cup, the milestones of this game)
+      const feet = cta || view || r.choices ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
+      const foot = cta ? 52 : feet.length ? 10 + feet.length * FOOT : 16;
       const body = { x: M + 4, y: bodyTop, w: CW - 8, h: btnY - bodyTop - foot };
-      const bodyLines = inn || prev ? [] : lines;
       if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
-      else if (r.toss && !inn && !prev) custom((c) => drawTossBody(c, body, r, lines));
-      else custom((c) => drawResultBody(c, body, { inn, prev, lines: bodyLines }));
+      else if (r.toss && !inn) custom((c) => drawTossBody(c, body, r, lines));
+      else if (pair && !view) custom((c) => drawMatchCard(c, body, { pair, win: r.winner, superOver: r.superOver }));
+      else if (inn) custom((c) => drawCard(c, body, inn));
+      else custom((c) => drawResultBody(c, body, { lines }));
       if (cta) label(PW / 2, btnY - 28, cta, { align: 'center', size: 27, weight: 800, bold: true, color: C.accentHi, maxW: CW });
-      else if (r.potm) custom((c) => {
-        // Player of the match: a gold tag, the name, the figures.
-        const y = btnY - 30, t = 'PLAYER OF THE MATCH', who = `${r.potm.name}  ·  ${r.potm.text}`;
-        c.font = font(900, 22); const tw = c.measureText(t).width + 40;
-        c.font = font(800, 28); const ww = Math.min(CW - tw - 30, c.measureText(who).width);
-        const x0 = PW / 2 - (tw + 18 + ww) / 2;
-        chipTag(c, t, x0, y, tw);
-        c.fillStyle = C.accentHi; c.textAlign = 'left'; c.textBaseline = 'middle';
-        fillFit(c, who, x0 + tw + 18, y, CW - tw - 30, 800, 28, 18, 'menu');
-      });
+      else if (feet.length) custom((c) => drawFoot(c, feet, M, CW, btnY - 5));
       const bh = 76;
       if (r.choices) {
         const n = Math.max(2, r.choices.length + 1), bw = (CW - (n - 1) * 14) / n;
         const Rr = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
         r.choices.forEach((ch, i) => btn('choice' + i, Rr(i), ch.text, ch.fn, { active: true, variant: 'primary', size: 30 }));
         btn('menu', Rr(Math.max(1, r.choices.length)), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+      } else if (pair) {
+        // A match: again (or on to the cup), its scorecards one after the other, the menu.
+        const bw = (CW - 2 * 14) / 3;
+        btn('again', { x: M, y: btnY, w: bw, h: bh }, r.next ? r.nextText : 'Rematch', r.next || (() => g.actions.again()), { active: true, variant: 'primary', icon: r.next ? 'trophy' : 'refresh', size: 30 });
+        btn('card', { x: M + bw + 14, y: btnY, w: bw, h: bh }, view === 2 ? 'Summary' : view === 1 ? 'Other innings' : 'Scorecards', () => { this.resView = (view + 1) % 3; this.refresh(); }, { icon: 'stumps', size: 27 });
+        btn('menu', { x: M + 2 * (bw + 14), y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
       } else if (r.next) {
         const bw = (CW - 14) / 2;
         btn('next', { x: M, y: btnY, w: bw, h: bh }, r.nextText || 'Continue', r.next, { active: true, variant: 'primary', icon: 'next', size: 30 });
@@ -856,7 +874,7 @@ export class UI {
       } else {
         // The next actions: the same again, another mode, or the menu.
         const bw = (CW - 2 * 14) / 3, nm = NEXT_MODE[g.lastMode] || 'chase';
-        btn('again', { x: M, y: btnY, w: bw, h: bh }, 'Rematch', () => g.actions.play(g.lastMode), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
+        btn('again', { x: M, y: btnY, w: bw, h: bh }, 'Rematch', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
         btn('mode', { x: M + bw + 14, y: btnY, w: bw, h: bh }, MODE_NAMES[nm], () => g.actions.play(nm), { icon: nm === 'match' ? 'trophy' : nm === 'over' ? 'over' : 'target', size: 27 });
         btn('menu', { x: M + 2 * (bw + 14), y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
       }
@@ -1060,14 +1078,6 @@ function sameRefs(a, b) {
 }
 
 function shadow2(c, fn) { c.save(); c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 16; c.shadowOffsetY = 5; fn(); c.restore(); }
-
-// A small gold tag with dark caps (Player of the match), centred on y.
-function chipTag(c, text, x, y, w) {
-  c.save();
-  slant(c, x, y - 20, w, 40, 10); c.fillStyle = C.accent; c.fill();
-  c.restore();
-  caps(c, text, x + w / 2, y + 1, 22, '#16120a', { weight: 900, align: 'center', maxW: w - 20 });
-}
 
 // The toss card (on a monitor, or with the ceremonies off / cards only): the
 // two sides, the coin between them (its face once it has landed), the call or

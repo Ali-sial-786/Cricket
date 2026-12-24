@@ -3,6 +3,7 @@
 // next() returns machine-style settings (+ name / bowler info) for the solver.
 import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
+import { TEAMS } from './teams.js';
 
 // length: metres from the batter's stumps; line: x at the stumps (+ = off side).
 const D = (name, weight, o) => ({ name, weight, ...o });
@@ -62,12 +63,42 @@ export const BOWLER_TYPES = {
   },
 };
 
-const NAMES = {
-  fast: ['R. Thunder', 'J. Vance', 'M. Okoro'], swing: ['T. Hale', 'S. Whitby', 'A. Renner'], seam: ['D. Marsh', 'P. Castell', 'K. Nduka'],
-  offspin: ['N. Sato', 'H. Banerjee', 'L. Adeyemi'], legspin: ['C. Warrick', 'Y. Farouk', 'I. Lindqvist'],
-};
-// One bowler per over; a five-over innings sees every type.
-const ROTATION = ['swing', 'fast', 'offspin', 'seam', 'legspin'];
+// One bowler per over; a five-over innings sees all five of the side's bowlers (teams.js: who, and what each bowls),
+// starting anywhere in their order. A longer one is planned: planOvers.
+
+// Who bowls which over of a longer innings (more than five overs). bowlers: [{ type, spinner }]; returns a place in
+// that list for every over. Nobody bowls two in a row, or more than a fifth of the overs (rounded up). The quicks take
+// the new ball (the first third) and the last fifth, for which one or two overs each are kept back; the spinners and
+// the medium-pacer bowl the middle.
+export function planOvers(overs, bowlers) {
+  const n = bowlers.length, most = Math.ceil(overs / n), left = bowlers.map(() => most), plan = [];
+  const quick = (b) => b.type === 'fast' || b.type === 'swing', pace = (b) => !b.spinner;
+  const start = Math.round(overs * 0.3), death = Math.round(overs * 0.2), quicks = Math.max(1, bowlers.filter(quick).length);
+  const keep = Math.min(most - 1, Math.ceil(death / quicks));
+  const want = (b, i, o) => {
+    if (o === overs - 2 && pace(b) && left[i] === 1 && !bowlers.some((c, j) => j !== i && left[j] && pace(c))) return -1;     // (the last of the quicker men with an over left: he has the last one)
+    if (o >= overs - death) return (b.type === 'fast' ? 3 : b.type === 'swing' ? 2.6 : b.type === 'seam' ? 1.5 : 0) + 0.3 * left[i];
+    if (quick(b) && left[i] <= keep) return -2;                                   // (his last overs are for the end)
+    if (o < start) return (quick(b) ? 3 : b.type === 'seam' ? 1 : 0) - 0.01 * i;
+    return (b.spinner ? 2 : b.type === 'seam' ? 2 : 0) + 0.5 * left[i] - 0.01 * i;
+  };
+  for (let o = 0; o < overs; o++) {
+    const after = overs - o - 1, prev = plan[o - 1];
+    let best = -1, bw = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!left[i] || i === prev) continue;
+      // (could the rest still be bowled without anyone bowling two in a row or over his share?)
+      let sum = 0;
+      for (let j = 0; j < n; j++) { const l = left[j] - (j === i ? 1 : 0); sum += Math.min(l, j === i ? Math.floor(after / 2) : Math.ceil(after / 2)); }
+      if (sum < after) continue;
+      const w = want(bowlers[i], i, o);
+      if (w > bw) { bw = w; best = i; }
+    }
+    if (best < 0) best = (prev ?? -1) + 1 < n ? (prev ?? -1) + 1 : 0;              // (never: kept from standing still)
+    plan.push(best); if (left[best]) left[best]--;
+  }
+  return plan;
+}
 
 // How each level bowls (round 20; kept here, not in config.js). stock / vary: weights on his first two
 // (stock) deliveries and on the rest (the variations); loose: the chance of a bad ball (a half-volley or
@@ -89,16 +120,19 @@ const SPIN_LOOSE = [
 ];
 
 export class AIBowler {
-  constructor(difficulty = 'medium', rng = Math.random) {
-    this.q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+  // team: whose attack it is (teams.js: the names, what each bowls, how accurate and how quick they are)
+  constructor(difficulty = 'medium', rng = Math.random, team = TEAMS.SS) {
+    const q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+    this.q = team.acc ? { ...q, accuracy: clamp(q.accuracy + team.acc, 0.4, 0.95) } : q;
     this.L = LEVEL[difficulty] || LEVEL.medium;
     this.lastLength = null;
-    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale;
+    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale * (1 + (team.pace || 0));
     this.difficulty = difficulty;
     this.rng = rng;
     this.over = -1;
-    this.offset = Math.floor(rng() * ROTATION.length);
-    this.attack = ROTATION.map((type) => ({ type, name: NAMES[type][Math.floor(rng() * NAMES[type].length)], ...BOWLER_TYPES[type] }));
+    this.offset = Math.floor(rng() * team.bowlers.length);
+    this.attack = team.bowlers.map(([i, type]) => { rng(); return { type, place: i, name: team.players[i], ...BOWLER_TYPES[type] }; });   // (rng: a draw each, as always: a seeded game bowls the same balls)
+    this.plan = null; this.planFor = 0;    // (more than five overs: who bowls which)
     this.current = this.attack[0];
     this.lastName = '';
     this.bouncers = { over: -1, n: 0 };   // bouncers bowled this over (one allowed: ICC T20I 41.6)
@@ -110,7 +144,13 @@ export class AIBowler {
     return list[list.length - 1];
   }
 
-  bowlerForOver(over) { return this.attack[(over + this.offset) % this.attack.length]; }
+  // How long the innings is: past five overs it is planned.
+  setOvers(overs) {
+    if (this.planFor === overs) return;
+    this.planFor = overs;
+    this.plan = overs > this.attack.length ? planOvers(overs, this.attack) : null;
+  }
+  bowlerForOver(over) { return this.plan && over < this.plan.length ? this.attack[this.plan[over]] : this.attack[(over + this.offset) % this.attack.length]; }
 
   // Returns true when a new bowler has just come on.
   startOver(over) {
@@ -122,6 +162,7 @@ export class AIBowler {
 
   next(innings) {
     const legal = innings ? innings.legal : 0;
+    if (innings && innings.ballsLimit) this.setOvers(Math.ceil(innings.ballsLimit / 6));
     const newBowler = this.startOver(Math.floor(legal / 6));
     const b = this.current;
     const death = innings && innings.ballsLeft <= 6 && !b.spinner, L = this.L;

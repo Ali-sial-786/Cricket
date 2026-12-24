@@ -206,7 +206,9 @@ export class CanvasPanel {
       const tw = Math.min(this.measureText(text).width, maxWidth || Infinity);
       const a = this.textAlign;
       const x0 = a === 'center' ? x - tw / 2 : a === 'right' || a === 'end' ? x - tw : x;
-      if (tw > 0 && (x0 < -0.5 || x0 + tw > W + 0.5 || y < 0 || y > H)) reportOverflow(name, text, tw, a === 'center' ? 2 * Math.min(x, W - x) : a === 'right' || a === 'end' ? x : W - x);
+      // (where it lands on the panel: a crest, a leaning title and a medal are drawn about their own origin)
+      const T = this.getTransform ? this.getTransform() : null, k = T && T.a > 0 ? T.a : 1, ox = T && T.a > 0 ? T.e + T.c * y : 0, oy = T && T.a > 0 ? T.f : 0, ky = T && T.d > 0 ? T.d : 1;
+      if (tw > 0 && (ox + k * x0 < -0.5 || ox + k * (x0 + tw) > W + 0.5 || oy + ky * y < 0 || oy + ky * y > H)) reportOverflow(name, text, tw, a === 'center' ? 2 * Math.min(x, W - x) : a === 'right' || a === 'end' ? x : W - x);
       return fill.call(this, text, x, y, maxWidth);
     };
     try {

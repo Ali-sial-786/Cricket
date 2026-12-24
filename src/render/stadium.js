@@ -989,8 +989,8 @@ export function buildStadium(root, lights) {
     const A = aDeg * D, x = Math.sin(A) * r, z = Math.cos(A) * r;
     B.beam([x, y, z], [x, y + h, z], 0.09, { tint: C.white });
     const designs = [[0x1f4fa8, 0xffffff, 0xf2c12e, 0], [0xb3221c, 0xffffff, 0xf4f4f4, 0], [0x2d8a57, 0xffffff, 0xf2c12e, 1], [0x14285a, 0xffffff, 0xf2c12e, 1]];
-    const d = designs[Math.floor(rand() * designs.length)];
-    spots.push({ x, y: y + h - 0.15, z, nx: -Math.sin(A), nz: -Math.cos(A), sun: 1, sky: 1, kind: KIND.POLEFLAG, design: d[3], cols: [0x333333, d[0], d[1], d[2]], scale: 1.3 });
+    const di = Math.floor(rand() * designs.length), d = designs[di];
+    spots.push({ x, y: y + h - 0.15, z, nx: -Math.sin(A), nz: -Math.cos(A), sun: 1, sky: 1, kind: KIND.POLEFLAG, side: di < 2 ? di + 1 : 0, design: d[3], cols: [0x333333, d[0], d[1], d[2]], scale: 1.3 });
   }
 
   // ---------------------------------------------------------- pavilion

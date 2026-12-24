@@ -22,6 +22,8 @@ export function removeKey(key) {
 export function defaultSettings() {
   return {
     difficulty: 'medium',          // easy | medium | hard
+    team: 'HK',                    // your side (teams.js), and the one you meet: 'next' (each of the others in turn) or a side
+    rival: 'next',
     machine: { ...DEFAULT_MACHINE },
     autoFeed: true,
     batAngleDeg: 0,                // extra tilt of the bat relative to calibration

@@ -16,15 +16,16 @@
 // Both are sampled at most once per fragment (textureGrad with derivatives
 // taken outside the branch, so region edges never pick a blurred mip).
 import * as THREE from 'three';
+import { TEAMS as SIDES } from '../game/teams.js';
+import { drawCrest } from './crests.js';
 
 // ------------------------------------------------------------------ teams
 // Kit slots: kit1 shirt, kit2 trim / lettering, kit3 headgear, kit4 trousers,
 // panel = shoulder yoke, sleeve pattern; band = cap / helmet stripe.
+// home / away: whichever two of the eight sides (game/teams.js) are playing: dressSides().
 export const TEAMS = {
-  home: { name: 'HARBOUR KINGS', crest: 0, sponsor: 0,
-    kit1: 0x1d4fb0, kit2: 0xf3c331, kit3: 0x10275e, kit4: 0x14306e, panel: 0x16408f },
-  away: { name: 'SUMMIT STARS', crest: 1, sponsor: 1,
-    kit1: 0xb5231d, kit2: 0xf6f3ea, kit3: 0x5a100d, kit4: 0x761611, panel: 0x8e1813 },
+  home: { side: SIDES.HK, crest: 0, sponsor: 0, ...SIDES.HK.kit },
+  away: { side: SIDES.SS, crest: 1, sponsor: 1, ...SIDES.SS.kit },
   umpire: { name: '', crest: 2, sponsor: -1,
     kit1: 0xf1eee4, kit2: 0x232838, kit3: 0xf2efe2, kit4: 0x272d3d, panel: 0xe6e2d6 },
 };
@@ -138,6 +139,29 @@ export const ATLAS = {
   glyph: new THREE.Vector4(GLYPH.w / AT, GLYPH.h / AT, GLYPH.cols, 0),
 };
 
+// The home (0) or away (1) side's badge and sponsor, into its cells of the atlas (cleared first).
+function paintSide(g, i) {
+  const T = (i ? TEAMS.away : TEAMS.home).side;
+  g.clearRect(...CREST[i]); g.clearRect(...SPONSOR[i]);
+  drawCrest(g, T.id, ...CREST[i]);
+  sponsor(g, SPONSOR[i], T.sponsor.text, '#ffffff', T.sponsor.accent);
+}
+// Two other sides are playing: their kits, badges and sponsors. The figures take the colours with setTeam
+// (Humanoid.refreshKits), the texture they share is painted and sent again (once, as a game starts).
+export function dressSides(home, away) {
+  let changed = false;
+  [home, away].forEach((T, i) => {
+    const K = i ? TEAMS.away : TEAMS.home;
+    if (!T || K.side === T) return;
+    Object.assign(K, { side: T }, T.kit);
+    changed = true;
+    const g = TEX && TEX.decal.image && TEX.decal.image.getContext && TEX.decal.image.getContext('2d');
+    if (g && g.fillRect) paintSide(g, i);
+  });
+  if (changed && TEX) TEX.decal.needsUpdate = true;
+  return changed;
+}
+
 function drawAtlas() {
   const c = document.createElement('canvas');
   c.width = c.height = AT;
@@ -161,56 +185,10 @@ function drawAtlas() {
     g.fillStyle = 'rgb(255,0,0)'; g.fillText(chars[i], 0, 0);
     g.restore();
   }
-  crestKings(g, ...CREST[0]);
-  crestStars(g, ...CREST[1]);
+  paintSide(g, 0); paintSide(g, 1);
   crestUmpire(g, ...CREST[2]);
   maker(g, ...MAKER);
-  sponsor(g, SPONSOR[0], 'VANTARO', '#ffffff', '#f3c331');
-  sponsor(g, SPONSOR[1], 'ODELLA', '#ffffff', '#1a1a1a');
   return c;
-}
-// Harbour Kings (HK, the home side): a gold-rimmed navy shield, a gold crown over waves.
-function crestKings(g, x, y, w, h) {
-  g.save(); g.translate(x + w / 2, y + h / 2); g.scale(w / 256, h / 256);
-  const shield = () => { g.beginPath(); g.moveTo(-92, -104); g.lineTo(92, -104); g.lineTo(92, 10); g.quadraticCurveTo(88, 78, 0, 116); g.quadraticCurveTo(-88, 78, -92, 10); g.closePath(); };
-  shield(); g.fillStyle = '#f3c331'; g.fill();
-  g.save(); g.scale(0.86, 0.86); g.translate(0, -4); shield(); g.fillStyle = '#10275e'; g.fill(); g.restore();
-  // waves
-  g.strokeStyle = '#3a78d6'; g.lineWidth = 9; g.lineCap = 'round';
-  for (const yy of [44, 66]) { g.beginPath(); for (let k = -66; k <= 66; k += 4) g.lineTo(k, yy + 7 * Math.sin(k * 0.09)); g.stroke(); }
-  // the crown: a band, five points with jewels, an arch of gold
-  g.fillStyle = '#f3c331';
-  g.beginPath(); g.moveTo(-58, 18); g.lineTo(58, 18); g.lineTo(54, -2); g.lineTo(-54, -2); g.closePath(); g.fill();
-  g.beginPath(); g.moveTo(-54, -2);
-  const pts = [[-62, -50], [-31, -16], [0, -62], [31, -16], [62, -50]];
-  g.lineTo(-62, -50); g.lineTo(-31, -16); g.lineTo(0, -62); g.lineTo(31, -16); g.lineTo(62, -50); g.lineTo(54, -2); g.closePath(); g.fill();
-  for (const [px, py] of pts.filter((_, i) => i % 2 === 0)) { g.beginPath(); g.arc(px, py - 6, 7, 0, Math.PI * 2); g.fill(); }
-  g.fillStyle = '#c0392b'; for (const px of [-30, 0, 30]) { g.beginPath(); g.arc(px, 8, 5, 0, Math.PI * 2); g.fill(); }
-  g.fillStyle = '#ffffff'; g.font = '900 30px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('HK', 0, -84);
-  g.restore();
-}
-// Summit Stars (SS): a white roundel with a gold rim, a crimson mountain peak, a gold star over it.
-function crestStars(g, x, y, w, h) {
-  g.save(); g.translate(x + w / 2, y + h / 2); g.scale(w / 256, h / 256);
-  g.beginPath(); g.arc(0, 0, 112, 0, Math.PI * 2); g.fillStyle = '#e9c45a'; g.fill();
-  g.beginPath(); g.arc(0, 0, 100, 0, Math.PI * 2); g.fillStyle = '#9e1b16'; g.fill();
-  g.beginPath(); g.arc(0, 0, 86, 0, Math.PI * 2); g.fillStyle = '#f6f3ea'; g.fill();
-  // the peaks: a big one and a smaller one behind, snow on the summit
-  g.fillStyle = '#c2271f';
-  g.beginPath(); g.moveTo(-74, 46); g.lineTo(-30, -14); g.lineTo(-8, 12); g.lineTo(18, -38); g.lineTo(76, 46); g.closePath(); g.fill();
-  g.fillStyle = '#f6f3ea';
-  g.beginPath(); g.moveTo(18, -38); g.lineTo(32, -12); g.lineTo(22, -18); g.lineTo(12, -8); g.lineTo(6, -16); g.closePath(); g.fill();
-  // the star
-  g.fillStyle = '#e9b52f';
-  g.beginPath();
-  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 9 : 22; g.lineTo(-30 + Math.cos(a) * r, -50 + Math.sin(a) * r); }
-  g.closePath(); g.fill();
-  // SS on a crimson band under the peaks
-  g.fillStyle = '#9e1b16'; g.fillRect(-70, 46, 140, 26);
-  g.fillStyle = '#ffffff'; g.font = '900 24px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('SS', 0, 60);
-  g.restore();
 }
 // The officials' badge (an invented cricket board's): navy shield, crossed stumps.
 function crestUmpire(g, x, y, w, h) {

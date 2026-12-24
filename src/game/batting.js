@@ -132,7 +132,7 @@ export class BattingSession {
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
     this.path = [];
     this.offer = new ShotEvidence();     // did you play at this ball (shotOffered.js)
-    this.partnership = 0;
+    this.partnership = innings && innings.card ? innings.card.partnership : 0;      // (a game carried on: not from nothing)
     this.dots = 0;
   }
 
@@ -491,7 +491,7 @@ export class BattingSession {
     this.freeHit = !!(this.innings && this.innings.freeHit);
     this.noBall = !!(this.innings && this.bowler === 'ai' && g.rng() < (CONFIG.match.noBallChance[g.settings.difficulty] ?? 0.03));
     this.noBallWhy = '';
-    if (this.innings && this.innings.card && settings.bowler) this.innings.card.setBowler(settings.bowler, settings.bowlerLabel);
+    if (this.innings && this.innings.card && settings.bowler) { this.innings.card.setBowler(settings.bowler, settings.bowlerLabel); g.sheet?.bowlerNamed(settings.bowler); }
     if (this.field) { this.field.reset(); this.field.setSpinner(!!settings.spinner); this.field.beginDelivery(); }
     if (this.bowlerFig) this.bowlerFig.show(true);
     if (this.bowler === 'machine') {
@@ -918,6 +918,7 @@ export class BattingSession {
       default: big = this.hit ? `Carried ${Math.round(this.hit.carry)} m` : 'Dot ball';
     }
     outcome.who = res.who; outcome.fielder = res.by;
+    if (outcome.wicket === 'caught' || outcome.wicket === 'stumped') outcome.man = g.sheet?.catcher(outcome.wicket === 'stumped' ? 'keeper' : res.by);     // (his name, for the scorecard)
     // A no-ball or a free hit: only a run-out counts.
     if (outcome.wicket && !Innings.canDismiss(outcome.wicket, { noBall: this.noBall, freeHit: this.freeHit })) {
       big = `NOT OUT — ${this.noBall ? 'no-ball' : 'free hit'}!`; color = '#7dff8a'; outcome.wicket = null;
@@ -970,6 +971,7 @@ export class BattingSession {
       g.commentary.situation = { runs: inn.runs, wickets: inn.wickets, balls: inn.legal, ballsLimit: inn.ballsLimit, target: inn.target, wicketsLimit: inn.wicketsLimit, partnershipRuns: this.partnership, dotsInRow: this.dots, battingIsPlayer: true };
       if (!this.hit && !outcome.wicket) g.say('swing', { result: res.kind === 'beaten' && !res.padded ? 'miss' : 'leave' });
       g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone });
+      g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;
     const detail = this.shotDetail() || (res.kind === 'beaten' ? 'Played and missed' : '');

@@ -2217,6 +2217,16 @@ export class Humanoid {
     this.lookChanged();
   }
 
+  // The two sides have changed (playerLook.js dressSides): every figure's kit again.
+  static refreshKits() { for (const h of Humanoid.all) h.setTeam(h.team); }
+
+  // The man he is (game/teams.js): the name and the number on his back.
+  wear(name, number) {
+    name = String(name || '').toUpperCase().slice(0, 12);
+    if (name !== this.name) this.setName(name);
+    if (number !== this.number) this.setNumber(number);
+  }
+
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
   // o: him, or the likeness kept of one.
   copyLook(o) {

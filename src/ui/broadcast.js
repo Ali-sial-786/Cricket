@@ -5,6 +5,7 @@
 import { C, TEAMS, font, rr, slant, vgrad, hgrad, caps, chip, teamBlock, ballDot, drawIcon, drawWordmark, teamByName, shadow } from './theme.js';
 import { fitText, reportOverflow } from './panel.js';
 import { wagonShots } from '../game/scoring.js';
+import { SQUADS } from '../game/squad.js';
 
 const oversOf = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
@@ -46,6 +47,32 @@ function runs(g, parts, x, y, maxW, align = 'left', gap = 0.28, minPx = 0) {
   return w;
 }
 
+// Names without their initials, as a scorecard has them: "c K. Mensah b B. Harrowgate" -> "c Mensah b Harrowgate".
+export const brief = (s) => String(s || '').replace(/(^|[ (])[A-Z]\. /g, '$1');
+
+// The two batters in one row (parts per batter: name, runs, balls): each in its half, or as wide as it needs where the
+// other leaves room; full names, else surnames, else without the balls.
+function batterRow(g, x, y, W, batters, F) {
+  const PAD = 22, GAP = 26, w = (parts) => parts.reduce((t, p, i) => { g.font = font(p[1], p[2]); return t + g.measureText(p[0]).width + (i ? p[2] * 0.28 : 0); }, 0);
+  const of = (b, on, level) => {
+    const P = [[level > 0 ? brief(b.name) : b.name, on ? 800 : 600, F, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, F, on ? C.accentHi : C.text2]];
+    if (level < 2) P.push([`(${b.balls})`, 600, F, C.text2, 1]);
+    return P;
+  };
+  let A = null, B = null, wa = 0, wb = 0;
+  for (let level = 0; level < 3; level++) {
+    A = batters[0] ? of(batters[0], true, level) : null; B = batters[1] ? of(batters[1], false, level) : null;
+    wa = A ? w(A) : 0; wb = B ? w(B) : 0;
+    if (wa + wb + (B ? 2 : 1) * PAD + (B ? GAP : 0) <= W) break;
+  }
+  const x2 = Math.min(x + Math.max(W / 2, PAD + wa + GAP), x + W - PAD - wb);
+  if (A) {
+    g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y - 11); g.lineTo(x + 16, y); g.lineTo(x + 2, y + 11); g.fill();
+    runs(g, A, x + PAD, y, W - PAD, 'left', 0.28, F);
+  }
+  if (B) runs(g, B, x2 + PAD, y, W - PAD, 'left', 0.28, F);
+}
+
 // Text leaning forward (the sporty cut), sheared about its own baseline so
 // (x, y) stays where it is drawn.
 function skewText(g, text, x, y, k) {
@@ -62,7 +89,7 @@ export function matchState(game) {
   const s = game && game.session, inn = s && s.innings;
   if (!inn) return null;
   const card = inn.card;
-  const team = teamByName((card && card.team) || inn.label || (inn.batting === 'player' ? TEAMS.HK.name : TEAMS.SS.name));
+  const team = teamByName((card && card.team) || inn.label || SQUADS[inn.batting === 'player' ? 'home' : 'away'].name);
   let over = inn.thisOver.slice(), overLabel = 'THIS OVER';
   if (!over.length && inn.log.length) {
     const last = inn.log[inn.log.length - 1].over;
@@ -128,11 +155,14 @@ export function drawScoreBug(g, W, H, d, st) {
   if (st) {
     g.font = font(900, 70); g.textAlign = 'left'; g.textBaseline = 'middle';
     const score = `${st.runs}/${st.wkts}`;
-    const r = fit(g, score, sx, by + bh / 2 + 4, Math.max(120, right - sx - 140), 900, 70, 50, C.text, 'left', N);
+    // (the overs keep their room, "19.5 / 20" the widest: a long score is set a little smaller)
+    g.font = font(800, 42); let ow = g.measureText(st.overs).width + 0.28 * F;
+    g.font = font(600, F); ow = Math.max(118, ow + g.measureText(`/ ${st.oversLimit}`).width + 6);
+    const room = Math.max(120, right - sx - 20 - ow), r = fit(g, score, sx, by + bh / 2 + 4, room, 900, 70, 46, C.text, 'left', N);
     g.font = font(900, r.size);
-    const ox = sx + Math.min(r.width, right - sx - 140) + 20;
+    const ox = sx + Math.min(r.width, room) + 20;
     caps(g, 'OVERS', ox, by + 18, F, C.text2);
-    runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 58, Math.max(60, right - ox - 6), 'left', 0.28, F);
+    runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 58, Math.max(60, right - ox - 2), 'left', 0.28, F);
   } else if (d.score) {
     fit(g, String(d.score || ''), sx, by + bh / 2 + 2, Math.max(80, right - sx - 8), 800, 56, 32, C.text, 'left', N);
   }
@@ -147,7 +177,7 @@ export function drawScoreBug(g, W, H, d, st) {
     bar(50, C.accent);
     let rx = W - M - 14;
     if (st.freeHit) rx -= chip(g, 'FREE HIT', rx, y + 7, 36, { bg: C.warn, fg: '#1a1205', px: F, align: 'right' }) + 12;
-    if (st.rrr != null) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, F, C.text]], rx, y + 26, 200, 'right', 0.28, F) + 16;
+    if (st.rrr != null && !st.freeHit) rx -= runs(g, [['RRR', 800, F, C.text2, 1], [st.rrr.toFixed(2), 800, F, C.text]], rx, y + 26, 200, 'right', 0.28, F) + 16;
     runs(g, [['NEED', 800, F, C.text2, 1], [String(st.need), 900, 36, C.accentHi], ['OFF', 800, F, C.text2, 1], [String(st.ballsLeft), 900, 36, C.text], [st.ballsLeft === 1 ? 'BALL' : 'BALLS', 800, F, C.text2, 1]], M + 20, y + 26, rx - M - 30, 'left', 0.28, F);
     y += 58;
   } else if (d.sub) {
@@ -165,13 +195,7 @@ export function drawScoreBug(g, W, H, d, st) {
 
   // Batters (striker lit), then the bowler, then this over.
   if (st && st.striker) {
-    const half = (W - 2 * M) / 2;
-    [[st.striker, true], [st.non, false]].forEach(([b, on], i) => {
-      if (!b) return;
-      const x = M + i * half;
-      if (on) { g.fillStyle = C.accent; g.beginPath(); g.moveTo(x + 2, y + 11); g.lineTo(x + 16, y + 22); g.lineTo(x + 2, y + 33); g.fill(); }
-      runs(g, [[b.name, on ? 800 : 600, F, on ? C.text : C.text2], [`${b.runs}${b.out ? '' : '*'}`, 900, F, on ? C.accentHi : C.text2], [`(${b.balls})`, 600, F, C.text2, 1]], x + 22, y + 22, half - 30, 'left', 0.28, F);
-    });
+    batterRow(g, M, y + 22, W - 2 * M, [st.striker, st.non], F);
     y += 48;
   } else if (d.players || d.drs) {
     const t = [d.players, st ? '' : d.drs].filter(Boolean).join('   ·   ');
@@ -420,11 +444,9 @@ function drawScreenSting(g, W, H, s) {
 
 // ------------------------------------------------------------- result card
 // The scorecard on the result page. rect: the area between the banner and
-// the buttons. inn: the innings just finished (or null); prev: the other
-// innings of a match (or null); lines: the result's text lines (fallback).
-export function drawResultBody(g, rect, { inn = null, prev = null, lines = [] } = {}) {
+// the buttons. inn: the innings (or null); lines: the result's text lines (fallback).
+export function drawResultBody(g, rect, { inn = null, lines = [] } = {}) {
   const N = 'menu', { x, y, w, h } = rect;
-  if (inn && prev) return drawTwoInnings(g, rect, prev, inn);
   if (!inn || !inn.card) {
     // Text only (the toss): a "home v away" line becomes two team blocks.
     const vs = lines.length && /^(.+?)(?: \(you\))? v (.+)$/.exec(lines[0]);
@@ -463,7 +485,7 @@ export function drawResultBody(g, rect, { inn = null, prev = null, lines = [] } 
     g.font = font(700, fs);
     const nameW = Math.min(g.measureText(b.name).width, lw * 0.42);
     fit(g, b.name, x + 10, cy, lw * 0.42, 700, fs, 16, atCrease ? C.text : C.text2, 'left', N);
-    fit(g, b.out || 'not out', x + 22 + nameW, cy + 1, lw - 160 - nameW - 22, 500, Math.round(fs * 0.78), 14, atCrease ? C.primaryHi : C.text3, 'left', N);
+    fit(g, brief(b.out) || 'not out', x + 22 + nameW, cy + 1, lw - 160 - nameW - 22, 500, Math.round(fs * 0.78), 14, atCrease ? C.primaryHi : C.text3, 'left', N);
     fit(g, `${b.runs}${atCrease ? '*' : ''}`, x + lw - 70, cy, 70, 900, fs, 16, atCrease ? C.accentHi : C.text, 'right', N);
     fit(g, String(b.balls), x + lw - 8, cy, 50, 600, Math.round(fs * 0.86), 14, C.text3, 'right', N);
     yy += rh;
@@ -483,15 +505,15 @@ export function drawResultBody(g, rect, { inn = null, prev = null, lines = [] } 
   // Bowling figures.
   let ry = y;
   caps(g, 'BOWLING', rx, ry + 17, 20, C.accent);
-  const cols = [['O', 118], ['R', 70], ['W', 12]];
+  const cols = [['O', 128], ['R', 62], ['W', 12]];
   for (const [t, off] of cols) caps(g, t, rx + rw - off, ry + 17, 18, C.text3, { align: 'right' });
   ry += 44;
-  const bowl = card.bowlers.filter((b) => b.balls > 0 || b.runs > 0).slice(0, 4);
+  const bowl = card.bowlers.filter((b) => b.balls > 0 || b.runs > 0).slice(0, 5);
   const bfs = Math.min(fs, 26);
   for (const b of bowl) {
-    fit(g, b.name, rx + 4, ry + 16, rw - 150, 700, bfs, 14, C.text, 'left', N);
-    fit(g, oversOf(b.balls), rx + rw - 118, ry + 16, 60, 600, bfs, 14, C.text2, 'right', N);
-    fit(g, String(b.runs), rx + rw - 70, ry + 16, 50, 600, bfs, 14, C.text2, 'right', N);
+    fit(g, b.name, rx + 4, ry + 16, rw - 190, 700, bfs, 14, C.text, 'left', N);
+    fit(g, oversOf(b.balls), rx + rw - 128, ry + 16, 60, 600, bfs, 14, C.text2, 'right', N);
+    fit(g, String(b.runs), rx + rw - 62, ry + 16, 56, 600, bfs, 14, C.text2, 'right', N);
     fit(g, String(b.wickets), rx + rw - 12, ry + 16, 40, 900, bfs, 14, b.wickets ? C.accentHi : C.text, 'right', N);
     ry += Math.max(34, bfs + 10);
   }
@@ -585,30 +607,4 @@ export function drawWheel(g, cx, cy, R, shots) {
     g.fillStyle = col; g.beginPath(); g.arc(ex, ey, s.boundary ? 4 : 3, 0, Math.PI * 2); g.fill();
   }
   g.restore();
-}
-
-// A match: both innings side by side (score, top batters, best bowling).
-function drawTwoInnings(g, rect, a, b) {
-  const N = 'menu', { x, y, w, h } = rect, cw = (w - 24) / 2;
-  [a, b].forEach((inn, i) => {
-    const cx = x + i * (cw + 24), card = inn.card, team = teamByName(card.team || inn.label);
-    rr(g, cx, y, cw, h, 16); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill();
-    teamBlock(g, team, cx + 16, y + 16, 96, 60, 32);
-    runs(g, [[`${inn.runs}/${inn.wickets}`, 900, 52, C.text], [`(${inn.overs})`, 600, 26, C.text3, 4]], cx + 128, y + 48, cw - 144);
-    fit(g, team.name, cx + 16, y + 98, cw - 32, 700, 22, 16, C.text3, 'left', N);
-    let yy = y + 132;
-    caps(g, 'TOP BATTERS', cx + 16, yy, 17, C.accent); yy += 30;
-    const bats = card.battedList().slice().sort((p, q) => q.runs - p.runs || p.balls - q.balls).slice(0, 3);
-    for (const bt of bats) {
-      fit(g, bt.name, cx + 16, yy + 2, cw - 140, 700, 25, 16, C.text, 'left', N);
-      runs(g, [[`${bt.runs}${bt.out ? '' : '*'}`, 900, 25, C.accentHi], [`(${bt.balls})`, 600, 19, C.text3, 1]], cx + cw - 16, yy + 2, 120, 'right');
-      yy += 34;
-    }
-    const best = card.bowlers.filter((q) => q.balls > 0).sort((p, q) => q.wickets - p.wickets || p.runs - q.runs)[0];
-    if (best && yy < y + h - 50) {
-      yy += 8; caps(g, 'BEST BOWLING', cx + 16, yy, 17, C.accent); yy += 30;
-      fit(g, best.name, cx + 16, yy + 2, cw - 140, 700, 25, 16, C.text, 'left', N);
-      fit(g, `${best.wickets}/${best.runs} (${oversOf(best.balls)})`, cx + cw - 16, yy + 2, 130, 800, 24, 16, C.text, 'right', N);
-    }
-  });
 }

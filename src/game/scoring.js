@@ -92,13 +92,29 @@ export function wagonShots(log) {
   return out;
 }
 
-// Wickets allowed per innings for a given number of overs.
-export function wicketsForOvers(overs) { return Math.max(2, Math.min(5, overs + 1)); }
+// The innings lengths to choose from (overs a side).
+export const OVERS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20];
 
-// Run-chase target for difficulty and overs.
+// Wickets a side has in an innings of so many overs: few in a short one (each must cost something when there are so few
+// balls to use them in), seven from six overs, the whole side from ten.
+export function wicketsForOvers(overs) { return overs >= 10 ? 10 : overs > 5 ? 7 : Math.max(2, Math.min(5, overs + 1)); }
+
+// Run-chase target for difficulty and overs (the longer the innings, the fewer a ball: 1 % for each over past five).
 export function chaseTarget(difficulty, overs) {
   const perBall = { easy: 1.35, medium: 1.6, hard: 1.9 }[difficulty] || 1.6;
-  return Math.round(perBall * overs * 6);
+  return Math.round(perBall * overs * 6 * (1 - 0.01 * Math.max(0, overs - 5)));
+}
+
+// How hard a side goes in the first innings (0 .. 1), from what it has left: `base` in a short innings (five overs or
+// fewer), whatever happens. In a longer one it depends on the wickets in hand for the balls to come -- plenty left for
+// the last overs: everything goes; wickets gone early: the rest play themselves in.
+export function firstInningsAggression(inn, base = 0.5) {
+  if (!inn || inn.ballsLimit <= 30) return base;
+  const left = inn.ballsLeft / inn.ballsLimit, hand = inn.wicketsLeft / inn.wicketsLimit;
+  // (what a side has left when it goes well: all but a third of its wickets by the last fifth)
+  const par = 0.32 + 0.68 * left, k = hand - par;
+  const phase = left > 0.7 ? 0.04 : left > 0.2 ? -0.1 : 0.22;      // (the new ball and the field up; the middle; the end)
+  return Math.max(0.15, Math.min(0.95, base + phase + k * (k < 0 ? 0.9 : 0.6)));
 }
 
 // The result line for runs off a ball, overthrows included: "2 runs",

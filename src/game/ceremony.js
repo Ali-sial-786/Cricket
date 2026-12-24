@@ -32,6 +32,7 @@ import { SQUADS } from './squad.js';
 import { PITCH } from '../physics/pitch.js';
 import { makeRng, hypot2 } from '../physics/math.js';
 import { EYE_CLEAR, FIELD_CLEAR, FAST_CLEAR, bendAround } from './playerSpace.js';
+import { Trophy } from './trophy.js';
 
 export const CEREMONIES = ['on', 'short', 'off'];
 export const CEREMONY_NAMES = { on: 'full', short: 'cards only', off: 'off' };
@@ -184,7 +185,7 @@ export const BEATS = {
     { t: 1.8, ts: 0, cue: 'board', board: 'tossResult' },
     { t: 1.8, ts: 0, cue: 'card', card: 'tossResult' },
     { t: 1.9, cue: 'crowd', mood: 'murmur', scene: 1 },
-    { t: 2.95, ts: 2.1, cue: 'cardOff' },
+    { t: 2.72, ts: 2.1, cue: 'cardOff' },                // (gone before the bat-or-bowl card comes up)
   ] },
   // An innings starts (and a chase / an over begins): in the middle with the
   // fielding side in a huddle in front of you; it breaks and they jog out to
@@ -267,6 +268,23 @@ export const BEATS = {
     { t: 5.6, cue: 'fade', out: 0.3, scene: 1 },
     { t: 5.92, cue: 'release' },
     { t: 5.93, cue: 'fade', in: 0.3, scene: 1 },
+  ] },
+  // The cup won, after the result: the cup on its stand in front of you and your side behind it. Yours to
+  // take and hold up (trophy.js): the beat waits for that, and goes on a few seconds after.
+  champions: { dur: 12.6, short: 3.2, hold: true, yours: true, steps: [
+    { t: 0, cue: 'fade', out: 0.3, scene: 1 },
+    { t: 0.32, cue: 'podium', scene: 1 },
+    { t: 0.36, cue: 'fade', in: 0.5, scene: 1 },
+    { t: 0.4, cue: 'crowd', mood: 'result', scene: 1 },
+    { t: 0.5, ts: 0, cue: 'board', board: 'champions' },
+    { t: 0.9, ts: 0, cue: 'card', card: 'champions', over: 1 },
+    { t: 1.3, cue: 'confetti', scene: 1 },
+    { t: 5.9, cue: 'wait', for: 'cup', max: 16, scene: 1 },
+    { t: 6.0, ts: 3.0, cue: 'cardOff' },
+    { t: 6.4, cue: 'confetti', scene: 1 },
+    { t: 11.8, cue: 'fade', out: 0.35, scene: 1 },
+    { t: 12.2, cue: 'clear' },
+    { t: 12.25, cue: 'fade', in: 0.3, scene: 1 },
   ] },
   // Nets and the bowling nets: a title card, nothing else.
   nets: { dur: 3.4, short: 3.4, hold: false, steps: [
@@ -360,6 +378,7 @@ export class Ceremony {
     if (game.scene) game.scene.add(m);
     this.cardOn = false; this.cardA = 0;
     this.coin = new Coin(game.scene);
+    this.trophy = new Trophy(game);
     this.cast = null;           // the toss figures: { captain, umpire }
     this.stage = { walkers: [], breaks: [], field: null, huddleOf: null, shake: [], shakeA: [], toYou: null, meet: null, nsHome: null, tasks: null, startedOf: null };
     this.fctx = { t: 0, ball: null, delivering: false, cam: null, others: [] };   // (the figures' update context, reused every frame)
@@ -409,7 +428,7 @@ export class Ceremony {
   stop() {
     if (this.skipping) this.g.replay?.fade.cut(SKIP_IN);
     this.cur = null; this.skipping = null; this.queue.length = 0; this.page = null;
-    this.release(); this.castOff(); this.coin.hide(); this.hideCard(true); this.endStage();
+    this.release(); this.castOff(); this.coin.hide(); this.trophy.stop(); this.hideCard(true); this.endStage();
   }
 
   // The bowler page is held back until the beat is over (and the field has come out).
@@ -423,8 +442,9 @@ export class Ceremony {
   input() {
     const g = this.g, c = this.cur;
     if (!c || !c.hold || this.skipping) return;
-    const I = g.input, b = g.replay && g.replay.skipHand ? g.replay.skipHand().buttons.trigger : null;
-    const xr = !!I.xr;
+    const I = g.input, xr = !!I.xr;
+    // (hands on the cup squeeze it: there A or X, either hand's, goes on, and no trigger does)
+    const b = xr && c.beat.yours ? (I.left.buttons.a.down ? I.left : I.right).buttons.a : g.replay && g.replay.skipHand ? g.replay.skipHand().buttons.trigger : null;
     const press = xr ? !!(b && b.down) : !!(I.desktop && (I.desktop.took('KeyN') || I.desktop.took('Space') || I.desktop.took('Enter')));
     if (!press) return;
     if (xr && b.swallow) b.swallow();
@@ -507,6 +527,7 @@ export class Ceremony {
     }
     this.placeCompact();
     this.updateCast(dt);
+    if (this.trophy.on) { const C = this.fctx; C.t = g.simTime; C.cam = g.eye ? g.eye.p : null; this.trophy.update(dt, C, this._up); }
     this.updateCoin(dt);
     this.updateCard(dt);
   }
@@ -514,6 +535,7 @@ export class Ceremony {
   // Is that still going on? 'huddle': the fielding side round the wicket-taker (Fielding.celebrateWicket).
   waiting(what) {
     const g = this.g, s = g.session, L = s && s.field && s.field.logic;
+    if (what === 'cup') return !!(g.input && g.input.xr) && !this.trophy.lifted;
     if (what === 'huddle') return !!L && L.fielders.some((f) => f.state === 'huddle' || (f.huddleCenter && f.huddleUntil != null && g.simTime < f.huddleUntil));
     return false;
   }
@@ -602,7 +624,8 @@ export class Ceremony {
           break;
         }
         case 'vantage': this.goTo(s.spot === 'behind' ? huddleSpot(ctx.focus) : s.spot === 'winners' ? ctx.winSpot : SPOTS[s.spot]); break;
-        case 'clear': this.release(); this.castOff(); this.coin.hide(); this.flip = null; this.endStage(); break;
+        case 'clear': this.release(); this.castOff(); this.coin.hide(); this.trophy.stop(); this.flip = null; this.endStage(); break;
+        case 'podium': this.podium(); break;
         case 'release': this.release(); this.endStage(); if (this.cur && this.cur.name === 'result') this.clearForMenu(); break;
         case 'cast': this.castOn(); break;
         case 'card': this.showCard(s.card, ctx, s); break;
@@ -749,11 +772,25 @@ export class Ceremony {
     this.stage.walkers.push({ kind, a, x, z, vx, vz, st });
   }
 
+  // The cup on its stand in the middle, you at it, your side behind it (in the dark: the game is over, its
+  // figures are free).
+  podium() {
+    const g = this.g, P = SPOTS.toss;
+    if (g.session) g.endSession();
+    this.resultField = null; this.endStage();
+    if (g.setTeams) g.setTeams(false);                     // (the men in the field are yours, whoever fielded last)
+    this.goTo(P);
+    if (g.viewOverride) g.viewOverride.hands = !!(g.input && g.input.xr);
+    this.trophy.start(P);
+    this._up = this._up || (() => { this.hideCard(false); this.crowd('result', { winner: 'home' }); this.confetti(); if (g.sfx && g.settings.sound) g.sfx.sting('win'); });
+  }
+
   // The match intro: the other captain and the umpire walk out of the gate
   // past you (4-5 m off) toward the middle for the toss.
   walkout() {
     const g = this.g;
     if (g.session || !g.fieldView) return;
+    if (g.dressTeams) g.dressTeams();            // (in the dark: the two sides of this game in their own kit)
     const cap = g.fieldView.actors[CAPTAIN], U = g.umpires;
     if (cap) {
       cap.h.setTeam('away'); cap.foldArms = 0;
@@ -965,6 +1002,7 @@ export class Ceremony {
     const g = this.g;
     if (this.cast || !g.fieldView || g.session) return;
     this.endStage();                  // (the walk out is over: they are in the middle)
+    if (g.dressTeams) g.dressTeams();
     const cap = g.fieldView.actors[CAPTAIN], U = g.umpires;
     if (!cap) return;
     cap.h.setTeam('away'); cap.cut(); cap.place(TOSS.captain.x, TOSS.captain.z, TOSS.captain.face); cap.visible = true;
@@ -1080,6 +1118,7 @@ export class Ceremony {
   // whose box (its angular size, a little margin) meets no figure's (a standing man: 0.8 m wide, feet
   // to head) within 14 m. Event-time only (a card coming up).
   strapSlot(eye, fwd, d, el0, cue) {
+    if (cue.over) return { yaw: 0, el: el0 > 0.3 ? 0.42 : 0.31 };                 // (over everyone's heads: the cup is where a strap goes)
     if (cue.yaw != null || cue.el != null) return { yaw: cue.yaw ?? 0, el: cue.el ?? -el0 };
     const ch = this.card.h * Math.min(1, (this._cardH || this.card.H) / this.card.H);
     const hw = Math.atan(this.card.w * STRAP / 2 / d) + 0.03, hh = Math.atan(ch * STRAP / 2 / d) + 0.02;
@@ -1126,7 +1165,7 @@ export class Ceremony {
     const P = this.card;
     P.set([{ type: 'custom', draw: (g) => drawBeatCard(g, P.W, P.H, CARDS.title({ mode: 'match', overs: 5, wickets: 5 })) }], '');
     P.update();
-    if (renderer && renderer.initTexture) { renderer.initTexture(P.tex); renderer.initTexture(this.coin.mesh.material.map); }
+    if (renderer && renderer.initTexture) { renderer.initTexture(P.tex); renderer.initTexture(this.coin.mesh.material.map); this.trophy.prewarm(renderer); }
   }
 
   // A beat's strap is up (the UI holds its own messages and control hints back meanwhile: one card at a time).
@@ -1284,7 +1323,7 @@ export const CARDS = {
     ? { tag: 'RUN CHASE', title: `${cap1(HOME.name)} NEED ${c.target}`, sub: `off ${c.balls} balls · ${c.wickets} wickets · ${VENUE}`, teams: [homeT(), awayT()], color: homeT().c2 }
     : c.mode === 'over'
       ? { tag: 'BOWL AN OVER', title: `DEFEND ${c.target - 1}`, sub: `${AWAY.name} need ${c.target} off 6 balls · ${VENUE}`, teams: [homeT(), awayT()], color: C.accent }
-      : { tag: 'MATCH DAY', title: `${cap1(HOME.name)}  v  ${cap1(AWAY.name)}`, sub: `${c.overs} over${c.overs === 1 ? '' : 's'} a side · ${c.wickets} wickets · ${VENUE}`, teams: [homeT(), awayT()], color: C.accent },
+      : { tag: c.cup ? `CREASE CUP · ${cap1(c.cup)}` : 'MATCH DAY', title: `${cap1(HOME.name)}  v  ${cap1(AWAY.name)}`, sub: `${c.overs} over${c.overs === 1 ? '' : 's'} a side · ${c.wickets} wickets · ${VENUE}`, teams: [homeT(), awayT()], color: C.accent },
   tossResult: (c) => ({
     tag: `THE TOSS · ${cap1(c.coin)}`, color: c.won ? homeT().c2 : awayT().c2,
     title: c.won ? `${cap1(HOME.name)} WIN THE TOSS` : `${cap1(AWAY.name)} WIN THE TOSS`,
@@ -1294,7 +1333,9 @@ export const CARDS = {
   innings: (c) => {
     if (c.titleCard) return CARDS.title(c);
     const bowlSide = c.playerBats ? AWAY.name : HOME.name;
-    const tag = c.mode === 'chase' ? 'RUN CHASE' : c.mode === 'over' ? 'BOWL AN OVER' : c.second ? '2ND INNINGS' : '1ST INNINGS';
+    const tag = c.superOver ? `SUPER OVER${c.superOver > 1 ? ` ${c.superOver}` : ''}` : c.mode === 'chase' ? 'RUN CHASE' : c.mode === 'over' ? 'BOWL AN OVER' : c.second ? '2ND INNINGS' : '1ST INNINGS';
+    const R = c.resumed;
+    if (R) return { tag: 'PLAY GOES ON', title: `${cap1(c.batting)} ${R.score}`, sub: R.need != null ? `Need ${R.need} off ${R.left} balls` : `${R.done} overs gone · ${R.left} balls left`, color: (c.playerBats ? homeT() : awayT()).c2, teams: [homeT(), awayT()] };
     return { tag, title: `${cap1(bowlSide)} TAKE THE FIELD`, sub: c.target != null ? `Target ${c.target} · ${c.batting} need ${c.target} off ${c.balls} balls` : `${c.openers} open the batting · ${c.overs} over${c.overs === 1 ? '' : 's'}`, color: (c.playerBats ? awayT() : homeT()).c2, teams: c.playerBats ? [homeT(), awayT()] : [awayT(), homeT()] };
   },
   dismissal: (c) => {
@@ -1305,21 +1346,23 @@ export const CARDS = {
   },
   newBatter: (c) => (c.newBatter ? { tag: 'NEW BATTER', title: cap1(c.newBatter), sub: `${c.team} ${c.score} (${c.overs} ov) · ${c.need}`, color: c.batting ? homeT().c2 : awayT().c2 } : null),
   over: (c) => ({ tag: `END OF OVER ${c.n}`, title: `${c.team.short}  ${c.score}`, sub: [c.bowler, c.chase].filter(Boolean).join(' · '), color: c.team.c2, balls: c.balls }),
-  break: (c) => ({ tag: 'INNINGS BREAK', title: `${cap1(c.team)} ${c.score}`, sub: `${c.overs} overs · ${c.best}`, color: C.accent, chips: [['TARGET', c.target], [cap1(c.chasing), `NEED ${c.target} OFF ${c.balls}`]] }),
+  break: (c) => (c.superOver ? { tag: c.superOver > 1 ? 'LEVEL AGAIN' : `MATCH TIED · ${c.level} RUNS EACH`, title: 'SUPER OVER', sub: `Six balls and two wickets a side · ${c.first} bat first`, color: C.accent, teams: [homeT(), awayT()] } : { tag: 'INNINGS BREAK', title: `${cap1(c.team)} ${c.score}`, sub: `${c.overs} overs · ${c.best}`, color: C.accent, chips: [['TARGET', c.target], [cap1(c.chasing), `NEED ${c.target} OFF ${c.balls}`]] }),
   result: (c) => ({ tag: 'RESULT', title: c.title, sub: c.potm ? `Player of the match: ${c.potm.name} · ${c.potm.text}` : c.sub || '', color: c.winner === 'home' ? C.ok : c.winner === 'tie' ? C.accent : C.wicket }),
+  champions: (c) => ({ tag: 'THE CREASE CUP', title: `${cap1(HOME.name)} ARE CHAMPIONS`, sub: c.xr ? 'Take the cup and lift it high · A or X goes on' : `Won the final ${c.margin}`, color: C.accent }),
   nets: (c) => ({ tag: 'NETS', title: c.title, sub: c.sub, color: C.primary }),
 };
 
 // What the big screen shows (ui.boardCard: [header, big, row, row]; ui.bigSting: a sting).
 export const BOARDS = {
-  title: (c) => ({ lines: [c.mode === 'match' ? 'MATCH DAY' : c.mode === 'chase' ? 'RUN CHASE' : 'BOWL AN OVER', `${HOME.short}  v  ${AWAY.short}`, `${HOME.name} v ${AWAY.name}`, c.mode === 'match' ? `${c.overs} overs a side · ${VENUE}` : VENUE], secs: 7 }),
+  title: (c) => ({ lines: [c.cup ? `CREASE CUP · ${cap1(c.cup)}` : c.mode === 'match' ? 'MATCH DAY' : c.mode === 'chase' ? 'RUN CHASE' : 'BOWL AN OVER', `${HOME.short}  v  ${AWAY.short}`, `${HOME.name} v ${AWAY.name}`, c.mode === 'match' ? `${c.overs} overs a side · ${VENUE}` : VENUE], secs: 7 }),
   toss: () => ({ lines: ['THE TOSS', `${HOME.short}  v  ${AWAY.short}`, `${AWAY.name}' captain tosses`, `${HOME.name} to call`], secs: 9 }),
   tossResult: (c) => ({ sting: { kind: 'milestone', word: cap1(c.coin), sub: `${c.won ? HOME.name : AWAY.name} win the toss` }, secs: 5 }),
-  innings: (c) => ({ lines: [c.second ? '2ND INNINGS' : c.mode === 'match' ? '1ST INNINGS' : cap1(c.modeName), `${cap1(c.playerBats ? AWAY.name : HOME.name)} TAKE THE FIELD`, c.target != null ? `Target ${c.target}` : `${c.openers}`, `${c.overs} over${c.overs === 1 ? '' : 's'} · ${VENUE}`], secs: 5 }),
+  innings: (c) => (c.resumed ? { lines: ['PLAY GOES ON', `${cap1(c.batting)} ${c.resumed.score}`, c.resumed.need != null ? `Need ${c.resumed.need} off ${c.resumed.left}` : `${c.resumed.left} balls left`, VENUE], secs: 5 } : { lines: [c.superOver ? 'SUPER OVER' : c.second ? '2ND INNINGS' : c.mode === 'match' ? '1ST INNINGS' : cap1(c.modeName), `${cap1(c.playerBats ? AWAY.name : HOME.name)} TAKE THE FIELD`, c.target != null ? `Target ${c.target}` : `${c.openers}`, `${c.overs} over${c.overs === 1 ? '' : 's'} · ${VENUE}`], secs: 5 }),
   dismissal: (c) => (c.out ? { lines: ['WICKET', `${cap1(c.out.name)}  ${c.out.runs} (${c.out.balls})`, c.out.how || 'out', `FOW ${c.fow} · ${c.team} ${c.score}`], secs: 5 } : null),
   over: (c) => ({ lines: [`END OF OVER ${c.n}`, `${c.team.short} ${c.score}`, `This over: ${c.balls.join('  ')}`, [c.bowler, c.chase].filter(Boolean).join(' · ')], secs: 5 }),
-  break: (c) => ({ lines: ['INNINGS BREAK', `${c.team.toUpperCase()} ${c.score}`, c.best, `${c.chasing} need ${c.target} off ${c.balls}`], secs: 8 }),
+  break: (c) => (c.superOver ? { lines: [c.superOver > 1 ? 'LEVEL AGAIN' : 'MATCH TIED', 'SUPER OVER', `${c.first} bat first`, 'Six balls, two wickets a side'], secs: 8 } : { lines: ['INNINGS BREAK', `${c.team.toUpperCase()} ${c.score}`, c.best, `${c.chasing} need ${c.target} off ${c.balls}`], secs: 8 }),
   result: (c) => ({ sting: { kind: 'milestone', word: c.word, sub: c.margin || c.title }, secs: 6 }),
+  champions: () => ({ sting: { kind: 'milestone', word: 'CHAMPIONS', sub: HOME.name }, secs: 20 }),
 };
 
 // ---------------------------------------------------------------- the card

@@ -17,8 +17,8 @@ import { trackLbw } from './lbw.js';
 import { isWide, shouldAppeal, heldBallAlpha, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
 import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
-import { Innings, runsText, shotAngle } from './scoring.js';
-import { batProfile } from './squad.js';
+import { Innings, runsText, shotAngle, firstInningsAggression } from './scoring.js';
+import { batProfile, SQUADS } from './squad.js';
 import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
 import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
@@ -461,7 +461,7 @@ export class BowlingSession {
     // AI reads the ball. Each batter in the order has their own ability.
     const diff = g.settings.difficulty;
     const card = this.innings && this.innings.card;
-    const prof = card && card.onStrike ? batProfile(card.onStrike.position) : null;
+    const prof = card && card.onStrike ? batProfile(card.onStrike.position, SQUADS.away.team) : null;
     g.aiBatter.setProfile(diff, prof);
     g.aiBatter.aggression = clamp(this.aggressionNow() + (prof ? prof.aggr : 0) + (this.freeHit ? 0.4 : 0), 0.05, 1);
     const plan = g.aiBatter.planDelivery(g.world.ball.clone(), g.world.time, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1) });
@@ -472,6 +472,7 @@ export class BowlingSession {
     const run = this.run.enabled ? ` · run-up ${this.run.best.toFixed(1)} m/s (pace ×${this.run.paceFactor.toFixed(2)})` : '';
     // The big line is just the launch speed (always fits); what it was goes underneath.
     g.ui.setHud({ big: `${Math.round(d.vel.length() * 3.6)} km/h`, bigColor: '#ffffff', last: `${cap(d.name)}${d.spinAmount ? ` · ${Math.round(d.spinAmount * 100)}% spin` : ''}${run}`, detail: '' });
+    this.ballPace = d.paceKmh;
     if (d.paceKmh > this.stats.fastest) this.stats.fastest = d.paceKmh;
     if (g.bowlCalibPending) this.calibSamples.push(d.elevDeg);
   }
@@ -503,7 +504,7 @@ export class BowlingSession {
 
   aggressionNow() {
     const inn = this.innings;
-    if (!inn || inn.target == null) return this.baseAggression;
+    if (!inn || inn.target == null) return firstInningsAggression(inn, this.baseAggression);
     const need = inn.runsNeeded, balls = Math.max(1, inn.ballsLeft);
     const rate = need / balls;                 // runs per ball required
     const wk = inn.wicketsLimit - inn.wickets;
@@ -787,6 +788,7 @@ export class BowlingSession {
         if (!this.hit && g.aiBatter.plan && g.aiBatter.plan.shot.type !== 'leave') this.stats.beaten++;
     }
     outcome.who = res.who; outcome.fielder = res.by === 'you' ? 'You' : res.by;
+    if ((outcome.wicket === 'caught' && res.by !== 'you') || outcome.wicket === 'stumped') outcome.man = g.sheet?.catcher(outcome.wicket === 'stumped' ? 'keeper' : res.by);     // (his name, for the scorecard)
     // A no-ball or a free hit: only a run-out counts.
     if (outcome.wicket && !Innings.canDismiss(outcome.wicket, { noBall: this.noBall, freeHit: this.freeHit })) {
       big = `NOT OUT — ${this.noBall ? 'no-ball' : 'free hit'}`; color = '#ffb347'; outcome.wicket = null;
@@ -837,6 +839,7 @@ export class BowlingSession {
       const pl = g.aiBatter.plan;
       if (!this.hit && !outcome.wicket && pl) g.say('swing', { result: pl.shot.duck ? 'duck' : pl.shot.type === 'leave' ? 'leave' : 'miss', shot: pl.shot.type, short: pl.info && pl.info.yb > 1.3 });
       g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone: r.overDone });
+      g.ballScored?.(this, { pace: this.ballPace || 0, yours: res.by === 'you' });     // (the records; the game kept: season.js)
     }
     g.ui.setHud({ big, bigColor: color });
     if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);

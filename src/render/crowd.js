@@ -19,6 +19,7 @@
 //
 // No per-frame buffer writes: per frame only a handful of uniforms change.
 import * as THREE from 'three';
+import { TEAMS } from '../game/teams.js';
 import { SUN_BLOCKERS } from './stadium.js';     // (a cycle: read only at build time, both modules loaded by then)
 
 const CW = 64, CH = 128, COLS = 16, ROWS = 12;
@@ -652,14 +653,13 @@ const FRAG = /* glsl */`
 // ------------------------------------------------------------------ palettes
 const HEX = new Map();
 const hex = (h) => { let v = HEX.get(h); if (!v) HEX.set(h, (v = [(h >> 16) & 255, (h >> 8) & 255, h & 255])); return v; };
-const KIT = {
-  home: { a: [0x1f4fa8, 0x1d4a9e, 0x2a5cb8, 0x14285a], b: [0xf2c12e, 0xe8b322, 0xffffff],     // royal blue / gold
-    alt: [0x18244a, 0x5b8fd6, 0xf2c12e, 0xf4f4f4],           // the training top, an old sky-blue shirt, the gold change kit, a white polo
-    tee: [0x2a4a8a, 0x1c2a50, 0x3d68b0, 0xe8b322] },          // a plain tee in the colours
-  away: { a: [0xb3221c, 0xa51e19, 0xc42b23, 0x7a1712], b: [0xf4f4f4, 0xffffff, 0x1a1a1a],     // crimson / white
-    alt: [0x6e1410, 0xf4f4f4, 0x1a1a1a, 0x8a2a2a],
-    tee: [0x9a2620, 0x5d1a17, 0xf4f4f4, 0x1a1a1a] },
-};
+// What each side's supporters wear (game/teams.js fans: a this season's shirt, b its trim, alt the training top, an old
+// shirt, the change kit, a polo, tee a plain top in the colours). The crowd is built once, for the first two sides; a
+// colour that is a side's own is remembered by its place in these lists (KIT_AT: 1 .. 15, 0: his own clothes), so
+// when two others play the same people are there in their colours (userData.setTeams).
+const KIT = { home: TEAMS.HK.fans, away: TEAMS.SS.fans };
+const KIT_AT = { a: 1, b: 5, alt: 8, tee: 12, ab: 1 };
+const kitList = (f) => [0, ...f.a, ...f.b, ...f.alt, ...f.tee];
 // A day out: weighted as a real crowd dresses (whites, blacks, navies and greys most; a few brights).
 const CASUAL = [0xf2f0ea, 0xffffff, 0xf4f1ea, 0xe8e6e0, 0x1a1c20, 0x22252b, 0x2b2f3a, 0x1c2230, 0x23304a, 0x3c4a63, 0x7d8a99, 0x9aa0a8,
   0xb8bec6, 0x4f6e95, 0x9bb7d4, 0xd8cdb4, 0x6b6a45, 0x4e5d3a, 0x8a2f35, 0x5d2a3a, 0xcf7f8a, 0x2f6b6a, 0xe9d58a, 0xc8513a, 0x3a3a3a];
@@ -763,6 +763,9 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
   const B_ULTRA = new Set(); for (const [id, B] of blocks) if (B.ultras) B_ULTRA.add(id);
   const stride = Math.max(1, fans.length / maxCount);
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  let ref = 0;                                                         // (pickKit's: the place in the side's lists of what it picked)
+  const pickKit = (kit, key) => { const L = kit[key], i = Math.floor(rand() * L.length); ref = KIT_AT[key] + i; return L[i]; };
+  const kitRef = (kit, c) => (c === kit.a[0] ? KIT_AT.a : c === kit.a[3] ? KIT_AT.a + 3 : c === kit.b[0] ? KIT_AT.b : 0);      // (a flag's or a banner's)
   const N = Math.floor(fans.length / stride);
   const bySector = Array.from({ length: sectors }, () => []);
   for (let f = 0; f < N; f++) {
@@ -787,6 +790,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     const info = new Uint8Array(nv * 4), lit = new Uint8Array(nv * 4);
     const cA = [new Uint8Array(nv * 4), new Uint8Array(nv * 4), new Uint8Array(nv * 4), new Uint8Array(nv * 4)];
     const index = new Uint32Array(n * 6);
+    const kitAt = new Uint8Array(n * 5);                              // (per card: whose colours, 1 home 2 away, then each of its four colours' place in them)
     // Density (quality.js): the cards go into the index in four quarters, each
     // spread through the whole sector (a hash of the seat; a flag with its
     // owner; everyone who is not a fan in the first) and in seat order inside it, so drawing the first 1-3 quarters
@@ -802,25 +806,29 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     let prev = null;
     cards.forEach((s, ci) => {
       const kind = s.kind ?? KIND.FAN;
-      let body, team, cols, scale, idle, rnd, rnd2, ph;
+      let body, team, cols, scale, idle, rnd, rnd2, ph, side = 0, r1 = 0, r2 = 0, r3 = 0;
       if (kind === KIND.FLAG) {
         // Same timing bytes as its owner, so it goes up when they do.
         ({ team, rnd, rnd2, ph, idle } = prev.d);
         scale = prev.d.scale;
-        const kit = team === 2 ? KIT.away : KIT.home;
+        const kit = team === 2 ? KIT.away : KIT.home; side = team === 2 ? 2 : 1;
         // A flag (0, 1), or one of the banners and cards (2-6), mostly in the ultras' block.
         if (rand() < (B_ULTRA.has(prev.s.block) ? 0.34 : 0.15)) {
           body = 2 + Math.floor(rand() * NBANNERS);
           const sheet = body === 3 || body === 4 ? pick([0xffffff, 0xf4d12a, 0xffffff, 0x58c4e8]) : pick([0xf4f1e8, 0xffffff, 0xf2e7c4, kit.b[0]]);
           const ink = pick(sheet === kit.b[0] ? [kit.a[0], kit.a[3]] : [kit.a[0], kit.a[3], 0x1a1a1a, team === 2 ? 0x1a1a1a : 0xb3221c]);
-          cols = [hex(pick([0x6b5a45, 0x3a3a3a, 0x8a7a62])), hex(ink), hex(sheet), hex(pick([kit.b[0] === sheet ? kit.a[0] : kit.b[0], 0xd23a3a]))];
+          const pole = pick([0x6b5a45, 0x3a3a3a, 0x8a7a62]);
+          const edge = pick([kit.b[0] === sheet ? kit.a[0] : kit.b[0], 0xd23a3a]);
+          cols = [hex(pole), hex(ink), hex(sheet), hex(edge)];
+          r1 = kitRef(kit, ink); r2 = kitRef(kit, sheet); r3 = kitRef(kit, edge);
         } else {
           body = rand() < 0.5 ? 0 : 1;
-          cols = [hex(0x3a3a3a), hex(kit.a[0]), hex(0xffffff), hex(kit.b[0])];
+          cols = [hex(0x3a3a3a), hex(kit.a[0]), hex(0xffffff), hex(kit.b[0])]; r1 = KIT_AT.a; r3 = KIT_AT.b;
         }
       } else if (kind === KIND.POLEFLAG) {
         team = 0; rnd = rand(); rnd2 = rand(); ph = rand(); idle = 0; body = s.design ?? 0; scale = s.scale ?? 1.25;
         cols = s.cols.map(hex);
+        if (s.side) { side = s.side; r1 = KIT_AT.a; r3 = KIT_AT.b; }     // (a side's own flag)
       } else if (kind === KIND.PHOTO || kind === KIND.STEWARD) {
         team = 0; rnd = rand(); rnd2 = rand(); ph = rand(); idle = 0; body = 0; scale = 1;
         cols = kind === KIND.PHOTO ? [hex(0x15171a), hex(pick([0x2b2f3a, 0x1c2230, 0x6b6a45, 0x3a3a3a])), hex(pick(SKINS)), hex(pick([0xe8e8e2, 0x2a2a2a]))]
@@ -841,14 +849,17 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         // colours, or just a cap or scarf; everyone else dresses for a day out.
         const wear = kit ? kitWear(B.ultras ? 0.82 : 0.42 + 0.22 * (s.end ?? (B.strong ? 1 : 0)), grp[1], rand(), rand()) : 'casual';
         const inKit = wear === 'kit' || wear === 'alt';
-        const shirt = wear === 'kit' ? pick(kit.a) : wear === 'alt' ? pick(kit.alt) : wear === 'tee' ? pick(kit.tee)
+        ref = 0; side = team;
+        const shirt = wear === 'kit' ? pickKit(kit, 'a') : wear === 'alt' ? pickKit(kit, 'alt') : wear === 'tee' ? pickKit(kit, 'tee')
           : s.type === 'members' ? pick([0xf2efe6, 0x2b3550, 0xe8e2d0, 0x1f2a44, 0x9bb7d4, 0xffffff]) : pick(CASUAL);
+        r1 = ref; ref = 0;
         let accent;
-        if (sp.jersey) accent = inKit ? (shirt === 0xf2c12e || shirt === 0xf4f4f4 ? kit.a[0] : pick(kit.b)) : pick(CASUAL);
-        else if (sp.stripes && kit && wear !== 'casual') accent = shirt;                 // (no stripes on a team top)
-        else if (sp.print && inKit) accent = shirt;                                      // (nor a print)
-        else if (sp.scarf || sp.hat === 'cap') accent = kit ? (rand() < 0.7 ? pick(kit.a.concat(kit.b)) : pick(HATS)) : pick(HATS.concat(CASUAL));
+        if (sp.jersey) accent = inKit ? (shirt === 0xf2c12e || shirt === 0xf4f4f4 ? (ref = KIT_AT.a, kit.a[0]) : pickKit(kit, 'b')) : pick(CASUAL);
+        else if (sp.stripes && kit && wear !== 'casual') { accent = shirt; ref = r1; }   // (no stripes on a team top)
+        else if (sp.print && inKit) { accent = shirt; ref = r1; }                        // (nor a print)
+        else if (sp.scarf || sp.hat === 'cap') accent = kit ? (rand() < 0.7 ? pickKit({ ab: kit.a.concat(kit.b) }, 'ab') : pick(HATS)) : pick(HATS.concat(CASUAL));
         else accent = s.type === 'members' && sp.hat === 'sunhat' ? 0xe8dcb0 : pick(HATS);
+        r3 = ref;
         const hairC = rand() < 0.1 && s.type === 'members' ? 0xbdb9b2 : pick(HAIRS);
         // The dark slot is hair and trousers: a cool dark for most, the hair colour itself for some.
         const dark = rand() < 0.55 ? pick(TROUSERS) : hairC;
@@ -874,6 +885,7 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
         for (let k = 0; k < 4; k++) { cA[k][v * 4] = cols[k][0]; cA[k][v * 4 + 1] = cols[k][1]; cA[k][v * 4 + 2] = cols[k][2]; }
         cA[0][v * 4 + 3] = kind === KIND.FAN ? Math.round(clamp01(s.sun ?? 1) * 255) : 0; cA[1][v * 4 + 3] = idle; cA[2][v * 4 + 3] = Math.round(ph * 255); cA[3][v * 4 + 3] = s.open ? 255 : 0;
       }
+      if (side && (r1 || r2 || r3)) kitAt.set([side, 0, r1, r2, r3], ci * 5);
       const i6 = slot[quarter[ci]]++ * 6, i4 = ci * 4;
       index[i6] = i4; index[i6 + 1] = i4 + 1; index[i6 + 2] = i4 + 2; index[i6 + 3] = i4 + 2; index[i6 + 4] = i4 + 1; index[i6 + 5] = i4 + 3;
     });
@@ -891,11 +903,26 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     mesh.name = 'crowd-sector';
     mesh.renderOrder = -1;          // (before the stands: the seats behind a fan are then never shaded; ground.js)
     mesh.userData.quarters = [qAt[1] * 6, qAt[2] * 6, qAt[3] * 6, n * 6];   // index counts drawing 1..4 quarters
+    mesh.userData.kitAt = kitAt;
     group.add(mesh);
   }
   group.userData.uniforms = uniforms;
   group.userData.count = total;
   group.userData.react = (kind, strength = 1, angle = null) => uniforms.uOcc.value >= 0.5 && react(uniforms, kind, strength, angle, rand);
+  // Two other sides are playing (game/teams.js): their colours on everyone who wears a side's. A sector of the ground a
+  // frame (dress(), while it returns true): some 3000 people's colours written and sent, nothing the frame notices.
+  const worn = [KIT.home, KIT.away], todo = [];
+  group.userData.setTeams = (home, away) => {
+    if (worn[0] === home && worn[1] === away) return false;
+    worn[0] = home; worn[1] = away; todo.length = 0; todo.push(...group.children);
+    return true;
+  };
+  group.userData.dress = () => {
+    const mesh = todo.pop();
+    if (!mesh) return false;
+    dressCards(mesh.geometry, mesh.userData.kitAt, worn);
+    return todo.length > 0;
+  };
   // A training day (the nets): a share of the fans in, scattered, no reactions; 1 = a match crowd.
   group.userData.setOccupancy = (k = 1) => { if (uniforms.uOcc.value !== k) uniforms.uOcc.value = k; };
   // Quality hook (render/quality.js): share of the crowd drawn (whole quarters) and whether it moves.
@@ -905,6 +932,21 @@ export function buildCrowd(spots, { blocks, lights, maxCount = 26000, sectors = 
     uniforms.uAnim.value = anim ? 1 : 0;
   };
   return group;
+}
+
+// The cards' colours for the two sides `worn` (fans lists): only what is a side's own is written.
+export function dressCards(geo, kitAt, worn) {
+  const L = [null, kitList(worn[0]), kitList(worn[1])], n = kitAt.length / 5;
+  for (let k = 1; k < 4; k++) {
+    const A = geo.attributes['aC' + k], c = A.array;
+    for (let i = 0; i < n; i++) {
+      const side = kitAt[i * 5], at = kitAt[i * 5 + 1 + k];
+      if (!side || !at) continue;
+      const h = L[side][at], r = (h >> 16) & 255, g = (h >> 8) & 255, b = h & 255;
+      for (let v = i * 16; v < i * 16 + 16; v += 4) { c[v] = r; c[v + 1] = g; c[v + 2] = b; }
+    }
+    A.needsUpdate = true;
+  }
 }
 
 // ------------------------------------------------------------------ reactions
