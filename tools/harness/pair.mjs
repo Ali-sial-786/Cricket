@@ -8,7 +8,7 @@
 //
 // Prints for each view the median ms a draw of A and of B (software GL: only their ratio means anything) and the
 // median of B / A over the pairs: good to about 2 % with 25 pairs.
-// env: VIEWS=crease,pitch,sky,stands (as scenarios/gpu.mjs), AT=200 (frames into a seeded chase), QUALITY=high,
+// env: VIEWS=crease,pitch,sky,stands (as scenarios/gpu.mjs), bowl; KIND=chase|over|match, AT=200 (frames into it, seeded), QUALITY=high,
 //      ONLY=<regex> / HIDE=<regex> (objects by name: '^crowd-sector$', '^stadium-sector$', '^led$', '^sky$' ...),
 //      NOPEOPLE=1 (the men hidden: two trees seldom have the same of them in the picture)
 import { createRequire } from 'node:module';
@@ -27,6 +27,7 @@ const VIEWS = {
   pitch: [[0.3, 1.7, -1.6], [0.2, 0, -4.2]],
   sky: [[10, 1.7, 50], [8, 30, 56]],
   stands: [[0, 1.7, -10.06], [84, 9, -6.06]],
+  bowl: [[-0.4, 1.75, -18.6], [0, 1.1, 0]],         // (what you see as you let the ball go: with KIND=over)
 };
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.css': 'text/css' };
 const serve = (root) => new Promise((ok) => {
@@ -61,12 +62,12 @@ const pages = await Promise.all(sides.map(async ([root, time]) => {
   });
   await page.goto(`http://127.0.0.1:${srv.address().port}/`);
   await page.waitForFunction(() => window.__game && window.__game.ready, null, { timeout: 600000, polling: 300 });
-  await page.evaluate(async ({ time, frames, quality, hide, only, nop }) => {
+  await page.evaluate(async ({ time, frames, quality, hide, only, nop, kind }) => {
     const g = window.__game, { makeRng } = await import('/src/physics/math.js'), r0 = makeRng(7932);
     Math.random = () => r0(); g.rng = makeRng(1); g.world.rng = makeRng(7);
     g.perf.force(quality); if (time) g.settings.time = time;
     const R = g.renderer.render; g.renderer.render = () => {};
-    g.startSession('chase'); if (g.ui.menuOpen) g.ui.closeMenu();
+    g.startSession(kind); if (g.ui.menuOpen) g.ui.closeMenu();
     window.__step(frames - 2); g.renderer.render = R; window.__step(2);
     const named = (o, re) => { for (let p = o; p; p = p.parent) if (p.name && re.test(p.name)) return true; return false; };
     if (hide) { const re = new RegExp(hide); g.scene.traverse((o) => { if (o.name && re.test(o.name)) o.visible = false; }); }
@@ -81,7 +82,7 @@ const pages = await Promise.all(sides.map(async ([root, time]) => {
       for (let i = 0; i < n + 1; i++) { const a = performance.now(); g.renderer.render(g.scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (i) out.push(performance.now() - a); }     // (read back: the drawing is inside the time)
       return out;
     };
-  }, { time, frames: +(process.env.AT || 200), quality: process.env.QUALITY || 'high', hide: process.env.HIDE || '', only: process.env.ONLY || '', nop: process.env.NOPEOPLE === '1' });
+  }, { time, frames: +(process.env.AT || 200), quality: process.env.QUALITY || 'high', hide: process.env.HIDE || '', only: process.env.ONLY || '', nop: process.env.NOPEOPLE === '1', kind: process.env.KIND || 'chase' });
   return page;
 }));
 

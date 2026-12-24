@@ -196,7 +196,7 @@ export function buildGear(RIG, part, o, lod = 0) {
   if (o.headgear === 'helmet') helmet(P, part, hc, R, S, lod);
   else if (o.headgear === 'cap' || o.headgear === 'bare') cap(P, part, hc, R, S, lod);
   else if (o.headgear === 'hat') hat(P, part, hc, R, S, lod);
-  if (o.shades && RIG.face && !lod) shades(P, part, RIG, hc, S, lod);     // (far: painted on, kitMaterial)
+  if (o.shades && RIG.face) shades(P, part, RIG, hc, S, lod);
   if (o.gloves) for (const s of ['L', 'R']) (o.keeper ? keeperGlove : battingGlove)(P, part, s, S, lod, o.playerGrip);
   if (o.pads) for (const s of ['L', 'R']) pad(P, part, s, !!o.keeper, S, lod);
   if (!lod) collarLid(P, part, RIG);
@@ -300,7 +300,9 @@ function shades(P, part, RIG, c, S, lod) {
     }
     out.push(ro); inn.push(ri);
   }
-  B.grid(out); B.grid(inn);
+  B.grid(out);
+  if (lod) { part(P, B.geo(), 'head', 0x1a2129, [0, 0, 0], null, null, LENS_M); return; }      // (far: the lens alone, so they do not vanish off his face 15 m away)
+  B.grid(inn);
   const ra = [], rb = [];                         // rim: the outline, outer to inner
   const loop = [...out[0].map((_, i) => [0, i]), ...out.map((_, j) => [j, nu]).slice(1), ...out[0].map((_, i) => [nv, nu - i]).slice(1), ...out.map((_, j) => [nv - j, 0]).slice(1)];
   for (const [j, i] of loop) { const q = B.p.slice(out[j][i] * 3, out[j][i] * 3 + 3), r = B.p.slice(inn[j][i] * 3, inn[j][i] * 3 + 3); ra.push(B.v(q, [0, ey, zc])); rb.push(B.v(r, [0, ey, zc])); }
@@ -439,24 +441,30 @@ function pad(P, part, s, keeper, S, lod) {
       * (1 - 0.25 * Math.exp(-Math.pow((y + 0.03) / 0.015, 2)));
   };
   part(P, geo, knee, PAD_WHITE, [0, 0, 0], null, null, { blend: keeper ? null : { to: hip, y0: 0.07, y1: 0.15 }, ao, m: 31 });
-  if (lod) return;
-  // straps round the back of the leg, buckled on the outside
+  // straps round the back of the leg, buckled on the outside (far: flat bands, no buckles)
   const straps = keeper ? [-0.1, -0.31] : [0.15, -0.11, -0.32];
   for (const y of straps) {
     const bl = y > 0.1 ? { to: hip, y0: 0.07, y1: 0.15 } : null;
-    const a0 = W * 0.84, pts = [];
-    for (let k = 0; k <= 16; k++) {
-      const a = mix(a0, 2 * Math.PI - a0, k / 16), back = Math.sin((k / 16) * Math.PI);
+    const a0 = W * 0.84, pts = [], n = lod ? 6 : 16;
+    for (let k = 0; k <= n; k++) {
+      const a = mix(a0, 2 * Math.PI - a0, k / n), back = Math.sin((k / n) * Math.PI);
       const [rx, rz] = rin(a, y), t = thick(Math.atan2(Math.sin(a), Math.cos(a)), y);
       // from inside the wing, round the back of the trousers
       // (round the back of the fitted trousers, trousers.js: thigh ~9 cm, shin ~7 cm)
       const rb = y > 0.1 ? 0.096 : 0.077, r = mix(rx + 0.004, rb, sstep(0, 0.3, back)), rzz = mix(rz + 0.004, rb, sstep(0, 0.3, back));
       pts.push([Math.sin(a) * r, y, cz + Math.cos(a) * rzz]);
     }
+    if (lod) {
+      const S1 = new Builder(), row = (d) => pts.map(([x, py, z]) => S1.v([x * 1.05, py + d, cz + (z - cz) * 1.05], [0, py + d, cz]));
+      S1.grid([row(-0.013), row(0.013)]);
+      part(P, S1.geo(), knee, STRAP, [0, 0, 0], null, null, { blend: bl, ao: 0.85, m: 31 });
+      continue;
+    }
     part(P, tube(pts, 0.012, 4, { caps: false, ratio: 0.3, up: [0, 0, 1] }), knee, STRAP, [0, 0, 0], null, null, { blend: bl, ao: 0.85, m: 31 });
     const ab = sx * W * 0.7, [rx, rz] = rin(ab, y), t = thick(ab, y);
     part(P, pillow([0.011, 0.013, 0.0035], 0.4, 6, 4), knee, 0xc8ccd2, [Math.sin(ab) * (rx + t + 0.002), y, cz + Math.cos(ab) * (rz + t + 0.002)], [0, ab, 0], null, { blend: bl, m: 30 });
   }
+  if (lod) return;
   // a team-coloured patch on the outside wing
   part(P, pillow([0.004, 0.035, 0.022], 0.5, 6, 4), knee, KIT.trim, [Math.sin(sx * 1.45) * 0.118, -0.12, cz + Math.cos(sx * 1.45) * 0.122], [0, sx * 1.45, 0]);
 }

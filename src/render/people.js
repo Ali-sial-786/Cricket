@@ -30,6 +30,7 @@ export class BatterView {
   constructor(scene, ai) {
     this.ai = ai;
     this.actor = new BatterActor(scene, { team: 'away', seed: 11 });
+    this.actor.h.watched = true;       // (the man you bowl at, 18 m off and closer: his gloves, his grille, his hands on the bat)
     this.pose = new Pose();
     this._poseAt = (t, out) => this.ai.poseAt(t, out);
     this.show(false);

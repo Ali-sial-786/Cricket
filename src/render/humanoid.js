@@ -2117,7 +2117,7 @@ export class Humanoid {
     // shape, so the per-frame code that reads and writes them stays monomorphic and boxes nothing)
     this.guardLift = 0; this.lowBone = -1; this.ghost = this.ghostDesk = this.ghostArm = false; this.fade = 1;
     this.arms = [1, 1];                           // (how far each arm is lengthened, left and right: setArms)
-    this.replayVisible = undefined; this.lodNear = undefined; this.extras = null;
+    this.replayVisible = undefined; this.lodNear = undefined; this.watched = false; this.extras = null;
     this._hullGeo = null; this._hull = null; this._low = 0.5; this._lowV = -1; this._lowB = -1; this._lowOut = 0.5;
     this._clipRig = null; this._shotLeg = null; this._lieIdx = null; this._kneeIdx = null; this._diveIdx = null; this._shinIx = null;
     u.uGloved.value = gloves ? 1 : 0;
@@ -2141,7 +2141,8 @@ export class Humanoid {
 
   // Pick the level of detail for every visible figure from the viewer's position
   // (h.lodNear: a figure the player watches closely keeps full detail further out).
-  // (Humanoid.lodNear: the quality level's near distance, render/quality.js; a figure's own lodNear wins)
+  // (Humanoid.lodNear: the quality level's near distance, render/quality.js; a figure's own lodNear wins; watched: the man
+  // you play against, in full detail all the way at every level but the two lowest)
   static updateLods(viewer, nearDist = Humanoid.lodNear) {
     Humanoid.frame = (Humanoid.frame + 1) | 0;    // (once a frame: the pose LOD's stagger)
     if (SHARED) SHARED.uTime.value = (performance.now() / 1000) % 1000;
@@ -2149,7 +2150,7 @@ export class Humanoid {
       if (!h.root.visible) continue;
       const p = h.root.position, dx = p.x - viewer.x, dz = p.z - viewer.z;
       const d = Math.sqrt(dx * dx + dz * dz);
-      h.setLod(d > (h.lodNear || nearDist) * (h.lod === 0 ? 1.15 : 1) ? 1 : 0);
+      h.setLod(d > (h.lodNear || (h.watched && nearDist >= 13 ? 45 : nearDist)) * (h.lod === 0 ? 1.15 : 1) ? 1 : 0);
     }
     Humanoid.updateGaze(viewer);
   }
