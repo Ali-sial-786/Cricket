@@ -46,6 +46,10 @@ tested without a headset.
 bigger sweet spot. *Hard* is real time and real size. The slow motion gives you more time, never more power: your
 bat's speed is always measured in real time.
 
+**Left-handed?** Say so once, on the calibration page or in Settings → Batting (*You bat*) and Settings → Bowling
+(*You bowl*); each can be left or right on its own. The bat goes in your left hand, the off side is on your left, and
+every button named below is the same button on the other controller.
+
 **Teams** (menu → Teams): eight invented sides, each with its own players, kit, crest, supporters in the stands and
 strengths. Pick the one you play for and whom you meet, or take the others as they come.
 
@@ -76,10 +80,14 @@ ball swings more, and later in a chase dew makes it skid on and turn less.
 1. Open the deployed URL in the Quest Browser and press **Enter VR**, or **Enter MR nets** for passthrough.
 2. **Safety screen:** clear at least 2 × 2 m of swing space, then confirm. Use a **room-scale boundary**, not a
    stationary one: with a stationary boundary the headset shows your room as soon as you step away from the centre.
-3. **Bat calibration** runs the first time, or from the menu. Hold the **right** controller like a bat
-   handle, stand in your stance and look at the bowler, letting the bat hang straight down with the
+3. **Bat calibration** runs the first time, or from the menu. Left-handed? Press **I’m left-handed** on it first. Hold
+   the **right** controller (left-handed: the left one) like a bat handle, stand in your stance and look at the bowler, letting the bat hang straight down with the
    face toward the bowler. Press **A**. Fine-tune the angle with the left thumbstick, then press **A** to save.
 4. The menu has a **How to play** page with all of this in the headset.
+
+Below, everything is told for a right-hander. Left-handed it is all mirrored: the bat or the ball is in your left hand,
+**A**/**B** and **X**/**Y** change places, and so do the sticks, triggers and grips. The hints in the headset, the *How to
+play* page and the monitor's words (off side, leg side) say it your way round.
 
 ### Batting (right controller is the bat)
 
@@ -154,7 +162,7 @@ ball swings more, and later in a chase dew makes it skid on and turn less.
 ### Looking around
 
 The **right stick** turns you (left / right) in one continuous motion, the same as turning your body: push it
-further to turn faster; your figure turns with you. (Settings → **Right stick turn**: smooth / snap 30° per
+further to turn faster; your figure turns with you. (Settings → **Turn with the stick**: smooth / snap 30° per
 flick / off.) **Click the right stick** to face down the pitch again; the
 view also faces forward by itself before each ball, on recenter, catches and replays.
 

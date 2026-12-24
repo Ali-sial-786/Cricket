@@ -227,6 +227,18 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
   - **Report:** anyone passing through anyone, poses that still snap, and how the faces and kits look up close.
 - [ ] **Commentary:** the new voices (Kate and Geoff). **Report:** lines that don't match what happened.
 
+## 12. Left-handed play (5 min; swap the words if you are right-handed: it is worth a look either way)
+- [ ] On the bat calibration page press **I'm left-handed**, hold the **left** controller like the bat and calibrate.
+  - **Report:** whether the bat lines up with your left hand, and whether the hints name the buttons you really press
+    (**A** runs, **B** goes back, the right trigger dives, the left one takes you down the pitch).
+- [ ] Bat an over. The off side is on your left; balls from a right-arm bowler come from the same side as they would to a
+      right-hander in a mirror.
+  - **Report:** any lettering that reads backwards (boards, big screen, shirts, bat stickers, menus), and whether depth
+    feels natural (it should be exactly as good as right-handed).
+- [ ] Bowl an over with your left arm (Settings → Bowling → *You bowl*).
+- [ ] Bat left and bowl right (or the other way) in a match. **Report:** whether the change between innings is smooth: the
+      view should come up from dark once, with no freeze.
+
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.
 2. A "too much / too little" list for: bat power, bounce, swing, seam, spin, bowling pace, AI difficulty, fielders.
