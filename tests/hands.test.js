@@ -135,6 +135,18 @@ test('lettering painted into textures: one picture a frame is turned, none twice
   assert.equal(M.turnedOver(late), true); while (M.turnPicture()); assert.equal(M.turnedOver(late), false);
 });
 
+test('...and the view stays black for them all, whatever else brings it in meanwhile, then comes in once', async () => {
+  const { ViewFade } = await import('../src/game/replay.js'), f = new ViewFade(new THREE.Scene()), T = Array.from({ length: 4 }, () => M.flipAreas(new THREE.Texture({}), []));
+  setMirror(true); const n = M.picturesToTurn(); assert.ok(n >= T.length);
+  f.cut(0.4, n + 1); const level = [];
+  for (let i = 0; i < 60; i++) { M.turnPicture(); if (i === 2) f.cut(0.5); level.push(f.level); f.update(null, 1 / 72); }          // (a scene begins two frames on)
+  assert.equal(M.picturesToTurn(), 0);
+  assert.ok(level.slice(0, n + 1).every((v) => v === 1), 'black until the last is turned');
+  for (let i = n + 1; i < level.length; i++) assert.ok(level[i] <= level[i - 1], `it came in and went dark again at ${i}`);
+  assert.equal(level[59], 0);
+  setMirror(false); while (M.turnPicture());
+});
+
 // ---- who bowls what
 const { AIBowler, spinName, calledAs, releaseX } = await import('../src/game/aiBowler.js');
 const { TEAMS } = await import('../src/game/teams.js');

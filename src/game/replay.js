@@ -855,7 +855,8 @@ export class ViewFade {
     this.outSec = 0; this.outT = 0;
     this.held = 0;                  // (frames it stays black, whatever it was doing, which waits: the ground's light changes, daylight.js)
   }
-  cut(sec = FADE_IN) { this.sec = sec; this.left = sec; this.outSec = 0; }
+  // In from dark over `sec` real seconds, after `hold` frames that stay black (there is work to do that nobody should see).
+  cut(sec = FADE_IN, hold = 0) { this.sec = sec; this.left = sec; this.outSec = 0; if (hold > this.held) this.held = hold; }
   // The other way: from where it is now to dark over `sec` real seconds, and
   // dark it stays until cut() brings the view back in (a skip to the next
   // ball: everyone is put in place while it is dark).

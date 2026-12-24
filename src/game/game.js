@@ -45,6 +45,7 @@ import { DRSView } from '../render/drsView.js';
 import { ContactLog } from './edgeTrack.js';
 import { BodyShape } from './bodyHit.js';
 import { shapeOf } from '../render/bodyShape.js';
+import { picturesToTurn } from '../render/mirror.js';
 import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
@@ -502,7 +503,7 @@ export class Game {
   // to that, or back, for this end. What is remembered of your room changes sides with you; the caller puts you in your place.
   changeHands(end) {
     if (!setMirror(mirroredAt(this.settings, end))) return;
-    if (this.input.xr && this.replay && this.replay.fade) this.replay.fade.cut(HANDS_IN);       // (everything you see changes sides: in from dark)
+    if (this.input.xr && this.replay && this.replay.fade) this.replay.fade.cut(HANDS_IN, picturesToTurn() + 1);       // (everything you see changes sides: in from dark, once the lettering is turned)
     this.input.changeHands();
     for (const o of [this.homeRef, this.roomForward]) if (o) o.x = -o.x;
     const P = this.mrPlacer;

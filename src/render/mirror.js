@@ -90,6 +90,8 @@ export function flipAreas(tex, parts) {
 function turnOver(P) { flipParts(P.tex.image, P.parts); P.tex.needsUpdate = true; P.on = MIRROR.on; }
 // The next one that is not the way round it should be; false if there was none.
 export function turnPicture() { const P = PICTURES.find((p) => p.on !== MIRROR.on); if (P) turnOver(P); return !!P; }
+// How many are not: so many frames until everything reads the right way round.
+export const picturesToTurn = () => PICTURES.reduce((n, p) => n + (p.on !== MIRROR.on), 0);
 // Is what is painted in that texture turned over at the moment? (what is painted anew into it has to be too)
 export const turnedOver = (tex) => { const P = PICTURES.find((p) => p.tex === tex); return !!P && P.on; };
 onMirror(() => { waiting = true; });
