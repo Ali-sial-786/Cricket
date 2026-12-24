@@ -2,6 +2,7 @@
 //
 //   node tools/harness/scenarios/hitches.mjs [out]            RUNS runs of this tree, frame by frame the fastest of them
 //   GAME_ROOT=<tree> node tools/harness/scenarios/hitches.mjs [out]      another tree
+//   XR=1 node tools/harness/scenarios/hitches.mjs [out]                  played in the emulated headset, with two controllers
 //   node tools/harness/run.mjs tools/harness/scenarios/hitches.mjs <out>  one run
 //
 // The passage: a seeded match of OVERS a side with everything on (the toss, the walk out, replays, reviews, the change of
@@ -16,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installSmoke } from './smoke.mjs';
+import { enterHeadset } from './headset.mjs';
 
 export const width = 240, height = 136;           // (small: the drawing itself is software here; what is timed is its submission)
 export const isolate = true;
@@ -24,6 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export default async function ({ page, log, errors, outDir }) {
   const E = process.env, seed = +(E.SEED || 1), max = +(E.FRAMES || 9000), hz = +(E.HZ || 72);
   await page.evaluate(() => window.__game.perf.force('high'));
+  if (E.XR === '1') { await page.evaluate(() => { const r = window.__game.renderer, f = r.render; r.render = () => {}; window.__draws = () => { r.render = f; }; }); await enterHeadset(page); await page.evaluate(() => window.__draws()); }
   await page.evaluate((n) => window.__seed(n), seed);
   await page.evaluate(installSmoke, 1);
   await page.evaluate(async () => { window.__panels = (await import('/src/ui/panel.js')).CanvasPanel; });
@@ -47,7 +50,7 @@ export default async function ({ page, log, errors, outDir }) {
 
 function installHitches(draw) {
   const g = window.__game, r = g.renderer, gl = r.getContext(), S = window.__smoke;
-  const now = () => performance.now();
+  const now = window.__real || (() => performance.now()), H = window.__headset;       // (in the headset performance.now is the stepped clock)
   const cur = { px: 0, tex: 0, kb: 0, prog: 0, wait: 0, mip: 0 };
   const area = (a) => { const s = a[a.length - 1]; if (s && s.width) return s.width * s.height; for (let i = 3; i < 6; i++) if (a[i] > 1 && a[i + 1] > 1) return a[i] * a[i + 1]; return 0; };
   for (const n of ['texImage2D', 'texSubImage2D']) { const f = gl[n].bind(gl); gl[n] = (...a) => { cur.tex++; cur.px += area(a); const s = a[a.length - 1]; if (!draw && s instanceof HTMLCanvasElement) return undefined; return f(...a); }; }
@@ -82,7 +85,8 @@ function installHitches(draw) {
     if (g.drs) wrap(g.drs, 'update', 'drs');
   };
   const sample0 = g.sampleFrame; let last = { upd: 0, rend: 0 };
-  g.sampleFrame = function (n, work, upd, rend) { last = { upd, rend }; return sample0.call(this, n, work, upd, rend); };
+  g.sampleFrame = function (n, work, upd, rend) { if (!H) last = { upd, rend }; return sample0.call(this, n, work, upd, rend); };
+  if (H) { const f = g.frame, d = r.render; g.frame = function (...a) { const t = now(); f.apply(this, a); last = { upd: now() - t, rend: 0 }; }; r.render = function (...a) { const t = now(); d.apply(this, a); last.rend += now() - t; }; }
   let h = 0x811c9dc5 >>> 0;
   const mix = (s) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } };
   const R = { upd: [], rend: [], px: [], tex: [], mip: [], kb: [], prog: [], wait: [], heap: [], what: [], parts: [], ctx: [] };
@@ -96,9 +100,9 @@ function installHitches(draw) {
         if (fi % hz === 36) {
           // (a page with a choice on it: the first; a new over's bowler page or a card: away with it)
           const w = g.ui.menuOpen && g.resultInfo && g.resultInfo.choices && g.ui.menu.widgets.find((x) => x.id === 'choice0');
-          if (w) (w.onClick || w.fn || w.action)(); else if (g.session) S.ask();
+          if (w) (w.onClick || w.fn || w.action)(); else if (H && g.ui.menuOpen && g.session && !g.session.done) g.ui.closeMenu(); else if (!H && g.session) S.ask();
         }
-        if (g.session && !g.ui.menuOpen) S.batControl();
+        if (H) H.frame(); else if (g.session && !g.ui.menuOpen) S.batControl();
         for (const q in cur) cur[q] = 0;
         for (const q in parts) delete parts[q];
         const m0 = performance.memory ? performance.memory.usedJSHeapSize : 0;

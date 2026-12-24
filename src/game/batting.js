@@ -125,7 +125,7 @@ export class BattingSession {
     this.bowlerFig = null;
     this.onDone = onDone;
     this.isBowling = false;
-    this.state = 'idle';
+    this.state = 'idle'; this.idleN = 0;      // (frames in it)
     this.timer = 1.2;
     this.stats = { balls: 0, fours: 0, sixes: 0, middled: 0, edges: 0, bowled: 0, bestCarry: 0, time: 0, early: 0, late: 0 };
     this.done = false;
@@ -167,7 +167,6 @@ export class BattingSession {
     this.captainSets();
     if (this.field) this.field.enter();
     this.resetEnds();
-    this.swing.warm();
     this.updateHud();
     if (this.innings) {
       g.say('toss', { choice: this.innings.target != null ? 'bowl' : 'bat' });
@@ -352,7 +351,7 @@ export class BattingSession {
       // The next ball is decided now, so that everyone can walk to where it
       // needs him (the bowler to his mark, the umpire and the non-striker to
       // the right side of the stumps) before the bowler runs in.
-      if (!this.planned) this.planNext();
+      if (!this.planned && ++this.idleN > 2) this.planNext();         // (not in the frames in which it all begins)
       this.waitField = (this.waitField || 0) + dt;
       if (this.timer <= 0 && g.replay && g.replay.pending) { /* (the last ball's replay first: Replay.dueAt) */ }
       else if (this.timer <= 0 && !this.announced && this.announce()) { /* (the card is up: the field walks back meanwhile) */ }
@@ -380,12 +379,13 @@ export class BattingSession {
         }
       } catch (e) { this.deadOnError(e); }
     } else if (this.state === 'settle') {
+      if (this.fieldDue) this.captainSets();
       this.timer -= dt;
       if (this.timer <= 0) {
         g.machine.setCue(0);
         if (this.innings && this.innings.complete) { this.complete(); return; }
         this.timer = this.nextAsked ? 0 : this.autoNext() ? 0.3 : 1e9;
-        this.state = 'idle'; this.nextAsked = false;
+        this.state = 'idle'; this.nextAsked = false; this.idleN = 0;
       }
     }
     if (this.field) this.field.update(dt, t);
@@ -432,6 +432,7 @@ export class BattingSession {
     if (this.state !== 'idle') return null;
     if (this.innings && this.innings.complete) { this.complete(); return 'done'; }
     g.timeScaleTarget = 1;
+    if (this.fieldDue) this.captainSets();
     if (!this.planned) this.planNext();
     if (this.field) this.field.settleNow();
     if (this.bowlerFig && this.bowlerFig.placeAtMark) this.bowlerFig.placeAtMark();
@@ -448,6 +449,7 @@ export class BattingSession {
 
   // The other captain's field for the next ball, decided the moment this one is dead: his men walk straight to it.
   captainSets() {
+    this.fieldDue = false;
     const inn = this.innings, C = this.captain, B = this.aiBowler;
     if (!C || inn.complete) return;
     if (inn.ballsLimit) B.setOvers(Math.ceil(inn.ballsLimit / 6));
@@ -460,6 +462,7 @@ export class BattingSession {
   // Decide the next delivery and tell everyone where it needs them (they walk there).
   planNext() {
     const g = this.game;
+    g.eventFrame = true;                        // (work enough for one frame: no canvas is painted in it, ui.js update)
     const settings = this.aiBowler ? this.aiBowler.next(this.innings) : g.settings.machine;
     const rel = this.bowler === 'ai'
       ? new Vec3(releaseX(settings), settings.spinner ? CONFIG.bowlerAI.releaseHeight : CONFIG.bowlerAI.releaseHeightPace, CONFIG.machine.releaseZ)
@@ -936,7 +939,7 @@ export class BattingSession {
     const g = this.game;
     if (this.state === 'settle') return;
     if (this.field) this.field.endDelivery();
-    this.state = 'settle';
+    this.state = 'settle'; g.eventFrame = true;
     this.timer = this.kind === 'nets' ? CONFIG.machine.autoFeedDelay : 3.0;
     g.timeScaleTarget = 1;
     const d = this.delivery, s = this.settingsUsed;
@@ -1029,7 +1032,7 @@ export class BattingSession {
       g.commentary.situation = { runs: inn.runs, wickets: inn.wickets, balls: inn.legal, ballsLimit: inn.ballsLimit, target: inn.target, wicketsLimit: inn.wicketsLimit, partnershipRuns: this.partnership, dotsInRow: this.dots, battingIsPlayer: true };
       if (!this.hit && !outcome.wicket) g.say('swing', { result: res.kind === 'beaten' && !res.padded ? 'miss' : 'leave' });
       g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone });
-      this.captainSets();
+      this.fieldDue = true;                     // (his field for the next ball: a frame on, update())
       g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, sharpnessScale, SHARPNESS_NAMES, sharpSteps, sharpMovable, graphicsTurn } from '../src/render/quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, QUALITY_NAMES, fixedLevel, FrameStats, Governor, deviceKey, startLevel, nextStart, sharpnessScale, SHARPNESS_NAMES, sharpSteps, sharpMovable, graphicsTurn, deskSteps, DeskGuard, DESK_MOST, DESK_LEAST, DESK_COARSE } from '../src/render/quality.js';
 
 // Drive the governor with frames at `hz`, each with probability `miss` of having missed one refresh.
 function run(gov, stats, { seconds, hz = 90, miss = 0, rng = Math.random, paused = false, t0 = 0, onLevel = null }) {
@@ -296,4 +296,69 @@ test('the simulation is fixed-step: the same ball at 72, 90 or a stuttering fram
   const rj = fly(jit);
   assert.equal(r72.p, r90.p); assert.equal(r72.ev, r90.ev);
   assert.equal(rj.p, r90.p); assert.equal(rj.ev, r90.ev);
+});
+
+// ---------------------------------------------------------------- a monitor's picture
+test('monitor: from the screen\'s own pixels down, never too many and never too few', () => {
+  assert.deepEqual(deskSteps(1, 1280, 720), [1]);                          // a small window is left alone
+  const hd = deskSteps(1, 1920, 1080); assert.equal(hd[0], 1); assert.ok(hd.length === 2 && hd[1] > 0.8 && hd[1] < 0.85);
+  const five = deskSteps(2, 2560, 1440); assert.ok(five[0] ** 2 * 2560 * 1440 <= DESK_MOST + 1 && five[0] > 1.4);      // a 5K screen: not all of its 15 million
+  for (const [d, w, h] of [[1, 1920, 1080], [2, 1920, 1080], [3, 1440, 900], [1.5, 2560, 1440], [undefined, 1600, 900]]) {
+    const s = deskSteps(d, w, h);
+    assert.ok(s[0] <= 2 && s[0] > 0); for (let i = 1; i < s.length; i++) { assert.ok(s[i] < s[i - 1]); assert.ok(s[i] ** 2 * w * h >= DESK_LEAST && s[i] >= DESK_COARSE); }
+  }
+});
+
+// A screen of `hz` whose graphics chip needs `perPixel` ms a million pixels: a frame is shown at the next refresh.
+function screen({ hz = 60, perPixel = 4, work = 3, dpr = 2, w = 1920, h = 1080, cap = 0 }) {
+  const S = new FrameStats(), G = new DeskGuard(); G.size(dpr, w, h);
+  let t = 0; const seen = [];
+  return { S, G, seen, run(s, paused = false) {
+    for (const end = t + s * 1000; t < end;) {
+      const ms = Math.max(work, perPixel * G.ratio ** 2 * w * h / 1e6), gap = Math.max(Math.ceil(ms / (1000 / hz) - 1e-6) * 1000 / hz, cap);
+      t += gap; S.frame(t, work * 0.7, work * 0.3); const r = G.ratio; if (G.update(gap / 1000, S, paused) !== r) seen.push([t / 1000, G.ratio]);
+    }
+    return G.ratio;
+  } };
+}
+test('monitor: a chip that cannot draw them all gets fewer, and then holds the screen\'s rate', () => {
+  const s = screen({ perPixel: 4 });                                        // 33 ms at the full 8.3 million: 30 pictures a second
+  s.run(30);
+  assert.ok(s.seen.length >= 1 && s.G.ratio < 2, JSON.stringify(s.seen));
+  assert.ok(s.S.fps > 58, `${s.S.fps}`);
+  const at = s.G.ratio; s.run(60); assert.equal(s.G.ratio, at);             // and stays there
+});
+test('monitor: a chip that can is left alone, also on a fast screen', () => {
+  for (const o of [{ perPixel: 1 }, { perPixel: 1, hz: 144 }, { perPixel: 1.5, hz: 120 }, { perPixel: 0.5, hz: 75 }]) { const s = screen(o); s.run(30); assert.deepEqual(s.seen, [], JSON.stringify(o)); }
+});
+test('monitor: thirty a second to save the battery is not the pixels\' fault: they are given back', () => {
+  const s = screen({ perPixel: 0.5, cap: 1000 / 30 }); s.run(60);
+  assert.equal(s.G.ratio, s.G.steps[0]); assert.ok(s.G.done);
+  const n = s.seen.length; s.run(60); assert.equal(s.seen.length, n);
+});
+test('monitor: nor is a slow processor\'s, and nothing is judged out of play', () => {
+  const cpu = screen({ perPixel: 1, work: 28 }); cpu.run(20); assert.deepEqual(cpu.seen, []);
+  const menu = screen({ perPixel: 6 }); menu.run(20, true); assert.deepEqual(menu.seen, []);
+});
+test('monitor: a new window starts again at the top', () => {
+  const s = screen({ perPixel: 4 }); s.run(30); assert.ok(s.G.at > 0);
+  s.G.size(2, 1920, 1080); assert.ok(s.G.at > 0);                           // (the same one: nothing changes)
+  assert.equal(s.G.size(2, 1600, 900), deskSteps(2, 1600, 900)[0]);
+});
+
+// ---------------------------------------------------------------- the faster rate
+test('90 Hz is kept only clean on the whole: a frame late here and there all the time is worse than 72 without any', () => {
+  for (const [miss, stays] of [[0.005, true], [0.015, true], [0.05, false]]) {
+    const gov = new Governor({ dropPct: 8, badS: 0.5, climbS: 20, holdS: 2, topPct: 3, start: 0 }), stats = new FrameStats(); stats.setTarget(90);
+    run(gov, stats, { seconds: 90, hz: 90, miss, rng: seeded(7) });
+    assert.equal(gov.level === 0, stays, `${miss * 100}% late: level ${gov.level} (${gov.lastReason})`);
+  }
+  const plain = new Governor({ dropPct: 100, cleanPct: -1, start: 1, topPct: 3 }), st = new FrameStats(); st.setTarget(72);
+  run(plain, st, { seconds: 60, hz: 72, miss: 0.04, rng: seeded(5) });
+  assert.ok(plain.level === 1, 'only the faster rate is held to it');
+});
+test('a spell at 90 Hz that had to go back counts against it, however long it lasted', () => {
+  const r = nextStart({ level: 0, cpu: 0 }, { s: 200, start: 0, typical: 0, cpu: 0, latePct: 2, fits90: true, fell: true });
+  assert.deepEqual(r, { level: 1, cpu: 1, hz90Fail: 1 });
+  assert.equal(nextStart({ level: 0, cpu: 0 }, { s: 200, start: 0, typical: 0, cpu: 0, latePct: 1, fits90: true }).level, 0);
 });

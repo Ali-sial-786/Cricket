@@ -949,6 +949,7 @@ export class Game {
     this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
     this.ui.setHud({ big: '', last: '', detail: '', players: '', shot: null });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
+    this.eventFrame = true;
     this.session.enter();
     if (!this.ui.menuOpen) this.input.desktop.mode = this.session.isBowling ? 'bowl' : 'bat';   // (enter() may open a page: the bowler)
   }
@@ -978,7 +979,7 @@ export class Game {
     const now = timeMs / 1000;
     let dt = this.lastNow == null ? 1 / 72 : now - this.lastNow;
     this.lastNow = now;
-    this.eventFrame = false;                 // (a physics event this frame: the UI does no canvas work in it)
+    this.eventFrame = false;                 // (a physics event this frame, or something else that takes a while: the UI does no canvas work in it)
     dt = clamp(dt, 0, CONFIG.physics.maxFrameDt);
     this.stats.fpsAccum += dt; this.stats.frames++;
     if (this.stats.fpsAccum > 1) {
@@ -1140,8 +1141,9 @@ export class Game {
     // its first moments are recorded, so the ball is still there afterwards.
     if (!(st === 'review' && m.dead != null && t > m.dead + tailFor(m) + 0.2)) R.record(t);
     // The ball's replay, if what happened earns one (Settings -> Replays), after the result (and any review's verdict) is up.
-    if (st === 'settle' && this._prevSessState !== 'settle') R.schedule(t);
-    this._prevSessState = st;
+    // (thought about in the frame after it: the result has enough to do in its own)
+    this.settledN = st === 'settle' ? (this.settledN || 0) + 1 : 0;
+    if (this.settledN === 2) R.schedule(t);
   }
 
   afterXRSettled() {

@@ -14,6 +14,8 @@ import { AIBatter } from './aiBatter.js';
 import { playerDelivery } from './bowlingInput.js';
 import { Fielding } from './fielding.js';
 import { FieldRead } from './gaps.js';
+import { SwingRecord } from './timing.js';
+import { BatGeometry } from '../physics/bat.js';
 
 const DT = 1 / 72;
 // (a full one outside off he drives, a short one he pulls)
@@ -65,6 +67,9 @@ export function* rehearse() {
   // (what the batter makes of your field)
   const read = new FieldRead(new Fielding({ rng: makeRng(5) }).fielders);
   for (let a = -1.6; a <= 1.6; a += 0.1) { read.runs(a, 33, 0.06); read.runs(a, 8.5, 0.16); }
+  yield;
+  // (what the shot card makes of your swings: timing.js)
+  { const B = new BatGeometry(CONFIG.bat); new SwingRecord({ toeY: B.toeY, shoulderY: B.shoulderY, sweetY: B.sweetY, half: B.bladeHalf.x }).warm(); }
   yield;
   // (and the ball out of your hand: its launch solved for the marker, twice)
   for (const z of [-9, -4]) {

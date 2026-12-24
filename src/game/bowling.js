@@ -487,15 +487,10 @@ export class BowlingSession {
     if (this.innings && g.input.xr && g.input.headPose.p.z > bowlingPoppingZ + CONFIG.match.overstep) this.callNoBall('overstepped — stay behind the line');
     if (d.note) g.ui.prompt(d.note, 2.6, '#ffb347');
     this.keeperUp = this.bowler.spinner;                   // the keeper stands up to the spinners
-    // AI reads the ball. Each batter in the order has their own ability.
-    const diff = g.settings.difficulty;
-    const card = this.innings && this.innings.card;
-    const prof = card && card.onStrike ? batProfile(card.onStrike.position, SQUADS.away.team) : null;
-    g.aiBatter.setProfile(diff, prof);
-    g.aiBatter.aggression = clamp(this.aggressionNow() + (prof ? prof.aggr : 0) + (this.freeHit ? 0.4 : 0), 0.05, 1);
-    const plan = g.aiBatter.planDelivery(g.world.ball.clone(), g.world.time, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1), men: this.field ? this.field.read() : null });
-    const sp = setUpCall(plan);
-    if (sp) { if (sp.say) g.say(sp.say); g.ui.prompt(sp.text, 1.2, '#ffd34d'); }
+    // The batter reads it in the next frame (readBall), from the ball as it leaves your hand and at that moment, so nothing he
+    // does changes for it (he has a tenth of a second and more before he moves): a ball let go and his plan for it, in one, was
+    // the longest frame of every ball.
+    this.unread = { ball: g.world.ball.clone(), t: g.world.time, late: false }; g.eventFrame = true;
     if (this.field) { if (!this.field.delivering) this.field.beginDelivery(); this.field.released(); }
     g.aimMarker.visible = false;
     const run = this.run.enabled ? ` · run-up ${this.run.best.toFixed(1)} m/s (pace ×${this.run.paceFactor.toFixed(2)})` : '';
@@ -504,6 +499,19 @@ export class BowlingSession {
     this.ballPace = d.paceKmh;
     if (d.paceKmh > this.stats.fastest) this.stats.fastest = d.paceKmh;
     if (g.bowlCalibPending) this.calibSamples.push(d.elevDeg);
+  }
+
+  // The computer's batter reads the ball you have bowled and picks his stroke. Each batter in the order has their own ability.
+  readBall() {
+    const g = this.game, u = this.unread, diff = g.settings.difficulty;
+    this.unread = null; g.eventFrame = true;                 // (no canvas is painted in this frame: ui.js update)
+    const card = this.innings && this.innings.card;
+    const prof = card && card.onStrike ? batProfile(card.onStrike.position, SQUADS.away.team) : null;
+    g.aiBatter.setProfile(diff, prof);
+    g.aiBatter.aggression = clamp(this.aggressionNow() + (prof ? prof.aggr : 0) + (this.freeHit ? 0.4 : 0), 0.05, 1);
+    const plan = g.aiBatter.planDelivery(u.ball, u.t, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1), men: this.field ? this.field.read() : null });
+    const sp = setUpCall(plan);
+    if (sp) { if (sp.say) g.say(sp.say); g.ui.prompt(sp.text, 1.2, '#ffd34d'); }
   }
 
   callNoBall(why) {
@@ -562,7 +570,7 @@ export class BowlingSession {
       if (this.field && this.runStarted() && !this.field.delivering) this.field.beginDelivery();
       this.holdBall();
     } else if (this.state === 'live') {
-      try { this.checkLive(t); } catch (e) { this.deadOnError(e); }
+      try { if (this.unread) { if (this.unread.late) this.readBall(); else this.unread.late = true; } this.checkLive(t); } catch (e) { this.deadOnError(e); }
     } else if (this.state === 'review') {
       try {
         const flow = this.reviewFlow || this.lbw;
@@ -754,6 +762,7 @@ export class BowlingSession {
     if (this.state !== 'live' && this.state !== 'settle') return;
     if (e.type === 'bounce' && !e.batted && !this.firstBounce) {
       this.firstBounce = e.pos.clone();
+      if (this.unread) this.readBall();
       g.aiBatter.adjust(g.world.ball.clone(), g.world.time);
       // (Where it pitched, not a wide call: "wide of off" there is only a line.)
       const ln = lineName(e.pos.x).replace('wide outside off', 'well outside off');
@@ -795,7 +804,7 @@ export class BowlingSession {
     const g = this.game;
     if (this.state === 'settle') return;
     if (this.field) this.field.endDelivery();
-    this.state = 'settle';
+    this.state = 'settle'; g.eventFrame = true;
     this.timer = this.kind === 'bowlnets' ? 2.4 : 3.2;
     const outcome = { runs: 0, wide: false, wicket: null, boundary: 0 };
     if (this.hit && this.hit.dir) outcome.dir = shotAngle(this.hit.dir);      // (the wagon wheel: scoring.js shotAngle)

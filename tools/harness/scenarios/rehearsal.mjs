@@ -1,6 +1,7 @@
 // The game's hidden run while the page loads (src/game/dressRehearsal.js): what was played in it, and that it leaves nothing.
 //
 //   node tools/harness/scenarios/rehearsal.mjs [out]        two pages at once, the second without it (COLD=1)
+//   XR=1 node tools/harness/scenarios/rehearsal.mjs [out]   the same where there is a headset (the emulated one): the run is in it, and the match after it
 //
 // (STORE='{…}' for both, run.mjs: a player who has been here before.)
 //
@@ -13,18 +14,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installSmoke } from './smoke.mjs';
+import { enterHeadset } from './headset.mjs';
 
 export const width = 480, height = 270;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default async function ({ page, shot, log, errors, outDir }) {
-  const frames = +(process.env.FRAMES || 4000);
+  const frames = +(process.env.FRAMES || 4000), worn = process.env.XR === '1';
+  if (worn) await page.evaluate(() => window.__manual(true));
   const at = await page.evaluate(async () => {
     const g = window.__game, m = await import('/src/game/dressRehearsal.js');
     window.__step(2);
     const env = g.env, bat = g.batMesh.material.userData;
     return {
-      did: m.PLAYED.did, steps: m.PLAYED.steps, played: Math.round(g.loadTiming.warm.played), warm: Math.round(g.loadTiming.warm.total),
+      did: ['monitor', 'headset'].flatMap((k) => m.PLAYED[k].did.map((t) => `${k} ${t}`)), steps: m.PLAYED.monitor.steps + m.PLAYED.headset.steps, played: Math.round(g.loadTiming.warm.played), warm: Math.round(g.loadTiming.warm.total),
       left: {
         stored: Object.keys(localStorage).sort().map((k) => `${k} ${localStorage.getItem(k)}`), settings: { ...g.settings }, state: g.state, session: !!g.session, page: g.ui.menuOpen ? g.ui.page : '-',
         sides: [g.sheet && g.sheet.batting, g.lastMode, g.gameOver, g.match], view: [g.desktopView, g.desktopViews], speed: [g.timeScale, g.timeScaleTarget],
@@ -40,10 +43,11 @@ export default async function ({ page, shot, log, errors, outDir }) {
   await page.evaluate(() => window.__step(36));
   await shot('menu');
   // The match after it.
+  if (worn) await enterHeadset(page);
   await page.evaluate(() => window.__seed(1));
   await page.evaluate(installSmoke, 1);
   await page.evaluate(() => {
-    const g = window.__game, gl = g.renderer.getContext();
+    const g = window.__game, gl = g.renderer.getContext(), H = window.__headset;
     for (const n of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) gl[n] = () => {};
     { const f = gl.texSubImage2D.bind(gl); gl.texSubImage2D = (...a) => (a[a.length - 1] instanceof HTMLCanvasElement ? undefined : f(...a)); }
     Object.assign(g.settings, { overs: 1, ceremonies: 'on', replay: 'every', drs: true });
@@ -54,9 +58,9 @@ export default async function ({ page, shot, log, errors, outDir }) {
         if (k++ % 72 === 36) {
           // (a page with a choice on it: the first)
           const w = g.ui.menuOpen && g.resultInfo && g.resultInfo.choices && g.ui.menu.widgets.find((x) => x.id === 'choice0');
-          if (w) (w.onClick || w.fn || w.action)(); else if (g.session) window.__smoke.ask();
+          if (w) (w.onClick || w.fn || w.action)(); else if (H && g.ui.menuOpen && g.session && !g.session.done) g.ui.closeMenu(); else if (!H && g.session) window.__smoke.ask();
         }
-        if (g.session && !g.ui.menuOpen) window.__smoke.batControl();
+        if (H) H.frame(); else if (g.session && !g.ui.menuOpen) window.__smoke.batControl();
         window.__step(1);
         const b = g.world.ball, s = g.session, c = s && s.innings;
         if (b.active) { mix(b.pos.x); mix(b.pos.y); mix(b.pos.z); }

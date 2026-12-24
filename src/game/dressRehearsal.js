@@ -21,11 +21,12 @@ import { CrowdAudio } from '../audio/crowd.js';
 import { AudioDirector } from '../audio/director.js';
 import { Commentary } from '../audio/commentary.js';
 import { cleanBat } from '../render/objects.js';
+import { HeadsetStandIn } from './headsetStandIn.js';
 
 const STEP = CONFIG.physics.maxFrameDt;      // s: the longest step the game takes
 // Its dice: his bat meets the ball you bowl (and he is out, on a review), and yours the ball he does; lead: runs the side
 // batting first has on top. tools/harness/scenarios/rehearsal.mjs has what happened, and that nothing of it is left.
-const DICE = { first: 5, second: 17, lead: 7 };
+const DICE = { monitor: { first: 5, second: 17, lead: 7 }, headset: { first: 5, second: 37, lead: 7 } };
 // What is played: a short game with everything on.
 const SHOW = { overs: 1, difficulty: 'medium', pitch: 'balanced', time: 'day', view: 'eyes', ceremonies: 'on', replay: 'every', ownBody: true, trail: true, ballFinder: true, drs: true, sound: true, commentary: true, autoFeed: true, runUp: true, aimMarker: true, bowlByFeel: false, contactAssist: 'high' };
 const LONGEST = 900;                         // (steps: never stuck in it, whatever happens)
@@ -66,13 +67,14 @@ function swing(g) {
 }
 
 // What the last one came to: how many steps, and what happened in them (the harness and the tests read it).
-export const PLAYED = { steps: 0, did: [] };
+export const PLAYED = { monitor: { steps: 0, did: [] }, headset: { steps: 0, did: [] } };
 
 // What the game has in these is its own again after.
 const MINE = [...HEARD, 'season', 'rng', 'lastMode', 'gameOver', 'match', 'desktopView', 'desktopViews', 'waveIn'];
 
 // A step at a time (each a frame of the game: a millisecond or two, the first of its kind up to twenty).
-export function* dressRehearsal(g, dice = DICE) {
+// headset: played in one (headsetStandIn.js), not on the monitor.
+export function* dressRehearsal(g, { headset = false, dice = headset ? DICE.headset : DICE.monitor } = {}) {
   const D = g.input && g.input.desktop;
   if (!D || g.session || g.input.xr || g.state !== 'menu') return;
   const keep = { settings: { ...g.settings }, dice: g.world.rng, nx: D.nx, ny: D.ny, mine: {}, board: g.ui.boardData.lines, hud: { ...g.ui.hudData } };
@@ -82,12 +84,14 @@ export function* dressRehearsal(g, dice = DICE) {
   const state = () => (g.session ? g.session.state : null);
   // (a headset's frames while the ball is on its way to your bat: at twenty a second the swing would miss it)
   const coming = () => { const s = g.session; return !!s && !s.isBowling && s.state === 'live' && !s.hit && g.world.ball.active && g.world.ball.vel.z > 1; };
-  const frame = () => { if (g.session && !g.session.isBowling && !g.ui.menuOpen) swing(g); ms += 1000 * (coming() ? 1 / 72 : STEP); n++; g.frame(ms, null); };
+  const worn = headset ? new HeadsetStandIn(g) : null;
+  const frame = () => { if (g.session && !g.session.isBowling && !g.ui.menuOpen) swing(g); ms += 1000 * (coming() ? 1 / 72 : STEP); n++; if (worn) worn.pose(ms); g.frame(ms, worn ? worn.frame : null); };
   // until(): over; most: steps
   function* go(most, until = null, each = null) { for (let i = 0; i < most && n < LONGEST && !(until && until()); i++) { if (each) each(i); frame(); yield; } }
   const roll = (seed) => { g.rng = makeRng(seed); g.world.rng = makeRng(seed + 6); };
-  PLAYED.did.length = 0;
-  const did = (what) => PLAYED.did.push(`${n}: ${what}`);
+  const book = PLAYED[headset ? 'headset' : 'monitor'];
+  book.did.length = 0;
+  const did = (what) => book.did.push(`${n}: ${what}`);
   try {
     g.season = new Season(nowhere);
     g.desktopViews = { ...g.desktopViews };
@@ -95,6 +99,7 @@ export function* dressRehearsal(g, dice = DICE) {
     g.daylight.held = true;                                  // (the light stays as it is: another is seconds of work)
     Object.assign(g.settings, SHOW);
     try { quietly(g); } catch (e) { console.warn('rehearsal: sound', e); }
+    if (worn) { worn.on(); yield* go(3); }
     // A match of two balls, each the last of its innings: the sides come out and toss, a ball each way with its replay, the
     // change of innings, the result. Of every scene and page a few steps, then on to the next.
     let was = null, seen = 0, s = null;
@@ -118,6 +123,7 @@ export function* dressRehearsal(g, dice = DICE) {
       s.innings.legal = s.innings.ballsLimit - 1; if (seed === dice.first) s.innings.runs += dice.lead;      // (a six is not enough: level, it would go on to a super over)
       yield* go(200, () => s.state === 'live', you);
       yield* go(300, () => s.innings.log.length > 0);
+      s.innings.legal = Math.max(s.innings.legal, s.innings.ballsLimit);      // (a no-ball or a wide: over all the same)
       did(`${s.isBowling ? 'bowled' : 'batted'}, ${s.hit ? 'hit' : 'missed'}, ${s.innings.log.map((l) => l.sym)}`);
       yield* go(80, () => g.replay.active); did(g.replay.active ? 'replay' : 'no replay'); yield* go(24); g.replay.stop();
     }
@@ -126,6 +132,7 @@ export function* dressRehearsal(g, dice = DICE) {
   } finally {
     // The way back to the menu, on the stand-ins still; then everything of this game's own again.
     try { g.replay.stop(); g.actions.quit(); g.ui.prompt('', 0); g.ui.clearHints(); for (let i = 0; i < 12; i++) frame(); } catch (e) { console.warn('rehearsal: the way back', e); }
+    if (worn && worn.kept) worn.off();
     if (g.sfx !== keep.mine.sfx && g.sfx._off) g.sfx._off();
     g.rehearsing = false; g.daylight.held = false;
     for (const k in g.settings) if (!(k in keep.settings)) delete g.settings[k];
@@ -139,8 +146,8 @@ export function* dressRehearsal(g, dice = DICE) {
     g.resultInfo = null; g.pitchSeen = undefined;
     g.pickSides(); g.dressTeams();
     g.timeScale = g.timeScaleTarget = 1;
-    g.lastNow = null; PLAYED.steps = n;                      // (the page's clock from here on)
-    g.placeDesktopCamera();
+    g.lastNow = null; book.steps = n;                      // (the page's clock from here on)
+    g.placeDesktopCamera(); g.ui.placeMenu();
     g.ui.setHud(keep.hud); g.ui.setBoard(keep.board); g.ui.refresh();      // (the menu: made anew with your own book and settings)
   }
 }

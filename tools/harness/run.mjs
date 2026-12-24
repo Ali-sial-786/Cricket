@@ -103,7 +103,7 @@ await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, (rout
 // STORE='{…}': what the browser has kept of an earlier visit.
 if (process.env.STORE) await page.addInitScript((kept) => { for (const k in kept) localStorage.setItem(k, typeof kept[k] === 'string' ? kept[k] : JSON.stringify(kept[k])); }, JSON.parse(process.env.STORE));
 // COLD=1: without the game's hidden run while the page loads (src/game/dressRehearsal.js): what it is worth, and that it leaves nothing.
-if (process.env.COLD === '1') await page.route('**/src/game/dressRehearsal.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const PLAYED = { steps: 0, did: [] }; export function* dressRehearsal() {}', headers: { 'cross-origin-resource-policy': 'cross-origin' } }));
+if (process.env.COLD === '1') await page.route('**/src/game/dressRehearsal.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const PLAYED = { monitor: { steps: 0, did: [] }, headset: { steps: 0, did: [] } }; export function* dressRehearsal() {}', headers: { 'cross-origin-resource-policy': 'cross-origin' } }));
 
 if (XR) {
   await page.addInitScript({ content: fs.readFileSync(iwerFile, 'utf8') });

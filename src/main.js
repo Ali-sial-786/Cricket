@@ -22,6 +22,7 @@ import { loadSettings } from './game/settings.js';
 import { firstLight } from './game/season.js';
 import { setMirror, mirroredAt } from './game/hands.js';
 import { mirrorView } from './render/mirror.js';
+import { deskSteps } from './render/quality.js';
 
 const container = document.getElementById('app');
 const statusEl = document.getElementById('status');
@@ -48,7 +49,7 @@ HTMLCanvasElement.prototype.getContext = function (type, opts) {
 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(deskSteps(window.devicePixelRatio, window.innerWidth, window.innerHeight)[0]);      // (render/quality.js: from there down only if the graphics chip cannot keep up, perf.js desk())
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
@@ -105,6 +106,7 @@ progress(0.42, 'Dressing the players');
 await nextFrame();
 game = new Game({ renderer, scene, camera, rig, dom: renderer.domElement, env, deferPrewarm: true });
 game.sfx.make(); game.samples.preload();
+supported.then((s) => { game.xrSupported = s; });         // (before the warm-up: it plays a little in the headset too, if there is one)
 mark('game');
 progress(0.55, 'Preparing the shaders');
 await nextFrame();
@@ -117,6 +119,7 @@ HTMLCanvasElement.prototype.getContext = getContext0;
 game.prewarmMs = timing.warmup;
 game.loadTiming = timing;
 game.ready = true;
+game.perf.window(window.devicePixelRatio, window.innerWidth, window.innerHeight);
 window.__game = game; // handy for debugging in the console (and the harness: everything is loaded once it is set)
 
 game.requestXR = (kind) => { if (game.ready) xr.start(kind); };
@@ -131,7 +134,6 @@ const enter = (kind) => {
   xr.start(kind);
 };
 supported.then((s) => {
-  game.xrSupported = s;
   if (vrBtn) { vrBtn.disabled = !s.vr; vrBtn.textContent = s.vr ? 'Enter VR' : 'VR not available'; }
   if (arBtn) { arBtn.disabled = !s.ar; arBtn.textContent = s.ar ? 'Enter MR nets' : 'MR not available'; }
   setStatus(s.vr ? 'Headset ready.' : 'No WebXR headset found — desktop debug mode (see controls).');
@@ -145,8 +147,9 @@ window.addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;   // the XR runtime owns the framebuffer size
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  if (game) renderer.setPixelRatio(game.perf.window(window.devicePixelRatio, window.innerWidth, window.innerHeight));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  if (game.end && !game.viewOverride && !(game.replay && game.replay.active)) game.placeDesktopCamera();      // (the board and the field map in its corners: ui.js deskPlace)
+  if (game && game.end && !game.viewOverride && !(game.replay && game.replay.active)) game.placeDesktopCamera();      // (the board and the field map in its corners: ui.js deskPlace)
 });
 
 // One frame: the game's update, then the draw; each one's CPU time goes to the
@@ -160,6 +163,7 @@ renderer.setAnimationLoop((time, frame) => {
     setStatus('Error: ' + (e.message || e));
   }
   const t1 = performance.now();
+  if (game.perf.newRatio) { renderer.setPixelRatio(game.perf.newRatio); game.perf.newRatio = 0; }      // (a monitor's picture drawn less finely from here on: perf.js desk)
   if (game.visionActive()) game.vision.render(scene, camera);     // (vision correction: render/visionCorrect.js)
   else renderer.render(scene, camera);
   const t2 = performance.now();

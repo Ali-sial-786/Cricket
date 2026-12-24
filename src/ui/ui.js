@@ -1020,8 +1020,8 @@ export class UI {
       this.laser.position.copy(this._o);
       this.laser.lookAt(this._o.clone().add(this._d));
       this.laser.scale.set(1, 1, len);
-      this.laser.visible = true;
     }
+    this.laser.visible = !!input.xr;
     const c = input.pointerController();
     if (c && c.buttons.trigger.down && hit) this.click(hit);
   }

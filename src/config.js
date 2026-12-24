@@ -201,7 +201,7 @@ export const CONFIG = {
     framebufferScale: 1.0,   // (fixed per session: the remembered quality level picks the next session's)
     dynamicViewport: true,   // let the governor scale the drawn viewport (XRView.requestViewportScale, where the browser has it)
     // Quality governor (render/quality.js): drop when this share of frames is late for badS; climb after climbS clean.
-    governor: { dropPct: 8, badS: 0.5, climbS: 20, holdS: 2, benchmarkS: 8 },
+    governor: { dropPct: 8, badS: 0.5, climbS: 20, holdS: 2, benchmarkS: 8, topPct: 3 },     // (topPct: the faster rate is kept only with fewer late than this on the whole)
     driftWarn: 0.6,          // m your head has wandered from where play was centred (between balls): "step back to your spot",
                              // so a few steps forward per ball never add up to walking into the Quest's own boundary
   },

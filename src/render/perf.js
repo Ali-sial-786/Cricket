@@ -1,5 +1,6 @@
 // Performance control: measures every frame (render/quality.js FrameStats),
-// runs the two quality governors (graphics, processor) in the headset, turns the levers each level
+// runs the two quality governors (graphics, processor) in the headset (on a monitor its own, for how finely the
+// picture is drawn: desk()), turns the levers each level
 // names (the hooks in session.js, crowd.js, shadows.js, humanoid.js,
 // ground.js, particles.js, visionCorrect.js) and keeps the per-headset
 // level in localStorage. The game calls sample() once a frame from its
@@ -9,7 +10,7 @@
 // Console / harness: __game.perf.force('low') (or 'auto'), __game.perf.report()
 // (texture / geometry memory estimates and the current numbers).
 import { CONFIG } from '../config.js';
-import { LEVELS, CPU_LEVELS, cpuLevelFor, sharpnessScale, sharpSteps, sharpMovable, graphicsTurn, nextStart, FrameStats, Governor, fixedLevel, deviceKey, startLevel } from './quality.js';
+import { LEVELS, CPU_LEVELS, cpuLevelFor, sharpnessScale, sharpSteps, sharpMovable, graphicsTurn, nextStart, RATE_TRIAL_S, FrameStats, Governor, DeskGuard, fixedLevel, deviceKey, startLevel } from './quality.js';
 import { ShadowPool, Humanoid, ANIM_LOD } from './humanoid.js';
 import { GROUND_QUALITY } from './ground.js';
 import { SKY_QUALITY } from './sky.js';
@@ -37,11 +38,12 @@ export class PerfControl {
     const saved = loadJSON(KEY) || {};
     this.rec = saved[this.device] || {};            // { level, cpu, hz90Fail, at }
     this.remembered = this.rec.level ?? null;
-    const opt = { dropPct: G.dropPct, badS: G.badS, climbS: G.climbS, holdS: G.holdS };
+    const opt = { dropPct: G.dropPct, badS: G.badS, climbS: G.climbS, holdS: G.holdS, topPct: G.topPct };
     this.gov = new Governor({ ...opt, start: startLevel(this.rec.level, this.ua) });                                              // graphics
     this.cgov = new Governor({ ...opt, levels: CPU_LEVELS.length, start: startLevel(this.rec.cpu, this.ua, CPU_LEVELS.length) }); // processor
     // (sharpness on Auto: the drawn part of a Standard eye buffer, quality.js sharpSteps; starts every session at full)
-    this.sgov = new Governor({ ...opt, levels: 3, start: 0 }); this.sgov.setFixed(0); this.sMov = false;
+    this.sgov = new Governor({ ...opt, levels: 3, start: 0, topPct: 0 }); this.sgov.setFixed(0); this.sMov = false;
+    this.guard = new DeskGuard(); this.deskAt = 0; this.newRatio = 0;          // (a monitor's)
     this.applied = -1; this.cApplied = -1; this.sApplied = -1;
     this.setting = null;          // the settings value last read ('auto' | 'ultra' ...)
     this.sharp = null;            // the sharpness setting last read
@@ -51,6 +53,7 @@ export class PerfControl {
     this.played = 0;              // s of play this session, and how long at each level (where the next session starts)
     this.levelT = new Float64Array(LEVELS.length); this.cpuT = new Float64Array(CPU_LEVELS.length);
     this.startLv = this.gov.level;        // the graphics level this session began at
+    this.askAt = RATE_TRIAL_S; this.fell = false;      // s of play after which the faster rate is thought of; it was tried and had to go
     // What the player saw over the session's play (the menu's readout, the next session's rate):
     this.play = { frames: 0, late: 0, missed: 0, work: 0, cpuS: 0, gpuS: 0, changes: 0, hz: 0 };
     this.last = null;             // the last session's play, kept for the readout outside VR
@@ -123,6 +126,7 @@ export class PerfControl {
     // A change decided while a ball is on (applied after it, below) is waited for: the governors do not go on
     // judging frames the change has not touched yet, which would take a second step before the first was tried.
     const ss = g.session, busy = !!ss && (ss.state === 'live' || ss.state === 'runup' || ss.state === 'cue');
+    if (!inXR && g.ready) this.desk(dt, busy, !ss || this.cut > 0 || !!(g.ui && g.ui.menuOpen));
     const pending = this.applied >= 0 && this.cApplied >= 0 && this.sApplied >= 0 && (lv !== this.applied || cv !== this.cApplied || sv !== this.sApplied);
     if (!hard || this.gov.fixed >= 0) {
       // Who is late? The processor ladder when the game's own work nearly fills the period, the
@@ -131,8 +135,8 @@ export class PerfControl {
       const S = this.stats, late = S.latePct, b = S.bound, full = S.spanMs >= 900;
       const rate = Math.min(LEVELS[lv].hz, CPU_LEVELS[cv].hz);
       const gUp = lv > 0 ? LEVELS[lv - 1] : null, cUp = cv > 0 ? CPU_LEVELS[cv - 1] : null;
-      // (never up to a faster display rate inside a session: the switch is a hiccup, and a rate that
-      // then fails is another. 90 Hz is earned between sessions: quality.js nextStart)
+      // (never up to a faster display rate while there is play: the switch is a hiccup, and a rate that
+      // then fails is another. 90 Hz is earned between two games, faster(), or two sessions: quality.js nextStart)
       const gOK = !gUp || gUp.hz <= rate;
       const cOK = !cUp || (cUp.hz <= rate && this.fits(rate, 0.6));
       const g0 = lv, c0 = cv, s0 = sv;
@@ -145,8 +149,10 @@ export class PerfControl {
       // (one change at a time: whichever moved, the others wait and watch what it did)
       const hold = (G) => { G.clean = 0; G.bad = 0; G.hold = Math.max(G.hold, G.holdS); };
       if (lv !== g0) { hold(this.cgov); hold(this.sgov); }
+      if ((g0 === 0 && lv > 0) || (c0 === 0 && cv > 0)) this.fell = true;
       if (sv !== s0) { hold(this.cgov); hold(this.gov); }
       if (cv !== c0) { hold(this.gov); hold(this.sgov); }
+      if (inXR && !xm?.holdRate && (!ss || ss.done) && g.ui && g.ui.menuOpen && this.faster()) { lv = this.gov.level; cv = this.cgov.level; }
     } else { this.gov.clean = 0; this.gov.bad = 0; this.cgov.clean = 0; this.cgov.bad = 0; this.sgov.clean = 0; this.sgov.bad = 0; }
     // Re-send every lever when the session manager appears (main.js sets it after loading: the next
     // session's framebuffer scale) and when the vision pass turns on or off (it wants full viewports).
@@ -184,6 +190,16 @@ export class PerfControl {
     else if (this.panel && this.panel.mesh.visible) this.panel.mesh.visible = false;
   }
 
+  // On a monitor: how finely the picture is drawn (quality.js DeskGuard), changed between balls only -- by main.js, before the
+  // next draw: a canvas given another size is empty until something is drawn into it.
+  desk(dt, busy, paused) {
+    const v = this.guard.update(dt, this.stats, paused);
+    if (busy || v === this.deskAt || !this.deskAt) return;
+    this.deskAt = this.newRatio = v; this.stats.reset();
+  }
+  // The window as it is now (main.js, at the start and whenever its size changes) -> the pixel ratio to draw it at.
+  window(dpr, w, h) { this.newRatio = 0; return (this.deskAt = this.guard.size(dpr, w, h)); }
+
   remember(lv, cv, extra = null) {
     this.remembered = lv;
     Object.assign(this.rec, { level: lv, cpu: cv, at: Date.now() }, extra);
@@ -194,8 +210,7 @@ export class PerfControl {
 
   onXRStart() {
     this.stats.reset(); this.lastNow = null;
-    this.held = 0; this.played = 0; this.levelT.fill(0); this.cpuT.fill(0);
-    const P = this.play; P.frames = P.late = P.missed = P.work = P.cpuS = P.gpuS = P.changes = P.hz = 0;
+    this.fresh();
     this.readSetting();
     this.startLv = this.gov.level;
     this.sgov.level = 0; this.sgov.fails.fill(0); this.sApplied = -1;      // (every session starts at the full Standard size)
@@ -211,9 +226,7 @@ export class PerfControl {
     // Where the next session starts (auto): the levels this one spent most of its time at; and 90 Hz
     // next time only if this one held 72 easily (quality.js nextStart).
     if (this.gov.fixed < 0 && this.played >= 5) {
-      const typ = (T) => { let acc = 0; for (let i = 0; i < T.length; i++) { acc += T[i]; if (acc >= this.played / 2) return i; } return T.length - 1; };
-      const P = this.play, late = P.frames ? (P.late / P.frames) * 100 : 0, work = P.frames ? P.work / P.frames : 0;
-      const n = nextStart(this.rec, { s: this.played, start: this.startLv, typical: typ(this.levelT), cpu: typ(this.cpuT), latePct: late, fits90: work < 0.55 * 1000 / 90 });
+      const n = this.judged();
       this.remember(n.level ?? this.gov.level, n.cpu ?? this.cgov.level, { hz90Fail: n.hz90Fail });
       this.gov.level = Math.min(LEVELS.length - 1, Math.max(0, n.level ?? this.gov.level)); this.cgov.level = Math.min(CPU_LEVELS.length - 1, Math.max(0, n.cpu ?? this.cgov.level));
       this.applied = -1;
@@ -221,6 +234,26 @@ export class PerfControl {
     if (this.played >= 5) this.last = this.summary();
     this.held = 0; this.played = 0;
   }
+
+  // What the play since the start (of the session, or at the faster rate) says about where to go on from: quality.js nextStart.
+  judged() {
+    const typ = (T) => { let acc = 0; for (let i = 0; i < T.length; i++) { acc += T[i]; if (acc >= this.played / 2) return i; } return T.length - 1; };
+    const P = this.play, late = P.frames ? (P.late / P.frames) * 100 : 0, work = P.frames ? P.work / P.frames : 0;
+    return nextStart(this.rec, { s: this.played, start: this.startLv, typical: typ(this.levelT), cpu: typ(this.cpuT), latePct: late, fell: this.fell, fits90: work < 0.55 * 1000 / 90 });
+  }
+  // Between two games (a menu up, nothing being played), on Auto: the ones before them held 72 Hz easily, for two minutes and
+  // more, so the next is at 90 -- judged anew from here, and back to 72 between two balls if it is not as clean (Governor topPct).
+  faster() {
+    if (this.gov.fixed >= 0 || this.startLv !== 1 || this.gov.level !== 1 || this.cgov.level > 1 || this.played < this.askAt) return false;
+    const n = this.judged();
+    if (n.level !== 0) { this.askAt = this.played + 60; return false; }
+    this.last = this.summary();
+    this.gov.set(0, 'held 72 Hz easily'); this.cgov.set(0, 'held 72 Hz easily');
+    this.fresh(); this.startLv = 0;
+    return true;
+  }
+  // The play as the player sees it, counted from now.
+  fresh() { this.held = 0; this.played = 0; this.askAt = RATE_TRIAL_S; this.fell = false; this.levelT.fill(0); this.cpuT.fill(0); const P = this.play; P.frames = P.late = P.missed = P.work = P.cpuS = P.gpuS = P.changes = P.hz = 0; }
 
   // The session's play in a line a player can read out: the rate held, how much of it was late and
   // what ran out. { text, fps, hz, latePct, limit, level } (allocates: for the menu, not per frame).
