@@ -2658,6 +2658,8 @@ export class Humanoid {
     out.copy(G.o).addScaledVector(G.a, 0.06).lerp(gripPoint(), g);
     return out.applyMatrix4(this.handSpace(side));
   }
+  // From the model as it was built (m: x to his left, y up, z ahead of him) to where that bone carries it (world, into m).
+  carried(name, m) { this.update(); return m.multiplyMatrices(this.bones[name].matrixWorld, RIG.inverses[RIG.index[name]]); }
   // From the right hand's bind space (RIG.grip) to that hand in the world; for the left hand by way of its mirror image.
   handSpace(side) {
     this.update();

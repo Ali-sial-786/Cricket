@@ -689,7 +689,7 @@ export function buildStadium(root, L0) {
         if (i > 0) sweep(a0, a1, r, yb, r, yt, band, TREAD, 1, { sky: 0.85, ...ct });
         sweep(a0, a1, r, yt, r + L.depth, yt, band, TREAD, 0, ct);
         if (kind !== 'aisle' && !gw) {
-          const rs = r + L.depth - 0.14;
+          const rs = r + L.depth - 0.17;
           sweep(a0, a1, rs, yt + 0.36, rs + 0.07, yt + 0.8, 'SEATS', 1, 0, { tint: seatTintLow });
           if (!covered && !(type === 'pav' && i > 11)) addSeats(a0, a1, r + L.depth - 0.36, yt, i, blockOf(bay, 0), type === 'pav' ? 'members' : 'seat', 0.5);
         }
@@ -716,7 +716,7 @@ export function buildStadium(root, L0) {
         if (j > 0) sweep(a0, a1, r, yb, r, yt, band, TREAD, 1, { sky: 0.85, ...ct });
         sweep(a0, a1, r, yt, r + U.depth, yt, band, TREAD, 0, ct);
         if (kind !== 'aisle' && !gw) {
-          const rs = r + U.depth - 0.14;
+          const rs = r + U.depth - 0.17;
           sweep(a0, a1, rs, yt + 0.36, rs + 0.07, yt + 0.8, 'SEATS', 1, 0, { tint: seatTintUp });
           if (!covered) addSeats(a0, a1, r + U.depth - 0.36, yt, j, blockOf(bay, 1), 'seat', 0.5, j < 4);
         }
@@ -738,7 +738,7 @@ export function buildStadium(root, L0) {
     const n = Math.floor(((a1 - a0) * D * r) / pitch);
     const da = (a1 - a0) / n;
     for (let k = 0; k < n; k++) {
-      const a = (a0 + (k + 0.5) * da + (rand() - 0.5) * da * 0.18) * D, rr = r + (rand() - 0.5) * 0.06;
+      const a = (a0 + (k + 0.5) * da + (rand() - 0.5) * da * 0.18) * D, rr = r + (k % 3 - 1) * 0.06 + (rand() - 0.5) * 0.01;     // (three depths in turn: shoulders and raised arms in one plane flicker into each other)
       if (nearTV && TV.some((t) => Math.abs(a / D - t) < 1.4)) continue;
       const x = Math.sin(a) * rr, z = Math.cos(a) * rr;
       const mix = blendMix(block, a / D, row, rr);
@@ -787,7 +787,8 @@ export function buildStadium(root, L0) {
     const r = lowEndR + 0.45, n = Math.floor(((a1 - a0) * D * r) / 0.7);
     for (let k = 0; k < n; k++) {
       const a = (a0 + (k + rand()) * ((a1 - a0) / n)) * D, x = Math.sin(a) * r, z = Math.cos(a) * r;
-      spots.push({ x, y: lowEndY, z, nx: -Math.sin(a), nz: -Math.cos(a), up: 1.3, sky: skyVis(x, lowEndY + 1.33, z), block, row: 20, i: k, type: 'stand' });
+      const b = 1 + (k % 3 - 1) * 0.0007;
+      spots.push({ x: x * b, y: lowEndY, z: z * b, nx: -Math.sin(a), nz: -Math.cos(a), up: 1.3, sky: skyVis(x, lowEndY + 1.33, z), block, row: 20, i: k, type: 'stand' });
     }
   }
   // A tier-front railing: a top rail on posts (one post per piece, ~3.5 m).
@@ -876,7 +877,7 @@ export function buildStadium(root, L0) {
       const ga = a0 + 0.6 + rand() * (a1 - a0 - 1.2), gr = 86 + rand() * 13.5, size = 1 + Math.floor(rand() * 5);
       if (size > 2 && rand() < 0.35) {               // a picnic rug under them
         const rugC = [0x8e3a33, 0x3a5a86, 0xb8a46a, 0x4a6a4e, 0xcfc8b8][Math.floor(rand() * 5)], hw = (size * 0.32 + 0.3) / gr / D, hr = 0.7;
-        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.03, Math.cos(a * D) * r];
+        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.1, Math.cos(a * D) * r];
         B.quad([P(ga - hw, gr - hr), P(ga + hw, gr - hr), P(ga + hw, gr + hr), P(ga - hw, gr + hr)], [-Math.sin(ga * D) * 0.38, 0.92, -Math.cos(ga * D) * 0.38], [[0.3, vOf('PLAIN', 0.8)], [0.4, vOf('PLAIN', 0.8)], [0.4, vOf('PLAIN', 0.2)], [0.3, vOf('PLAIN', 0.2)]], { tint: T(rugC) });
       }
       if (size > 3 && rand() < 0.5) {               // and a sunshade
@@ -909,7 +910,7 @@ export function buildStadium(root, L0) {
       for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push([a0 + 2 + (a1 - a0 - 5) * t, 85.2 + 15.6 * t]); }
       for (let k = 0; k < 10; k++) {
         const [aa, ra] = pts[k], [ab, rb] = pts[k + 1], w = 0.85 / ((ra + rb) / 2) / D;
-        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.04, Math.cos(a * D) * r];
+        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.06, Math.cos(a * D) * r];
         B.quad([P(aa - w, ra), P(aa + w, ra), P(ab + w, rb), P(ab - w, rb)], [-Math.sin(aa * D) * 0.38, 0.92, -Math.cos(aa * D) * 0.38], [[0.1, vOf('GRASS', 0.9)], [0.2, vOf('GRASS', 0.9)], [0.2, vOf('GRASS', 0.1)], [0.1, vOf('GRASS', 0.1)]], { tint: T(0xc9b893) });
       }
     }
@@ -984,7 +985,7 @@ export function buildStadium(root, L0) {
       prev = r;
     }
     B.beam(P(ROOF.rB - 0.5, ROOF.yB - 0.25), P(ROOF.rF + 0.6, ROOF.yF - 0.25), 0.35, { tint: T(0xb4bcc6), h: 0.5, sky: 3.0 });
-    B.beam(P(ROOF.rB + 0.3, 0), P(ROOF.rB + 0.3, ROOF.yB + t), 0.7, { tint: C.steel });
+    B.beam(P(ROOF.rB + 0.5, 0), P(ROOF.rB + 0.5, ROOF.yB + t), 0.7, { tint: C.steel });       // (outside the cladding)
   }
   function flagpole(aDeg, r, y, h) {
     const A = aDeg * D, x = Math.sin(A) * r, z = Math.cos(A) * r;
@@ -1028,9 +1029,9 @@ export function buildStadium(root, L0) {
     face(bx, -zb, fx, -zf, lowEndY, 20.7, 'PAV', { tint: C.cream, uScale: 24 });
     // Balconies (slab, parapet, its top, the pillars under).
     for (const y of [11.4, 15.6]) {
-      B.box([fx - 0.85, y - 0.12, 0], [1.7, 0.24, zf * 2 - 0.2], { tint: C.white });
-      B.box([fx - 1.68, y + 0.5, 0], [0.12, 1.0, zf * 2 - 0.2], { tint: C.white });
-      for (let z = -zf + 1; z <= zf - 1; z += 4.2) B.box([fx - 1.6, y - 2.2, z], [0.22, 4.1, 0.22], { tint: C.white });
+      B.box([fx - 0.82, y - 0.12, 0], [1.64, 0.24, zf * 2 - 0.3], { tint: C.white });
+      B.box([fx - 1.68, y + 0.38, 0], [0.12, 1.24, zf * 2 - 0.2], { tint: C.white });       // (down over the slab's edge)
+      for (let z = -zf + 1; z <= zf - 1; z += 4.2) B.box([fx - 1.42, y - 2.2, z], [0.22, 4.1, 0.22], { tint: C.white });
       addBalcony(fx - 1.05, y, zf - 1);
     }
     // Roof: front and back slopes, gable ends; pediment, clock, cupola, flags.
@@ -1057,7 +1058,7 @@ export function buildStadium(root, L0) {
     B.box([fx - 0.95, 22.1, 0.28], [0.05, 0.08, 0.6], { tint: C.dark });
     // Cupola on the ridge.
     B.geom(new THREE.CylinderGeometry(1.6, 1.8, 3.4, 8), m.makeTranslation(rx, ridge + 1.4, 0), { tint: C.white });
-    B.geom(new THREE.CylinderGeometry(1.62, 1.62, 1.2, 8, 1, true), m.makeTranslation(rx, ridge + 1.8, 0), { tint: C.dark, sky: 0.6 });
+    B.geom(new THREE.CylinderGeometry(1.76, 1.83, 1.2, 8, 1, true), m.makeTranslation(rx, ridge + 1.8, 0), { tint: C.dark, sky: 0.6 });
     B.geom(new THREE.SphereGeometry(1.9, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), m.makeTranslation(rx, ridge + 3.1, 0), { tint: C.green });
     pavFlag(rx, ridge + 4.9, 0, 6);
     for (const sz of [-1, 1]) pavFlag(fx - 0.3, eave + 0.2, sz * (zf - 0.6), 4.5);
@@ -1141,8 +1142,9 @@ export function buildStadium(root, L0) {
     fr.updateMatrixWorld(true);
     const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(fr.matrixWorld).toArray();
     B.box(at(0, 0, 0), [26.8, 11.8, 1.2], { quat: fr.quaternion, tint: T(0x1b1f26) });
-    for (const [x, y, w, h] of [[0, 5.75, 26.6, 0.18], [0, -5.75, 26.6, 0.18], [13.25, 0, 0.18, 11.5], [-13.25, 0, 0.18, 11.5]])
-      B.box(at(x, y, 0.62), [w, h, 0.06], { quat: fr.quaternion, tint: T(0xd6e4ff), emit: 1.4, fixed: [1, 1] });
+    // (the lit rim: wide and soft enough to cover a pixel and a half from the middle -- thinner and brighter, it crawls)
+    for (const [x, y, w, h] of [[0, 5.75, 26.8, 0.3], [0, -5.75, 26.8, 0.3], [13.25, 0, 0.3, 11.2], [-13.25, 0, 0.3, 11.2]])
+      B.box(at(x, y, 0.63), [w, h, 0.08], { quat: fr.quaternion, tint: T(0x7f96c8), emit: 0.9, fixed: [1, 1] });
     B.box(at(0, 6.3, -0.3), [27.4, 0.8, 1.9], { quat: fr.quaternion, tint: T(0x2b3038) });
     B.box(at(0, -6.3, -0.3), [27.4, 0.8, 1.9], { quat: fr.quaternion, tint: T(0x2b3038) });
     const rb = BOWL.outerR + 1.6, sa = Math.sin(a), ca = Math.cos(a), t = new THREE.Vector3(ca, 0, -sa);
@@ -1223,7 +1225,7 @@ export function buildStadium(root, L0) {
     }
     // Banners on the lower tier front in a few bays.
     for (const ad of [124, 151, 157, 205, 232, 287, 296, 334, 62]) {
-      const w = 4.5, A0 = ad * D, A1 = (ad + (w / BOWL.wallR) / D) * D, r = BOWL.wallR - 0.03, k = Math.floor(rand() * 8);
+      const w = 4.5, A0 = ad * D, A1 = (ad + (w / BOWL.wallR) / D) * D, r = BOWL.wallR - 0.12, k = Math.floor(rand() * 8);      // (clear of the wall: nearer, the two flicker from across the ground)
       const P = (a, y) => [Math.sin(a) * r, y, Math.cos(a) * r], N = (a) => [-Math.sin(a), 0, -Math.cos(a)];
       B.quad([P(A0, 0.95), P(A1, 0.95), P(A1, 2.05), P(A0, 2.05)], [N(A0), N(A1), N(A1), N(A0)], [[(k + 1) / 8 - 0.004, vOf('BANNER', 0.95)], [k / 8 + 0.004, vOf('BANNER', 0.95)], [k / 8 + 0.004, vOf('BANNER', 0.05)], [(k + 1) / 8 - 0.004, vOf('BANNER', 0.05)]], {});
     }
@@ -1314,9 +1316,15 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
       uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; uniform float uBright; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
       uniform sampler2D uMsgMap; uniform vec3 uMsg; uniform vec3 uMsgA; uniform vec3 uMsgB;     // (uMsg: which message, how far it has run round, how far it has rolled up over the ads)
       void main() {
+        // The near design's last mip and the far design's first (ledAtlas) blend over a whole doubling of the distance, one
+        // ad's words through the other's: over from the one to the other within a fifth of it instead (lod: as the filter
+        // picks it, four samples along the longer way).
+        vec2 tx = dFdx(vUv) * vec2(2048.0, 1024.0), ty = dFdy(vUv) * vec2(2048.0, 1024.0);
+        float lx = dot(tx, tx), ly = dot(ty, ty), lod = 0.5 * log2(max(max(min(lx, ly), max(lx, ly) / 16.0), 1e-6));
+        lod = lod > 1.0 && lod < 2.0 ? 1.0 + smoothstep(0.4, 0.6, lod - 1.0) - lod : 0.0;
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
         // (vScr 2: a lit window: warm, its lamps up by the ceiling, the room and the people in it darker below)
-        vec3 c = vB < 0.0 ? uDark : vScr > 1.5 ? mix(vec3(0.16, 0.075, 0.026), vec3(1.0, 0.62, 0.27), vUv.y * vUv.y) * min(vB, 1.0) : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * (vB * uBright);
+        vec3 c = vB < 0.0 ? uDark : vScr > 1.5 ? mix(vec3(0.16, 0.075, 0.026), vec3(1.0, 0.62, 0.27), vUv.y * vUv.y) * min(vB, 1.0) : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv, lod).rgb * (vB * uBright);
         if (uMsg.z > 0.0 && vScr < 0.5 && vB > 0.0) {
           float up = fract(vUv.y * 8.0), a = uMsg.y - vAng * ${(MSG_N / (2 * Math.PI)).toFixed(4)}, odd = mod(floor(a), 2.0);
           float ink = texture2D(uMsgMap, vec2(a, 1.0 - (uMsg.x + 1.0 - up) / ${MESSAGES.length}.0)).r;

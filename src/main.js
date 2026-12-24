@@ -63,7 +63,9 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.matrixAutoUpdate = false;            // (never moves: else it forces every world matrix every frame, render/drawCost.js)
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.03, 700);
+// (near: as far out as your own helmet's grille lets it, 6.5 cm: what the depth buffer can tell apart far away grows with it, and
+// what it cannot flickers -- tools/harness/scenarios/depth.mjs)
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 700);
 const rig = new THREE.Group();
 rig.name = 'playerRig';
 rig.add(camera);

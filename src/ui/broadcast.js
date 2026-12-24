@@ -382,9 +382,9 @@ export function drawBigScreen(g, W, H, { lines = [], st = null, title = '', stin
   runs(g, [[st.overs, 800, 84, C.text], [`/${st.oversLimit}`, 700, 44, C.text3, 10]], ox, y0 + 98, bx - ox - 16);
   rr(g, bx, y0 + 6, boxW, h0 - 12, 16); g.fillStyle = 'rgba(255,255,255,0.08)'; g.fill();
   if (st.target != null) {
-    caps(g, 'NEED', bx + boxW / 2, y0 + 30, 28, C.text3, { align: 'center' });
-    fit(g, String(st.need), bx + boxW / 2, y0 + 84, boxW - 20, 900, 76, 50, C.accentHi, 'center', N);
-    fit(g, `OFF ${st.ballsLeft}`, bx + boxW / 2, y0 + 122, boxW - 20, 800, 30, 24, C.text2, 'center', N);
+    caps(g, 'NEED', bx + boxW / 2, y0 + 27, 28, C.text3, { align: 'center' });
+    fit(g, String(st.need), bx + boxW / 2, y0 + 75, boxW - 20, 900, 70, 50, C.accentHi, 'center', N);
+    fit(g, `OFF ${st.ballsLeft}`, bx + boxW / 2, y0 + 121, boxW - 20, 800, 30, 24, C.text2, 'center', N);
   } else {
     caps(g, 'RUN RATE', bx + boxW / 2, y0 + 32, 28, C.text3, { align: 'center' });
     fit(g, st.crr.toFixed(2), bx + boxW / 2, y0 + 96, boxW - 20, 900, 72, 48, C.text, 'center', N);

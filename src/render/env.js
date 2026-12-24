@@ -158,7 +158,11 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
     if (dir > 0) face.rotateY(Math.PI);                       // face the pitch
     faces.push(face.translate(0, SB + SH / 2, z));
     const back = z + dir * 0.18;                              // behind the face
-    ss.push(part(new THREE.BoxGeometry(SW, SH, 0.3), 0x3a4049, [0, SB + SH / 2, back]));
+    // (open toward the pitch: that side of it lay 3 cm behind the face, which from the far, high cameras is
+    // nearer than the depth buffer can tell apart -- half the face went dark and flickered)
+    const slab = new THREE.BoxGeometry(SW, SH, 0.3), I = Array.from(slab.index.array);
+    I.splice(dir > 0 ? 30 : 24, 6); slab.setIndex(I);
+    ss.push(part(slab, 0x3a4049, [0, SB + SH / 2, back]));
     // Frame: top, bottom and side rails, standing a little proud of the face.
     const fz = z - dir * 0.06, rail = 0x9ba3ac;
     ss.push(part(new THREE.BoxGeometry(SW + 0.7, 0.4, 0.26), rail, [0, SB + SH + 0.14, fz]));
@@ -166,9 +170,9 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
     for (const sx of [-1, 1]) ss.push(part(new THREE.BoxGeometry(0.36, SH + 0.7, 0.26), rail, [sx * (SW / 2 + 0.17), SB + SH / 2, fz]));
     // Its shadow on the turf: a dark band at its foot, darkest right under it (it stands in it).
     ss.push(part(new THREE.BoxGeometry(SW + 1.6, 0.02, 1.4), 0x26331f, [0, 0.012, z - dir * 0.55]));
-    ss.push(part(new THREE.BoxGeometry(SW + 3.0, 0.02, 1.2), 0x33452a, [0, 0.01, z - dir * 1.6]));
+    ss.push(part(new THREE.BoxGeometry(SW + 3.0, 0.02, 0.95), 0x33452a, [0, 0.01, z - dir * 1.725]));      // (side by side, not one on the other)
     // A cap along the top.
-    ss.push(part(new THREE.BoxGeometry(SW + 0.8, 0.12, 0.9), 0x2b3038, [0, SB + SH + 0.3, back]));
+    ss.push(part(new THREE.BoxGeometry(SW + 0.8, 0.12, 0.9), 0x2b3038, [0, SB + SH + 0.4, back]));
     // Posts, back braces and wheeled bogies.
     for (const x of [-12.4, -6.2, 0, 6.2, 12.4]) {
       ss.push(part(new THREE.BoxGeometry(0.22, SB + SH + 0.4, 0.22), 0x6b737d, [x, (SB + SH + 0.4) / 2, back + dir * 0.28]));

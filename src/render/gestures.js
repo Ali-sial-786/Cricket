@@ -8,6 +8,7 @@
 //   reactionFor(mood, seed, n) which way this man reacts to it (pure)
 //   idleGesture(seed, slot)   what he does with his hands between balls (pure)
 //   poseArms(h, fwd, kind, w, t, S)  the hands where the gesture puts them (IK), by weight w
+//   restAt / restTurn         a hand resting on him: on his hip, behind his back, in front of his belt, on his thigh
 //   lookSteady(h, target, amt, dt, S) Humanoid.lookAt, turning no faster than a neck does
 //
 // Gestures are drawn over whatever the body is already doing (idle, walk):
@@ -98,6 +99,40 @@ const ARMS = ['shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR'];
 const _l = new THREE.Vector3(), _u = new THREE.Vector3(0, 1, 0), _t = new THREE.Vector3(), _p = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion();
 export function gestureStore() { return { q: ARMS.map(() => new THREE.Quaternion()), n: null, h: null, nOk: false }; }
 
+// Where a hand rests on him, by the bone that carries the place ('hip': that side's thigh): the left wrist (m, on the
+// model as it was built: x to his left, y up, z ahead), the way its fingers point, the way its palm faces; the right hand
+// mirrored. So the hand lies on his cloth however he stands, not in it (the joint the hips hang on is near his back: his
+// seat is 3 cm behind it, his belt 23 cm in front). behind, front: two hands held together, one in the other, the left
+// a hand's thickness further forward (the kit shader cups them: CUP); hips: round the hip bone, the fingers forward; wipe, knees:
+// down the front of the thigh.
+const REST = {
+  behind: ['hips', 0.075, 1.007, -0.154, -0.8, -0.6, 0, 0, 0, -1],
+  front: ['hips', 0.075, 0.987, 0.246, -0.8, -0.6, 0.12, 0, 0, -1],
+  hips: ['hips', 0.222, 1.035, -0.02, -0.18, -0.38, 0.905, -0.945, 0, -0.324],
+  wipe: ['hip', 0.14, 0.86, 0.195, 0, -0.99, 0.08, 0, 0, -1],
+  knees: ['hip', 0.155, 0.68, 0.165, 0, -0.99, 0.08, 0, 0, -1],
+};
+const _rm = new THREE.Matrix4(), _ca = new THREE.Vector3(), _cn = new THREE.Vector3(), _cq = new THREE.Quaternion();
+const carried = (h, side, R) => h.carried(R[0] === 'hip' ? nm('hip', side) : R[0], _rm);
+// restAt: that wrist's place (world, into out), `up` m higher on him.
+export function restAt(h, side, what, up, out) {
+  const R = REST[what], sg = side === 'L' ? 1 : -1, pair = what === 'behind' || what === 'front';
+  return out.set(sg * R[1], R[2] + up, R[3] + (pair ? sg * 0.02 : 0)).applyMatrix4(carried(h, side, R));
+}
+// (A model's fingers droop some 6 cm toward the palm at rest: a flat hand's line is laid so much off the cloth.)
+// restTurn, once the arm is there: the hand turned to lie so, by weight w (0: as the forearm left it); on its way round
+// his side (round 0..1) the fingers hang and the palm faces him.
+export function restTurn(h, side, what, w = 1, round = 0) {
+  if (w <= 0.001) return;
+  const R = REST[what], sg = side === 'L' ? 1 : -1, m = carried(h, side, R), n = nm('hand', side), k = 1 - round;
+  _ca.set(sg * R[4] * k, R[5] * k - round, R[6] * k).transformDirection(m);
+  _cn.set(sg * (R[7] * k - round), R[8] * k, R[9] * k).transformDirection(m);
+  _cn.addScaledVector(_ca, -_cn.dot(_ca)).normalize();
+  h.handTurn(side, _ca, _cn, _cq);
+  if (w < 1) { h.update(); _cq.slerp(h.bones[n].getWorldQuaternion(_q), 1 - w); }
+  h.setWorldQuat(n, _cq);
+}
+
 // Arms (and a little of the trunk and head) into gesture `kind` over the pose
 // on the figure, by weight w. fwd: the figure's forward (world, unit). t: s (for
 // anything that moves: a clap, a fist pump).
@@ -116,10 +151,10 @@ export function poseArms(h, fwd, kind, w, t, S) {
     const sg = side === 'L' ? 1 : -1;
     const sh = h.worldPos(nm('shoulder', side), _b);
     if (kind === 'hips') {
-      h.worldPos(nm('hip', side), _t).addScaledVector(_l, sg * 0.07 * sc).addScaledVector(_u, 0.1 * sc).addScaledVector(fwd, -0.01);
+      restAt(h, side, kind, 0, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.7).addScaledVector(fwd, -0.35).addScaledVector(_u, -0.2);
     } else if (kind === 'behind') {
-      h.worldPos('hips', _t).addScaledVector(fwd, -0.2 * sc).addScaledVector(_l, sg * 0.03).addScaledVector(_u, 0.05 * sc);
+      restAt(h, side, kind, 0, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(fwd, -0.2);
     } else if (kind === 'head') {
       h.worldPos('head', _t).addScaledVector(_u, 0.13 * sc).addScaledVector(_l, sg * 0.06 * sc).addScaledVector(fwd, 0.01);
@@ -130,10 +165,10 @@ export function poseArms(h, fwd, kind, w, t, S) {
       _p.copy(sh).addScaledVector(_l, sg * 0.45).addScaledVector(_u, -0.6);
     } else if (kind === 'wipe') {
       const rub = 0.05 * Math.sin(t * 9 + (side === 'L' ? 0 : 2));
-      h.worldPos(nm('hip', side), _t).addScaledVector(fwd, 0.13 * sc).addScaledVector(_u, (-0.12 + rub) * sc).addScaledVector(_l, sg * 0.03);
+      restAt(h, side, kind, rub, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(fwd, -0.2).addScaledVector(_u, -0.3);
     } else if (kind === 'knees') {
-      h.worldPos(nm('knee', side), _t).addScaledVector(_u, 0.08 * sc).addScaledVector(fwd, 0.05);
+      restAt(h, side, kind, 0, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(_u, -0.2);
     } else if (kind === 'arms') {
       const pump = 0.06 * Math.sin(t * 10 + (side === 'L' ? 0 : 1.3));
@@ -167,6 +202,7 @@ export function poseArms(h, fwd, kind, w, t, S) {
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(_u, -0.5).addScaledVector(fwd, 0.1);
     } else return;
     h.ikArm(side, _t, _p);
+    if (REST[kind]) restTurn(h, side, kind);
   }
   if (w < 1) for (let i = 0; i < 6; i++) { _q.copy(B[ARMS[i]].quaternion); B[ARMS[i]].quaternion.copy(S.q[i]).slerp(_q, w); }
 }
