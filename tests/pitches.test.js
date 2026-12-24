@@ -8,7 +8,7 @@ import { BallState } from '../src/physics/ball.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import { machineDelivery } from '../src/physics/bowlingMachine.js';
 import { predict, crossingAtZ } from '../src/physics/trajectory.js';
-import { PITCHES, PITCH_KEYS, DAYS, layPitch, layFor, pitchFor, pitchLine, strip, wearOf, lengthOn, lineOn } from '../src/game/pitches.js';
+import { PITCHES, PITCH_KEYS, DAYS, layPitch, layFor, pitchFor, pitchLine, pitchLook, strip, wearOf, lengthOn, lineOn } from '../src/game/pitches.js';
 import { newCup, pitchOf } from '../src/game/cup.js';
 import { AIBowler, BOWLER_TYPES } from '../src/game/aiBowler.js';
 
@@ -91,6 +91,19 @@ test('the bowlers use it: a bouncer about head high on any pitch, a spinner who 
   // (the same bowler, the same dice)
   const line = (k, w) => { layPitch(k, w); const b = new AIBowler('medium', makeRng(4)); let s = 0, n = 0; for (let i = 0; i < 300; i++) { const d = b.next({ legal: i % 30, ballsLimit: 30, ballsLeft: 30 - (i % 30), log: [] }); if (d.spinType === 'off') { s += d.line; n++; } } return s / n; };
   assert.ok(line('dry', 1) > line('balanced', 0) + 0.04);
+});
+
+test('each looks like what it is: grass on the green one, open cracks and dust on the dry one, all of it growing with use', () => {
+  const L = (k, w = 0) => pitchLook(k, w);
+  // (the good one, new, is the picture as it is painted)
+  assert.deepEqual(L('balanced'), { grass: 0, cracks: 1, dust: 0, shine: 0, clay: [1, 1, 1] }); assert.deepEqual(L('nonsense'), L('balanced'));
+  const seen = new Set(PITCH_KEYS.map((k) => JSON.stringify(L(k)))); assert.equal(seen.size, PITCH_KEYS.length);
+  for (const k of PITCH_KEYS) {
+    for (const w of [0, 0.5, 1]) for (const v of [L(k, w).grass, L(k, w).dust, L(k, w).shine]) assert.ok(v >= 0 && v <= 1, k);
+    assert.ok(L(k, 1).cracks > L(k).cracks, `${k} cracks`); assert.ok(L(k, 1).grass <= L(k).grass && L(k, 1).dust >= L(k).dust, k); assert.deepEqual(L(k, 2), L(k, 1));
+    if (k !== 'green') assert.ok(L('green', 1).grass > 2 * L(k).grass); if (k !== 'dry') { assert.ok(L('dry').cracks > L(k, 1).cracks); assert.ok(L('dry').dust > L(k, 1).dust); }
+    if (k !== 'hard') assert.equal(L(k).shine, 0);
+  }
 });
 
 test('a captain knows a pitch: first use of a dry or a slow one, a bowl on a green one', () => {

@@ -30,6 +30,20 @@ export const PITCHES = {
     pace: 1.15, spin: 1.25, late: [1.3, 1.45], go: -0.06, par: 0.9, bat: 0.75 },
 };
 export const PITCH_KEYS = Object.keys(PITCHES);
+// What each looks like (render/ground.js draws it, from the good pitch's own picture): how much live grass is left on it, how far
+// its cracks have opened (1: the good pitch's, new), loose dust, the shine of a rolled hard one, and the clay's colour against the
+// good one's. A number, or a pair [new, worn] as above.
+const LOOKS = {
+  balanced: { grass: 0, cracks: [1, 1.5], dust: [0, 0.18], shine: 0, clay: [1, 1, 1] },
+  green: { grass: [1, 0.62], cracks: [0.3, 0.6], dust: 0, shine: 0, clay: [0.96, 1, 0.93] },
+  hard: { grass: [0.1, 0], cracks: [0.55, 0.9], dust: 0, shine: [1, 0.8], clay: [1.1, 1.12, 1.2] },
+  dry: { grass: 0, cracks: [2.2, 3.4], dust: [0.45, 1], shine: 0, clay: [1.06, 0.93, 0.78] },
+  slow: { grass: [0.2, 0.1], cracks: [0.5, 0.8], dust: 0, shine: 0, clay: [0.74, 0.71, 0.66] },
+};
+export function pitchLook(key, wear = 0) {
+  const l = LOOKS[key] || LOOKS.balanced, w = clamp(wear, 0, 1), at = (v) => (Array.isArray(v) ? v[0] + (v[1] - v[0]) * w : v);
+  return { grass: at(l.grass), cracks: at(l.cracks), dust: at(l.dust), shine: at(l.shine), clay: l.clay };
+}
 // What Settings goes through, and the order the games go through when it is left to the day.
 export const PITCH_PICKS = ['surprise', ...PITCH_KEYS], DAYS = ['balanced', 'hard', 'dry', 'green', 'slow'];
 export function pitchFor(pick, n = 0) { return PITCHES[pick] ? pick : DAYS[((n % DAYS.length) + DAYS.length) % DAYS.length]; }

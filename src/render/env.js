@@ -230,7 +230,10 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
     update(dt, t) {
       bowl.update(t);
       skyView.update(t);
+      field.update(dt);
     },
+    // What kind of pitch it is, as it looks (game/pitches.js pitchLook). now: at once.
+    setPitch: (look, now) => field.setPitch(look, now),
     // The crowd's visual reaction (game.crowdReact): boundaries spread from where the ball went.
     crowdReact(kind, strength, ballPos) {
       const ang = ballPos && Math.hypot(ballPos.x, ballPos.z - CZ) > 40 ? Math.atan2(ballPos.x, ballPos.z - CZ) : null;

@@ -40,6 +40,8 @@ const netsTime = (game) => (GAME_TIMES[game.settings.time] ? game.settings.time 
 export const lightOf = (session) => (session.time ? lightAt(session.time, session.late) : null);
 // The light of the next game, as far as is known: yours in the cup while you look at the cup's page.
 export const nextLight = (game) => lightAt(hour(game, game.ui.page === 'cup' && game.season.cupGame() ? timeOf(game.season.cup) : null));
+// And its pitch: what you have in front of you in the menu.
+export const nextPitch = (game) => (game.ui.page === 'cup' && game.season.cupGame() ? pitchOf(game.season.cup) : today(game));
 // Settings: another time of day picked. It is seen at once, also in a game (left to the day again: that goes on as it is).
 export function timePicked(game) {
   const s = game.session, M = game.match, pick = GAME_TIMES[game.settings.time] ? game.settings.time : null;

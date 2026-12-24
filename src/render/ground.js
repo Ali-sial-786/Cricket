@@ -676,17 +676,41 @@ const TURF_FRAG = /* glsl */`
 const PITCH_FRAG = /* glsl */`
   uniform vec4 uCrease;   // batting stumps z, bowling stumps z, popping offset, half line width
   uniform vec4 uCreaseX;  // return crease x, popping half length, wide line x, pitch middle z
+  uniform vec4 uLook;     // what kind of pitch it is (game/pitches.js pitchLook): grass left on, cracks, dust, shine
+  uniform vec3 uClay;     // its clay's colour, against the map's
   float band(float c, float h, float f) { return clamp((c + h) / f + 0.5, 0.0, 1.0) - clamp((c - h) / f + 0.5, 0.0, 1.0); }
   void main() {
     vec4 m = texture2D(uMap, vUv);
     vec4 dt = uDetOn > 0.5 ? texture2D(uDetail, vDUv) : vec4(0.5);
+    // (dug clay: the holes' floors ~0.13-0.2 in the map, linear; the clay and its scuffs above 0.3)
+    float dug = smoothstep(0.3, 0.2, m.g) * (1.0 - m.a), clay = 1.0 - m.a;
+    float ends = min(abs(vWorld.z - uCrease.x), abs(vWorld.z - uCrease.y));
+    m.rgb *= mix(vec3(1.0), uClay, clay);
+    // The grass left on it: a thin cover, thicker and thinner in patches (the clay's own, and the whitewash's, larger), straw between
+    // the blades, worn off where feet have been.
+    if (uLook.x > 0.0) {
+      float tread = smoothstep(4.4, 1.4, ends) * (1.0 - smoothstep(0.7, 1.35, abs(vWorld.x)));
+      float cover = uLook.x * clay * (1.0 - dug) * (1.0 - 0.55 * tread) * clamp(0.86 + (m.g - 0.47) * 1.5 + (dt.b - 0.88) * 0.9 + (dt.r - 0.5) * 0.7, 0.0, 1.0);
+      m.rgb = mix(m.rgb, vec3(0.205, 0.352, 0.086), cover * 0.86);
+      m.a = max(m.a, cover);
+    }
     float d = mix(dt.g, dt.r, m.a) - 0.5;
     vec3 alb = m.rgb * (1.0 + d * mix(vec3(0.55, 0.58, 0.62), vec3(0.62, 0.52, 0.30), m.a));
+    // Loose dust: paler clay, in drifts.
+    if (uLook.z > 0.0) alb = mix(alb, uClay * vec3(0.72, 0.6, 0.41), uLook.z * clay * (1.0 - dug) * 0.55 * smoothstep(0.55, 1.0, dt.b + d * 0.4));
     // Cracks: densest where the pitch is worn (the batter's crease and a good length, within ~9 m of
     // either set of stumps), few in the middle, fading out toward the strip's edges and under grass.
-    float ends = min(abs(vWorld.z - uCrease.x), abs(vWorld.z - uCrease.y));
-    float worn = (0.22 + 0.78 * smoothstep(10.5, 2.0, ends)) * (1.0 - smoothstep(0.75, 1.4, abs(vWorld.x))) * (1.0 - m.a);
-    alb *= 1.0 + (dt.a - 0.5) * 1.2 * worn;
+    float worn = (0.22 + 0.78 * smoothstep(10.5, 2.0, ends)) * (1.0 - smoothstep(0.75, 1.4, abs(vWorld.x))) * (1.0 - m.a), ck = (dt.a - 0.5) * 1.2 * uLook.y;
+    if (uLook.y > 1.6) {
+      // A drying pitch opens up from end to end, and long wide cracks run through it: the same ones three times the size, turned,
+      // from another part of the tile (one more fetch, on a dry pitch alone).
+      float open = min(1.0, (uLook.y - 1.6) * 0.7);
+      worn = max(worn, open * (1.0 - smoothstep(1.1, 1.5, abs(vWorld.x))) * (1.0 - m.a) * 0.8);
+      ck += (texture2D(uDetail, mat2(0.27, -0.19, 0.19, 0.27) * vDUv + 0.37).a - 0.5) * 2.6 * open;
+    }
+    alb *= 1.0 + clamp(ck, -0.8, 0.16) * worn;
+    // Rolled hard, it shines where you look along it.
+    if (uLook.w > 0.0) { float gz = 1.0 - normalize(cameraPosition - vWorld).y; gz *= gz; alb += uLook.w * clay * gz * gz * vec3(0.13, 0.125, 0.115); }
     // Creases, in the end's own frame: s runs from the stumps toward the middle.
     vec2 p = vWorld.xz;
     bool bat = p.y > uCreaseX.w;
@@ -700,7 +724,6 @@ const PITCH_FRAG = /* glsl */`
     // The paint is a hand-rolled whitewash on a used pitch: its edges a little ragged (the clay grain
     // under it), thin in patches (dt.b), and gone where the clay is dug - the bowlers' foot holes on the
     // popping crease, the batters' scuffs where they take guard (the map's darker, warmer dug clay).
-    float dug = smoothstep(0.3, 0.2, m.g) * (1.0 - m.a);       // (linear: the holes' floors ~0.13-0.2, the clay and its scuffs above 0.3)
     alb = mix(alb, vec3(0.86, 0.86, 0.84) * (0.8 + 0.2 * dt.b), ln * (0.75 + 0.25 * dt.b) * (1.0 - dug) * smoothstep(0.18, 0.45, dt.b + (dt.g - 0.5) * 0.6));
 `;
 
@@ -738,13 +761,15 @@ export function buildGround(stadium, pitchGroup, L0) {
   ground.name = 'turf';
   stadium.add(ground);
 
-  // Pitch (strip + square-grass border), a hair above the turf.
+  // Pitch (strip + square-grass border), a hair above the turf. (look, clay: what kind it is, going over to toLook, toClay)
+  const look = new THREE.Vector4(0, 1, 0, 0), clay = new THREE.Vector3(1, 1, 1), toLook = look.clone(), toClay = clay.clone();
   const pGeo = new THREE.PlaneGeometry(PM_HALF_W * 2, PM_Z1 - PM_Z0, 1, 8);
   pGeo.rotateX(-Math.PI / 2);
   pGeo.deleteAttribute('uv'); pGeo.deleteAttribute('normal');
   const pitchMat = surfaceMaterial(pitchMap, detail, -PM_HALF_W, PM_Z0, PM_HALF_W * 2, PM_Z1 - PM_Z0, irr, {
     uCrease: { value: new THREE.Vector4(PITCH.battingStumpsZ, PITCH.bowlingStumpsZ, PITCH.poppingOffset, 0.025) },
     uCreaseX: { value: new THREE.Vector4(PITCH.returnCreaseX, PITCH.poppingHalfLength, PITCH.wideLineX, CZ) },
+    uLook: { value: look }, uClay: { value: clay },
   }, PITCH_FRAG, false);          // (no fog: the pitch is never 140 m from a camera, where the haze starts)
   pitchMat.polygonOffset = true; pitchMat.polygonOffsetFactor = -1; pitchMat.polygonOffsetUnits = -2;
   const pitchMesh = new THREE.Mesh(pGeo, pitchMat);
@@ -792,6 +817,12 @@ export function buildGround(stadium, pitchGroup, L0) {
     // Another light (env.js): the ground repainted for it, a step at a time, out of sight; then shown.
     prepare: (L) => paintMacro(mc, L),
     show(L) { light(L); macro.needsUpdate = true; },
+    // Another pitch (game/pitches.js pitchLook), or the same a ball older: it goes over to it in about a second.
+    setPitch(l, now = false) {
+      toLook.set(l.grass, l.cracks, l.dust, l.shine); toClay.set(...l.clay);
+      if (now) { look.copy(toLook); clay.copy(toClay); }
+    },
+    update(dt) { if (!look.equals(toLook) || !clay.equals(toClay)) { const k = Math.min(1, dt * 5); look.lerp(toLook, k); clay.lerp(toClay, k); if (Math.abs(look.x - toLook.x) + Math.abs(look.y - toLook.y) + clay.distanceTo(toClay) < 1e-3) { look.copy(toLook); clay.copy(toClay); } } },
   };
 }
 

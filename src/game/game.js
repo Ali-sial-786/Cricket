@@ -16,7 +16,7 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, timePicked } from './modes.js';
+import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
@@ -33,7 +33,7 @@ import { BatterCrew } from '../render/crew.js';
 import { FIELD } from './fielding.js';
 import { SQUADS, setFixture } from './squad.js';
 import { Season } from './season.js';
-import { layFor } from './pitches.js';
+import { layFor, pitchLook } from './pitches.js';
 import { Daylight } from './daylight.js';
 import { TeamSheet } from './teamSheet.js';
 import { dressSides } from '../render/playerLook.js';
@@ -875,8 +875,16 @@ export class Game {
   // A ball of a game is dead and scored: into the records, and the game written down (season.js; a moment later).
   ballScored(session, x) {
     const L = session.innings && session.innings.log;
-    layFor(session);                        // (the pitch a ball older)
+    this.layPitch(session);                 // (a ball older)
     if (L && L.length) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
+  }
+  // The pitch of a game, as worn as it is by now: how it plays (pitches.js), and how it looks (render/ground.js).
+  layPitch(session) { const p = layFor(session); this.pitchSeen = null; if (this.env) this.env.setPitch(pitchLook(p.key, p.wear)); }
+  // In the menu the ground is got ready for the game to come: its pitch is there to be seen, its light is worked out (daylight.js).
+  lookAhead() {
+    this.daylight.ahead(this.mr ? null : nextLight(this));
+    const key = this.ui.page === 'result' ? this.pitchSeen : nextPitch(this);
+    if (key !== this.pitchSeen) { this.env.setPitch(pitchLook(key), this.pitchSeen === undefined); this.pitchSeen = key; }
   }
   // What is new in the book is told between balls, when nothing else is up.
   tellNews() {
@@ -894,7 +902,7 @@ export class Game {
     this.ballOverride = null;
     this.session = session;
     this.state = 'play';
-    layFor(session);                        // (the pitch: pitches.js)
+    this.layPitch(session);
     this.daylight.set(lightOf(session));    // (and the light; the second innings of a day-night match will be at night)
     this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
     this.ui.setHud({ big: '', last: '', detail: '', players: '' });   // a new game: nothing left over from the last one
@@ -1006,7 +1014,7 @@ export class Game {
       this.replay.placeOverlays(this.eye, realDt);
     }
     this.ceremony.update(realDt);            // (after the eye: its cards and the coin; the beats on real time)
-    if (this.ui.menuOpen && (!this.session || this.session.done)) this.daylight.ahead(this.mr ? null : nextLight(this));
+    if (this.ui.menuOpen && (!this.session || this.session.done)) this.lookAhead();
     this.daylight.update(realDt);
     this.ui.updatePointer(this.input);
     this.ui.update();
