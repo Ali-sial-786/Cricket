@@ -132,7 +132,7 @@ export class CanvasPanel {
     this.widgets = [];
     this.hover = null;
     this.interactive = interactive;
-    this.dirty = true;
+    this.dirty = true; this.first = false; this.stepAt = 0;
     this.title = '';
   }
 
@@ -171,22 +171,27 @@ export class CanvasPanel {
     return false;
   }
 
+  // It comes up with something else on it than when it was last seen: nothing is seen of it until that is there, and it goes
+  // before whatever else waits to be redrawn. (A menu opened right after a ball had the page before on it for up to 0.1 s.)
+  renew() { this.dirty = this.first = true; this.mesh.material.visible = false; }
+
   update() {
     if (!this.dirty) return;
-    if (!this.renderer) { this.dirty = false; this.draw(); this.tex.needsUpdate = true; return; }
+    if (!this.renderer) { this.dirty = this.first = false; this.draw(); this.tex.needsUpdate = this.mesh.material.visible = true; return; }
     // (changed again before the last picture went up: that one goes first, then this is drawn; a panel
     // that changed every frame would never show otherwise)
-    if (this.stepAt === 1 && queue.includes(this)) return;
+    if (this.stepAt === 1 && !this.first && queue.includes(this)) return;
     this.dirty = false;
     this.stepAt = 0;
+    if (this.first && queue[0] !== this) { if (queue.includes(this)) queue.splice(queue.indexOf(this), 1); queue.unshift(this); }
     if (!queue.includes(this)) queue.push(this);
   }
 
   // One step of a redraw (pump); true when the texture has the new picture.
   step() {
-    if (this.stepAt === 0) { this.draw(); this.stepAt = 1; return false; }
+    if (this.stepAt === 0) { this.draw(); this.stepAt = 1; this.first = false; return false; }
     this.stepAt = 0;
-    this.tex.needsUpdate = true;
+    this.tex.needsUpdate = this.mesh.material.visible = true;
     // (now, not at the panel's next draw: one hidden while it changed would go up later, with others)
     if (this.renderer.initTexture) this.renderer.initTexture(this.tex);
     return true;

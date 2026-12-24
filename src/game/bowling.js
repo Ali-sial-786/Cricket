@@ -28,6 +28,7 @@ import { RunUp } from './runup.js';
 import { AI_HOME } from './aiBatter.js';
 import { HINTS } from '../ui/controllerHint.js';
 import { opened, called, callText, plus, boardOf, cleared } from './challengePlay.js';
+import { noteBall } from './matchCharts.js';
 
 const _palm = new Vec3();
 const RUN_BUTTONS = ['grip', 'ltrig', 'key'];
@@ -883,6 +884,7 @@ export class BowlingSession {
     if (this.innings) {
       if (this.innings.card) this.innings.card.setBowler('You');
       const r = this.innings.record(outcome);
+      noteBall(this.innings.log[this.innings.log.length - 1], this.firstBounce, this.path, this.ballPace);      // (the charts of the result page)
       if (r.overDone && !this.challenge) big += ' · over';      // (a challenge counts its balls: challengePage.js)
       this.cardNews(r.card);
       this.partnership = outcome.wicket ? 0 : this.partnership + outcome.runs;

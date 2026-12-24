@@ -972,7 +972,7 @@ export class Game {
   // In the menu the ground is got ready for the game to come: its pitch is there to be seen, its light is worked out (daylight.js).
   lookAhead() {
     this.daylight.ahead(this.mr ? null : nextLight(this));
-    const key = this.ui.page === 'result' ? this.pitchSeen : nextPitch(this);
+    const key = this.ui.page === 'result' || this.ui.page === 'charts' ? this.pitchSeen : nextPitch(this);
     if (key !== this.pitchSeen) { this.env.setPitch(pitchLook(key), this.pitchSeen === undefined); this.pitchSeen = key; }
   }
   // What is new in the book is told between balls, when nothing else is up.

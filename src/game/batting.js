@@ -46,6 +46,7 @@ import { releaseX, calledAs, spinName } from './aiBowler.js';
 import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
 import { opened, called, callText, plus, boardOf, mapGate, mapGone, cleared } from './challengePlay.js';
+import { noteBall, noteShot } from './matchCharts.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3();
@@ -805,7 +806,7 @@ export class BattingSession {
   }
 
   // How it was timed and where it met the bat, on this ball's line in the innings (the charts of the result page; kept with the game).
-  noteTiming(ball) { const r = this.shot && this.shot.read; if (r) { ball.when = r.when; if (r.hit) ball.spot = r.spot; } }
+  noteTiming(ball) { noteShot(ball, this.shot && this.shot.read); }
 
   netsHitResult(b) {
     const h = this.hit;
@@ -1047,7 +1048,7 @@ export class BattingSession {
     if (this.innings) {
       const r = this.innings.record(outcome);
       overDone = r.overDone;
-      this.logged = this.innings.log[this.innings.log.length - 1]; this.noteTiming(this.logged);
+      this.logged = this.innings.log[this.innings.log.length - 1]; this.noteTiming(this.logged); noteBall(this.logged, this.firstBounce, this.path, d.paceKmh);
       if (overDone && !this.challenge) big += '  · over';
       if (r.card) {
         for (const m of r.card.milestones) { g.ui.prompt(`${m.name} reaches ${m.runs}!`, 2.5, '#ffd34d'); g.crowdReact('milestone'); g.cheer(0.5); }

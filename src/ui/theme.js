@@ -246,6 +246,10 @@ export function drawIcon(g, name, cx, cy, s, color = C.text, { weight = 2.2 } = 
       for (const x of [7, 12, 17]) P(() => { g.moveTo(x, 6.5); g.lineTo(x, 21); });
       P(() => { g.moveTo(5.5, 4); g.lineTo(11, 4); g.moveTo(13, 4); g.lineTo(18.5, 4); });
       break;
+    case 'chart':                 // columns, and a line going up over them
+      for (const [x, y] of [[5, 15], [12, 13.5], [19, 10]]) P(() => { g.moveTo(x, 20.5); g.lineTo(x, y); });
+      P(() => { g.moveTo(3.5, 9.5); g.lineTo(9.5, 6); g.lineTo(14, 7.5); g.lineTo(20.5, 2.8); });
+      break;
     case 'target':
       P(() => circ(12, 12, 8.5)); P(() => circ(12, 12, 4.6)); F(() => circ(12, 12, 1.6));
       P(() => { g.moveTo(17, 7); g.lineTo(21.5, 2.5); g.moveTo(18, 2.5); g.lineTo(21.5, 2.5); g.lineTo(21.5, 6); });

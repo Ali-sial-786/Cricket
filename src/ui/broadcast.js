@@ -595,8 +595,15 @@ function drawWheelBlock(g, x, y, w, h, shots, left, stacked = false) {
   }
 }
 
+// The striker's end on it, and the point of the rope a shot at bearing a (scoring.js shotAngle) goes to: |S + t D| = R.
+const strikerAt = (cy, R) => cy + R * 0.15 - 2;
+export function wheelRim(cx, cy, R, a, left = false) {
+  const dx = left ? -Math.sin(a) : Math.sin(a), dy = -Math.cos(a), oy = strikerAt(cy, R) - cy, b = oy * dy, t = -b + Math.sqrt(Math.max(0, b * b - (oy * oy - R * R)));
+  return { x: cx + dx * t, y: cy + oy + dy * t, t, dx, dy };
+}
 // left: the innings of left-handed batters (game/hands.js), whose off side is on the left from behind them.
-export function drawWheel(g, cx, cy, R, shots, left = false) {
+// spokes: the ground in eight (game/matchCharts.js PARTS); lit: the one that is lit (-1: none).
+export function drawWheel(g, cx, cy, R, shots, left = false, { spokes = false, lit = -1 } = {}) {
   g.save();
   g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2);
   g.fillStyle = 'rgba(70,150,90,0.22)'; g.fill();
@@ -604,14 +611,16 @@ export function drawWheel(g, cx, cy, R, shots, left = false) {
   g.setLineDash([4, 5]); g.beginPath(); g.arc(cx, cy, R * 0.45, 0, Math.PI * 2); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.stroke(); g.setLineDash([]);
   const pl = R * 0.3, pw = Math.max(4, R * 0.07);
   g.fillStyle = 'rgba(214,190,140,0.55)'; g.fillRect(cx - pw / 2, cy - pl / 2, pw, pl);
-  const sx = cx, sy = cy + pl / 2 - 2;                     // (the striker's end)
+  const sx = cx, sy = strikerAt(cy, R);
+  if (spokes) {
+    const at = (k) => wheelRim(cx, cy, R, k * Math.PI / 4, left);
+    if (lit >= 0) { g.beginPath(); g.moveTo(sx, sy); for (let k = -0.5; k <= 0.501; k += 0.125) { const p = at(lit + k); g.lineTo(p.x, p.y); } g.closePath(); g.fillStyle = 'rgba(255,201,60,0.2)'; g.fill(); }
+    g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = 2; g.beginPath(); for (let k = 0; k < 8; k++) { const p = at(k + 0.5); g.moveTo(sx, sy); g.lineTo(p.x, p.y); } g.stroke();
+  }
   // (fours and sixes over the rest)
   const order = shots.slice().sort((a, b) => (a.boundary || 0) - (b.boundary || 0));
   for (const s of order) {
-    const dx = left ? -Math.sin(s.a) : Math.sin(s.a), dy = -Math.cos(s.a);
-    // (to the rope along this bearing from the striker's end: |S + t D| = R)
-    const ox = sx - cx, oy = sy - cy, b = ox * dx + oy * dy, t = -b + Math.sqrt(Math.max(0, b * b - (ox * ox + oy * oy - R * R)));
-    const f = s.boundary ? 1 : Math.min(0.85, 0.3 + 0.16 * s.runs);
+    const { t, dx, dy } = wheelRim(cx, cy, R, s.a, left), f = s.boundary ? 1 : Math.min(0.85, 0.3 + 0.16 * s.runs);
     const ex = sx + dx * t * f, ey = sy + dy * t * f;
     const col = s.boundary === 6 ? C.six : s.boundary === 4 ? C.four : 'rgba(233,238,245,0.85)';
     g.strokeStyle = col; g.lineWidth = s.boundary ? 3 : 2; g.lineCap = 'round';

@@ -21,6 +21,7 @@ import { SQUADS } from '../game/squad.js';
 import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
 import { challengesPage, drawChallengeBody } from './challengePage.js';
+import { chartsPage, hasCharts } from './chartsPage.js';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { FieldMap } from './fieldMap.js';
 import { drawShot } from './shotCard.js';
@@ -435,6 +436,7 @@ export class UI {
 
   openMenu(page = 'main') {
     this.page = page;
+    if (!this.menu.mesh.visible) this.menu.renew();
     this.placeMenu();
     this.menu.mesh.visible = true;
     this.buildPage();
@@ -509,6 +511,7 @@ export class UI {
     const tog = (id, r, label, on, onClick, extra = {}) => W.push({ type: 'toggle', id, ...r, label, active: !!on, onClick, ...extra });
     const label = (x, y, text, extra = {}) => W.push({ type: 'label', x, y, text, ...extra });
     const custom = (draw) => W.push({ type: 'custom', draw });
+    const area = (id, r) => W.push({ type: 'area', id, ...r });          // (a part of a picture you can point at: chartsPage.js)
     const M = 24, CW = PW - 2 * M;
     // The page header: an icon and a title (the wordmark on the main page),
     // a Back button on the right; a hairline under it.
@@ -604,7 +607,9 @@ export class UI {
       const fw = (CW - 4 * 12) / 5, five = (i) => ({ x: M + i * (fw + 12), y: sy, w: fw, h: sh });
       btn('howto', five(0), 'How to play', () => this.go('howto'), { active: !s.seenHowTo, size: 23 });
       btn('teams', five(1), `Teams · ${s.team}`, () => this.go('teams'), { size: 23 });
-      btn('machine', five(2), 'Ball machine', () => this.go('machine'), { size: 23 });
+      // (a game going on has its charts; the machine is for the nets)
+      if (playing && hasCharts(g, false)) btn('charts', five(2), 'Charts', () => { this.chartsFrom = 'main'; this.go('charts'); }, { size: 23, icon: 'chart' });
+      else btn('machine', five(2), 'Ball machine', () => this.go('machine'), { size: 23 });
       btn('records', five(3), 'Records', () => this.go('records'), { size: 23 });
       btn('settings', five(4), 'Settings', () => this.go('settings'), { size: 23 });
       // Primary row: back into the game, or mixed reality.
@@ -630,6 +635,9 @@ export class UI {
     } else if (this.page === 'teams' || this.page === 'cup' || this.page === 'records') {
       const h = { P, M, CW, PW, PH, btn, step, label, custom, header, hint };
       if (this.page === 'teams') teamsPage(this, h); else if (this.page === 'cup') cupPage(this, h); else recordsPage(this, h);
+      P.set(W, '');
+    } else if (this.page === 'charts') {
+      chartsPage(this, { P, M, CW, PW, PH, btn, step, label, custom, area, header, hint });
       P.set(W, '');
     } else if (this.page === 'challenges') {
       challengesPage(this, { P, M, CW, PW, PH, btn, step, label, custom, header, hint });
@@ -852,29 +860,32 @@ export class UI {
       if (ses && ses.innings && ses.pitch) { const [n, t] = pitchLine(ses.pitch.key, wearOf(ses)).split(': '); label(PW - M, 38, n.toUpperCase(), { align: 'right', size: 25, weight: 900, bold: true, color: C.accentHi, maxW: 310 }); label(PW - M, 70, t, { align: 'right', size: 22, color: C.text2, maxW: 310 }); }
       const cw = (CW - 16) / 2, chh = field ? 172 : 196, y0 = field ? 110 : 116;
       PLAYER_BOWLER_ORDER.forEach((k, i) => {
-        const b = playerBowler(k), r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen;
-        const ru = CONFIG.bowling.runUp[k], tw = r.w - 44;
-        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: (!canChange && k !== cur) || !kinds.includes(k) });
+        const b = playerBowler(k), r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen, off = (!canChange && k !== cur) || !kinds.includes(k);
+        const ru = CONFIG.bowling.runUp[k], tw = r.w - 44, ink = (col) => (off ? C.text3 : col);
+        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: off });
         custom((c) => {
+          c.globalAlpha = off ? 0.4 : 1;
           c.beginPath(); c.arc(r.x + 44, r.y + 46, 24, 0, Math.PI * 2);
           c.fillStyle = here ? 'rgba(255,255,255,0.22)' : 'rgba(255,201,60,0.16)'; c.fill();
           c.fillStyle = here ? '#fff' : C.accent; c.font = font(900, 28); c.textAlign = 'center'; c.textBaseline = 'middle';
           c.fillText(String(i + 1), r.x + 44, r.y + 47);
           if (here) drawIcon(c, 'check', r.x + r.w - 40, r.y + 46, 40, '#ffffff', { weight: 3.2 });
+          c.globalAlpha = 1;
         });
-        label(r.x + 82, r.y + 46, b.label, { size: 40, bold: true, weight: 900, color: here ? '#ffffff' : C.text, maxW: tw - 120 });
-        label(r.x + 24, r.y + (field ? 90 : 98), `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : C.accentHi, maxW: tw });
+        label(r.x + 82, r.y + 46, b.label, { size: 40, bold: true, weight: 900, color: here ? '#ffffff' : ink(C.text), maxW: tw - 120 });
+        label(r.x + 24, r.y + (field ? 90 : 98), `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : ink(C.accentHi), maxW: tw });
         const names = b.deliveryList.map((d) => d.label);
         const lines = names.length > 4 ? [names.slice(0, 3).join(' · '), names.slice(3).join(' · ')] : [names.slice(0, 2).join(' · '), names.slice(2).join(' · ')];
-        label(r.x + 24, r.y + (field ? 124 : 138), lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : C.text2, maxW: tw, maxH: field ? 56 : r.h - 138 + 6 });
+        label(r.x + 24, r.y + (field ? 124 : 138), lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : ink(C.text2), maxW: tw, maxH: field ? 56 : r.h - 138 + 6 });
       });
       if (field) {
         const fy = y0 + 2 * chh + 16 + 14, lw = 84, n = YOUR_FIELDS.length, fw = (CW - lw - 8 * (n - 1)) / n;
         label(M, fy + 29, 'Field', { size: 27, bold: true, weight: 900, color: C.text });
         YOUR_FIELDS.forEach((k, i) => btn('fld-' + k, { x: M + lw + i * (fw + 8), y: fy, w: fw, h: 58 }, FIELDS[k].label, () => { ses.setField(k); this.refresh(); }, { active: ses.fieldKey === k, size: 25 }));
       }
-      const pp = field && ses.field.logic.powerplay;
+      const pp = field && ses.field.logic.powerplay, some = kinds.length < PLAYER_BOWLER_ORDER.length;
       const note = !canChange ? 'You can change bowler at the start of the next over'
+        : some ? `${ses.challenge ? ses.challenge.def.name : 'Here'}: ${kinds.map((k) => playerBowler(k).label.toLowerCase()).join(' or ')} only · pick your bowler to start the over`
         : pp ? 'Powerplay: only two men back · pick your bowler to start the over'
           : field ? `${FIELDS[ses.fieldKey].tip[0].toUpperCase()}${FIELDS[ses.fieldKey].tip.slice(1)} · pick your bowler to start the over`
             : ses && ses.innings ? 'Pick for this over · your mark is behind you' : 'Pick a bowler · change any time from the menu';
@@ -921,7 +932,8 @@ export class UI {
       else custom((c) => drawResultBody(c, body, { lines }));
       if (cta) label(PW / 2, btnY - 28, cta, { align: 'center', size: 27, weight: 800, bold: true, color: C.accentHi, maxW: CW });
       else if (feet.length) custom((c) => drawFoot(c, feet, M, CW, btnY - 5));
-      const bh = 76;
+      const bh = 76, four = () => (i) => ({ x: M + i * ((CW - 42) / 4 + 14), y: btnY, w: (CW - 42) / 4, h: bh });
+      const charts = (R) => btn('charts', R, 'Charts', () => { this.chartsFrom = 'result'; this.go('charts'); }, { icon: 'chart', size: 26, disabled: !hasCharts(g, true) });
       if (r.choices) {
         const n = Math.max(2, r.choices.length + 1), bw = (CW - (n - 1) * 14) / n;
         const Rr = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
@@ -929,27 +941,29 @@ export class UI {
         btn('menu', Rr(Math.max(1, r.choices.length)), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
       } else if (r.challenge) {
         // A challenge: again, the next one, all of them, the menu.
-        const n = r.challenge, bw = (CW - 3 * 14) / 4, at = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
+        const n = r.challenge, at = four();
         btn('again', at(0), 'Again', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
         btn('nextch', at(1), 'Next one', () => g.actions.challenge(n.next), { icon: 'next', size: 27 });
         btn('allch', at(2), 'Challenges', () => { this.chTab = null; g.actions.page('challenges'); }, { icon: 'medal', size: 27 });
         btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 27 });
       } else if (pair) {
-        // A match: again (or on to the cup), its scorecards one after the other, the menu.
-        const bw = (CW - 2 * 14) / 3;
-        btn('again', { x: M, y: btnY, w: bw, h: bh }, r.next ? r.nextText : 'Rematch', r.next || (() => g.actions.again()), { active: true, variant: 'primary', icon: r.next ? 'trophy' : 'refresh', size: 30 });
-        btn('card', { x: M + bw + 14, y: btnY, w: bw, h: bh }, view === 2 ? 'Summary' : view === 1 ? 'Other innings' : 'Scorecards', () => { this.resView = (view + 1) % 3; this.refresh(); }, { icon: 'stumps', size: 27 });
-        btn('menu', { x: M + 2 * (bw + 14), y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+        // A match: again (or on to the cup), its scorecards one after the other, its charts, the menu.
+        const at = four();
+        btn('again', at(0), r.next ? r.nextText : 'Rematch', r.next || (() => g.actions.again()), { active: true, variant: 'primary', icon: r.next ? 'trophy' : 'refresh', size: 29 });
+        btn('card', at(1), view === 2 ? 'Summary' : view === 1 ? 'Other innings' : 'Scorecards', () => { this.resView = (view + 1) % 3; this.refresh(); }, { icon: 'stumps', size: 26 });
+        charts(at(2));
+        btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 26 });
       } else if (r.next) {
         const bw = (CW - 14) / 2;
         btn('next', { x: M, y: btnY, w: bw, h: bh }, r.nextText || 'Continue', r.next, { active: true, variant: 'primary', icon: 'next', size: 30 });
         btn('menu', { x: M + bw + 14, y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
       } else {
-        // The next actions: the same again, another mode, or the menu.
-        const bw = (CW - 2 * 14) / 3, nm = NEXT_MODE[g.lastMode] || 'chase';
-        btn('again', { x: M, y: btnY, w: bw, h: bh }, 'Rematch', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
-        btn('mode', { x: M + bw + 14, y: btnY, w: bw, h: bh }, MODE_NAMES[nm], () => g.actions.play(nm), { icon: nm === 'match' ? 'trophy' : nm === 'over' ? 'over' : 'target', size: 27 });
-        btn('menu', { x: M + 2 * (bw + 14), y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+        // The next actions: the same again, another mode, its charts (an innings), or the menu.
+        const drawn = !!inn && hasCharts(g, true), at = drawn ? four() : (i) => ({ x: M + i * ((CW - 28) / 3 + 14), y: btnY, w: (CW - 28) / 3, h: bh }), nm = NEXT_MODE[g.lastMode] || 'chase';
+        btn('again', at(0), 'Rematch', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: drawn ? 29 : 30 });
+        btn('mode', at(1), MODE_NAMES[nm], () => g.actions.play(nm), { icon: nm === 'match' ? 'trophy' : nm === 'over' ? 'over' : 'target', size: drawn ? 26 : 27 });
+        if (drawn) charts(at(2));
+        btn('menu', at(drawn ? 3 : 2), 'Main menu', () => g.actions.quit(), { icon: 'home', size: drawn ? 26 : 28 });
       }
       P.set(W, '');
     }
@@ -1028,7 +1042,7 @@ export class UI {
       this.dot.position.copy(h.point);
       this.dot.visible = true;
     } else this.dot.visible = false;
-    if (this.menu.setHover(hit) && hit) {
+    if (this.menu.setHover(hit) && hit && hit.widget.type !== 'area') {
       this.game.sfx.ui('hover');
       input.pointerController()?.pulse(CONFIG.haptics.uiTickIntensity, 8);
     }
@@ -1046,6 +1060,7 @@ export class UI {
 
   click(hit) {
     const w = hit.widget;
+    if (w.type === 'area') return;                       // (there to be pointed at)
     this.game.sfx.ui();
     this.menu.press(`${w.id}:${hit.part}`);
     this.pressUntil = this.clock + PRESS_SECS;
