@@ -83,25 +83,25 @@ function cloudTexture() {
   quiet = true;
   for (let i = 0; i < 8; i++) bud(r() * N, r() * N, 4 + r() * r() * 14, 0.5 + r() * 0.3, 1, r() * Math.PI);
   quiet = false;
-  cu.globalCompositeOperation = 'lighter';
-  // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), in blue on the same
-  // canvas ('lighter' adds per channel).
-  cu.lineCap = 'round';
-  cu.filter = 'blur(2.5px)';                          // (soft hair, not scratches, once the layer magnifies it)
+  // Cirrus: long, thin, slightly curved hair strands in families (mare's tails), on a sheet of their own,
+  // added up and then softened all at once (soft hair, not scratches, once the layer magnifies it). A canvas
+  // filter on every stroke is the same picture and took 8 s, half of the whole loading.
+  const ci = mk();
+  ci.globalCompositeOperation = 'lighter';
+  ci.lineCap = 'round';
   for (let s = 0; s < 16; s++) {
     const cx = r() * N, cy = r() * N, rot = r() * Math.PI, bend = (r() - 0.5) * 0.8;
     for (let i = 0; i < 26; i++) {
       const x = cx + (r() - 0.5) * 220, y = cy + (r() - 0.5) * 110, len = 50 + r() * 150, a0 = rot + (r() - 0.5) * 0.25;
       wrapDraw(cu, x, y, len, (px, py) => {
-        cu.strokeStyle = `rgba(0,0,255,${0.07 + r() * 0.1})`; cu.lineWidth = 2.5 + r() * 4;
-        cu.beginPath(); cu.moveTo(px - Math.cos(a0) * len / 2, py - Math.sin(a0) * len / 2);
-        cu.quadraticCurveTo(px + Math.cos(a0 + Math.PI / 2) * len * bend * 0.3, py + Math.sin(a0 + Math.PI / 2) * len * bend * 0.3, px + Math.cos(a0 + bend) * len / 2, py + Math.sin(a0 + bend) * len / 2);
-        cu.stroke();
+        ci.strokeStyle = `rgba(0,0,255,${0.07 + r() * 0.1})`; ci.lineWidth = 2.5 + r() * 4;
+        ci.beginPath(); ci.moveTo(px - Math.cos(a0) * len / 2, py - Math.sin(a0) * len / 2);
+        ci.quadraticCurveTo(px + Math.cos(a0 + Math.PI / 2) * len * bend * 0.3, py + Math.sin(a0 + Math.PI / 2) * len * bend * 0.3, px + Math.cos(a0 + bend) * len / 2, py + Math.sin(a0 + bend) * len / 2);
+        ci.stroke();
       });
     }
   }
-  cu.filter = 'none';
-  const a = cu.getImageData(0, 0, N, N).data;
+  const a = cu.getImageData(0, 0, N, N).data, hair = softened(ci.getImageData(0, 0, N, N).data, 2, N, 2.5);
   // Density with defined, slightly soft edges; shading = how much less cloud
   // there is toward the sun (the sunward rim is bright, the far side and the
   // thick cores grey). Texel u, v follow world x, z.
@@ -139,7 +139,7 @@ function cloudTexture() {
     const o = (j * N + i) * 4, v = raw[j * N + i], vs = raw[((j + oy) & M) * N + ((i + ox) & M)];
     const t = Math.min(1, Math.max(0, (v - 0.18) / 0.42)), dens = t * t * (3 - 2 * t);
     const lit = Math.min(1, Math.max(0, 0.74 + (v - vs) * 1.8 - Math.max(0, v - 0.55) * 0.6));
-    out[o] = dens * 255; out[o + 1] = lit * 255; out[o + 2] = Math.min(255, a[o + 2] * 1.6); out[o + 3] = Math.min(255, thick[j * N + i] * 255 * 1.6);
+    out[o] = dens * 255; out[o + 1] = lit * 255; out[o + 2] = Math.min(255, hair[j * N + i] * 1.6); out[o + 3] = Math.min(255, thick[j * N + i] * 255 * 1.6);
   }
   const tex = new THREE.DataTexture(out, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.colorSpace = THREE.NoColorSpace;
@@ -150,6 +150,25 @@ function cloudTexture() {
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
+}
+
+// One channel of a tileable N x N picture, softened by a Gaussian of `sigma` texels, across and down, round the edges.
+function softened(px, ch, N, sigma) {
+  const M = N - 1, n = Math.ceil(sigma * 3), k = new Float32Array(n + 1), a = new Float32Array(N * N), b = new Float32Array(N * N);
+  let sum = 0;
+  for (let i = 0; i <= n; i++) { k[i] = Math.exp(-(i * i) / (2 * sigma * sigma)); sum += k[i] * (i ? 2 : 1); }
+  for (let i = 0; i <= n; i++) k[i] /= sum;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const v = px[(j * N + i) * 4 + ch];
+    if (!v) continue;                                 // (most of the sheet is empty)
+    for (let d = -n; d <= n; d++) a[j * N + ((i + d) & M)] += v * k[d < 0 ? -d : d];
+  }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const v = a[j * N + i];
+    if (!v) continue;
+    for (let d = -n; d <= n; d++) b[((j + d) & M) * N + i] += v * k[d < 0 ? -d : d];
+  }
+  return b;
 }
 
 const lin = (hex) => { const c = new THREE.Color(hex); return new THREE.Vector3(c.r, c.g, c.b); };
