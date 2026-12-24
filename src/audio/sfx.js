@@ -23,6 +23,7 @@ const VOWEL = { a: [730, 1090, 2440], e: [530, 1840, 2480], i: [300, 2200, 2950]
 export class Sfx {
   constructor() {
     this.ctx = null;
+    this.awake = false;              // somebody has clicked: sounds may be made (init)
     this.enabled = true;
     this.noiseBuf = null; this.pinkBuf = null;
     this.bus = null;                 // { crowd, fx, voice, ui } once started
@@ -32,7 +33,20 @@ export class Sfx {
   }
 
   init(ctx = null) {
-    if (this.ctx) { if (this.enabled && this.realtime && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
+    this.make(ctx);
+    if (!this.ctx) return;
+    const first = !this.awake;
+    this.awake = true;
+    if (this.enabled && this.realtime && (first || this.ctx.state === 'suspended')) this.ctx.resume().catch(() => {});
+  }
+
+  /**
+   * Everything the sounds go through, made while the page loads (main.js) and asleep until init(): a browser starts no
+   * sound before a click, and the click that takes you into the headset has only to wake it. (Made in that click it was
+   * a frame of 20 ms, and the 54 files decoded in one burst some more: samples.js preload.)
+   */
+  make(ctx = null) {
+    if (this.ctx) return;
     try {
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!ctx && !AC) return;
@@ -41,13 +55,13 @@ export class Sfx {
       const L = this.levels;
       // master -> limiter -> soft clip -> out: nothing reaches full scale however much piles up.
       const clip = c.createWaveShaper(); clip.curve = clipCurve(); clip.connect(c.destination);
-      onMirror((on) => this.overEars(clip, on));
+      this._off = onMirror((on) => this.overEars(clip, on));
       const lim = this.limiter = c.createDynamicsCompressor();
       const P = MIX.limiter;
       lim.threshold.value = P.threshold; lim.knee.value = P.knee; lim.ratio.value = P.ratio; lim.attack.value = P.attack; lim.release.value = P.release;
       lim.connect(clip);
       this.master = c.createGain(); this.master.gain.value = this.enabled ? L.master : 0; this.master.connect(lim);
-      if (!this.enabled && this.realtime) c.suspend().catch(() => {});      // (sound off: the clock waits)
+      if (this.realtime) c.suspend().catch(() => {});      // (until the click; and with the sound off: the clock waits)
       const mk = (g, to) => { const n = c.createGain(); n.gain.value = g; n.connect(to); return n; };
       this.duck = mk(1, this.master);
       this.bus = { crowd: mk(L.crowd, this.duck), fx: mk(L.fx, this.master), voice: mk(L.voice, this.master), ui: mk(L.ui, this.master) };
@@ -73,7 +87,7 @@ export class Sfx {
     }
   }
 
-  get ok() { return this.enabled && !!this.ctx && !!this.bus && this.ctx.state !== 'closed'; }
+  get ok() { return this.awake && this.enabled && !!this.ctx && !!this.bus && this.ctx.state !== 'closed'; }
   get now() { return this.ctx ? this.ctx.currentTime : 0; }
 
   setEnabled(on) {
@@ -81,7 +95,7 @@ export class Sfx {
     if (!this.master) return;
     this.master.gain.value = on ? this.levels.master : 0;
     // (off: stop the clock too, the graph costs nothing; on: pick it up again)
-    if (this.realtime) { try { if (on) this.ctx.resume().catch(() => {}); else this.ctx.suspend().catch(() => {}); } catch { /* closed */ } }
+    if (this.realtime && this.awake) { try { if (on) this.ctx.resume().catch(() => {}); else this.ctx.suspend().catch(() => {}); } catch { /* closed */ } }
   }
 
   /** The volume steppers (settings.volMaster, volCrowd, volEffects, volCommentary). */

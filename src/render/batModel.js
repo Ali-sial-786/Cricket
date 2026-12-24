@@ -411,3 +411,8 @@ export function addBatMark(mesh, local, strength = 1) {
   mk.set(local.x, local.y, 0, Math.min(1, 0.35 + 0.65 * strength));
   u.next = (u.next + 1) % MARKS;
 }
+// A clean face again (it keeps its own material).
+export function cleanBat(mesh) {
+  const u = mesh && mesh.material && mesh.material.userData;
+  if (u && u.marks) { for (const m of u.marks) m.set(0, 0, 0, 0); u.next = 0; }
+}

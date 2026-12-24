@@ -13,13 +13,15 @@
 //      skeleton textures) happens now: three only finishes a program on its
 //      first draw, and a driver may not compile for real until then.
 //   4. the figures' own first-use work (warmFigures): their collision hulls, how each clip stands on the ground;
-//      and a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js).
+//      a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js), and then
+//      some of the game itself, start to finish (game/dressRehearsal.js).
 // Game.prewarm() is the same thing in one synchronous go (tests, the harness).
 import { prewarmFonts, CanvasPanel } from '../ui/panel.js';
 import * as THREE from 'three';
 import { Humanoid, warmHulls } from './humanoid.js';
 import { warmFloors } from './clips.js';
 import { rehearse } from '../game/rehearse.js';
+import { dressRehearsal } from '../game/dressRehearsal.js';
 
 const frame = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
 const TEX_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'aoMap', 'lightMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'specularMap'];
@@ -136,6 +138,9 @@ async function firstUses(game, progress) {
   }
 }
 
+// Its last works: name, its part of the bar (from, to), about how many steps it is.
+const LAST = [['hulls', 0.9, 0.94, 150, warmFigures], ['balls', 0.94, 0.95, 60, rehearse], ['played', 0.95, 1, 420, dressRehearsal]];
+
 // The whole warm-up, a step at a time. progress(fraction 0..1, label).
 export async function warmUp(game, progress = () => {}) {
   const r = game.renderer, { scene, camera } = game;
@@ -183,13 +188,13 @@ export async function warmUp(game, progress = () => {}) {
   let budget = performance.now();
   for (let i = 0; i < tex.length; i++) {
     r.initTexture(tex[i]);
-    progress(0.6 + 0.3 * (i + 1) / tex.length, 'Uploading the textures');
+    progress(0.6 + 0.2 * (i + 1) / tex.length, 'Uploading the textures');
     if (performance.now() - budget > 12) { await frame(); budget = performance.now(); }
   }
   T.textures = performance.now() - t2; T.textureCount = tex.length;
   // 3. first use of everything: each program a few at a time, then everything (and the variants) at once
   const t3 = performance.now();
-  await firstUses(game, (f) => progress(0.9 + 0.08 * f, 'Warming up'));
+  await firstUses(game, (f) => progress(0.8 + 0.1 * f, 'Warming up'));
   const unvar = variants(game);
   try { await firstUses(game, () => {}); } finally { unvar(); }
   T.firstUse = performance.now() - t3;
@@ -199,11 +204,18 @@ export async function warmUp(game, progress = () => {}) {
   for (const p of CanvasPanel.all) { p.update(); p.flush(); }
   warmDraw(game);
   T.draw = performance.now() - t4;
-  // 4. the figures' own first-use work
+  // 4. the figures' own first-use work, and the game's (a step at a time: the page breathes between them)
   const t5 = performance.now();
-  let t = t5;
-  for (const work of [warmFigures, rehearse]) {
-    try { for (const _ of work()) if (performance.now() - t > 12) { await frame(); t = performance.now(); } } catch (e) { console.warn('warm-up: ' + work.name, e); }
+  let t = t5, last = t5;
+  for (const [name, from, to, steps, work] of LAST) {
+    let i = 0;
+    try {
+      for (const _ of work(game)) {
+        i++;
+        if (performance.now() - t > 12) { progress(from + (to - from) * Math.min(1, i / steps), 'Warming up'); await frame(); t = performance.now(); }
+      }
+    } catch (e) { console.warn('warm-up: ' + name, e); }
+    T[name] = performance.now() - last; last = performance.now();
   }
   T.figures = performance.now() - t5;
   progress(1);

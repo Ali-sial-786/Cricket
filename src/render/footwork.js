@@ -16,6 +16,8 @@
 // Pure JS (no three.js), deterministic; its state is plain data (save / load).
 // Tested in tests/footwork.test.js. World frame: the bowler is toward -Z, a
 // right-hander faces +X, so the front (left) foot is the one nearer -Z.
+import { copyOf } from './copyState.js';
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const mix = (a, b, k) => a + (b - a) * k;
 const hyp = (x, y) => Math.sqrt(x * x + y * y);      // (Math.hypot makes garbage in V8)
@@ -73,8 +75,8 @@ export class Footwork {
     const foot = () => ({ x: 0, y: 0, z: 0, yaw: 0, m: null });
     this.s = { init: false, L: foot(), R: foot(), hx: 0, hz: 0, vx: 0, vz: 0, cool: 0, anchor: null, steps: 0, knelt: false, led: false };
   }
-  save() { return structuredClone(this.s); }
-  load(s) { this.s = structuredClone(s); }
+  save() { return copyOf(this.s); }
+  load(s) { this.s = copyOf(s); }
 
   // i: { hx, hz    your head along the ground (m)
   //      crouch    how far it is below standing (m)         quiet   s you and the bat have been still

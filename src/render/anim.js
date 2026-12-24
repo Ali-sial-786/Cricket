@@ -18,6 +18,10 @@ export const nm = (p, s) => (NM[p] || (NM[p] = { L: p + 'L', R: p + 'R' }))[s];
 // (Math.hypot makes garbage in V8; these are the same lengths for the sizes here)
 export const hyp = (x, y) => Math.sqrt(x * x + y * y), hyp3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
 export const SIDES = ['L', 'R'], SIDES_RL = ['R', 'L'], SIDE_SG = [['L', 1], ['R', -1]];
+// A vector's three numbers from a list and into one. Our own lists come here, not to three's fromArray / toArray: those read the
+// matrices' columns too, and one list there that holds its numbers as objects makes all the matrices do so (copyState.js).
+export const fromList = (v, a, i = 0) => v.set(a[i], a[i + 1], a[i + 2]);
+export const toList = (v, a, i = 0) => { a[i] = v.x; a[i + 1] = v.y; a[i + 2] = v.z; return a; };
 // Piecewise-linear-in-time keyframes with smooth easing: keys = [[t, value], ...]
 export function keys(k, t) {
   if (t <= k[0][0]) return k[0][1];

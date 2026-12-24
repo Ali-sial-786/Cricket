@@ -7,7 +7,7 @@
 //   samples.play('bat_sweet', { pos }) || sfx.batCrack(...)
 //
 //   const samples = new Samples(sfx);
-//   samples.preload();                    // after sfx.init() (a user gesture); resolves to the count loaded
+//   samples.preload();                    // after sfx.make() (while loading: main.js); resolves to the count loaded
 //   samples.play('roar_six', { gain: 0.8, crowd: true });
 //   const bed = samples.loop('crowd_bed', { gain: 0.3, out, offset: 12, seamless: 1 });  bed.setGain(0.15, 0.4);  bed.stop();
 import { normGain } from './mix.js';
@@ -27,6 +27,7 @@ const CROWD = ['crowd_aah_1', 'crowd_aah_2', 'crowd_aah_3', 'crowd_applause', 'c
 const GROUPS = { bat_sweet: 3, bat_edge: 2, bat_block: 2, applause_polite: 2, footstep: 2,
   crowd_aah: 3, crowd_gasp: 4, crowd_gasp_voiced: 2, crowd_laugh: 2, crowd_ooh: 3 };
 
+const LANES = 3;                                  // (files on their way at once: fifty-four answers in one go were a frame of 20 ms)
 // _seamless's slices (samples): a copy of this many, or a crossfade of this many, is a few ms at most.
 const SEAM_COPY = 1 << 17, SEAM_FADE = 4096;
 const later = () => new Promise((r) => setTimeout(r, 0));
@@ -69,7 +70,7 @@ export class Samples {
   /** Decoded and ready to play right now. */
   ready(name) { return this.variants(name).some((v) => this.buffers.has(v)); }
 
-  /** Fetch and decode the named samples / groups (all by default). Resolves to how many are ready. */
+  /** Fetch and decode the named samples / groups (all by default), a few at a time. Resolves to how many are ready. */
   preload(names = Object.keys(this.files)) {
     const list = [].concat(names || []).flatMap((n) => this.variants(n));
     // (the crowd bed's seamless copy is made as soon as it is decoded, not when the crowd first
@@ -78,7 +79,9 @@ export class Samples {
       const v = this.variants(n)[0], key = `${v}~${xf}`;
       if (list.includes(v) && !this.seams.has(key)) this.seams.set(key, this._load(v).then((buf) => (buf ? this._seamless(buf, xf) : null)));
     }
-    return Promise.all(list.map((n) => this._load(n))).then((bufs) => bufs.filter(Boolean).length, () => 0);
+    let next = 0, n = 0;
+    const lane = async () => { while (next < list.length) if (await this._load(list[next++])) n++; };
+    return Promise.all(Array.from({ length: LANES }, lane)).then(() => n, () => n);
   }
 
   _load(name) {
@@ -118,7 +121,7 @@ export class Samples {
   play(name, { gain = 1, rate = 1, when = 0, out = null, pos = null, crowd = false, bus = 'fx', lowpass = 0, prio = 1 } = {}) {
     try {
       const c = this.ctx, s = this.sfx;
-      if (!c || s.enabled === false) return false;
+      if (!c || s.enabled === false || s.awake === false) return false;
       const buf = this._pick(name);
       if (!buf) return false;
       const len = buf.duration / Math.max(0.05, rate);

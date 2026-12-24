@@ -10,8 +10,8 @@
 // Batting and bowling have each their own (many people bat left and bowl right), so it can change with the innings.
 export const MIRROR = { on: false };
 const told = [];
-// fn(on) from now on, each time it changes; at once if it is on already.
-export function onMirror(fn) { told.push(fn); if (MIRROR.on) fn(true); }
+// fn(on) from now on, each time it changes; at once if it is on already. Returns off(): no longer.
+export function onMirror(fn) { told.push(fn); if (MIRROR.on) fn(true); return () => { const i = told.indexOf(fn); if (i >= 0) told.splice(i, 1); }; }
 export function setMirror(on) {
   on = !!on;
   if (on === MIRROR.on) return false;

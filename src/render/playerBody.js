@@ -34,7 +34,8 @@ import { ShotSense, FAMILIES, bodyPhase, leadElbow, SENSE } from './shotSense.js
 import { Footwork } from './footwork.js';
 import { liftPole, steadyKnees, kneeWay, PAD_KNEE } from './legs.js';
 import { strokeRow, phaseTime, ownFeet, trunkQuat, elbowWays, TILT, ROW } from './strokes.js';
-import { sstep, clamp, mix, nm, SIDES, hyp, angDiff } from './anim.js';
+import { sstep, clamp, mix, nm, SIDES, hyp, angDiff, fromList, toList } from './anim.js';
+import { copyInto, copyOf } from './copyState.js';
 import { PITCH } from '../physics/pitch.js';
 import { strideTo } from '../game/stride.js';
 import { CONFIG } from '../config.js';
@@ -90,48 +91,8 @@ const _P = new THREE.Vector3(), _yp = new THREE.Vector3(), _hf = new THREE.Vecto
 const _sg = new THREE.Vector3(), _so = new THREE.Vector3(), _hd = new THREE.Vector3(), _qt = new THREE.Quaternion();
 const _eul = new THREE.Euler(), _dh = new THREE.Vector3(), _dg = new THREE.Vector3(), _do = new THREE.Vector3();
 const v3 = () => new THREE.Vector3(), q4 = () => new THREE.Quaternion();
+const listOf = (v) => toList(v, [0.5, 0.5, 0.5]);
 
-// Plain data (objects, arrays, numbers, strings, booleans, null) copied into dst, reusing dst's objects and
-// arrays where they are there to reuse: what structuredClone(src) gives, without making new ones each time.
-const own = Object.prototype.hasOwnProperty;
-const isObj = (v) => v !== null && typeof v === 'object';
-// (what a copy held where src now has nothing - a null, a shorter array - kept for when src has one
-// there again, so that it is filled in place, not made anew: dst -> { key: object } / [object])
-const SPARE = new WeakMap();
-function spare(o, k, v) { let sp = SPARE.get(o); if (!sp) SPARE.set(o, (sp = Array.isArray(o) ? [] : {})); sp[k] = v; }
-function unspare(o, k) { const sp = SPARE.get(o), v = sp ? sp[k] : undefined; if (!v) return null; sp[k] = null; return v; }
-function copyInto(dst, src) {
-  if (!isObj(src)) return src;
-  if (Array.isArray(src)) {
-    // (a new one is src.slice(), so that its numbers are held unboxed as src's are; its own objects and arrays made anew)
-    if (!Array.isArray(dst)) { const n = src.slice(); for (let i = 0; i < n.length; i++) if (isObj(n[i])) n[i] = copyInto(null, n[i]); return n; }
-    for (let i = src.length; i < dst.length; i++) if (isObj(dst[i])) spare(dst, i, dst[i]);
-    if (dst.length !== src.length) dst.length = src.length;
-    for (let i = 0; i < src.length; i++) {
-      const sv = src[i], dv = dst[i];
-      if (isObj(sv)) dst[i] = copyInto(isObj(dv) ? dv : unspare(dst, i), sv);
-      else { if (isObj(dv)) spare(dst, i, dv); dst[i] = sv; }
-    }
-    return dst;
-  }
-  const o = isObj(dst) && !Array.isArray(dst) ? dst : null;
-  if (!o) {
-    // (a new one is a copy of src's own shape, {...src}, so its numbers are held as src's are: a {} filled
-    // key by key goes over to a dictionary past a dozen keys, and every number put in it later is a new
-    // object kept as long as the copy is; its own objects and arrays made anew)
-    const n = { ...src };
-    for (const k in n) { const v = n[k]; if (isObj(v)) n[k] = copyInto(null, v); }
-    return n;
-  }
-  for (const k in o) if (!own.call(src, k)) { if (isObj(o[k])) spare(o, k, o[k]); delete o[k]; }
-  for (const k in src) {
-    if (!own.call(src, k)) continue;
-    const sv = src[k], dv = o[k];
-    if (isObj(sv)) o[k] = copyInto(isObj(dv) ? dv : unspare(o, k), sv);
-    else { if (isObj(dv)) spare(o, k, dv); o[k] = sv; }
-  }
-  return o;
-}
 // The log's entries and saved solver states: made once and filled in place, taken in turn. An entry
 // is filled again only LOG_MAX + 1 frames after it was last, when the log no longer holds it (the
 // log keeps the last LOG_MAX at most); a state only after as many saved states as the log can hold
@@ -186,9 +147,9 @@ export class PlayerBodyView {
   saveState() {
     const A = this.actor, eb = A._eb, G = A._arms;
     return {
-      sense: this.sense.save(), feet: this.feet.save(), st: structuredClone(this.st),
+      sense: this.sense.save(), feet: this.feet.save(), st: copyOf(this.st),
       tw: A._tw ? { ...A._tw } : null, roll: A._roll ? { ...A._roll } : null,
-      eb: eb ? { L: eb.L.toArray(), R: eb.R.toArray(), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? eb.pbL.toArray() : null, pbR: eb.pbR ? eb.pbR.toArray() : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
+      eb: eb ? { L: listOf(eb.L), R: listOf(eb.R), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? listOf(eb.pbL) : null, pbR: eb.pbR ? listOf(eb.pbR) : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
       arms: G ? { L: G.L.save(), R: G.R.save() } : null,
     };
   }
@@ -203,8 +164,8 @@ export class PlayerBodyView {
     if (eb) {
       const E = d._eb || (d._eb = { L: [0.5, 0.5, 0.5], R: [0.5, 0.5, 0.5], okL: false, okR: false, pbL: null, pbR: null, pokL: false, pokR: false, pf: null });
       const P = d._pb || (d._pb = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]);
-      eb.L.toArray(E.L); eb.R.toArray(E.R); E.okL = eb.okL; E.okR = eb.okR;
-      E.pbL = eb.pbL ? eb.pbL.toArray(P[0]) : null; E.pbR = eb.pbR ? eb.pbR.toArray(P[1]) : null;
+      toList(eb.L, E.L); toList(eb.R, E.R); E.okL = eb.okL; E.okR = eb.okR;
+      E.pbL = eb.pbL ? toList(eb.pbL, P[0]) : null; E.pbR = eb.pbR ? toList(eb.pbR, P[1]) : null;
       E.pokL = eb.pokL; E.pokR = eb.pokR; E.pf = eb.pf ?? null;
       d.eb = E;
     } else d.eb = null;
@@ -214,10 +175,10 @@ export class PlayerBodyView {
   }
   loadState(s) {
     const A = this.actor;
-    this.sense.load(s.sense); this.feet.load(s.feet); this.st = structuredClone(s.st);
+    this.sense.load(s.sense); this.feet.load(s.feet); this.st = copyOf(s.st);
     A._tw = s.tw ? { ...s.tw } : null;
     A._roll = s.roll ? { ...s.roll } : null;
-    const v = (a) => (a ? new THREE.Vector3().fromArray(a) : undefined);
+    const v = (a) => (a ? fromList(new THREE.Vector3(), a) : undefined);
     A._eb = s.eb ? { L: v(s.eb.L), R: v(s.eb.R), okL: s.eb.okL, okR: s.eb.okR, pbL: v(s.eb.pbL), pbR: v(s.eb.pbR), pokL: s.eb.pokL, pokR: s.eb.pokR, pf: s.eb.pf ?? null } : null;
     if (A._arms) { A._arms.L.load(s.arms && s.arms.L); A._arms.R.load(s.arms && s.arms.R); }
   }
@@ -597,7 +558,7 @@ export class PlayerBodyView {
     const axis = _a.subVectors(h.worldPos('head', _b), h.worldPos('spine', _c)).normalize();
     const across = _d.subVectors(h.worldPos('shoulderL', _b), h.worldPos('shoulderR', _c)).projectOnPlane(axis).normalize();
     if (st.shoulders && dt < 0.15) {
-      const prev = _b.fromArray(st.shoulders).applyQuaternion(h.root.quaternion).projectOnPlane(axis).normalize();
+      const prev = fromList(_b, st.shoulders).applyQuaternion(h.root.quaternion).projectOnPlane(axis).normalize();
       const turn = Math.atan2(_c.crossVectors(prev, across).dot(axis), prev.dot(across));
       const correction = clamp(turn, -7.5 * dt, 7.5 * dt) - turn;
       if (Math.abs(correction) > 1e-5) {
@@ -606,7 +567,7 @@ export class PlayerBodyView {
         across.applyQuaternion(_q);
       }
     }
-    st.shoulders = across.applyQuaternion(_q.copy(h.root.quaternion).invert()).toArray(st.shoulders);
+    st.shoulders = toList(across.applyQuaternion(_q.copy(h.root.quaternion).invert()), st.shoulders || [0.5, 0.5, 0.5]);
   }
 
   // The weighted strokes' body (strokes.js: the AI striker's own tables), placed for you: hips, chest and lean as the stroke has

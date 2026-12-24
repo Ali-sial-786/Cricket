@@ -12,7 +12,7 @@ import { Humanoid, ANIM_LOD, poseEvery } from './humanoid.js';
 import { buildBatMesh } from './objects.js';
 import { battingGripAngle } from './gear.js';
 import { ArmGrip, PULL, HEAD_ROOM } from './arms.js';
-import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn, angDiff } from './anim.js';
+import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn, angDiff, fromList, toList } from './anim.js';
 import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
 import { shotFor, poseShot } from './shots.js';
 import { StrokeSolver, poseStroke, strokeGaze, offTurf, GUARD_WAYS } from './strokes.js';
@@ -2190,19 +2190,19 @@ export class BatterActor extends Actor {
     let err = 0;
     for (const side of SIDES_RL) {
       const g = G[side], at = side === 'R' ? _bottomGrip : _top, sh = side === 'R' ? _sR : _sL;
-      sh.toArray(g.S); at.toArray(g.at); _bx.toArray(g.X); _by.toArray(g.Y); _bz.toArray(g.Z); _left.toArray(g.l); _f.toArray(g.u); _fwd.toArray(g.f);
+      toList(sh, g.S); toList(at, g.at); toList(_bx, g.X); toList(_by, g.Y); toList(_bz, g.Z); toList(_left, g.l); toList(_f, g.u); toList(_fwd, g.f);
       for (let i = 0; i < 3; i++) g.O[i] = (_sL.getComponent(i) + _sR.getComponent(i)) / 2;
-      _sk.toArray(g.K); g.head = this.headRoom ?? HEAD_ROOM * sc;
+      toList(_sk, g.K); g.head = this.headRoom ?? HEAD_ROOM * sc;
       g.a = h.bones[nm('elbow', side)].position.length() * sc; g.b = h.bones[nm('hand', side)].position.length() * sc;
       g.palm = palm; g.beta = battingGripAngle(side); g.high = side === 'L' ? elbowUp : 0;
       const last = this.lastBend(side);
-      g.was = last ? last.toArray(g.last) : null; g.most = ELBOW_SPEED * mix(0.15, 1, into) * dt; g.hint = ways ? ways[side] : null; g.loose = own; g.pull = own ? OWN_PULL * (ways ? ways[nm('k', side)] : 0) : PULL;
+      g.was = last ? toList(last, g.last) : null; g.most = ELBOW_SPEED * mix(0.15, 1, into) * dt; g.hint = ways ? ways[side] : null; g.loose = own; g.pull = own ? OWN_PULL * (ways ? ways[nm('k', side)] : 0) : PULL;
       g.solve();
       // (kept continuous: no faster than a hand goes round a handle, an elbow round its arm)
       const turn = this.limitStep(this._roll || (this._roll = { L: null, R: null, bL: null, bR: null, f: null }), side, g.turn, ROLL_RATE);
       if (turn !== g.turn) g.place(turn);
-      this._eb[side].fromArray(g.n); this._eb[nm('ok', side)] = true;
-      _wr.fromArray(g.W); _pole.fromArray(g.n).multiplyScalar(0.6).add(sh);
+      fromList(this._eb[side], g.n); this._eb[nm('ok', side)] = true;
+      fromList(_wr, g.W); fromList(_pole, g.n).multiplyScalar(0.6).add(sh);
       h.ikArm(side, _wr, _pole);
       this.stretchTo(side, _wr, _pole, own ? 1.5 : 1.18);          // (a smaller correction for the AI than for tracked hands)
       // the hand on it: x the back of the left hand / the palm of the right, y knuckles to wrist, z the thumb's side
@@ -2242,7 +2242,7 @@ export class BatterActor extends Actor {
     if (!E) return;
     for (let i = 0; i < 2; i++) h.bones[TRUNK_SHARE2[i][0]].quaternion.copy(_qw[i]);
     easeTo(E, 0, lean, EASE_LEAN * this.easeDt());
-    const a = _x.fromArray(E, 0).length();
+    const a = fromList(_x, E).length();
     if (a > 1e-4) this.leanTrunk(_ql.setFromAxisAngle(_x.divideScalar(a), a));
   }
   leanTrunk(q) {
@@ -2269,7 +2269,7 @@ export class BatterActor extends Actor {
     // (your own figure: only so far along the ground, and hardly down: it does not crouch after a bat you let hang)
     const lim = this.reachLimit;
     if (lim) { const l = hyp(S.d.x, S.d.z); if (l > lim.along) { S.d.x *= lim.along / l; S.d.z *= lim.along / l; } S.d.y = Math.max(S.d.y, -lim.down); }
-    if (E) { easeTo(E, 3, S.d, EASE_SHIFT * this.easeDt()); S.d.fromArray(E, 3); }
+    if (E) { easeTo(E, 3, S.d, EASE_SHIFT * this.easeDt()); fromList(S.d, E, 3); }
     const hips = h.bones.hips;
     hips.getWorldPosition(_v1).add(S.d);
     hips.position.copy(hips.parent.worldToLocal(_v1));

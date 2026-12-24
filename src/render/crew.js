@@ -134,6 +134,16 @@ export class BatterCrew {
     g.batterView.blend = null;
   }
 
+  // A scene takes the stage (in the dark): whoever was on his way off is off. (The last man out, with nobody left to come in, is
+  // still the striker's figure: he stays, for the scene to use or to hide.)
+  gone() {
+    const g = this.g, at = [g.batterView.actor, g.nonStrikerView.actor];
+    for (const a of this.leaving) { a.task = null; a.h.setFade(1); if (!at.includes(a)) { a.visible = false; a.h.replayVisible = false; } }
+    this.leaving.length = 0;
+  }
+  // And the two figures that are not at the crease, for a pair walking out in it.
+  pair() { const g = this.g; this.gone(); return this.pool.filter((a) => a !== g.batterView.actor && a !== g.nonStrikerView.actor); }
+
   // Everyone where the next ball needs him at once (a skip to the next ball:
   // the view is dark, so nobody is seen being put anywhere). The run that was
   // being finished is finished (the score was fixed when the ball went dead),

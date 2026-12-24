@@ -70,6 +70,7 @@ export class Game {
     this.rig = rig;
     this.dom = dom;
     this.rng = makeRng((Date.now() & 0xffff) + 1);
+    this.rehearsing = false;               // played out of sight while the page loads (dressRehearsal.js)
     this.version = '0.1.0';
     this.xrManager = null;
 
@@ -311,6 +312,7 @@ export class Game {
     this.input && (this.input.right.hapticsScale = this.input.left.hapticsScale = this.settings.hapticsScale);
   }
   saveSettings() {
+    if (this.rehearsing) return;               // (dressRehearsal.js: nothing of it is kept)
     saveSettings(this.settings); this.applySettingsToConfig();
     if (this.commentary) this.commentary.setEnabled(this.settings.commentary && this.settings.sound);
     if (this.audio) this.audio.applySettings(this.settings);

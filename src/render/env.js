@@ -251,6 +251,8 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
       if (fans) { night.colours(fans.a[0], fans.b[0]); if (word) bowl.message(word, fans.a[0], fans.b[0], kind === 'win' ? 12 : 5.5); }
       night.moment(kind, at);
     },
+    // Nothing of a game left on the ground: the boards' ads, the stands in their seats, an empty night sky.
+    quiet() { bowl.message(null); crowd.userData.still(); night.clear(); },
     // The crowd's visual reaction (game.crowdReact): boundaries spread from where the ball went.
     crowdReact(kind, strength, ballPos) {
       const ang = ballPos && Math.hypot(ballPos.x, ballPos.z - CZ) > 40 ? Math.atan2(ballPos.x, ballPos.z - CZ) : null;

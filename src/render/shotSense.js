@@ -25,10 +25,11 @@
 export const FAMILIES = ['forward_defence', 'back_defence', 'straight_drive', 'cover_drive', 'lofted_drive', 'back_foot_punch', 'flick',
   'square_cut', 'late_cut', 'pull', 'hook', 'sweep', 'slog_sweep', 'reverse_sweep'];
 import { hypot2, hypot3 } from '../physics/math.js';
+import { copyOf } from './copyState.js';
 
 const IX = Object.fromEntries(FAMILIES.map((n, i) => [n, i]));
 const NF = FAMILIES.length;
-const _rows = [];   // (spare velocity-history rows, ShotSense.update)
+const HB = 13, HN = 13;     // the bat a few frames ago (ShotSense.s.hist): numbers a row, rows at most
 const GAP = 0.2;     // s: a longer gap between frames and the velocity history starts again
 
 // The blade at contact: hanging down (upright bat), square out to the off side (bat across the line); unit.
@@ -118,7 +119,7 @@ export class ShotSense {
     this.s = {
       t: null, n: 0,
       // the bat a few frames ago (for velocities over >= 30 ms)
-      hist: [],                 // [t, sx, sy, sz, dx, dy, dz, gx, gy, gz, hx, hy, hz]
+      hist: new Array(HB * HN).fill(0.5), hn: 0,   // hn rows of t, sx, sy, sz, dx, dy, dz, gx, gy, gz, hx, hy, hz, the oldest first (one list: copyState.js)
       speed: 0,                 // smoothed speed of the middle of the bat
       quiet: 0, headQuiet: 0,   // s the bat / the head has been still
       guard: null,              // settled handle position relative to the head, and blade direction
@@ -134,8 +135,8 @@ export class ShotSense {
       feat: null,
     };
   }
-  save() { return structuredClone(this.s); }
-  load(s) { this.s = structuredClone(s); }
+  save() { return copyOf(this.s); }
+  load(s) { this.s = copyOf(s); }
 
   get state() { return this.s.state; }
   get engage() { return this.s.E; }
@@ -163,23 +164,23 @@ export class ShotSense {
       return this.update(t, dt, head, grip, axis, off, ctx);
     }
     // (a shorter gap: no velocity is read across it)
-    if (S.t != null && t - S.t > GAP) S.hist.length = 0;
+    if (S.t != null && t - S.t > GAP) S.hn = 0;
     S.t = t; S.n++;
     const dx = -axis.x, dy = -axis.y, dz = -axis.z;                         // the blade, from the hands to the toe
     const sx = grip.x + dx * SENSE.sweet, sy = grip.y + dy * SENSE.sweet, sz = grip.z + dz * SENSE.sweet;
-    const H = S.hist;
-    // (the rows are recycled: one a frame otherwise)
-    const row = _rows.length ? _rows.pop() : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    row[0] = t; row[1] = sx; row[2] = sy; row[3] = sz; row[4] = dx; row[5] = dy; row[6] = dz;
-    row[7] = grip.x; row[8] = grip.y; row[9] = grip.z; row[10] = head.x; row[11] = head.y; row[12] = head.z;
-    H.push(row);
-    while (H.length > 2 && t - H[1][0] >= 0.03) _rows.push(H.shift());
-    if (H.length > 12) _rows.push(H.shift());
-    const p = H[0], lag = Math.max(1e-3, t - p[0]);
+    const p = S.hist, r = HB * S.hn;
+    p[r] = t; p[r + 1] = sx; p[r + 2] = sy; p[r + 3] = sz; p[r + 4] = dx; p[r + 5] = dy; p[r + 6] = dz;
+    p[r + 7] = grip.x; p[r + 8] = grip.y; p[r + 9] = grip.z; p[r + 10] = head.x; p[r + 11] = head.y; p[r + 12] = head.z;
+    let old = 0;
+    S.hn++;
+    while (S.hn - old > 2 && t - p[HB * (old + 1)] >= 0.03) old++;
+    if (S.hn - old > HN - 1) old++;
+    if (old) { S.hn -= old; for (let i = 0; i < HB * S.hn; i++) p[i] = p[i + HB * old]; }
+    const lag = Math.max(1e-3, t - p[0]);                      // (p: the oldest row is its first)
     // velocities over the lag: the middle of the bat, the hands, the head; the blade's turning (rad/s, a vector)
     // (the bat's and the hands' are taken against your head: walking down the pitch is not a swing)
     let vx = 0, vy = 0, vz = 0, wx = 0, wy = 0, wz = 0, gvx = 0, hv = 0, dDown = 0;
-    if (H.length > 1) {
+    if (S.hn > 1) {
       const hvx = (head.x - p[10]) / lag, hvz = (head.z - p[12]) / lag;
       vx = (sx - p[1]) / lag - hvx; vy = (sy - p[2]) / lag; vz = (sz - p[3]) / lag - hvz;
       const cx = p[5] * dz - p[6] * dy, cy = p[6] * dx - p[4] * dz, cz = p[4] * dy - p[5] * dx;

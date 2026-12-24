@@ -915,6 +915,7 @@ export function buildCrowd(spots, { blocks, light, sunSeen, maxCount = 26000, se
   group.userData.uniforms = uniforms;
   group.userData.count = total;
   group.userData.react = (kind, strength = 1, angle = null) => uniforms.uOcc.value >= 0.5 && react(uniforms, kind, strength, angle, rand);
+  group.userData.still = () => { uniforms.uEvt.value.set(-100, 0, 1, 0); uniforms.uMode.value.set(0, 0, 0, 0); uniforms.uHeat.value.set(0, 0); uniforms.uCheer.value = uniforms.uWaveOn.value = 0; };     // (everybody in his seat)
   // Two other sides are playing (game/teams.js): their colours on everyone who wears a side's. A sector of the ground a
   // frame (dress(), while it returns true): some 3000 people's colours written and sent, nothing the frame notices.
   const worn = [KIT.home, KIT.away], todo = [];

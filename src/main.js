@@ -6,9 +6,10 @@
 // the stadium -> the game -> every shader compiled in parallel, every texture
 // uploaded and everything drawn once (render/warmup.js) -> ready: only then
 // do the headset buttons light up and the animation loop start, so the
-// first look round in VR compiles and uploads nothing. Audio is fetched and
-// decoded later (src/audio: once a click has unlocked it). Each step leaves
-// a performance mark ('load:<step>'); game.loadTiming has the durations.
+// first look round in VR compiles and uploads nothing. The sounds are fetched
+// and decoded meanwhile (a click only wakes them: audio/sfx.js), and a few
+// seconds of the game played out of sight (game/dressRehearsal.js). Each step
+// leaves a performance mark ('load:<step>'); game.loadTiming has the durations.
 import * as THREE from 'three';
 import { Game } from './game/game.js';
 import { XRSessionManager } from './xr/session.js';
@@ -103,6 +104,7 @@ mark('stadium');
 progress(0.42, 'Dressing the players');
 await nextFrame();
 game = new Game({ renderer, scene, camera, rig, dom: renderer.domElement, env, deferPrewarm: true });
+game.sfx.make(); game.samples.preload();
 mark('game');
 progress(0.55, 'Preparing the shaders');
 await nextFrame();

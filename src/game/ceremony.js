@@ -767,6 +767,7 @@ export class Ceremony {
     if (this.hudOff) { this.hudOff = false; if (g.ui && g.ui.showHud) g.ui.showHud(true); }
     if (L && L.settleAll) { L.settleAll(); if (g.fieldView && g.fieldView.placeAll) g.fieldView.placeAll(L.states()); }
     if (g.umpires && g.umpires.settleNow) g.umpires.settleNow();
+    if (g.crew && g.crew.gone) g.crew.gone();
     if (g.batterView && g.batterView.shown && !g.batterView.runnerOnly) { g.batterView.actor.task = null; g.batterView.show(false); }
     if (g.nonStrikerView && g.nonStrikerView.visible) { g.nonStrikerView.actor.task = null; g.nonStrikerView.show(false); }
   }
@@ -853,7 +854,7 @@ export class Ceremony {
       this.stage.field = s.field;
     }
     const cr = g.crew, team = ctx.chasing === HOME.name ? 'home' : 'away';
-    if (cr && cr.spares) cr.spares.slice(0, 2).forEach((a, k) => {
+    if (cr && cr.pair) cr.pair().forEach((a, k) => {
       a.task = null; a.h.setTeam(team); a.h.setFade(1); a.h.replayVisible = false;
       this.walker('batter', a, GATE.x - 1.8 - k * 0.6, GATE.z + (k ? 0.45 : -0.45), -1.75, -0.03);
     });
@@ -894,6 +895,7 @@ export class Ceremony {
     _q.set(g.eye.q.x, g.eye.q.y, g.eye.q.z, g.eye.q.w);
     _f.set(0, 0, -1).applyQuaternion(_q); _f.y = 0; if (_f.lengthSq() < 1e-6) _f.set(0, 0, -1); _f.normalize();
     const P = resultPaths(how, e, _f.x, _f.z);
+    if (g.crew && g.crew.gone) g.crew.gone();
     S.tasks = [];
     // (the match is over: the dead ball and the score panel by the pitch are not part of the scene -- the
     // strap and the big screen carry the score; a wicket left broken by a ball that did not decide it --

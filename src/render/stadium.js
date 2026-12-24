@@ -416,9 +416,11 @@ class Builder {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(...center), o.quat ?? new THREE.Quaternion().setFromEuler(new THREE.Euler(...(o.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1));
     this.geom(new THREE.BoxGeometry(...size), m, o);
   }
-  // A mesh a sector, lit by L.
+  // A mesh a sector, lit by L. The lists they are made of are let go: 22 MB of numbers the browser would look through and
+  // move about at every clean-up of its memory, in play.
   meshes(material, L) {
-    return this.s.filter((S) => S.idx.length).map((S) => {
+    const sectors = this.s; this.s = null;
+    return sectors.filter((S) => S.idx.length).map((S) => {
       const geo = new THREE.BufferGeometry(), n = S.th.length;
       geo.setAttribute('position', new THREE.Float32BufferAttribute(S.p, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
@@ -1397,10 +1399,11 @@ function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
     panel.mesh.layers.set(31);
   };
   // A message all the way round in place of the ads, for secs: it rolls up into the panels, runs round the ground, and rolls down again.
-  // a, b: a side's two colours (sRGB hex); every other word has them the other way round.
+  // a, b: a side's two colours (sRGB hex); every other word has them the other way round. what: null: the ads again, at once.
   let left = 0, last = 0;
   const message = (what, a, b, secs = 5) => {
     const k = MESSAGES.indexOf(what);
+    if (what === null) left = uniforms.uMsg.value.z = 0;
     if (k < 0) return;
     left = secs; uniforms.uMsg.value.x = k; uniforms.uMsgA.value.setHex(a); uniforms.uMsgB.value.setHex(b);
   };

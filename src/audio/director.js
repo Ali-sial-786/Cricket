@@ -213,7 +213,7 @@ export class AudioDirector {
   update(dt) {
     const g = this.g, s = this.sfx;
     this.t += dt;
-    if (!s.ctx || !s.bus) return;
+    if (!s.ctx || !s.bus || s.awake === false) return;
     if (!this.started) {
       this.started = true;
       this.samples.preload();

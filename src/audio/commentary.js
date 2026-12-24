@@ -889,7 +889,7 @@ class WebAudioVoices {
 
   get ctx() {
     const s = this.sfx;
-    return s && s.enabled !== false && s.ctx && s.master && s.ctx.state !== 'closed' ? s.ctx : null;
+    return s && s.enabled !== false && s.awake !== false && s.ctx && s.master && s.ctx.state !== 'closed' ? s.ctx : null;
   }
 
   _out(c) {

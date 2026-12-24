@@ -18,13 +18,14 @@ export class Daylight {
     this.wait = 0;                               // s until it has its own dark moment
     this.next = null;                            // the one after it, if known
     this.only = null;                            // (mixed reality: your room is lit as it is)
+    this.held = false;                           // nobody changes it (the game's hidden run while the page loads: dressRehearsal.js)
     this.dip = false; this.shown = 0;
   }
 
   // The light is `key` from now on. wait: s a dark moment of somebody else's is waited for (0: at once).
-  set(key, wait = 0) { if (key) { this.want = key; this.wait = wait; } }
+  set(key, wait = 0) { if (key && !this.held) { this.want = key; this.wait = wait; } }
   // It will be that one some time later (null: nothing known).
-  ahead(key) { this.next = key; }
+  ahead(key) { if (!this.held) this.next = key; }
   // Only this one, at once, nothing dark about it (null: as it was wanted again).
   force(key) {
     this.only = key;

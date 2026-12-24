@@ -5,7 +5,7 @@ import { CONFIG } from '../config.js';
 import { hypot3 } from '../physics/math.js';
 import { PITCH, STUMP_X } from '../physics/pitch.js';
 import { vertexColorMat, toV3 } from './util.js';
-import { buildBatMesh, addBatMark } from './batModel.js';
+import { buildBatMesh, addBatMark, cleanBat } from './batModel.js';
 import { ballGeometry, ballMaterial } from './ballModel.js';
 import { stumpGeometry, bailGeometry, socketMesh, wicketTextures, BAIL_LEN, BAIL_R } from './wicketModel.js';
 import { machineGeometry } from './machineModel.js';
@@ -15,7 +15,7 @@ import { ballShadowMesh, placeBallShadow } from './shadows.js';
 // ---------------------------------------------------------------- Bat
 // The bat (yours and the AI striker's) is built in batModel.js: the physics
 // shape exactly, an English-willow profile, one mesh, one texture.
-export { buildBatMesh, addBatMark };
+export { buildBatMesh, addBatMark, cleanBat };
 
 // ---------------------------------------------------------------- Ball
 // kind: 'white' (the game's limited-overs ball) or 'red'. The seam lies in the
