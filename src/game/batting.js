@@ -24,6 +24,7 @@ import { Reviews } from './reviews.js';
 import { BackFoot, creaseShort } from './crease.js';
 import { HINTS } from '../ui/controllerHint.js';
 import { ShotEvidence, pointVelocity } from './shotOffered.js';
+import { SwingRecord, Coach, TIMING, tipOf, words, faultOf } from './timing.js';
 import { sweepShot } from './sweepShot.js';
 import { strideTo } from './stride.js';
 import { BatGeometry } from '../physics/bat.js';
@@ -61,7 +62,7 @@ const SWEEP_AT = -2.2;            // m along the pitch: where a sweep on a monit
 const GONE_BY = -1.1;             // and past here a ball is behind the hands of a monitor's batter: no bat coming through can meet it
 const SWEEP_IN = 4.5, SWEEP_OUT = 3.5;   // 1/s: the sweep button's hold on your figure comes in over 0.22 s, goes over 0.29 s
 
-// The shot read-out. launch: degrees above the horizontal of the ball as it
+// What the board says of a shot in numbers. launch: degrees above the horizontal of the ball as it
 // left the bat (whichever way it went); where: which way it went, as a
 // fielding position (a right-hander's: off side +x, the bowler -z), so a top
 // edge that climbs over your shoulder reads "41° · fine leg", not a low drive.
@@ -76,11 +77,14 @@ export function shotWhere(v) {
   for (const [lim, n] of names) if (d < lim) return n;
   return off ? 'third man' : 'fine leg';
 }
-// (h.load, 0..1, when the swing reports it: how full the backlift was.)
-export function shotReadout(h) {
-  const load = h.load != null ? ` · backlift ${Math.round(h.load * 100)}%` : '';
-  return `Exit ${KMH(h.exit)} km/h · ${Math.round(h.launch)}° · ${shotWhere(h.dir)} · bat ${h.batSpeed.toFixed(1)} m/s${load} · sweet ${Math.round(h.quality * 100)}%${h.advanced ? ' · stepped out' : ''}\nCarry ${Math.round(h.carry)} m`;
+// How fast, where to, how high and how far: in more than one length (the board takes the longest that fits).
+export function shotNumbers(h) {
+  const v = `${KMH(h.exit)} km/h`, where = shotWhere(h.dir), up = Math.round(h.launch), far = `${Math.round(h.carry)} m`, to = /^(straight|over|into)/.test(where) ? where : `to ${where}`;
+  return up < 4 ? [`${v} ${to}, along the ground`, `${v} ${to}, on the ground`, `${v} · ${where}`] : [`${v} · ${where} · ${up}° up · ${far}`, `${v} · ${where} · ${up}° · ${far}`, `${v} · ${where} · ${far}`, `${v} · ${far}`];
 }
+// Your own part in it. (h.load, 0..1, when the swing reports it: how full the backlift was.)
+export function batWork(h, v = 0) { return `Bat ${KMH(v || h.batSpeed)} km/h${h.load != null ? ` · backlift ${Math.round(h.load * 100)}%` : ''}`; }
+const HALF_LIFT = 0.5;            // a backlift under half of a full one: the first thing to say of a shot with nothing else wrong
 
 // The running buttons (while the batters can run): in the headset Y turns
 // back and the off-hand trigger (held) dives; on a monitor G turns back and
@@ -122,7 +126,7 @@ export class BattingSession {
     this.isBowling = false;
     this.state = 'idle';
     this.timer = 1.2;
-    this.stats = { balls: 0, fours: 0, sixes: 0, middled: 0, edges: 0, bowled: 0, bestCarry: 0 };
+    this.stats = { balls: 0, fours: 0, sixes: 0, middled: 0, edges: 0, bowled: 0, bestCarry: 0, time: 0, early: 0, late: 0 };
     this.done = false;
     this.crease = { x: 0, z: 0 };
     this.advance = 0;
@@ -136,6 +140,8 @@ export class BattingSession {
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
     this.path = [];
     this.offer = new ShotEvidence();     // did you play at this ball (shotOffered.js)
+    { const B = new BatGeometry(CONFIG.bat); this.swing = new SwingRecord({ toeY: B.toeY, shoulderY: B.shoulderY, sweetY: B.sweetY, half: B.bladeHalf.x }); }   // your swing at it (timing.js):
+    this.swingOn = false; this.swingDue = null; this.shot = null; this.coach = new Coach();      // being recorded; the real time it is read at; what it says
     this.partnership = innings && innings.card ? innings.card.partnership : 0;      // (a game carried on: not from nothing)
     this.dots = 0;
   }
@@ -159,6 +165,7 @@ export class BattingSession {
     this.captainSets();
     if (this.field) this.field.enter();
     this.resetEnds();
+    this.swing.warm();
     this.updateHud();
     if (this.innings) {
       g.say('toss', { choice: this.innings.target != null ? 'bowl' : 'bat' });
@@ -334,6 +341,7 @@ export class BattingSession {
     if (this.done) return;
     // Your real back foot follows your head every frame (it is planted unless your head moves it).
     this.ground();
+    if (this.swingOn) this.watchSwing(t);
     this.creasePin = clamp(this.creasePin + (this.stumpAt && (this.state === 'live' || this.state === 'review') ? 6 : -3) * (g.realDt || dt), 0, 1);
     g.timeScaleTarget = this.state === 'live' && !this.hit && !this.byes && !g.world.ball.padded && g.world.ball.active && g.world.ball.pos.z < 0.5 ? g.diff.timeScale : 1;   // (the slow-down is for the ball coming at you: past you, it is over)
     if (this.state === 'idle') {
@@ -493,8 +501,8 @@ export class BattingSession {
     // or a review of this one writes its own; the result writes the verdict).
     // (the first ball: what you are batting on)
     const first = this.innings && !this.innings.log.length && this.pitch ? pitchLine(this.pitch.key, wearOf(this)) : '';
-    g.ui.setHud({ big: '', last: '', detail: this.newBatter ? `New batter in: ${this.newBatter}` : first });
-    this.newBatter = null; this.kept = 1;
+    g.ui.setHud({ big: '', last: '', detail: this.newBatter ? `New batter in: ${this.newBatter}` : first, shot: null });
+    this.newBatter = null; this.kept = 1; this.swingOn = false; this.shot = null; this.logged = null;
     if (!this.planned) this.planNext();
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
@@ -537,6 +545,7 @@ export class BattingSession {
     g.ballView.mesh.quaternion.identity();
     this.launchT = t;
     this.state = 'live';
+    this.swing.reset(); this.swingOn = true; this.swingDue = null;
     // When and where the ball will reach you (for the figure that plays your shot).
     // (worked out during the run-up: releasePath; only if that has not happened, here)
     {
@@ -757,6 +766,39 @@ export class BattingSession {
     this.offer.add(_bv, _mid, head, g.realDt || 1 / 72);
   }
 
+  // Your swing at this ball, a look a frame from when it is near you until a moment after it is hit or past (timing.js).
+  watchSwing(t) {
+    const g = this.game, b = g.world.ball, now = g.realNow ?? g.clock;
+    const coming = b.active && !b.batted && !b.padded && !b.thrown && (this.state === 'live' || this.state === 'review');
+    if (coming && b.pos.z < -7) return;
+    if (g.input.right.connected) this.swing.add(t, now, g.playerBatProvider.curr.pose, coming && b.pos.z < 1.2 ? b.pos : null, g.input.xr ? g.input.headPose.p : this.body());
+    if (this.swingDue == null) { if (this.hit || !coming || b.pos.z > 0) this.swingDue = now + TIMING.after + 0.03; }
+    else if (now >= this.swingDue) { this.swingOn = false; this.readSwing(); }
+  }
+
+  // What was right or wrong with it: the shot card on the board, and in the nets, when it keeps happening, a word from the coach.
+  readSwing() {
+    const g = this.game, h = this.hit;
+    if (this.done || (!h && !this.offer.offered)) return;            // (left alone)
+    const on = h && g.contacts ? g.contacts.events.find((e) => e.type === 'bat' && e.batId === 'player') : null;
+    const edge = !on ? '' : on.where === 'glove' || on.where === 'toe' ? on.where : on.edge || '';
+    const read = h ? (h.local ? this.swing.met(h.t, h.local) : null) : this.swing.missed();
+    if (!read) return;
+    const w = words(read, edge), nets = !this.innings, swung = read.when !== 'push';
+    // (in the nets what to do about it first; in a game what came of it)
+    const lines = !h ? [w.fix] : nets ? [w.fix || (swung && h.load != null && h.load < HALF_LIFT ? 'Lift the bat higher for more power' : batWork(h, read.v)), shotNumbers(h)] : [shotNumbers(h)];
+    if (this.stats[read.when] != null) this.stats[read.when]++;
+    this.shot = { read, what: w.what, lines };
+    if (this.logged) this.noteTiming(this.logged);
+    const tip = nets ? this.coach.see(faultOf(read, edge), !!h && read.spot === 'middle') : '';
+    if (tip) { this.shot.tip = tipOf(tip, g.input.xr); g.sample('chime', { gain: 0.3 }); }
+    g.ui.setHud({ shot: this.shot });
+    if (nets && this.state === 'settle') this.updateHud();         // (the count on the big screen: this ball's result was there first)
+  }
+
+  // How it was timed and where it met the bat, on this ball's line in the innings (the charts of the result page; kept with the game).
+  noteTiming(ball) { const r = this.shot && this.shot.read; if (r) { ball.when = r.when; if (r.hit) ball.spot = r.spot; } }
+
   netsHitResult(b) {
     const h = this.hit;
     if (b.crossedBoundary) return { kind: 'boundary', runs: h.sixOnFull ? 6 : 4 };
@@ -791,12 +833,12 @@ export class BattingSession {
       const v = b.vel;
       const launch = launchAngle(v);
       this.hit = {
-        t: e.t, quality: e.quality, edge: e.isEdge, exit: v.length(), batSpeed: e.bladeSpeed ?? e.batSpeed, load: e.load, launch, carry, dir: { x: v.x, y: v.y, z: v.z },
+        t: e.t, quality: e.quality, edge: e.isEdge, local: e.local || null, exit: v.length(), batSpeed: e.bladeSpeed ?? e.batSpeed, load: e.load, launch, carry, dir: { x: v.x, y: v.y, z: v.z },
         sixOnFull: !!(pred.boundary && pred.boundary.onFull), pred, advanced: this.advance > 0.5,
       };
       if (e.isEdge) this.stats.edges++; else if (e.quality > 0.75) this.stats.middled++;
       const qual = e.isEdge ? 'EDGE' : e.quality > 0.85 ? 'MIDDLED' : e.quality > 0.5 ? 'good contact' : 'mistimed';
-      g.ui.setHud({ big: this.shotName ? `${qual} · ${this.shotName}` : qual, bigColor: e.isEdge ? '#ff9f43' : e.quality > 0.85 ? '#7dff8a' : '#ffffff', detail: this.shotDetail() });
+      g.ui.setHud({ big: this.shotName ? `${qual} · ${this.shotName}` : qual, bigColor: e.isEdge ? '#ff9f43' : e.quality > 0.85 ? '#7dff8a' : '#ffffff', detail: '' });      // (the rest of it a moment later: readSwing)
       g.say('hit', { shot: this.shotName.includes('sweep') ? 'sweep' : launch > 20 ? 'loft' : 'drive', edge: e.isEdge, top_edge: e.isEdge && launch > 35, speed: v.length(), vel: { x: v.x, y: v.y, z: v.z } });
       if (this.field) this.field.onHit(b, e.t, pred);
       if (!e.isEdge && e.quality > 0.8 && v.length() > 30) g.cheer(0.3);
@@ -819,12 +861,6 @@ export class BattingSession {
       if (this.hit) this.hit.sixOnFull = e.onFull;
       if (this.field) this.field.onBoundary(e);
     }
-  }
-
-  shotDetail() {
-    const h = this.hit;
-    if (!h) return '';
-    return shotReadout(h);
   }
 
   // Non-striker backs up while the ball is being bowled.
@@ -979,6 +1015,7 @@ export class BattingSession {
     if (this.innings) {
       const r = this.innings.record(outcome);
       overDone = r.overDone;
+      this.logged = this.innings.log[this.innings.log.length - 1]; this.noteTiming(this.logged);
       if (overDone) big += '  · over';
       if (r.card) {
         for (const m of r.card.milestones) { g.ui.prompt(`${m.name} reaches ${m.runs}!`, 2.5, '#ffd34d'); g.crowdReact('milestone'); g.cheer(0.5); }
@@ -996,8 +1033,9 @@ export class BattingSession {
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;
     // (one that did not come up as it should: a worn pitch)
     const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';
-    const detail = this.shotDetail() || [res.kind === 'beaten' ? 'Played and missed' : '', odd].filter(Boolean).join(' · ');
-    g.ui.setHud({ big, bigColor: color, last: ballText, detail: this.newBatter ? `New batter in: ${this.newBatter}${detail ? '\n' + detail.split('\n')[0] : ''}` : detail });
+    // (what you did to it is on the shot card, readSwing: here only where there is none)
+    const detail = this.newBatter ? `New batter in: ${this.newBatter}` : odd;
+    g.ui.setHud({ big, bigColor: color, last: ballText, detail: detail || (this.hit && !this.shot && !this.swingOn ? shotNumbers(this.hit)[0] : '') });
     if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     else if (outcome.noBall) g.ui.prompt(`NO BALL${this.noBallWhy ? ` — ${this.noBallWhy}` : ''} — free hit next`, 2.6, '#ffb347');
     else if (this.bouncerNote && this.innings) g.ui.prompt(this.bouncerNote, 2.2, '#ffd34d');
@@ -1017,10 +1055,10 @@ export class BattingSession {
       g.ui.setHud({ drs: this.reviews.text() });       // reviews left (lbwFlow.js / reviews.js)
     } else {
       const s = this.stats;
-      score = `${s.balls} balls`;
-      const m = g.settings.machine;
+      score = `${s.balls} ball${s.balls === 1 ? '' : 's'}`;
+      const m = g.settings.machine, timed = s.time + s.early + s.late;
       sub = `Machine: ${Math.round(m.paceKmh)} km/h · ${lengthName(m.length)} · ${lineName(m.line)}${m.swing ? (m.swing > 0 ? ' · out-swing' : ' · in-swing') : ''}${m.seam ? ' · seam' : ''}${m.spinType !== 'none' ? ` · ${m.spinType}-spin` : ''}`;
-      g.ui.setBoard(['NETS', `${s.balls} balls · ${s.fours}×4 · ${s.sixes}×6`, `Middled ${s.middled} · edges ${s.edges} · bowled ${s.bowled}`, `Best carry ${Math.round(s.bestCarry)} m`]);
+      g.ui.setBoard(['NETS', `${score} · ${s.fours}×4 · ${s.sixes}×6`, `Middled ${s.middled} · edges ${s.edges} · bowled ${s.bowled}`, timed ? `On time ${s.time} · early ${s.early} · late ${s.late}` : `Best carry ${Math.round(s.bestCarry)} m`]);
       g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), drs: '' });
     }
   }

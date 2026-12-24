@@ -634,6 +634,8 @@ export class Game {
     c.lookAt(_lk.set(v[1][0], v[1][1], v[1][2] + oz));
     if (this.end === 'batting' && i === 1) this.deskEyes();
     c.updateMatrixWorld(true);
+    const eyes = this.end === 'bowling' ? i === 0 : i === 1;       // (the board and the field map: beside the pitch for your own eyes, else in the picture's corners)
+    if (eyes) this.ui.setHudPose(this.end, this.end === 'bowling' ? this.rigOffset.z : 0); else this.ui.deskPlace(c, this.end, this.rigOffset.z);
     if (this.input) {
       this.input.desktop.batHand.set(this.settings.guardX + 0.04, 1.02, -1.25);
       this.input.desktop.bowlShoulder.set(0.6 + this.rigOffset.x, 1.55, -19.4 + (this.end === 'bowling' ? this.rigOffset.z : 0));
@@ -920,7 +922,7 @@ export class Game {
     this.layPitch(session);
     this.daylight.set(lightOf(session));    // (and the light; the second innings of a day-night match will be at night)
     this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
-    this.ui.setHud({ big: '', last: '', detail: '', players: '' });   // a new game: nothing left over from the last one
+    this.ui.setHud({ big: '', last: '', detail: '', players: '', shot: null });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
     this.session.enter();
     if (!this.ui.menuOpen) this.input.desktop.mode = this.session.isBowling ? 'bowl' : 'bat';   // (enter() may open a page: the bowler)
@@ -1156,7 +1158,7 @@ export class Game {
     // Bowler page: keys 1-4 pick on a monitor too.
     if (!this.input.xr && this.ui.menuOpen && this.ui.page === 'bowler') PLAYER_BOWLER_ORDER.forEach((k, i) => { if (D.took('Digit' + (i + 1))) this.actions.pickBowler(k); });
     if (!this.input.xr) {
-      if (D.took('KeyC')) { this.desktopView++; this.placeDesktopCamera(); }
+      if (D.took('KeyC')) { this.desktopView++; this.placeDesktopCamera(); this.ui.anchorYaw = null; }
       if (D.took('KeyT')) { this.settings.trail = !this.settings.trail; this.saveSettings(); }
     }
     if (this.session && this.state === 'play' && !this.ui.menuOpen && !(this.replay && this.replay.active) && !this.ceremony.holding) this.session.handleInput(this.input);

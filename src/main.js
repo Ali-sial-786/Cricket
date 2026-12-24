@@ -139,6 +139,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (game.end && !game.viewOverride && !(game.replay && game.replay.active)) game.placeDesktopCamera();      // (the board and the field map in its corners: ui.js deskPlace)
 });
 
 // One frame: the game's update, then the draw; each one's CPU time goes to the

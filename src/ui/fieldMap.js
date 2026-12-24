@@ -36,10 +36,13 @@ export class FieldMap {
   // Batting: under the score panel (ui.js setHudPose), leaning back so that it faces you; on a monitor, where the
   // helmet's bars stay put in front of it, up on the other side of the bowler. Bowling: up on that side too, over the
   // delivery card (the calls and the control cards are under the score panel there). oz: the bowling run-up offset.
-  place(end, oz = 0) { this.end = end; this.oz = oz; this.set3d(); }
+  // desk: { p, q, s } instead, on a monitor that looks from anywhere but your own eyes (ui.js deskPlace).
+  place(end, oz = 0, desk = null) { this.end = end; this.oz = oz; this.desk = desk; this.set3d(); }
   set3d() {
     const m = this.panel.mesh, xr = this.xr;
     this.away = this.end === 'mr';
+    if (this.desk && !xr) { m.position.copy(this.desk.p); m.quaternion.copy(this.desk.q); m.scale.setScalar(this.desk.s); return; }
+    m.scale.setScalar(1);
     if (this.end === 'bowling') { m.position.set(2.05, 2.55, -16.95 + this.oz); m.lookAt(0.6, 1.62, -19.9 + this.oz); }
     else if (xr) { m.position.set(1.02, 0.78, -4.02); m.lookAt(-0.4, 1.62, -1.05); }
     else { m.position.set(-1.72, 2.36, -4.02); m.lookAt(-0.42, 1.62, -0.85); }

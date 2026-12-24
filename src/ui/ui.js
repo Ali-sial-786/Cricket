@@ -20,6 +20,7 @@ import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } fro
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { FieldMap } from './fieldMap.js';
+import { drawShot } from './shotCard.js';
 import { FIELDS, YOUR_FIELDS } from '../game/fields.js';
 import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
 
@@ -86,6 +87,10 @@ const TIME_TELL = {
 const SET_TABS = [['gameplay', 'Match'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['ball', 'Ball'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
 
 const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+
+// (deskPlace) m before the camera; shares of the picture's height (the board, the map) and width (the board at the most);
+// where in it: its top, the board's right edge and the map's, from the middle (1: the picture's edge).
+const DESK = { at: 3, hud: 0.4, map: 0.32, wide: 0.34, top: 0.94, right: 0.95, left: 0.3 };
 
 export class UI {
   constructor(game) {
@@ -404,6 +409,21 @@ export class UI {
       m.position.set(1.83, 3.1, -6.26);
       m.lookAt(-0.4, 1.6, -1.05);
     }
+  }
+
+  // On a monitor, any camera but through your own eyes (from there the two stand beside the pitch, setHudPose): the board in the
+  // top right corner of the picture, the field map left of the middle, square to it, as big in it as they are from your eyes.
+  // Far off beside the pitch they were too small to read from behind the batter, and out of the picture from the side.
+  deskPlace(cam, end, oz = 0) {
+    const D = DESK.at, h = Math.tan(cam.fov * DEG / 2) * D, w = h * cam.aspect, m = this.hud.mesh, map = this.fieldMap.panel;
+    const put = (o, x, y) => o.set(x, y, -D).applyQuaternion(cam.quaternion).add(cam.position);
+    const s = Math.min(DESK.hud * 2 * h / this.hud.h, DESK.wide * 2 * w / this.hud.w), top = h * DESK.top;
+    m.scale.setScalar(s); m.quaternion.copy(cam.quaternion);
+    put(m.position, w * DESK.right - s * this.hud.w / 2, top - s * this.hud.h / 2);
+    const d = this._desk || (this._desk = { p: new THREE.Vector3(), q: new THREE.Quaternion(), s: 1 });
+    d.s = s * (DESK.map / DESK.hud) * this.hud.h / map.h; d.q.copy(cam.quaternion);
+    put(d.p, -w * DESK.left - d.s * map.w / 2, top - d.s * map.h / 2);
+    this.fieldMap.place(end, oz, d);
   }
 
   openMenu(page = 'main') {
@@ -1144,6 +1164,7 @@ function drawHud(g, W, H, d, st) {
   if (d.big) y = drawBigBar(g, W, y, d.big, d.bigColor || C.accent) + 8;
   // Lower lines flow down (each may wrap); the footer keeps to the bottom.
   let floor = H - 16;
+  if (d.shot) { drawShot(g, d, { x: M, y, w: tw, floor, F, name: N }); return; }      // (the shot you just played: shotCard.js)
   if (d.footer) {
     const r = fitText(g, d.footer, { maxW: tw, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 });
     if (!r.fits) reportOverflow(N, d.footer, r.width, tw);

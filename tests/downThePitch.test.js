@@ -147,7 +147,7 @@ test('on a monitor the bat goes with you across the crease and down the pitch; a
 test('the monitor\'s first-person camera: goes with you, and down for a sweep once your figure is off his feet', { skip }, () => {
   let sweep = 0;
   const g = Object.setPrototypeOf({
-    input: { xr: false, desktop: { batHand: new Vec3(), bowlShoulder: new Vec3() } }, camera: new THREE.PerspectiveCamera(), rig: new THREE.Group(), desktopView: 1, end: 'batting', rigOffset: { x: 0, z: 0 }, state: 'play', ui: { menuOpen: false },
+    input: { xr: false, desktop: { batHand: new Vec3(), bowlShoulder: new Vec3() } }, camera: new THREE.PerspectiveCamera(), rig: new THREE.Group(), desktopView: 1, end: 'batting', rigOffset: { x: 0, z: 0 }, state: 'play', ui: { menuOpen: false, setHudPose() {}, deskPlace() {} },
     settings: { sweepDrop: true, guardX: -0.05 }, session: { isBowling: false, sweepDrop: () => sweep }, playerBody: { st: { walk: 0 } },
   }, Game.prototype);
   const look = () => new THREE.Vector3(0, 0, -1).applyQuaternion(g.camera.quaternion), step = (n) => { for (let i = 0; i < n; i++) g.deskEyes(DT); };
