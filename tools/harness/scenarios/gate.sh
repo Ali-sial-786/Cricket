@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The merge gate: npm test, smoke, XR, and (with BASE_ROOT) the cost compare; a short summary at the end.
+# The merge gate: npm test, smoke, a match through every scene, XR, and (with BASE_ROOT) the cost compare; a short summary at the end.
 #
 #   tools/harness/scenarios/gate.sh [outDir]                         (the tree this script is in)
 #   BASE_ROOT=/path/to/base tools/harness/scenarios/gate.sh [outDir]  (+ cost: base vs this tree)
 #
 # env: BASE_ROOT (the tree to compare costs against, e.g. a worktree of main), RUNS=2 (cost compare runs per
 #   side), GPU=1 (also the GPU proxy compare, ~5 min more), SKIP_TESTS=1. One browser at a time throughout.
-# Exit status: 0 when tests pass, SMOKE ok=3/3 with no page errors and XR has no errors and is in VR.
+# Exit status: 0 when tests pass, SMOKE ok=3/3 with no page errors, the match gets to its end with none, and XR has no errors and is in VR.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -30,6 +30,11 @@ SEED="${SMOKE_SEED:-1}" node tools/harness/run.mjs tools/harness/scenarios/smoke
 smoke_line="$(grep -E '^SMOKE:' "$out/smoke.txt" || echo 'SMOKE: no result')"
 echo "$smoke_line" | grep -q 'errlines=0 ok=3/3' || status=1
 
+stamp "scenes"
+node tools/harness/run.mjs tools/harness/scenarios/scenes.mjs "$out/scenes" > "$out/scenes.txt" 2>&1
+scenes_line="$(grep -E '^SCENES:' "$out/scenes.txt" || echo 'SCENES: no result')"
+echo "$scenes_line" | grep -q 'errlines=0 end=result' || status=1
+
 stamp "xr"
 XR=1 node tools/harness/run.mjs tools/harness/scenarios/xr.mjs "$out/xr" > "$out/xr.txt" 2>&1
 xr_line="$(grep -E '^XR:' "$out/xr.txt" || echo 'XR: no result')"
@@ -52,6 +57,7 @@ echo "==== gate summary ($(( $(date +%s) - t0 )) s, outputs in $out) ===="
 echo "$tests_line"
 echo "$smoke_line"
 grep -E '^\{"mode"' "$out/smoke.txt" | sed 's/^/  /'
+echo "$scenes_line"
 echo "$xr_line"
 [ -n "$xr_err" ] && echo "  $xr_err"
 echo "$cost_line"

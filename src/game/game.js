@@ -1460,7 +1460,7 @@ export class Game {
       this.playerBowler.h.setGhost(bGhost, false, this.settings.ownBody === false);
       if (bGhost) this.playerBowler.h.seeThrough(null, null, null, 0, this.eye.p);
       // (on a monitor: from every camera but your own eyes, those of a caught and bowled too -- and at his end while you are a man in the field)
-      const O = this.viewOverride, ret = O && this.session.field && this.session.field.catch && this.session.field.catch.ret;
+      const O = this.viewOverride, ret = O && this.session && this.session.field && this.session.field.catch && this.session.field.catch.ret;      // (no game yet: the toss)
       this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (O ? !O.scene && !ret : this.desktopView % 4 !== 0)));
       this.playerBowler.h.replayVisible = bowling;
     }
