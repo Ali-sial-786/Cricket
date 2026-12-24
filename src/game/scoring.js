@@ -101,7 +101,7 @@ export function wicketsForOvers(overs) { return overs >= 10 ? 10 : overs > 5 ? 7
 
 // Run-chase target for difficulty and overs (the longer the innings, the fewer a ball: 1 % for each over past five).
 export function chaseTarget(difficulty, overs) {
-  const perBall = { easy: 1.35, medium: 1.6, hard: 1.9 }[difficulty] || 1.6;
+  const perBall = { easy: 1.35, medium: 1.4, hard: 1.6 }[difficulty] || 1.4;      // (what a good batter makes against the captain's fields)
   return Math.round(perBall * overs * 6 * (1 - 0.01 * Math.max(0, overs - 5)));
 }
 

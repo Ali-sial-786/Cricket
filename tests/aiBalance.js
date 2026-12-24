@@ -78,7 +78,7 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   // (the field he sees: bowling.js gives him the men where they stand)
   const F0 = new Fielding({ rng: makeRng(1), spinner: kind === 'spin', bowlerFields: false });
   if (set) F0.setField(set.key, { powerplay: !!set.powerplay });
-  const men = process.env.AIBAL_BLIND ? null : new FieldRead(F0.fielders);
+  const men = new FieldRead(F0.fielders);
   const krng = makeRng(seed * 7919 + 3);         // (the keeper's: his shy at the stumps, kept off the batting stream)
   let t = 0;
   for (let i = 0; i < n; i++) {
