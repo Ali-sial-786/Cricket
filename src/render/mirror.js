@@ -48,6 +48,7 @@ export function mirrorView(renderer, scene, camera) {
   scene.onBeforeRender = function (...a) {
     before.apply(this, a);
     ground = MIRROR.on;
+    if (waiting) waiting = turnPicture();
     const S = renderer.state;                                   // (a new one after a lost context)
     if (ground && !S.mirrored) { const set = S.setMaterial; S.setMaterial = (m, cw) => set(m, ground ? !cw : cw); S.mirrored = true; }
   };
@@ -75,4 +76,20 @@ export function flipParts(canvas, parts) {
     g.restore();
   }
 }
-export function flipAreas(tex, parts) { onMirror(() => { flipParts(tex.image, parts); tex.needsUpdate = true; }); return tex; }
+// A texture some parts of which have lettering on them: turned as soon as it is painted if the game is a left-hander's by
+// then; when the hands change in the middle of a game, one texture a frame (each is uploaded again: all seven at once were
+// some 40 ms, and a dropped frame or five), in the dark the view comes in from (game.js changeHands).
+const PICTURES = [];
+let waiting = false;
+export function flipAreas(tex, parts) {
+  const P = { tex, parts, on: false };
+  PICTURES.push(P);
+  if (MIRROR.on) turnOver(P);
+  return tex;
+}
+function turnOver(P) { flipParts(P.tex.image, P.parts); P.tex.needsUpdate = true; P.on = MIRROR.on; }
+// The next one that is not the way round it should be; false if there was none.
+export function turnPicture() { const P = PICTURES.find((p) => p.on !== MIRROR.on); if (P) turnOver(P); return !!P; }
+// Is what is painted in that texture turned over at the moment? (what is painted anew into it has to be too)
+export const turnedOver = (tex) => { const P = PICTURES.find((p) => p.tex === tex); return !!P && P.on; };
+onMirror(() => { waiting = true; });

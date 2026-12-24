@@ -489,6 +489,7 @@ export class Game {
   // to that, or back, for this end. What is remembered of your room changes sides with you; the caller puts you in your place.
   changeHands(end) {
     if (!setMirror(mirroredAt(this.settings, end))) return;
+    if (this.input.xr && this.replay && this.replay.fade) this.replay.fade.cut(HANDS_IN);       // (everything you see changes sides: in from dark)
     this.input.changeHands();
     for (const o of [this.homeRef, this.roomForward]) if (o) o.x = -o.x;
     const P = this.mrPlacer;
@@ -1522,6 +1523,7 @@ const _batPose = new Pose();
 const _swRef = { x: 0, y: 0, z: 0 }, _lin = new Vec3();
 const BAT_ABOVE_TURF = 0.01;       // m: the lowest corner of your bat's toe is kept this far up while the view is dropped
 const DESK_DROP = [0.42, 2];       // the monitor's own-eyes camera while the sweep key is held: m lower, m lower where it looks (18 m off)
+const HANDS_IN = 0.4;              // s the view comes back in over when the hand you play with changes
 const DROP_IN = 0.22, DROP_OUT = 0.3, DROP_FLOOR = 0.12;   // s the sweep's view drop takes down / back up; m your eyes may go under the kneeling height
 const _fpA = new THREE.Vector3(), _fpB = new THREE.Vector3(), _fpC = new THREE.Vector3(), _fpD = new THREE.Vector3(0, 0, -1), _fpE = new THREE.Vector3(), _fpQ = new THREE.Quaternion();   // (your blade's shoulder and toe, for your own body to stay out of your view of it)
 const _bd = new Vec3();

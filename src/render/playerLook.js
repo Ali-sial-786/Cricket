@@ -18,8 +18,7 @@
 import * as THREE from 'three';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { drawCrest } from './crests.js';
-import { MIRROR } from '../game/hands.js';
-import { flipAreas, flipParts } from './mirror.js';
+import { flipAreas, flipParts, turnedOver } from './mirror.js';
 
 // ------------------------------------------------------------------ teams
 // Kit slots: kit1 shirt, kit2 trim / lettering, kit3 headgear, kit4 trousers,
@@ -159,7 +158,7 @@ export function dressSides(home, away) {
     Object.assign(K, { side: T }, T.kit);
     changed = true;
     const g = TEX && TEX.decal.image && TEX.decal.image.getContext && TEX.decal.image.getContext('2d');
-    if (g && g.fillRect) { paintSide(g, i); if (MIRROR.on) flipParts(TEX.decal.image, [CREST[i], SPONSOR[i]]); }
+    if (g && g.fillRect) { paintSide(g, i); if (turnedOver(TEX.decal)) flipParts(TEX.decal.image, [CREST[i], SPONSOR[i]]); }
   });
   if (changed && TEX) TEX.decal.needsUpdate = true;
   return changed;
