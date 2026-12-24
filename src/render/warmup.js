@@ -4,18 +4,22 @@
 //   1. every shader program, compiled in parallel (renderer.compileAsync:
 //      KHR_parallel_shader_compile, the page stays responsive) with every
 //      material variant there is in the scene at once: the whole scene, the
-//      DRS review (out of the scene until a review), your see-through body
-//      (setGhost) and a fading figure (setFade);
+//      DRS review (out of the scene until a review), your own body through
+//      your eyes (setGhost, each kind of it) and a fading figure (setFade);
 //   2. every texture uploaded (renderer.initTexture), a few per frame;
 //   3. one draw of everything into a single pixel, hidden things too, both
 //      levels of detail of every figure and the variants again, so the first
 //      use of each program and buffer (uniform locations, vertex buffers,
 //      skeleton textures) happens now: three only finishes a program on its
 //      first draw, and a driver may not compile for real until then.
+//   4. the figures' own first-use work (warmFigures): their collision hulls, how each clip stands on the ground;
+//      and a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js).
 // Game.prewarm() is the same thing in one synchronous go (tests, the harness).
 import { prewarmFonts, CanvasPanel } from '../ui/panel.js';
 import * as THREE from 'three';
-import { Humanoid } from './humanoid.js';
+import { Humanoid, warmHulls } from './humanoid.js';
+import { warmFloors } from './clips.js';
+import { rehearse } from '../game/rehearse.js';
 
 const frame = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
 const TEX_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'aoMap', 'lightMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'specularMap'];
@@ -41,12 +45,14 @@ export function texturesIn(roots) {
 // A computer may also be played on its monitor, whose first-person camera has its own look at your arms
 // (setGhost's desk); a headset's own browser never draws it.
 const onPC = () => !/Quest|Pico|OculusBrowser/.test((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+// The kinds of material your own body has through your own eyes (Humanoid.ownMaterial).
+export const ownKinds = () => (onPC() ? ['own', 'cut', 'desk'] : ['own', 'cut']);
 
 // The material variants that only show now and then, switched on for a compile / draw; returns undo().
-function variants(game, desk = false) {
+export function variants(game, kind = 'own') {
   const me = game.playerBody && game.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
   const undo = [];
-  if (me && !me.ghost) { me.setGhost(true, desk); undo.push(() => me.setGhost(false)); }
+  if (me && !me.ghost) { me.setGhost(true, kind === 'desk'); me.cut = kind !== 'own'; me.useMaterial(); undo.push(() => me.setGhost(false)); }
   if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); undo.push(() => any.setFade(1)); }
   return () => { for (const u of undo) u(); };
 }
@@ -74,8 +80,8 @@ export function warmDraw(game) {
   const lods = Humanoid.all.map((h) => h.lod);
   try {
     for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); }
-    for (const desk of onPC() ? [false, true] : [false]) {
-      const unvar = variants(game, desk);
+    for (const kind of ownKinds()) {
+      const unvar = variants(game, kind);
       try { for (const lod of [1, 0]) { for (const h of Humanoid.all) h.setLod(lod); r.render(scene, camera); } } finally { unvar(); }
     }
   } finally {
@@ -83,6 +89,15 @@ export function warmDraw(game) {
     r.setViewport(vp); r.setScissor(sc); r.setScissorTest(sct);
     unshow();
   }
+}
+
+// What the figures' motion works out on first use, a step at a time (a generator): made while loading, or the
+// first frame of a game stopped for ~0.15 s here (several times that on a headset), and a frame of play with it at
+// each clip's first use. (The tables on a man without pads, whichever figure plays the clip first.)
+export function* warmFigures() {
+  yield* warmHulls();
+  const man = Humanoid.all.find((h) => !h.opts.pads && !h.opts.keeper) || Humanoid.all[0];
+  if (man) yield* warmFloors(man);
 }
 
 // First use of each program a few at a time, yielding between (where the browser has no parallel
@@ -152,7 +167,7 @@ export async function warmUp(game, progress = () => {}) {
         await r.compileAsync(scene, camera);
         const unvar = variants(game);
         try { await r.compileAsync(scene, camera); } finally { unvar(); }
-        if (onPC()) { const un = variants(game, true); try { await r.compileAsync(game.playerBody.actor.h.root, camera, scene); } finally { un(); } }
+        for (const kind of ownKinds().slice(1)) { const un = variants(game, kind); try { await r.compileAsync(game.playerBody.actor.h.root, camera, scene); } finally { un(); } }
         const lods = Humanoid.all.map((h) => h.lod);
         for (const h of Humanoid.all) h.setLod(1 - h.lod);
         try { await r.compileAsync(scene, camera); } finally { Humanoid.all.forEach((h, i) => h.setLod(lods[i])); }
@@ -184,6 +199,13 @@ export async function warmUp(game, progress = () => {}) {
   for (const p of CanvasPanel.all) { p.update(); p.flush(); }
   warmDraw(game);
   T.draw = performance.now() - t4;
+  // 4. the figures' own first-use work
+  const t5 = performance.now();
+  let t = t5;
+  for (const work of [warmFigures, rehearse]) {
+    try { for (const _ of work()) if (performance.now() - t > 12) { await frame(); t = performance.now(); } } catch (e) { console.warn('warm-up: ' + work.name, e); }
+  }
+  T.figures = performance.now() - t5;
   progress(1);
   T.total = performance.now() - t0;
   return T;

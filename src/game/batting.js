@@ -25,6 +25,7 @@ import { BackFoot, creaseShort } from './crease.js';
 import { HINTS } from '../ui/controllerHint.js';
 import { ShotEvidence, pointVelocity } from './shotOffered.js';
 import { sweepShot } from './sweepShot.js';
+import { strideTo } from './stride.js';
 import { BatGeometry } from '../physics/bat.js';
 
 const _fw = new Vec3(), _toe = new Vec3(), _lever = new Vec3(), _bv = new Vec3(), _mid = new Vec3();
@@ -54,6 +55,7 @@ const WAIT_HURRY = 2.5, WAIT_CAP = 7, WAIT_CAP_WICKET = 13;
 // coming at you above `short` x standing.
 const LOW = { on: 0.68, off: 0.76, bat: 0.3, swing: 3, hold: 0.12, high: 0.55, highFor: 0.15, short: 0.55 };
 const SWEEP_AT = -2.2;            // m along the pitch: where a sweep on a monitor meets the ball (xr/input.js SWEPT)
+const GONE_BY = -1.1;             // and past here a ball is behind the hands of a monitor's batter: no bat coming through can meet it
 const SWEEP_IN = 4.5, SWEEP_OUT = 3.5;   // 1/s: the sweep button's hold on your figure comes in over 0.22 s, goes over 0.29 s
 
 // The shot read-out. launch: degrees above the horizontal of the ball as it
@@ -268,6 +270,8 @@ export class BattingSession {
       const c = crossingAtZ(this.incoming, SWEEP_AT + (this.sweepFrom = g.rigOffset.z));
       if (c) input.desktop.ballY = c.y;
     }
+    // (the mouse's hands stride to the ball with the batter made up for you)
+    if (!input.xr && input.desktop) { const D = input.desktop, b = g.world.ball; strideTo(this.ballInfo, g.simTime, D.stride || (D.stride = {})); D.walk = go.x; D.gone = !(this.state === 'live' && !this.hit && !b.batted && b.pos.z < GONE_BY + g.rigOffset.z); }
     const f = this.advance / B.advanceDistance;
     g.playerBat.mods = { faceLed: B.faceLed, power: 1 + B.advancePower * f, sigmaScale: 1 - B.advanceSweetShrink * f, loftPower: 0.2 * f };
 
@@ -812,7 +816,7 @@ export class BattingSession {
   // sweep: held (k 0..1), slog, reverse; ball: this delivery (id, live, arrival time and
   // height at the batter, length); hit: the contact once it happens (time, launch angle, shot).
   bodyState() {
-    const b = this.game.world.ball, bi = this.ballInfo;
+    const b = this.game.world.ball, bi = this.ballInfo, D = this.game.input.xr ? null : this.game.input.desktop;
     return {
       sweep: this.sweepK > 0.01 ? { k: this.sweepK * this.sweepK * (3 - 2 * this.sweepK), slog: !!this.sweepSlog, reverse: !!this.sweepReverse, low: !!this.lowSweep } : null,
       ball: bi ? { id: bi.id, live: this.state === 'live' && b.active && !b.batted && !this.hit, arrive: bi.arrive, y: bi.y, length: bi.length } : null,
@@ -822,6 +826,8 @@ export class BattingSession {
       // how far the game has carried you, across the crease or down the pitch (m), how fast it does now (m/s), and how much
       // further down the pitch it is taking you (m; -: back)
       moved: this.game.rigOffset, going: this.going, ahead: (this.advanceTo || 0) - this.advance,
+      // (a monitor) how far across the crease the pointer has the bat (m)
+      aim: D ? D.aim : null, lifting: !!D && D.lifting,       // (and that the bat is not coming down)
     };
   }
 

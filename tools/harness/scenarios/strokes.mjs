@@ -31,7 +31,7 @@ export default async function ({ page, log, outDir }) {
         if (i >= 0) { world.advanceTo(t); for (const e of world.drainEvents()) if (e.type === 'bounce' && !bounced) { bounced = true; ai.adjust(world.ball.clone(), world.time); } }
         view.update(t, 1 / 120, i >= 0 ? world.ball.pos : null);
         ball.setVisible(i >= 0); ball.update(world.ball.pos, 1 / 120, world.ball.spin, false);
-        const so = view.actor._so, dd = i < 0 ? -9 : t - so.Tc, dz = i < 0 ? 0 : -so.advNow;      // (the camera goes down the pitch with him)
+        const so = view.actor._so, dd = i < 0 ? -9 : t - so.Tc, dz = i < 0 ? 0 : -ai.advanceAt(t);      // (the camera goes down the pitch with him)
         while (k < at.length && dd >= at[k] - 1 / 240) {
           ShadowPool.update();
           cams.forEach(([x, y, z, X, Y, Z, f, near], r) => {

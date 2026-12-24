@@ -28,6 +28,7 @@ const _palm = new Vec3();
 const RUN_BUTTONS = ['grip', 'ltrig', 'key'];
 // Ball mesh: the seam is the equator (normal = local Y). Upright seam = normal across the pitch.
 const S2 = Math.SQRT1_2;
+const SEAM_CANT = 0.5;           // rad: the seam turned off straight for full swing
 
 export class BowlingSession {
   constructor(game, { kind = 'bowlnets', title = 'Nets · Bowling', innings = null, fielders = null, aggression = 0.35, onDone = null } = {}) {
@@ -159,7 +160,6 @@ export class BowlingSession {
   // Drive the run-up (real time) and move you with it.
   stepRun(dt) {
     const g = this.game, run = this.run;
-    this.rigShift = 0;
     if (!run || !run.enabled) return;
     const z0 = g.rigOffset ? g.rigOffset.z : -run.dist;
     const ev = run.update(dt, this.runHeld(g.input));
@@ -177,8 +177,7 @@ export class BowlingSession {
       return;
     }
     g.setRigOffset(0, -run.dist);
-    // The controllers were read before this move: things drawn at the hand follow it.
-    if (this.state === 'ready') this.rigShift = -run.dist - z0;
+    this.rigShift = -run.dist - z0;              // (the controllers were read before this move: handShift)
   }
 
   usesY() { return false; }
@@ -207,12 +206,30 @@ export class BowlingSession {
     return this.holding ? 'clear' : null;
   }
 
-  // The ball is no longer in your hand: solid again, and no ghost hand.
+  // The ball is no longer in your hand: solid again, your fingers open.
   dropHeldBall() {
     const g = this.game;
     g.ballView.setFade(1);
-    if (g.playerBowler && g.playerBowler.showHand) g.playerBowler.showHand(null);
+    if (g.playerBowler) g.playerBowler.hold(false);
   }
+  // The ball in your fingers (your figure's hand comes round it: viewModes.js PlayerBowlerActor): true size, where your
+  // hand is now, and never in front of your eyes: it fades out as the hand comes up to your face.
+  holdBall() {
+    const g = this.game, R = g.input.right;
+    if (!R.connected || !R.seen) { this.dropHeldBall(); return; }
+    _hold.set(...CONFIG.bowling.ballHoldOffset).applyQuat(R.gripPose.q).add(R.gripPose.p);
+    _hold.z += this.handShift;
+    g.ballView.setFade(heldBallAlpha(_hold, g.input.headPose.p));
+    g.ballView.setVisible(true);
+    g.ballView.update(_hold, 0, null, false);
+    if (!g.playerBowler) return;
+    g.playerBowler.hold(true);
+    g.playerBowler.seam(R.gripPose.q, g.input.xr, this.bowler.spinner, this.seam * SEAM_CANT, g.ballView.mesh.quaternion);
+  }
+  // m the drawn hands go on along the pitch from where the controllers were read: the run-up has moved you since, and only
+  // a headset's are read again when it does (Game.setRigOffset). (The ball leaves your hand -- attemptRelease, before the
+  // run-up's next step -- where it is about to be drawn: rigShift, the last step.)
+  get handShift() { return this.game.input.xr || this.game.ui.menuOpen ? 0 : this.rigShift; }
 
   enter() {
     const g = this.game;
@@ -415,6 +432,7 @@ export class BowlingSession {
     this.fumbled = false;
     this.run.released();
     this.dropHeldBall();
+    if (!this.bowler.spinner) { const a = this.seam * SEAM_CANT / 2, sn = Math.sin(a) * S2, cs = Math.cos(a) * S2; g.ballView.mesh.quaternion.set(sn, sn, cs, cs); }   // (it leaves upright, or angled to swing)
     this.resetEnds();
     g.world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: d.seamDeg, seamRandomScale: 0.5 });
     g.ballView.setVisible(true);
@@ -507,26 +525,12 @@ export class BowlingSession {
     }
     if (this.field) this.field.update(dt, t);
     // The run-up goes on after the ball has gone (a committed run reaches the crease).
+    this.rigShift = 0;
     if (this.state === 'ready' || this.state === 'live' || this.state === 'settle') this.stepRun(g.realDt || dt);
     this.updateCard();
     if (this.state === 'ready') {
       if (this.field && this.runStarted() && !this.field.delivering) this.field.beginDelivery();
-      // Ball sits in the hand.
-      const R = g.input.right;
-      if (R.connected) {
-        // True size, where the hand is now (the run-up moved you after the
-        // controllers were read), and never in front of your eyes: it fades out
-        // as the hand comes up to your face.
-        _hold.set(...CONFIG.bowling.ballHoldOffset).applyQuat(R.gripPose.q).add(R.gripPose.p);
-        _hold.z += this.rigShift;
-        const a = heldBallAlpha(_hold, g.input.headPose.p);
-        g.ballView.setFade(a);
-        g.ballView.setVisible(true);
-        g.ballView.update(_hold, 0, null, false);
-        if (g.playerBowler && g.playerBowler.showHand) g.playerBowler.showHand(g.input.xr && R.tracked !== false && g.viewMode() !== 'behind' && !g.viewOverride ? R.gripPose : null, a, this.rigShift);
-        // Show the seam the way it is being held (upright, or angled for swing).
-        if (!this.bowler.spinner) { const a = this.seam * 0.25, sn = Math.sin(a) * S2, cs = Math.cos(a) * S2; g.ballView.mesh.quaternion.set(sn, sn, cs, cs); }
-      } else this.dropHeldBall();
+      this.holdBall();
     } else if (this.state === 'live') {
       try { this.checkLive(t); } catch (e) { this.deadOnError(e); }
     } else if (this.state === 'review') {
@@ -916,7 +920,8 @@ export class BowlingSession {
 
   backingUp() { return (this.state === 'ready' && this.runStarted()) || (this.state === 'live' && !this.game.world.ball.batted); }
 
-  updateViews() { /* batters are updated by the game */ }
+  // (the batters are the game's; under a card your hands move on, and the ball with them)
+  updateViews(dt, paused) { if (paused && this.state === 'ready') this.holdBall(); }
 }
 
 // What you are told when the batter shows his hand at release (aiBatter.js planDelivery): set up for the

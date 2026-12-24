@@ -11,9 +11,11 @@
 // The model's bind pose is an A-pose; the skeleton's inverse bind matrices
 // carry the difference, so animation never needs to know.
 import * as THREE from 'three';
-import { nm, hyp, hyp3, sameSide, slerpOn } from './anim.js';
+import { nm, hyp, hyp3, sameSide, slerpOn, SIDES } from './anim.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGear } from './gear.js';
+import { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE, seenIndex, outlineOf, inTheWay } from './ownBody.js';
+export { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE } from './ownBody.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
 import { buildTrousers } from './trousers.js';
 import { replaceHead } from './headMesh.js';
@@ -202,15 +204,6 @@ export const HAND = { rest: 0.3, r: 0.05, tight: 0.028, L: 0.065, y: 0.028, ball
 // (as HAND.rest), the palm's edges raised `hollow` m toward the palm side, the thumb turned in (rad).
 export const CUP = { far: 0.27, near: 0.17, curl: 0.95, hollow: 0.009, thumb: 0.55 };
 const f4 = (x) => x.toFixed(4);
-// m from your eye: your own upper body (trunk, collar, shoulders, upper arms) is gone inside the first, faded in by the second (kitMaterial FP_BODY)
-// Through your own eyes (kitMaterial FP_BODY) your arms are drawn from FP_ELBOW along them (0 shoulder .. 1
-// wrist; the elbow is at 0.54), and no trunk
-// (... closing over FP_CAP of the arm's length: 4 cm, a round close as wide as the arm, on the upper arm above the
-// elbow's bend); your thighs from FP_THIGH[0] of the way down from the hip to the knee, closing over FP_THIGH[1] (7 cm)
-export const FP_ELBOW = 0.37, FP_CAP = 0.07, FP_THIGH = [0.3, 0.12];
-// (the arm's close is a low dome FP_DOME high, in the arm's length: the close's vertices are set on it,
-// whatever the arm mesh's ring spacing; drawn to its own point they made a long cone, a 'pointed' sleeve)
-export const FP_DOME = 0.032, FP_DOME_FORE = 0.12;
 // The upper arm's centre line (shoulder to elbow) as an offset from the shoulder-hand line, per unit of the
 // shoulder-hand fraction t: the point on it is shoulder + (hand - shoulder) * t + armBend * t.
 export function armBend(J, s) {
@@ -529,6 +522,9 @@ function faceLandmarks(parts, meta) {
 // Load-time touches to a model part:
 //  * kit slots for the parts the build left at a fixed colour (eyes, boots),
 //    so the shader can give them their own materials;
+//  * the boots turned the right way out: the model has their uppers and soles
+//    inside out, so the side of a boot toward you was not drawn and you looked
+//    into it, and through its sole at the turf;
 //  * the hair cap: each vertex's distance from its edge (into colour.r), for
 //    a soft hairline and cropped cuts;
 //  * the distant model: smooth normals recomputed from its own (simplified)
@@ -540,6 +536,7 @@ function refinePart(p, lod) {
   const s = SLOT_OF[p.name];
   if (s != null) for (let v = 0; v < K.count; v++) K.setX(v, s);
   if (p.name === 'Details_Shirt') for (let v = 0; v < K.count; v++) if (K.getX(v) === 0 && P.getY(v) < 0.5) K.setX(v, 33);   // the boots' tongues
+  if (p.name === 'Details_Shoe' || p.name === 'Details_Sole') faceOut(g);
   if (p.name === 'HairCap') hairEdge(g);
   if (p.name === 'Details_Hair') for (let v = 0; v < C.count; v++) C.setX(v, 1);
   // (the build kept vertices whose normals differ by a little split, so the skin showed creases: weld them)
@@ -548,6 +545,25 @@ function refinePart(p, lod) {
   // (the shirt's painted panels split its vertices, and the simplifier left creases on the shoulders,
   // upper arms and collar: one smooth normal per place, then smoothed over its neighbours)
   else if (p.name === 'Performance_Polo' || p.name === 'Details_Shirt') weldNormals(g, 0.35, true, 2);
+}
+// Every separate piece of a part whose triangles face inwards (the volume it encloses, about its own middle, is
+// negative) is turned round, its normals with it.
+function faceOut(g) {
+  const P = g.attributes.position, N = g.attributes.normal, I = g.index.array, up = new Int32Array(P.count), first = new Map(), pieces = new Map();
+  const top = (v) => { while (up[v] !== v) v = up[v] = up[up[v]]; return v; };
+  for (let v = 0; v < P.count; v++) { const k = pkey(P, v); if (!first.has(k)) first.set(k, v); up[v] = first.get(k); }
+  for (let t = 0; t < I.length; t += 3) { const a = top(I[t]); up[top(I[t + 1])] = a; up[top(I[t + 2])] = a; }
+  for (let t = 0; t < I.length; t += 3) { const k = top(I[t]); if (!pieces.has(k)) pieces.set(k, []); pieces.get(k).push(t); }
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), m = new THREE.Vector3();
+  for (const T of pieces.values()) {
+    m.set(0, 0, 0); for (const t of T) for (let j = 0; j < 3; j++) m.addScaledVector(a.fromBufferAttribute(P, I[t + j]), 1 / (3 * T.length));
+    let vol = 0;
+    for (const t of T) { a.fromBufferAttribute(P, I[t]).sub(m); b.fromBufferAttribute(P, I[t + 1]).sub(m); c.fromBufferAttribute(P, I[t + 2]).sub(m); vol += a.dot(b.cross(c)); }
+    if (vol >= 0) continue;
+    const turn = new Set();
+    for (const t of T) { const i = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = i; for (let j = 0; j < 3; j++) turn.add(I[t + j]); }
+    for (const v of turn) N.setXYZ(v, -N.getX(v), -N.getY(v), -N.getZ(v));
+  }
 }
 const pkey = (P, v) => `${Math.round(P.getX(v) * 1e4)},${Math.round(P.getY(v) * 1e4)},${Math.round(P.getZ(v) * 1e4)}`;
 function hairEdge(g) {
@@ -663,55 +679,107 @@ function geometryFor(o, lod) {
   if (!g) {
     const parts = RIG.lods[lod].filter((p) => !p.optional).map((p) => p.geo);
     g = mergeGeometries([...parts, ...buildGear(RIG, gearPart, o, lod)], false);
+    if (o.gloves) { if (lod === 0) tuckWrists(g); g.setIndex(seenIndex(g, RIG, { gloves: true, lod })); }
     RIG.geoCache.set(key, g);
   }
   return g;
 }
-
+// A gloved man's forearms taper inside the cuffs (gear.js: they come 7 cm up from the wrist): a sharply cocked wrist
+// pushed the sleeve's end out through the glove.
+function tuckWrists(g) {
+  const P = g.attributes.position, K = g.attributes.kit, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, v = new THREE.Vector3(), M = new THREE.Matrix4(), I = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1);
+  for (const s of SIDES) {
+    const hand = RIG.index['hand' + s], fore = RIG.index['elbow' + s]; I.copy(M.compose(RIG.J['hand' + s], RIG.bindQ['hand' + s], one)).invert();
+    for (let i = 0; i < P.count; i++) {
+      if (K.getX(i) !== 5) continue;
+      let w = 0; for (let k = 0; k < 4; k++) { const b = SI.getComponent(i, k); if (b === hand || b === fore) w += SW.getComponent(i, k); }
+      if (w < 0.5 || v.fromBufferAttribute(P, i).applyMatrix4(I).y > 0.07) continue;
+      const u = Math.max(0, (v.y - 0.02) / 0.05), f = 0.66 + 0.34 * u * u * (3 - 2 * u);
+      v.x *= f; v.z *= f; v.applyMatrix4(M); P.setXYZ(i, v.x, v.y, v.z);
+    }
+  }
+}
+// Your own figure as you see it through your own eyes (setGhost): the same vertices, only the triangles that show
+// (desk: a monitor's view of your arms, FP_DESK; arm: nothing but your right arm).
+function ownGeometryFor(o, lod, desk, arm) {
+  const full = geometryFor(o, lod), key = `own|${desk ? 1 : 0}|${arm ? 1 : 0}`, C = full.userData.own || (full.userData.own = new Map());
+  let g = C.get(key);
+  if (!g) {
+    g = new THREE.BufferGeometry();
+    for (const k in full.attributes) g.setAttribute(k, full.attributes[k]);
+    g.setIndex(seenIndex(full, RIG, { gloves: o.gloves, lod, own: true, desk, arm }));
+    if (!desk) g.userData.limbs = outlineOf(g, RIG);
+    C.set(key, g);
+  }
+  return g;
+}
 // Per geometry and bone: the bind-space vertices the bone carries most of,
 // reduced to their extremes along 124 directions (a hull), plus the
 // largest distance of any from the bone's joint (r, model units). Humanoid.lowest()
 // carries them with the bone, so gear (pads, gloves, helmet) counts too.
+//  fast   the points only this bone moves (x, y, z of each): which of them can be the lowest depends on nothing but which way is down
+//         as the bone sees it, so lowest() asks the few of that way's cell (under(), made when first asked)
+//  n, e   those another bone moves too (the skin at the joints): per point its influences, each [bone, w x, w y, w z, w]
+//  u, box the bones that move any of them, and the box round the points each of those moves: none is lower than the lowest corner
 const HULLS = new WeakMap();
 const DIRS = [];
 for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) if (x || y || z) DIRS.push(new THREE.Vector3(x, y, z).normalize());
+const DIR_XYZ = Float64Array.from(DIRS.flatMap((d) => [d.x, d.y, d.z]));
 function hullFor(geo) {
   let H = HULLS.get(geo);
   if (H) return H;
   const P = geo.attributes.position, SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight;
-  const best = RIG.bones.map(() => DIRS.map(() => ({ d: -Infinity, i: -1 })));
+  const ND = DIRS.length, NB = RIG.bones.length;
+  const far = new Float64Array(NB * ND).fill(-Infinity), at = new Int32Array(NB * ND).fill(-1);   // per bone and direction: how far, which vertex
   const rad = RIG.bones.map(() => 0);
-  const v = new THREE.Vector3();
   for (let i = 0; i < P.count; i++) {
     let b = -1, bw = 0;                           // (the bone with the most weight: every vertex counts)
     for (let k = 0; k < 4; k++) { const w = SW.getComponent(i, k); if (w > bw) { bw = w; b = SI.getComponent(i, k); } }
     if (b < 0) continue;
-    v.fromBufferAttribute(P, i).sub(RIG.J[RIG.bones[b]]);
-    rad[b] = Math.max(rad[b], v.length());
-    const B = best[b];
-    for (let k = 0; k < DIRS.length; k++) { const d = v.dot(DIRS[k]); if (d > B[k].d) { B[k].d = d; B[k].i = i; } }
+    const J = RIG.J[RIG.bones[b]], x = P.getX(i) - J.x, y = P.getY(i) - J.y, z = P.getZ(i) - J.z;
+    rad[b] = Math.max(rad[b], Math.sqrt(x * x + y * y + z * z));
+    for (let k = 0, o = b * ND, q = 0; k < ND; k++, o++, q += 3) { const d = x * DIR_XYZ[q] + y * DIR_XYZ[q + 1] + z * DIR_XYZ[q + 2]; if (d > far[o]) { far[o] = d; at[o] = i; } }
   }
+  const best = RIG.bones.map((_, b) => Array.from(at.subarray(b * ND, (b + 1) * ND), (i) => ({ i })));
   H = best.map((B, b) => {
     const ids = [...new Set(B.filter((x) => x.i >= 0).map((x) => x.i))];
     if (!ids.length) return null;
-    const p = new Float32Array(ids.length * 3), si = new Uint8Array(ids.length * 4), sw = new Float32Array(ids.length * 4);
-    ids.forEach((i, k) => {
-      p[k * 3] = P.getX(i); p[k * 3 + 1] = P.getY(i); p[k * 3 + 2] = P.getZ(i);
-      for (let j = 0; j < 4; j++) { si[k * 4 + j] = SI.getComponent(i, j); sw[k * 4 + j] = SW.getComponent(i, j); }
-    });
-    // (packed for lowest(): per point its influences, each [bone, w x, w y, w z, w], and the bones they use)
-    const n = new Uint8Array(ids.length), e = [], u = new Set();
-    for (let k = 0; k < ids.length; k++) for (let j = 0; j < 4; j++) {
-      const w = sw[k * 4 + j];
-      if (!w) continue;
-      n[k]++; u.add(si[k * 4 + j]);
-      e.push(si[k * 4 + j], w * p[k * 3], w * p[k * 3 + 1], w * p[k * 3 + 2], w);
+    const fast = [], n = [], e = [], box = new Map();
+    for (const i of ids) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i), by = [0, 1, 2, 3].map((j) => [SI.getComponent(i, j), SW.getComponent(i, j)]).filter((v) => v[1]);
+      for (const [s] of by) {
+        const B = box.get(s) || [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; box.set(s, B);
+        [x, y, z].forEach((v, a) => { B[a] = Math.min(B[a], v); B[a + 3] = Math.max(B[a + 3], v); });
+      }
+      if (by.length === 1 && by[0][0] === b && by[0][1] === 1) { fast.push(x, y, z); continue; }
+      n.push(by.length); for (const [s, w] of by) e.push(s, w * x, w * y, w * z, w);
     }
-    return { p, si, sw, r: rad[b] + 0.12, n, e: Float64Array.from(e), u: Int8Array.from(u) };
+    return { r: rad[b] + 0.12, fast, cells: null, n: Uint8Array.from(n), e: Float64Array.from(e), u: Int8Array.from(box.keys()), box: Float64Array.from([...box.values()].flat()) };
   });
   HULLS.set(geo, H);
   return H;
 }
+// Which way is down as a bone sees it (from the height row x, y, z of its matrix), as a cell on the six faces of a cube, each CELLS x CELLS.
+const CELLS = 6;
+function cellOf(x, y, z) {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z); let f, d, u, v;
+  if (ay >= ax && ay >= az) { f = y > 0 ? 0 : 1; d = ay; u = x; v = z; } else if (ax >= az) { f = x > 0 ? 2 : 3; d = ax; u = y; v = z; } else { f = z > 0 ? 4 : 5; d = az; u = x; v = y; }
+  const k = CELLS / (2 * d); return ((f * CELLS + Math.min(CELLS - 1, Math.floor((u + d) * k))) * CELLS) + Math.min(CELLS - 1, Math.floor((v + d) * k));
+}
+// The points of `hb.fast` that can be the lowest for any way down in cell c: all but those that another is no higher than at each of
+// its four corners (how high a point is changes evenly across the cell, so that one is no higher anywhere in it).
+function under(hb, c) {
+  const f = Math.floor(c / (CELLS * CELLS)), at = (i) => i * 2 / CELLS - 1, u = Math.floor(c / CELLS) % CELLS, v = c % CELLS, s = f % 2 ? -1 : 1, P = hb.fast, all = [], keep = [];
+  const D = [[u, v], [u + 1, v], [u, v + 1], [u + 1, v + 1]].map(([i, j]) => (f < 2 ? [at(i), s, at(j)] : f < 4 ? [s, at(i), at(j)] : [at(i), at(j), s]));
+  for (let i = 0; i < P.length; i += 3) { const h = D.map((d) => d[0] * P[i] + d[1] * P[i + 1] + d[2] * P[i + 2]); all.push({ i, h, sum: h[0] + h[1] + h[2] + h[3] }); }
+  all.sort((a, b) => a.sum - b.sum);
+  for (const p of all) if (!keep.some((q) => q.h.every((y, k) => y <= p.h[k]))) keep.push(p);
+  return ((hb.cells || (hb.cells = new Array(6 * CELLS * CELLS).fill(null)))[c] = Float64Array.from(keep.flatMap(({ i }) => [P[i], P[i + 1], P[i + 2]])));
+}
+
+// Load time (render/warmup.js): each figure's hull, made now, one a step, not in the first frame of a game (they
+// were most of a 150 ms stop there).
+export function* warmHulls() { for (const h of Humanoid.all) { hullFor(geometryFor(h.opts, 0)); yield; } }
 
 // Shared kit shader. One program for every figure (a Lambert material whose
 // lighting and colour are rewritten here), one draw call per figure.
@@ -730,7 +798,6 @@ function hullFor(geo) {
 //    a soft hairline. At most one texture fetch per fragment.
 //  * Shape variation in the vertex shader: build (shoulders, chest, waist, limbs: cloth and arms),
 //    hair standing off the scalp below the headgear.
-// depth: the see-through body's depth pre-pass (setGhost), sharing `shared` (the figure's uniforms).
 let SHARED = null;      // uniforms that are the same for every figure (textures, landmarks)
 function sharedUniforms() {
   if (SHARED) return SHARED;
@@ -811,6 +878,20 @@ const KIT_GLSL_COMMON = /* glsl */`
     if (st > 4.5) { cv *= 0.5; vol = 0.0; }
     return cv;
   }
+  // The eyelids over an eyeball (their opening is 30 mm across: headMesh.js): the upper lid's edge and the lower's, m
+  // above the eye's middle, ex out from it; age and mood: FIG(17).x, FIG(18).x (an older man's lids sit lower; a focused
+  // man narrows his eyes, a smiling one a little); seed: his own clock.
+  // (just inside the lids' own edges, so the lid's margin and the lash line are one line: the upper lid
+  // over the top of the iris, white either side of it)
+  vec2 lidsAt(float ex, float age, float mood, float seed) {
+    float r = uEye.z, u = clamp(ex / 0.0152, -1.0, 1.0);
+    float ageE = age + (abs(mood - 1.0) < 0.5 ? 0.55 : mood > 1.5 ? 0.25 : 0.0);
+    float up = r * (0.66 - 0.14 * ageE - 0.44 * u * u) + 0.17 * r * u, lo = -r * (0.84 - 0.08 * ageE - 0.48 * u * u) + 0.17 * r * u;
+    // a blink every few seconds (each man on his own clock): the upper lid comes down for ~0.15 s
+    // (quick and not often: about 0.1 s every 5..8 s)
+    float bp = fract(uTime / (5.0 + 3.0 * seed) + seed * 7.3);
+    return vec2(mix(up, lo + 0.0006, smoothstep(0.0, 0.005, bp) * (1.0 - smoothstep(0.011, 0.019, bp))), lo);
+  }
   // position along the arm (0 shoulder .. 1 wrist) of a bind-space point, and its distance off the arm's line
   vec2 armAt(vec3 p) {
     bool l = p.x > 0.0;
@@ -825,7 +906,7 @@ const KIT_GLSL_COMMON = /* glsl */`
 // (float32 values printed so they come back as the same float32)
 const CONST_UNIFORMS = ['uFaceRect', 'uFaceMisc', 'uEye', 'uKneeL', 'uAnkleL', 'uLegAxis', 'uShoulderL', 'uShoulderR', 'uArmL', 'uArmR', 'uArmBendL', 'uArmBendR', 'uSkull', 'uGripO', 'uGripA', 'uGripN',
   'uCrestAt', 'uSponsorAt', 'uMakerAt', 'uNumberAt', 'uCapAt', 'uGlyph', 'uMakerUV',
-  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uFpNeck', 'uBackL', 'uBackR', 'uHipL'];
+  'uHeadBones', 'uLegBones', 'uHandBones', 'uTrunkBones', 'uArmBones', 'uLegIdx', 'uLegIdxR', 'uBackL', 'uBackR', 'uHipL'];
 let CONST_GLSL = null;
 function constGlsl(u) {
   if (CONST_GLSL) return CONST_GLSL;
@@ -860,10 +941,8 @@ function figureValues() {
     uSeed: { value: 0 },           // 0..1, this figure's own clock for blinks and breaths
     uShades: { value: 0 },         // 1: sunglasses (geometry near, painted far)
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
-    uNoHead: { value: 0 },         // 1: the head and neck are not drawn (your own see-through body)
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uHideHand: { value: -1 },
-    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)      // a hand bone whose bare hand is not drawn (your bowling hand: it has its own model, viewModes.js)
+    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -883,7 +962,6 @@ function constValues() {
     uHandBones: { value: new THREE.Vector2(RIG.index.handL, RIG.index.handR) },
     uTrunkBones: { value: new THREE.Vector4(RIG.index.spine, RIG.index.chest, RIG.index.shoulderL, RIG.index.shoulderR) },
     uArmBones: { value: new THREE.Vector2(RIG.index.elbowL, RIG.index.elbowR) },
-    uFpNeck: { value: new THREE.Vector3(0.03, RIG.J.neck.y - 0.02, RIG.J.neck.z + 0.008) },   // your neck's close: height of its dome, the collar height, its z (bind)
     // (bind space: the way the back of each hand faces, gear.js's sx; the forearm's outer side)
     uBackL: { value: new THREE.Vector3(1, 0, 0).applyQuaternion(RIG.bindQ.handL) }, uBackR: { value: new THREE.Vector3(-1, 0, 0).applyQuaternion(RIG.bindQ.handR) },
     uHipL: { value: RIG.J.hipL.clone() },
@@ -891,10 +969,17 @@ function constValues() {
     uLegIdxR: { value: new THREE.Vector3(RIG.index.hipR, RIG.index.kneeR, RIG.index.ankleR) },
   };
 }
-// fig: the figure's values when the material is its own (your body's FP uniforms); null: the shared one.
-function kitMaterial(fig = null) {
+// fig, kind: the figure's values and what it is for when the material is its own (Humanoid.ownMaterial); none: everyone's.
+function kitMaterial(fig = null, kind = '') {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });   // (fog starts far beyond any figure from any camera)
   mat.defines = {};
+  if (kind === 'fade') mat.alphaHash = true;
+  else if (kind) {
+    // (outsides only, as everyone's: the insides were drawn too, half of all the work your body made. They showed as dark
+    // slivers along every thin edge, and as a wall of skin when an arm came past your eyes)
+    mat.defines.FP_BODY = 1;
+    if (kind !== 'own') mat.defines[kind === 'desk' ? 'FP_DESK' : 'FP_CUT'] = 1;
+  }
   const uniforms = { ...sharedUniforms() };
   for (const k of CONST_UNIFORMS) delete uniforms[k];
   if (fig) { uniforms.uFpBall = fig.uFpBall; uniforms.uFpB0 = fig.uFpB0; uniforms.uFpB1 = fig.uFpB1; uniforms.uFpShift = fig.uFpShift; }
@@ -909,7 +994,13 @@ function kitMaterial(fig = null) {
         uniform vec3 uLegIdx; uniform vec3 uLegIdxR; uniform vec3 uHipL; uniform vec3 uKneeL;
         varying float vHeadW; varying float vLegW; varying vec3 vSeg; varying float vHandW; varying vec2 vKA; varying float vHairE;
         #ifdef FP_BODY
-          varying vec3 vFpW; varying float vUpW; uniform vec3 uFpNeck; uniform vec3 uFpShift; varying float vFpGone;
+          uniform vec3 uFpShift;
+        #endif
+        #ifdef FP_CUTS
+          varying vec3 vFpW;
+        #endif
+        #ifdef FP_DESK
+          varying float vFpGone;
         #endif
         ${KIT_GLSL_COMMON}`)
       .replace('#include <project_vertex>', `
@@ -919,15 +1010,17 @@ function kitMaterial(fig = null) {
           // and feet stay exactly where they are), so looking down you see your chest from the front
           // of your face, not the inside of your collar.
           float fpUp = smoothstep(0.95, 1.3, position.y) * (1.0 - clamp(foreW + vHandW + vSeg.y + vSeg.z, 0.0, 1.0));
-          #ifdef FP_DESK
-          // (a monitor's camera: your upper arm drawn out, from the elbow, to a shoulder that far under your eyes)
+          // (an upper arm is drawn out evenly from its elbow to a shoulder that far off: by its skin weights the whole way
+          // was made over the few centimetres round the elbow, and tore a bent one's skin)
           if (vArmW > 0.5) {
             vec4 a = position.x > 0.0 ? uArmL : uArmR;
+            #ifdef FP_DESK      // (on a monitor evenly to the wrist: the front elbow, up by your chin in a drive, would stand in the picture with no hand to it)
+            fpUp = clamp(1.0 - dot(position - (position.x > 0.0 ? uShoulderL : uShoulderR), a.xyz) / (a.w * a.w), 0.0, 1.0);
+            #else
             fpUp = clamp(1.0 - dot(position - (position.x > 0.0 ? uShoulderL : uShoulderR), a.xyz) / (0.54 * a.w * a.w), 0.0, 1.0);
+            #endif
           }
-          #endif
           transformed += uFpShift * fpUp;
-          vFpGone = 0.0;
           // Your arm ends above the elbow (FP_ELBOW) and your thigh above the pad (FP_THIGH) in a rounded
           // close: over its last few centimetres the limb draws in to its centre line, AFTER skinning, round
           // the point on that line carried by the limb's own bone alone (the upper arm's, the thigh's), so
@@ -957,9 +1050,11 @@ function kitMaterial(fig = null) {
               vLegW = max(vLegW, 1.0);      // (the close by the hip is the leg's, whatever the pelvis's share of its weights: not cut away as trunk, an open tube, REVIEW17 A1)
             }
             // (gone: drawn in to the close's point, or the trunk; a triangle all of whose corners are gone is
-            // not drawn -- so none is stretched from your shoulder or hip to the point -- while the close's own
-            // crown, one corner at the point, is)
+            // not drawn (seenIndex) -- so none is stretched from your shoulder or hip to the point -- while the
+            // close's own crown, one corner at the point, is)
+            #ifdef FP_DESK
             vFpGone = u <= 0.0 || (!thighC && 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0) > 0.5) || (bone >= 0.0 && vArmW > 0.5 && k > 0.5 && k < 2.5) ? 1.0 : 0.0;   // (... or the sleeve: the close is on the bare arm below it)
+            #endif
             if (u < 1.0) {
               // The point is carried by one fixed blend of the close's bones (the upper arm's, and the forearm's
               // at the share it has there: FP_DOME_FORE), the same for every vertex, so all meet at it; each
@@ -974,30 +1069,17 @@ function kitMaterial(fig = null) {
             }
           }
           #endif
-          // Your neck ends just above the collar in a rounded close of skin (the head above it is
-          // not drawn): looking down you never see through the collar into the shirt.
-          if (k > 4.5 && k < 5.5 && position.y > uFpNeck.y) {
-            float t = smoothstep(uFpNeck.y, uFpNeck.y + 0.045, position.y), fs = 1.0 - t;
-            vec2 c = vec2(0.0, uFpNeck.z), r = position.xz - c;
-            vec3 dome = vec3(c.x + r.x * fs, uFpNeck.y + uFpNeck.x * sqrt(max(0.0, 1.0 - fs * fs)), c.y + r.y * fs);
-            #ifdef USE_SKINNING
-              vec4 sp = bindMatrix * vec4(dome, 1.0);
-              vec4 sk = vec4(0.0);
-              sk += boneMatX * sp * skinWeight.x; sk += boneMatY * sp * skinWeight.y; sk += boneMatZ * sp * skinWeight.z; sk += boneMatW * sp * skinWeight.w;
-              transformed = (bindMatrixInverse * sk).xyz + uFpShift;
-            #endif
-          }
         #endif
         #include <project_vertex>
-        #ifdef FP_BODY
-          vFpW = (modelMatrix * vec4(transformed, 1.0)).xyz; vUpW = upperW;
+        #ifdef FP_CUTS
+          vFpW = (modelMatrix * vec4(transformed, 1.0)).xyz;
         #endif`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         float k = kit.x;
         vec4 uLook = FIG(8);
         vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = uLook.zw;
-        float uGloved = 0.0, uHideHand = -1.0;            // (only a skin vertex reads them)
-        if (k > 4.5 && k < 5.5) { uGloved = FIG(4).w; uHideHand = FIG(5).w; }
+        float uGloved = 0.0;                              // (only a skin vertex reads it)
+        if (k > 4.5 && k < 5.5) uGloved = FIG(4).w;
         float trunkW = 0.0, upperW = 0.0, foreW = 0.0;
         vKA = kit;
         vHeadW = 0.0; vLegW = 0.0; vSeg = vec3(0.0); vHandW = 0.0;
@@ -1013,7 +1095,7 @@ function kitMaterial(fig = null) {
             if (abs(b - uTrunkBones.z) < 0.5 || abs(b - uTrunkBones.w) < 0.5) upperW += w;
             if (abs(b - uArmBones.x) < 0.5 || abs(b - uArmBones.y) < 0.5) foreW += w;
             // Skin on a gloved hand: fold it into the 'hidden' weight.
-            if (kit.x > 4.5 && kit.x < 5.5 && ((uGloved > 0.5 && (abs(b - uHandBones.x) < 0.5 || abs(b - uHandBones.y) < 0.5)) || abs(b - uHideHand) < 0.5)) vHeadW += 2.0 * skinWeight[i];
+            if (kit.x > 4.5 && kit.x < 5.5 && uGloved > 0.5 && (abs(b - uHandBones.x) < 0.5 || abs(b - uHandBones.y) < 0.5)) vHeadW += 2.0 * skinWeight[i];
           }
         #endif
         vArmW = upperW + foreW;
@@ -1092,12 +1174,14 @@ function kitMaterial(fig = null) {
           push = max(-0.0035, bd.w * (0.5 * upperW + 0.6 * foreW)) + arm * (uLook.z * 0.0035 * step(0.1, at.x) + step(0.5, uLook.w) * 0.003 * step(uLook.w > 1.5 ? 0.75 : 0.82, at.x) * step(at.x, 0.95));
           // the hair stands off the scalp (headMesh.js: colour.g marks the ears, which have none)
           // (5..13 mm, more on a longer top; under a cap, hat or helmet only below its rim)
+          #ifndef FP_BODY
           if (vHeadW > 0.5 && color.g < 0.5) {
             float hv; hairCover(position, FIG(18).y, hv);
             vec3 q = position - uSkull.xyz;
             float rimY = uSkull.y + 0.012 - 0.045 * (1.0 - normalize(q.xz + vec2(0.0, 1e-4)).y);
             push += (0.005 + 1.3 * uLook.y) * hv * (FIG(18).z > 0.5 ? smoothstep(rimY, rimY - 0.025, position.y) : 1.0);
           }
+          #endif
         }
         else if (k < 6.5) {
           kc = FIG(5).rgb; mt = vec4(0.3, 0.16, 34.0, 3.0);
@@ -1126,6 +1210,25 @@ function kitMaterial(fig = null) {
           vColor.rgb = kc;
         #endif
         vSlot = k; vMat = mt;`)
+      // The shoulder's skin and the shirt over it swing with the arm but do not turn with it: the turn of an upper arm about its
+      // own length (armTurn, worked out with the pose) comes in down it, all of it at the elbow. Turned rigidly with the bone the
+      // sleeve wrung and folded into the chest whenever an elbow came up high.
+      .replace('#include <skinbase_vertex>', `#include <skinbase_vertex>
+        #ifdef USE_SKINNING
+        if (upperW > 0.0) {
+          bool lf = position.x > 0.0;
+          vec4 a = lf ? uArmL : uArmR; vec3 sh = lf ? uShoulderL : uShoulderR, ax = a.xyz + (lf ? uArmBendL : uArmBendR);
+          float L = length(ax), tw = texelFetch(boneTexture, ivec2(4, 4), 0)[lf ? 0 : 1]; ax /= L;
+          float th = tw * (smoothstep(0.0, 1.0, dot(position - sh, ax) / (L * ${f4(armElbow())})) - 1.0), c = cos(th), n = sin(th), idx = lf ? uTrunkBones.z : uTrunkBones.w;
+          vec3 k = ax * (1.0 - c);
+          mat3 R = mat3(k.x * ax.x + c, k.x * ax.y + n * ax.z, k.x * ax.z - n * ax.y, k.y * ax.x - n * ax.z, k.y * ax.y + c, k.y * ax.z + n * ax.x, k.z * ax.x + n * ax.y, k.z * ax.y - n * ax.x, k.z * ax.z + c);
+          mat4 T = mat4(vec4(R[0], 0.0), vec4(R[1], 0.0), vec4(R[2], 0.0), vec4(sh - R * sh, 1.0));
+          if (abs(skinIndex.x - idx) < 0.5) boneMatX = boneMatX * T;
+          if (abs(skinIndex.y - idx) < 0.5) boneMatY = boneMatY * T;
+          if (abs(skinIndex.z - idx) < 0.5) boneMatZ = boneMatZ * T;
+          if (abs(skinIndex.w - idx) < 0.5) boneMatW = boneMatW * T;
+        }
+        #endif`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         #ifdef FP_BODY
           // (your arm's and thighs' rounded closes, made in project_vertex: their normals turn up the limb
@@ -1162,6 +1265,7 @@ function kitMaterial(fig = null) {
         float br = sin(uTime * (1.45 + 0.4 * uSeed) + uSeed * 40.0);
         push += 0.0022 * br * trunkW * smoothstep(1.12, 1.3, position.y) * smoothstep(1.47, 1.38, position.y) * step(k, 7.5);
         transformed += objectNormal * push;
+        #ifndef FP_BODY       // (through your own eyes you have no head)
         // the gaze (FIG(18).w: yaw and pitch, see Humanoid.updateGaze): the eyeballs turn about their centres
         if (k > 23.5 && k < 26.5 && FIG(18).w > 0.5) {
           vec3 d = position - vec3(sign(position.x) * uEye.x, uEye.y, uEye.w - 0.0128);
@@ -1172,12 +1276,19 @@ function kitMaterial(fig = null) {
             transformed += r - d; vBind += r - d;
           }
         }
-        #ifdef FP_BODY
+        // (the iris and pupil stand proud of the white: they stop at the lids' edges, and where a lid is down the white's lid shows)
+        if (k > 24.5 && k < 26.5 && position.y > uEye.y - 0.03) {
+          float y = vBind.y - uEye.y; vec2 ul = lidsAt(abs(vBind.x) - uEye.x, FIG(17).x, FIG(18).x, uSeed);
+          y = clamp(y, ul.y, ul.x) - y;
+          transformed.y += y; vBind.y += y;
+        }
+        #else
           // your own shoulders as you see them from above: lower and narrower (the deltoid falls away
           // from the collar), so looking down they are the tops of your arms, not a dome under your chin
           float fpSh = smoothstep(1.28, 1.42, position.y) * smoothstep(0.08, 0.16, abs(position.x)) * (1.0 - clamp(foreW + vHandW, 0.0, 1.0));
           transformed.y -= 0.03 * fpSh; transformed.x -= sign(position.x) * 0.028 * fpSh;
         #endif
+        #ifndef FP_BODY
         // each man's own face (FIG(17): nose, brow, jaw), on the face's skin only: a longer or flatter
         // nose, a heavier or flatter brow ridge, a squarer or narrower jaw
         if (k > 4.5 && k < 8.5 && vHeadW > 0.3 && position.z > 0.03) {
@@ -1246,16 +1357,25 @@ function kitMaterial(fig = null) {
         if (k > 5.5 && k < 6.5 && position.z > uEye.w - 0.012 && FIG(18).x > 0.5 && FIG(18).x < 1.5) {
           transformed.y -= 0.0022 + 0.0018 * smoothstep(0.04, 0.012, abs(position.x));
         }
+        #endif
 `);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform highp sampler2D boneTexture;
         #define uKit1 vK1
         #define uKit2 vK2
-        #ifdef FP_BODY
-          uniform vec4 uFpBall; uniform vec4 uFpB0; uniform vec3 uFpB1; varying vec3 vFpW; varying float vUpW; varying float vFpGone;
+        #ifdef FP_CUTS
+          uniform vec4 uFpBall; uniform vec4 uFpB0; uniform vec3 uFpB1; varying vec3 vFpW;
         #endif
-        varying float vHeadW; varying float vLegW; varying vec3 vSeg; varying float vHandW; varying vec2 vKA; varying float vHairE;
+        #ifdef FP_DESK
+          varying float vFpGone;
+        #endif
+        varying float vLegW; varying vec3 vSeg; varying float vHandW; varying vec2 vKA; varying float vHairE;
+        #ifdef FP_BODY
+          #define vHeadW 0.0
+        #else
+          varying float vHeadW;
+        #endif
         uniform sampler2D uFaceMap; uniform sampler2D uDecal;
         uniform vec4 uFaceRect; uniform vec4 uFaceMisc; uniform vec4 uEye; uniform vec3 uKneeL; uniform vec3 uAnkleL; uniform vec4 uLegAxis; uniform vec3 uHipL;
         uniform vec4 uCrestAt; uniform vec4 uSponsorAt; uniform vec4 uMakerAt; uniform vec4 uNumberAt; uniform vec4 uCapAt;
@@ -1312,7 +1432,7 @@ function kitMaterial(fig = null) {
         #define RE_Direct RE_Direct_Kit
         #define RE_IndirectDiffuse RE_IndirectDiffuse_Lambert`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-  #ifdef FP_BODY
+  #ifdef FP_CUTS
   {
     // Your own body through your eyes: solid and shaded like everyone else's, your legs from the tops
     // of the thighs and your arms from the elbows to the gloves: looking down you see your thighs, pads,
@@ -1322,6 +1442,7 @@ function kitMaterial(fig = null) {
     //    stereo);
     //  * a hole along that eye's line of sight to the ball (a cone a little wider than the ball)
     //    and to the bat's blade while the ball is in play.
+    // (in the headset this is in the program only while it could show: Humanoid.seeThrough)
     // A few dot products and an ordered dither in one opaque draw; no extra pass.
     vec3 E = cameraPosition, d = vFpW - E;
     float dl = length(d);
@@ -1333,13 +1454,12 @@ function kitMaterial(fig = null) {
     // gloves and bat and the crease, not a chest and shoulder under your chin (your eyes look round your own
     // chest; the headset's cannot) nor anything of the hips that would hide your legs from above. Clean
     // cuts, not dithered fades (a dither on a tube seen edge-on reads as loose strands); a cut end shows its
-    // inside filled and lit from above (the back faces: a thigh's top in the trousers' colour, an arm's end
-    // its own skin in shade), never a hollow.
-    float trunkF = 1.0 - clamp(vArmW + vHandW + vLegW, 0.0, 1.0);
-    {
-      vec2 atF = armAt(vBind);
-      if (trunkF > 0.5 || vFpGone > 0.999) discard;       // (the arms above the elbow and the thighs above the pads are drawn in to a point: project_vertex)
-    }
+    // closed dome (a thigh's top in the trousers' colour, an arm's in its sleeve's), never a hollow.
+    // (the arms above the elbow and the thighs above the pads are drawn in to a point: project_vertex. In the headset
+    // every triangle past a cut is left out already (seenIndex); a monitor's whole arms are cut across at the shoulder)
+    #ifdef FP_DESK
+    if (vArmW + vHandW + vLegW < 0.5 || vFpGone > 0.999) discard;
+    #endif
     if (uFpBall.w > 0.5) {
       vec3 b = uFpBall.xyz - E; float bl = length(b);
       float c = dot(D, b / bl), ang = sqrt(max(0.0, 1.0 - c * c)) / max(c, 1e-3);   // tan of the angle off the ball
@@ -1423,6 +1543,7 @@ function kitMaterial(fig = null) {
           float st = abs(fract((abs(vBind.x) * 0.7 + vBind.y) * 90.0) - 0.5);
           c = mix(c, c * 0.84, smoothstep(0.36, 0.44, st) * (1.0 - smoothstep(0.0008, 0.0016, fw)));
         }
+        #ifndef FP_BODY       // (through your own eyes: no chest or back, no head)
         if (shirt && vBind.y > 1.15 && vBind.y < 1.45) {
           float side = abs(vBind.x);
           if (vBind.z > 0.06) {
@@ -1461,6 +1582,7 @@ function kitMaterial(fig = null) {
             c = lettering(c, t, uKit2, uKit3 * 0.6);
           }
         }
+        #endif
       } else if (s > 2.5 && s < 3.5) {
         kitH += wv * 0.00006 * sin(cp.x * 2200.0) * sin(cp.y * 2200.0);
       }
@@ -1482,7 +1604,7 @@ function kitMaterial(fig = null) {
         if (sl > 0.5) {
           c = at.x > 0.875 ? uKit2 : uKit1; gWrap = 0.25; gSpec = 0.035; gShin = 10.0; gSSS = 0.0;
           #if defined(FP_BODY) && !defined(FP_DESK)
-            if (at.x < 0.6) {
+            if (at.x < 0.6 && vLookZW.x < 0.5) {      // (a long sleeve has no hem there)
               c = mix(uKit1, uKit2, smoothstep(${f4(FP_ELBOW + FP_CAP + 0.006)}, ${f4(FP_ELBOW + FP_CAP + 0.014)}, at.x));
               c = mix(c, FIG(4).rgb, hemSk); gSSS = hemSk; gWrap = mix(0.25, 0.45, hemSk);
             }
@@ -1512,6 +1634,7 @@ function kitMaterial(fig = null) {
           kitH += 0.000012 * near * sin(at.x * 2300.0 + 2.0 * sin(an * 190.0)) * sin(an * 260.0 + 2.0 * sin(at.x * 1700.0));
         }
       }
+      #ifndef FP_BODY
       // ---- the hair (headMesh.js: the scalp is skin): the haircut's cover in the hair's colour, its
       // strands faded out by their own screen rate before they can alias, a soft broad sheen
       if (vHeadW > 0.5 && vTro.x > 0.5) c *= vec3(1.08, 0.93, 0.9);      // (the ears a little ruddier)
@@ -1665,6 +1788,8 @@ function kitMaterial(fig = null) {
         float zc = uLook2.w * 0.45 * smoothstep(1.0, 0.6, zx) * smoothstep(1.0, 0.7, abs(zy)) * step(uFaceMisc.z - 0.006, vBind.z);
         c = mix(c, mix(c, vec3(0.62, 0.6, 0.57), 0.55), zc); gSSS *= 1.0 - zc; gSpec = mix(gSpec, 0.03, zc);
       }
+      #endif
+    #ifndef FP_BODY
     } else if (gKind > 2.5 && gKind < 3.5) {
       // ---- hair: a soft hairline (cropped cuts thin out toward the edge), strands
       vec4 uLook2 = FIG(9); vec3 uSkin = FIG(4).rgb;
@@ -1697,28 +1822,20 @@ function kitMaterial(fig = null) {
     } else if (gKind > 3.5 && gKind < 4.5) {
       // ---- eyes: lids painted over the top and bottom of the eyeball (the source's
       // wide-open stare), a lash line on the upper lid, the white shaded under it
-      vec3 uSkin = FIG(4).rgb, uHair = FIG(5).rgb; float uSeed = FIG(0).w;
+      vec3 uSkin = FIG(4).rgb, uHair = FIG(5).rgb;
       vec2 e = vec2(abs(vBind.x) - uEye.x, vBind.y - uEye.y);
       vec2 eo = e;     // (the iris's own pattern turns with the eyeball; the lids, e, stay)
       if (FIG(18).w > 0.5) {
         float gw = FIG(18).w, gy = (floor(gw / 128.0) - 64.0) * 0.01, gp = (gw - floor(gw / 128.0) * 128.0 - 64.0) * 0.01;
         eo = vec2(e.x - sign(vBind.x) * sin(gy) * 0.0128, e.y - sin(gp) * 0.0128);
       }
-      float r = uEye.z, u = clamp(e.x / 0.0152, -1.0, 1.0);      // (headMesh.js: the lids' opening, 30 mm across)
-      float ageE = FIG(17).x + (abs(FIG(18).x - 1.0) < 0.5 ? 0.55 : FIG(18).x > 1.5 ? 0.25 : 0.0);      // (an older man's lids sit lower; a focused man narrows his eyes, a smiling one a little)
-      // (just inside the lids' own edges, so the lid's margin and the lash line are one line: the upper lid
-      // over the top of the iris, white either side of it)
-      float up = r * (0.66 - 0.14 * ageE - 0.44 * u * u) + 0.17 * r * u, lo = -r * (0.84 - 0.08 * ageE - 0.48 * u * u) + 0.17 * r * u;
-      // a blink every few seconds (each man on his own clock): the upper lid comes down for ~0.15 s
-      // (quick and not often: about 0.1 s every 5..8 s)
-      float bp = fract(uTime / (5.0 + 3.0 * uSeed) + uSeed * 7.3);
-      up = mix(up, lo + 0.0006, smoothstep(0.0, 0.005, bp) * (1.0 - smoothstep(0.011, 0.019, bp)));
+      vec2 ul = lidsAt(e.x, FIG(17).x, FIG(18).x, FIG(0).w);
+      float up = ul.x, lo = ul.y, u = clamp(e.x / 0.0152, -1.0, 1.0);
       float px = max(fw, 0.0003);
       gBounce = 0.8;
       c *= vec3(0.97, 0.9, 0.82) * mix(1.0, 0.84, smoothstep(up - 0.003, up, e.y)) * mix(1.0, 0.9, smoothstep(lo + 0.002, lo, e.y));
       float lid = max(smoothstep(up - px, up + px, e.y), smoothstep(lo + px, lo - px, e.y));
       c = mix(c, mix(vec3(dot(uSkin, vec3(0.3, 0.55, 0.15))), uSkin, 0.8) * 0.86, lid);   // (the lid: the face's own skin, grey-shifted as it is)
-      if (s > 24.5 && lid > 0.5) discard;      // (the iris and pupil stand proud of the white: where the lid is down, the white's lid shows)
       float lash = exp(-pow((e.y - up - 0.0003) / 0.0008, 2.0)) * (1.0 - smoothstep(0.8, 1.05, abs(u)));
       c = mix(c, uHair * 0.22, clamp(lash, 0.0, 1.0) * 0.95);
       c *= 1.0 - 0.35 * exp(-pow((e.y - up + 0.0007) / 0.0006, 2.0)) * (1.0 - lid);      // (the lid's thickness: its shadow on the eye)
@@ -1746,6 +1863,7 @@ function kitMaterial(fig = null) {
       float curve = abs(vBind.x) / 0.09;
       totalEmissiveRadiance += vec3(0.3, 0.42, 0.62) * smoothstep(0.55, 1.0, g) * (0.6 + 0.4 * curve) * 0.5;
       gSpec = 1.4; gShin = 220.0;
+    #endif
     } else if (gKind > 4.5 && gKind < 5.5) {
       // padding / leather / boots: a fine grain
       kitH += 0.00003 * sin(vBind.x * 2100.0 + vBind.y * 1700.0) * sin(vBind.z * 1900.0 - vBind.y * 1300.0) * (1.0 - smoothstep(0.0008, 0.0016, fw));
@@ -1798,24 +1916,13 @@ function kitMaterial(fig = null) {
     #ifdef FP_BODY
       // (the sleeve's seam where it meets the body, and the yoke's edge along the shoulder: from
       // above they say "shirt" where a plain dome said nothing)
-      if (shirt && gl_FrontFacing) {
+      if (shirt) {
         vec2 at = armAt(vBind);
         float seam = exp(-pow((at.x - 0.1) / 0.008, 2.0)) * step(0.0, at.x);
         float yoke = exp(-pow((vBind.y - 1.418 + 0.05 * max(0.0, abs(vBind.x) - 0.2)) / 0.003, 2.0)) * step(0.072, abs(vBind.x)) * (1.0 - step(0.5, vArmW));
         c *= 1.0 - 0.35 * clamp(seam + yoke, 0.0, 1.0);
         kitH -= 0.0006 * seam;
       }
-      // (seen from inside: a trouser leg or a pad is dark lining; the shirt and anything above it is
-      // the shirt, shaded, so an opening at the collar never shows a dark hollow)
-      if (!gl_FrontFacing) {
-        bool lowS = vSeg.y + vSeg.z > 0.5;      // (below the thigh: the lining of a trouser leg, a pad, a boot)
-        if (lowS) c *= 0.32; else if (skin && vArmW > 0.5) { gWrap = 0.6; }   // (an arm's close, folded over itself at the elbow: its own skin, lit as the outside)
-        else if (s > 3.5 && s < 4.5) { c = FIG(3).rgb * 0.8; gWrap = 0.5; }         // (a thigh's cut top: filled, in the trousers' colour)
-        else { c = uKit1 * 0.5; gWrap = 0.6; }
-        gSpec = 0.0; gSSS = 0.0;
-      }
-      // (your neck's close, under the chin you do not have: the shadow inside your collar)
-      if (vHeadW > 0.2 && skin) { c = mix(c, uKit1 * 0.5, smoothstep(0.2, 0.35, vHeadW)); gSpec = 0.0; gSSS = 0.0; gWrap = 0.6; }     // (your own body is two-sided: the inside of a trouser leg or pad is dark lining, not a hole)
     #endif
     diffuseColor.rgb = c;
   }`)
@@ -1835,11 +1942,7 @@ function kitMaterial(fig = null) {
     vec3 bn = normalize(abs(det) * normal - gr);
     normal = abs(det) > 1e-14 ? bn : normal;
   }
-  #ifdef FP_BODY
-    // (the inside of your shirt, and your neck's close, read as one flat lid lit from above: the top
-    // of a solid body, never a hollow with its inner folds)
-    if ((!gl_FrontFacing && !(vSeg.y + vSeg.z > 0.5) && !(vArmW > 0.5 && vSlot > 4.5 && vSlot < 5.5)) || (vHeadW > 0.2 && vSlot > 4.5 && vSlot < 5.5)) normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-  #else
+  #ifndef FP_BODY
     // a figure from 12 m out (the bowler from the crease is 18-33 m away, 60-130 px tall): its edges lifted
     // in its own colour, so the silhouette, the arms across the body and the legs read against the
     // screen and each other (the form, not detail, is what carries at that size)
@@ -1859,11 +1962,8 @@ function kitMaterial(fig = null) {
     diffuseColor.rgb *= mix(0.7, 1.0, smoothstep(0.08, 0.6, nv)) * (0.84 + 0.26 * smoothstep(-0.7, 0.8, nW.y));
   }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-  #ifdef FP_BODY
-    if (vHeadW > 1.5 || (vHeadW > 0.35 && (vSlot < 4.5 || vSlot > 5.5))) discard;     // (your neck's skin stays: it closes the collar)
-  #else
-    if (vHeadW > 1.5 || (vHeadW > 0.35 && FIG(3).w > 0.5)) discard;     // (FIG(3).w: no head)
-  #endif`)
+  // (nothing is thrown away here: hands inside gloves, and what you do not see of yourself, are not among the triangles
+  // drawn (seenIndex). A program with a discard in it cannot leave out what is behind something nearer beforehand)`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         {
           float ao = clamp(vKA.y, 0.0, 1.0);
@@ -1911,10 +2011,10 @@ function kitMaterial(fig = null) {
       .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
         'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + reflectedLight.directSpecular + totalEmissiveRadiance;');
     // (the constants in place of their uniforms)
-    const strip = (src) => consts + src.replace(new RegExp(`uniform\\s+\\w+\\s+(${CONST_UNIFORMS.join('|')})\\s*;`, 'g'), '');
+    const strip = (src) => '#if defined(FP_CUT) || defined(FP_DESK)\n#define FP_CUTS\n#endif\n' + consts + src.replace(new RegExp(`uniform\\s+\\w+\\s+(${CONST_UNIFORMS.join('|')})\\s*;`, 'g'), '');
     sh.vertexShader = strip(sh.vertexShader); sh.fragmentShader = strip(sh.fragmentShader);
   };
-  mat.customProgramCacheKey = () => 'cricket-kit-v13';
+  mat.customProgramCacheKey = () => 'cricket-kit-v16';
   mat.userData.uniforms = uniforms;
   return mat;
 }
@@ -1925,6 +2025,7 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _S = new THREE.Vector
 const _pq = new THREE.Quaternion(), _eul = new THREE.Euler(), _bq = new THREE.Quaternion();
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FOOT_ONLY = {}, BOOT_ONLY = {}, HAND_ONLY = {};
+const LOOK_U = ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody'];
 // lowest(): the order the bones are tried in (where their joints usually are, lowest first)
 const LOW_NAMES = ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'handL', 'handR', 'hipL', 'hipR', 'hips', 'elbowL', 'elbowR', 'spine', 'head', 'neck', 'chest', 'shoulderL', 'shoulderR'];
 let LOW_ORDER = null;
@@ -1950,7 +2051,7 @@ export class Humanoid {
     const look = this.look = lookFor(seed, team, team === 'umpire' ? 'umpire' : playerGrip ? 'self' : 'player', kind);
     this.opts = { headgear, pads, gloves, keeper, playerGrip, shades: look.shades && (headgear === 'cap' || headgear === 'bare' || headgear === 'hat') };
     const u = this.u = figureValues();
-    this.own = null;                              // (a material of its own, made when first needed: setGhost / setFade)
+    this.mats = {}; this.cut = true;              // (materials of its own by kind, made when first needed: ownMaterial)
     this.material = sharedMaterial();
     u.uSkin.value.setHex(skin ?? look.skin);
     u.uHair.value.setHex(hair ?? look.hair);
@@ -2007,7 +2108,8 @@ export class Humanoid {
     this.armLength = RIG.J.shoulderL.distanceTo(RIG.J.elbowL) + RIG.J.elbowL.distanceTo(RIG.J.handL);
     // (everything set on a figure later, declared now in one order: every figure has the same
     // shape, so the per-frame code that reads and writes them stays monomorphic and boxes nothing)
-    this.guardLift = 0; this.lowBone = -1; this.ghost = false; this.fade = 1;
+    this.guardLift = 0; this.lowBone = -1; this.ghost = this.ghostDesk = this.ghostArm = false; this.fade = 1;
+    this.arms = [1, 1];                           // (how far each arm is lengthened, left and right: setArms)
     this.replayVisible = undefined; this.lodNear = undefined; this.extras = null;
     this._hullGeo = null; this._hull = null; this._low = 0.5; this._lowV = -1; this._lowB = -1; this._lowOut = 0.5;
     this._clipRig = null; this._shotLeg = null; this._lieIdx = null; this._kneeIdx = null; this._diveIdx = null; this._shinIx = null;
@@ -2019,6 +2121,15 @@ export class Humanoid {
     // Contact shadow: a slot in the shared instanced shadow mesh.
     this.shadowSlot = ShadowPool.alloc(this);
     Humanoid.all.push(this);
+  }
+
+  // Gone for good: a figure made for a moment (game/rehearse.js), as if it had never been.
+  dispose() {
+    const k = Humanoid.all.indexOf(this);
+    if (k >= 0) Humanoid.all.splice(k, 1);
+    ShadowPool.release(this.shadowSlot); this.shadowSlot = -1;
+    this.root.removeFromParent();
+    this.mesh.skeleton.dispose(); for (const k in this.mats) this.mats[k].dispose();      // (the geometry and everyone's material stay)
   }
 
   // Pick the level of detail for every visible figure from the viewer's position
@@ -2107,27 +2218,27 @@ export class Humanoid {
   }
 
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
+  // o: him, or the likeness kept of one.
   copyLook(o) {
-    const u = this.u, v = o.u;
-    for (const k of ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody']) u[k].value.copy(v[k].value);
+    const u = this.u, v = o.u, cap = u.uLook4.value.z;
+    for (const k of LOOK_U) u[k].value.copy(v[k].value);
+    u.uLook4.value.z = cap;                        // (what is on his own head stays)
     this.lookChanged();
     this.setNumber(o.number);
     this.setName(o.name);
-    if (this.opts.shades !== o.opts.shades) { this.opts.shades = o.opts.shades; u.uShades.value = v.uShades.value; this.mesh.geometry = geometryFor(this.opts, this.lod); }
+    if (this.opts.shades !== o.opts.shades) { this.opts.shades = o.opts.shades; u.uShades.value = v.uShades.value; this.useGeometry(); }
   }
 
+  likeness() { const u = {}; for (const k of LOOK_U) u[k] = { value: this.u[k].value.clone() }; return { u, number: this.number, name: this.name, opts: { shades: this.opts.shades } }; }
+
+  // What is drawn of him: his whole figure, or what you see of yourself through your own eyes.
+  useGeometry() { this.mesh.geometry = this.ghost ? ownGeometryFor(this.opts, this.lod, this.ghostDesk, this.ghostArm) : geometryFor(this.opts, this.lod); }
   // 0 = full detail, 1 = distant.
   setLod(lod) {
     if (lod === this.lod) return;
     this.lod = lod;
-    this.mesh.geometry = geometryFor(this.opts, lod);
+    this.useGeometry();
     this.u.uLod.value = lod;
-    this.lookChanged();
-  }
-  // The bare hand not drawn (bone index, -1 none): your bowling hand while it has its own model (viewModes.js).
-  setHideHand(i) {
-    if (this.u.uHideHand.value === i) return;
-    this.u.uHideHand.value = i;
     this.lookChanged();
   }
   // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
@@ -2140,11 +2251,14 @@ export class Humanoid {
   }
   // A value of the figure's look changed: its block in the bone texture is written again (Humanoid.writeLook).
   lookChanged() { this._lookV++; }
-  // The material it is drawn with: the shared one, or its own while it is your body through your
-  // eyes (FP_BODY) or fading (alpha hash).
-  ownMaterial() { return this.own || (this.own = kitMaterial(this.u)); }
+  // The material it is drawn with: everyone's, or one of its own, by kind: 'fade' (alpha hash), or your body through your
+  // own eyes (FP_BODY). That is 'desk' on a monitor and one of two in the headset: 'own' cuts nothing away, so the graphics
+  // chip can leave out what is behind something nearer before working it out; 'cut' has the hole you see the ball and your
+  // blade through, and is used only while something of yours could be where it is (seeThrough). Each is kept from its first
+  // use, so a change of kind compiles nothing.
+  ownMaterial(kind) { return this.mats[kind] || (this.mats[kind] = kitMaterial(this.u, kind)); }
   useMaterial() {
-    const m = this.ghost || this.fade < 1 ? this.ownMaterial() : sharedMaterial();
+    const m = this.ghost ? this.ownMaterial(this.ghostDesk ? 'desk' : this.cut ? 'cut' : 'own') : this.fade < 1 ? this.ownMaterial('fade') : sharedMaterial();
     if (this.mesh.material !== m) this.mesh.material = m;
     this.material = m;
   }
@@ -2158,20 +2272,14 @@ export class Humanoid {
   // desk: on a monitor, whose fixed camera stands a little behind your figure's eyes: your arms whole, in
   // their sleeves, out of the bottom of the picture (fpShift: how far under your eyes the shoulders are
   // drawn); ended above the elbow as in the headset, the ends would hang in front of you (FP_DESK)
-  setGhost(on, desk = false) {
-    on = !!on; desk = on && !!desk;
-    if (!!this.ghost === on && !!this.ghostDesk === desk) return;
-    this.ghost = on; this.ghostDesk = desk;
-    const m = this.ownMaterial(), u = this.u;
-    if (on) m.defines.FP_BODY = 1; else delete m.defines.FP_BODY;
-    if (desk) m.defines.FP_DESK = 1; else delete m.defines.FP_DESK;
-    m.side = on ? THREE.DoubleSide : THREE.FrontSide;
-    m.transparent = false; m.alphaHash = false; m.opacity = 1; m.depthWrite = true; m.needsUpdate = true;
+  // arm: nothing but your right arm, the one you bowl with (Settings: no body of your own)
+  setGhost(on, desk = false, arm = false) {
+    on = !!on; desk = on && !!desk; arm = on && !!arm;
+    if (!!this.ghost === on && !!this.ghostDesk === desk && !!this.ghostArm === arm) return;
+    this.ghost = on; this.ghostDesk = desk; this.ghostArm = arm; this.cut = true;     // (until seeThrough knows better)
     this.fade = 1;
-    u.uNoHead.value = on ? 1 : 0;
-    this.lookChanged();
-    if (!on) { u.uFpBall.value.w = 0; u.uFpB0.value.w = 0; }
-    this.useMaterial();
+    if (!on) { this.u.uFpBall.value.w = 0; this.u.uFpB0.value.w = 0; }
+    this.useGeometry(); this.useMaterial();
   }
 
   // Your upper body drawn behind your eyes (through your own eyes only): v world, or null for none.
@@ -2182,11 +2290,16 @@ export class Humanoid {
   }
 
   // Where the ball (or null: none to keep in view) and the bat's blade (b0 shoulder, b1 toe, or
-  // null; halfWidth m) are this frame, for your own body to stay out of your line of sight to them.
-  seeThrough(ball, b0 = null, b1 = null, halfWidth = 0.06) {
+  // null; halfWidth m) are this frame, for your own body to stay out of your line of sight to them;
+  // eye: between your eyes (world), the figure posed for the frame.
+  seeThrough(ball, b0 = null, b1 = null, halfWidth = 0.06, eye = null) {
     const u = this.u;
     if (ball) u.uFpBall.value.set(ball.x, ball.y, ball.z, 1); else u.uFpBall.value.w = 0;
     if (b0 && b1) { u.uFpB0.value.set(b0.x, b0.y, b0.z, halfWidth); u.uFpB1.value.set(b1.x, b1.y, b1.z); } else u.uFpB0.value.w = 0;
+    const limbs = eye && this.ghost && !this.ghostDesk && this.mesh.geometry.userData.limbs;
+    if (limbs) this.update();
+    const cut = !limbs || inTheWay(limbs, this.boneList, eye, u.uFpBall.value, u.uFpB0.value, u.uFpB1.value);
+    if (cut !== this.cut) { this.cut = cut; if (this.ghost) this.useMaterial(); }
   }
 
   // Fade the whole figure (and its bat) in or out: a = 0..1. Nobody appears
@@ -2200,10 +2313,8 @@ export class Humanoid {
     if (this.ghost) return;                       // (your own body through your eyes is never faded)
     // (dissolved, not see-through: a hashed cut-out, so a fading figure is never a translucent ghost
     // with its far side showing through, and stays in the opaque pass; in a material of its own meanwhile)
-    const m = this.ownMaterial();
     const tr = a < 1;
-    if (m.alphaHash !== tr) { m.alphaHash = tr; m.needsUpdate = true; }
-    m.opacity = a;
+    if (tr) this.ownMaterial('fade').opacity = a;
     this.useMaterial();
     for (const x of this.extras || []) x.traverse((o) => {
       if (!o.isMesh) return;
@@ -2225,6 +2336,7 @@ export class Humanoid {
   // The contact shadow under the hips (the matrices fresh).
   placeShadow() {
     if (!this.root.visible) return;
+    if (this.ghostArm) { ShadowPool.set(this.shadowSlot, 0, 0, false); return; }     // (an arm alone throws none)
     this.update();
     _v.setFromMatrixPosition(this.bones.hips.matrixWorld);
     ShadowPool.set(this.shadowSlot, _v.x, _v.z, true, this.root.scale.x * (0.8 + 0.4 * Math.min(1, (_v.y - this.root.position.y) / 1.0)) * (this.ghost ? 1 : this.fade ?? 1));
@@ -2234,8 +2346,8 @@ export class Humanoid {
   // Bones whose joint is higher above the ground than their hull reaches are skipped.
   // The bones are tried lowest-first (feet, then up the body by where their joints
   // usually are), so for a figure on its feet the first few set `low` and every other
-  // bone's joint is too high for its hull to reach under it. Unchanged since the
-  // last call (the same world matrices): the same answer.
+  // bone's joint is too high for its hull to reach under it, or the box round its points
+  // is (a shin's). Unchanged since the last call (the same world matrices): the same answer.
   lowest(only = null) { this.lowestInto(only); return this._lowOut; }
   // (the work: the answer left in _lowOut, not returned -- a number returned from a call
   // that is not inlined is a new heap number, several a figure a frame)
@@ -2253,12 +2365,20 @@ export class Humanoid {
       const b = L[j], hb = H[b];
       if (!hb || BL[b].matrixWorld.elements[13] - hb.r * sc > low) continue;
       // (the height row of each skinning matrix the points use: bone world x inverse bind)
-      for (let k = 0, U = hb.u; k < U.length; k++) {
-        const s = U[k];
-        if (MS[s] === v) continue;
-        MS[s] = v;
-        const w = BL[s].matrixWorld.elements, m = I[s].elements;
-        for (let c = 0; c < 4; c++) Y[s * 4 + c] = w[1] * m[c * 4] + w[5] * m[c * 4 + 1] + w[9] * m[c * 4 + 2] + w[13] * m[c * 4 + 3];
+      const U = hb.u, B = hb.box; let least = Infinity;
+      for (let k = 0; k < U.length; k++) {
+        const s = U[k], o = s * 4, q = k * 6;
+        if (MS[s] !== v) {
+          MS[s] = v;
+          const w = BL[s].matrixWorld.elements, m = I[s].elements;
+          for (let c = 0; c < 4; c++) Y[o + c] = w[1] * m[c * 4] + w[5] * m[c * 4 + 1] + w[9] * m[c * 4 + 2] + w[13] * m[c * 4 + 3];
+        }
+        const x = Y[o], y = Y[o + 1], z = Y[o + 2], h = x * B[x > 0 ? q : q + 3] + y * B[y > 0 ? q + 1 : q + 4] + z * B[z > 0 ? q + 2 : q + 5] + Y[o + 3]; if (h < least) least = h;
+      }
+      if (least - 1e-4 > low) continue;               // (1e-4: weights that add up to a hair less than 1)
+      if (hb.fast.length) {
+        const o = b * 4, x = Y[o], y = Y[o + 1], z = Y[o + 2], t = Y[o + 3], c = cellOf(x, y, z), P = (hb.cells !== null && hb.cells[c]) || under(hb, c);
+        for (let i = 0; i < P.length; i += 3) { const h = x * P[i] + y * P[i + 1] + z * P[i + 2] + t; if (h < low) { low = h; this.lowBone = b; } }
       }
       const n = hb.n, e = hb.e;
       for (let i = 0, o = 0; i < n.length; i++) {
@@ -2388,8 +2508,8 @@ export class Humanoid {
     const u = this.u, o = FIG_TEXEL * 4;
     const c3 = (i, c, w) => { const k = o + i * 4; M[k] = c.r; M[k + 1] = c.g; M[k + 2] = c.b; M[k + 3] = w; };
     const v4 = (i, v) => { const k = o + i * 4; M[k] = v.x; M[k + 1] = v.y; M[k + 2] = v.z; M[k + 3] = v.w; };
-    c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, u.uNoHead.value);
-    c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, u.uHideHand.value); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
+    c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, 0);
+    c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, 0); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
     { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
     for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
@@ -2428,7 +2548,8 @@ export class Humanoid {
       for (let i = 0; i < B.length; i++) R[i].multiplyMatrices(_rw, B[i].matrixWorld);
       return R;
     };
-    // (the bone texture made here, 16 x 16: the bones' 68 texels at its head, the figure's look at its tail)
+    // (the bone texture made here, 16 x 16: the bones' 68 texels at its head, the turn of both upper arms
+    // (armTurn) in the one after them, the figure's look at its tail)
     sk.boneMatrices = new Float32Array(16 * 16 * 4);
     sk.boneTexture = new THREE.DataTexture(sk.boneMatrices, 16, 16, THREE.RGBAFormat, THREE.FloatType);
     let sv = -1;
@@ -2442,6 +2563,7 @@ export class Humanoid {
         rel();
         const I = sk.boneInverses;
         for (let i = 0; i < R.length; i++) _om.multiplyMatrices(R[i], I[i]).toArray(M, i * 16);
+        M[272] = armTurn(this.bones.shoulderL.quaternion, 1); M[273] = armTurn(this.bones.shoulderR.quaternion, -1);
       }
       if (look) { this._blockV = this._lookV; this.writeLook(M); }
       sk.boneTexture.needsUpdate = true;
@@ -2498,12 +2620,7 @@ export class Humanoid {
   gripBall(out) {
     this.update();
     const G = RIG.grip, g = this.u.uGrip.value;
-    if (!RIG.gripBall) {
-      const c = Math.cos(-HAND.cock), sn = Math.sin(-HAND.cock), t = KNUCKLE, n = HAND.y + HAND.r;
-      RIG.gripBall = G.o.clone().addScaledVector(G.a, t * c - n * sn).addScaledVector(G.n, t * sn + n * c)
-        .addScaledVector(new THREE.Vector3().crossVectors(G.a, G.n), HAND.ballZ);
-    }
-    out.copy(G.o).addScaledVector(G.a, 0.06).lerp(RIG.gripBall, g);
+    out.copy(G.o).addScaledVector(G.a, 0.06).lerp(gripPoint(), g);
     return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
   // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
@@ -2511,7 +2628,7 @@ export class Humanoid {
   gripOut(out) {
     this.update();
     const G = RIG.grip;
-    if (!RIG.gripOutB) { this.gripBall(_v); const d = RIG.gripBall.clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
+    if (!RIG.gripOutB) { const d = gripPoint().clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
     return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
   }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
@@ -2523,11 +2640,44 @@ export class Humanoid {
     return q.setFromUnitVectors(_v2.set(0, 1, 0), _v);
   }
 
+  // How a hand must be turned (world, into q) for its fingers to point along a and its palm to face n (unit, square to
+  // each other).
+  handTurn(side, a, n, q) {
+    const T = RIG.handTurn || (RIG.handTurn = { L: handFrame('L'), R: handFrame('R') });
+    return q.setFromRotationMatrix(_wl.makeBasis(a, n, _v.crossVectors(a, n))).multiply(T[side]);
+  }
+  // Where a point t m along that hand from its wrist joint, n out of its palm and z to its thumb's side is from the joint
+  // (world, into out), as large as he is; and the same for the ball's middle in the right hand's grip.
+  handPoint(a, n, t, m, z, out) { return out.crossVectors(a, n).multiplyScalar(z).addScaledVector(a, t).addScaledVector(n, m).multiplyScalar(this.root.scale.x); }
+  ballPoint(a, n, out) {
+    const G = RIG.grip; _v2.copy(gripPoint()).sub(G.o);
+    const t = _v2.dot(G.a), m = _v2.dot(G.n), z = _v2.dot(_v.crossVectors(G.a, G.n));
+    return this.handPoint(a, n, t, m, z, out);
+  }
+
+  // The arms lengthened (1: their own length), upper arm and forearm by the same share: a figure's arms are not yours, and
+  // its hands belong where yours are. The replay's tape keeps it.
+  setArms(l, r) {
+    const A = this.arms;
+    if (A[0] === l && A[1] === r) return;
+    A[0] = l; A[1] = r;
+    const R = RIG.armRest || (RIG.armRest = SIDES.map((s) => ['shoulder', 'elbow', 'hand'].map((n) => RIG.canon[n + s]).map((c, i, p) => (i ? c.clone().sub(p[i - 1]) : c)).slice(1)));
+    for (let i = 0; i < 2; i++) {
+      this.bones[nm('elbow', SIDES[i])].position.copy(R[i][0]).multiplyScalar(A[i]);
+      this.bones[nm('hand', SIDES[i])].position.copy(R[i][1]).multiplyScalar(A[i]);
+    }
+  }
+
   // Two-bone IK: limb = 'L' | 'R' arm, or 'legL' | 'legR'.
   ikArm(side, target, pole) {
     const b = this.bones;
     solveTwoBone(b[nm('shoulder', side)], b[nm('elbow', side)], b[nm('hand', side)], target, pole, 1);
   }
+  // The wrist or ankle moved from where the pose has it to target, by the least change that does it: a limb hardly moved
+  // keeps every turn the pose gave it, however straight (for what goes over a clip; ikArm / ikLeg make the whole limb anew).
+  // way, w: the elbow or knee brought round toward that direction (world, from the line of the limb) by that much of it.
+  nudgeArm(side, target, way = null, w = 0) { const b = this.bones; nudgeTwoBone(b[nm('shoulder', side)], b[nm('elbow', side)], b[nm('hand', side)], target, 1, way, w); }
+  nudgeLeg(side, target, way = null, w = 0) { const b = this.bones; nudgeTwoBone(b[nm('hip', side)], b[nm('knee', side)], b[nm('ankle', side)], target, -1, way, w); }
   ikLeg(side, target, pole) {
     const b = this.bones;
     solveTwoBone(b[nm('hip', side)], b[nm('knee', side)], b[nm('ankle', side)], target, pole, -1);
@@ -2553,6 +2703,43 @@ function aimBone(bone, dirWorld) {
   bone.quaternion.setFromUnitVectors(DOWN, _v2);
 }
 
+// How far (rad) an upper arm, turned q from hanging straight down (sg 1 the left one, -1 the right), is turned about its own
+// length: against the way it goes there by itself, the short way from where it hangs by way of straight in front of him and
+// a little out (nowhere near it: right behind him and across his back).
+const AHEAD = [0.5, -0.1, 0.86];
+export function armTurn(q, sg) {
+  // a: where the arm points; k = the short way from down to `ahead`, m from there to a; the turn is what q has more than m k
+  const ax = 2 * (q.w * q.z - q.x * q.y), ay = 2 * (q.x * q.x + q.z * q.z) - 1, az = -2 * (q.y * q.z + q.w * q.x);
+  const l = Math.sqrt(AHEAD[0] * AHEAD[0] + AHEAD[1] * AHEAD[1] + AHEAD[2] * AHEAD[2]), rx = sg * AHEAD[0] / l, ry = AHEAD[1] / l, rz = AHEAD[2] / l;
+  // (down x ahead, 1 + down . ahead)
+  let kx = -rz, kz = rx, kw = 1 - ry; const kn = 1 / Math.sqrt(kx * kx + kz * kz + kw * kw); kx *= kn; kz *= kn; kw *= kn;
+  let mx = ry * az - rz * ay, my = rz * ax - rx * az, mz = rx * ay - ry * ax, mw = 1 + rx * ax + ry * ay + rz * az;
+  const mn = 1 / Math.sqrt(Math.max(1e-9, mx * mx + my * my + mz * mz + mw * mw)); mx *= mn; my *= mn; mz *= mn; mw *= mn;
+  // (m k) conjugated, times q: a turn about -y
+  const px = mw * kx + mx * kw + my * kz, py = my * kw - mx * kz + mz * kx, pz = mw * kz - my * kx + mz * kw, pw = mw * kw - mx * kx - mz * kz;
+  const y = pw * q.y + px * q.z - py * q.w - pz * q.x, w = pw * q.w + px * q.x + py * q.y + pz * q.z;
+  const t = 2 * Math.atan2(-y, w);
+  return t > Math.PI ? t - 2 * Math.PI : t < -Math.PI ? t + 2 * Math.PI : t;
+}
+// The elbow's place along the upper arm's centre line, in armBend's units (a share of the shoulder-hand line).
+function armElbow() { const J = RIG.J, d = J.handL.clone().sub(J.shoulderL), e = J.elbowL.clone().sub(J.shoulderL); return e.dot(d) / d.lengthSq(); }
+
+// The middle of the ball in the right hand's grip (bind space): between the first two fingers and the thumb (HAND).
+function gripPoint() {
+  if (!RIG.gripBall) {
+    const G = RIG.grip, c = Math.cos(-HAND.cock), sn = Math.sin(-HAND.cock), t = KNUCKLE, n = HAND.y + HAND.r;
+    RIG.gripBall = G.o.clone().addScaledVector(G.a, t * c - n * sn).addScaledVector(G.n, t * sn + n * c).addScaledVector(new THREE.Vector3().crossVectors(G.a, G.n), HAND.ballZ);
+  }
+  return RIG.gripBall;
+}
+// From the frame (along the fingers, out of the palm, their cross) to a hand bone's own (the left hand is the right one mirrored).
+function handFrame(side) {
+  const m = side === 'R' ? 1 : -1, G = RIG.grip, I = RIG.inverses[RIG.index[nm('hand', side)]];
+  const a = new THREE.Vector3(G.a.x * m, G.a.y, G.a.z).transformDirection(I), n = new THREE.Vector3(G.n.x * m, G.n.y, G.n.z).transformDirection(I);
+  n.addScaledVector(a, -n.dot(a)).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, n, new THREE.Vector3().crossVectors(a, n))).invert();
+}
+
 // Analytic two-bone IK in world space. `pole` is a world point the middle
 // joint bends toward. `flex` says which way the joint is a hinge in the
 // canonical pose: +1 for an elbow (the forearm folds toward the upper arm's
@@ -2562,9 +2749,8 @@ function aimBone(bone, dirWorld) {
 // kinks in the skin, and the joint's crease always faces into the bend.
 // flex = 0 keeps the old minimal-rotation aim.
 export function solveTwoBone(upper, lower, end, target, pole, flex = 0) {
-  upper.getWorldPosition(_S);                   // (fresh matrices: Humanoid.update)
-  lower.getWorldPosition(_E);
-  end.getWorldPosition(_end);
+  end.getWorldPosition(_end);                   // (fresh matrices, all the way down to it: Humanoid.update)
+  _S.setFromMatrixPosition(upper.matrixWorld); _E.setFromMatrixPosition(lower.matrixWorld);
   const a = _S.distanceTo(_E), b = _E.distanceTo(_end);
   _dir.subVectors(target, _S);
   let d = _dir.length();
@@ -2601,6 +2787,41 @@ export function solveTwoBone(upper, lower, end, target, pole, flex = 0) {
   _hf.crossVectors(_hx, _hy).normalize();
   setBoneWorld(lower, _hx, _hy, _hf);
 }
+// The end of a two-bone limb taken to target from where the pose has it: the joint bent more or less in the plane it is bent
+// in (nearly straight: the way it bends, flex as above), then the whole limb swung round from its root the short way.
+function nudgeTwoBone(upper, lower, end, target, flex, way, w) {
+  end.getWorldPosition(_end); _S.setFromMatrixPosition(upper.matrixWorld); _E.setFromMatrixPosition(lower.matrixWorld);
+  const a = _S.distanceTo(_E), b = _E.distanceTo(_end);
+  _dir.subVectors(target, _S);
+  // (nearly out of its reach, it straightens the last of the way ever more slowly: no snap of the joint)
+  const most = a + b - 1e-4, soft = 0.05 * most;
+  let d = Math.max(_dir.length(), Math.abs(a - b) + 1e-3);
+  if (d > most - soft) d = most - soft * Math.exp((most - soft - d) / soft);
+  if (a < 1e-5 || b < 1e-5 || _dir.lengthSq() < 1e-10) return;
+  _hu.subVectors(_S, _E).divideScalar(a); _hl.subVectors(_end, _E).divideScalar(b);
+  _hx.crossVectors(_hu, _hl);
+  const s = _hx.length(), was = Math.atan2(s, _hu.dot(_hl)), to = Math.acos(Math.min(1, Math.max(-1, (a * a + b * b - d * d) / (2 * a * b))));
+  if (s < 0.12) { _hf.set(flex, 0, 0).applyQuaternion(upper.getWorldQuaternion(_pq)); _hx.multiplyScalar(s < 1e-6 ? 0 : 1 / s).lerp(_hf, 1 - s / 0.12); }
+  _hq.setFromAxisAngle(_hx.normalize(), to - was);
+  turnBone(lower, _hq);
+  _end.copy(_hl).applyQuaternion(_hq).multiplyScalar(b).add(_E);
+  _hu.subVectors(_end, _S).normalize(); _dir.normalize();
+  _hq.setFromUnitVectors(_hu, _dir);
+  if (way && w > 0) {
+    // (which way the joint is out from the line of the limb now, and which way it is wanted)
+    _hl.subVectors(_E, _S).applyQuaternion(_hq); _hl.addScaledVector(_dir, -_hl.dot(_dir));
+    _hf.copy(way).addScaledVector(_dir, -way.dot(_dir));
+    if (_hl.lengthSq() > 1e-8 && _hf.lengthSq() > 1e-8) _hq.premultiply(_hq2.setFromAxisAngle(_dir, w * Math.atan2(_hx.crossVectors(_hl, _hf).dot(_dir), _hl.dot(_hf))));
+  }
+  turnBone(upper, _hq);
+}
+// A bone turned by q, in the world.
+function turnBone(bone, q) {
+  bone.getWorldQuaternion(_bq2).premultiply(q);
+  bone.parent.getWorldQuaternion(_pq).invert();
+  bone.quaternion.copy(_pq).multiply(_bq2);
+}
+const _hq2 = new THREE.Quaternion(), _bq2 = new THREE.Quaternion();
 const _hu = new THREE.Vector3(), _hl = new THREE.Vector3(), _hf = new THREE.Vector3(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3();
 const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion();
 function setBoneWorld(bone, x, y, z) {

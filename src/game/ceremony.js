@@ -1400,7 +1400,7 @@ export function drawBeatCard(g, W, H, s, measure = false) {
 }
 // The title in one line, shrunk to fit (no smaller than min), else in two (broken where the
 // longer line is shortest: "HARBOUR KINGS" / "v SUMMIT STARS"). Leaves g.font set.
-const TITLE2 = [84, 78, 73, 68, 63, 59, 55, 51, 48, 45, 42, 40];     // (two-line title sizes: fitText's own steps, warmed at load: panel.js WARM_FONTS)
+const TITLE2 = [84, 78, 73, 68, 63, 59, 55, 51, 48, 45, 42, 40];     // (two-line title sizes: fitText's own steps)
 function titleLines(g, text, maxW, size, min) {
   const r = fitText(g, text, { maxW, size, min, weight: 900 });
   if (r.fits) return { size: r.size, lines: [text] };

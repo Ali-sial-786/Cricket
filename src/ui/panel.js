@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 
 import { C, font, rr, surface, shadow, vgrad, hgrad, drawIcon, chip } from './theme.js';
+import { oneFont, SHAPE_PX } from './oneFont.js';
 
 export const FONT = font;
 export const UI_OVERFLOW = [];
@@ -22,33 +23,19 @@ export function reportOverflow(panel, text, width, box) {
   console.warn(`[ui] text overflows its box on '${panel}': "${text}" is ${Math.round(width)} px, box ${Math.round(box)} px`);
 }
 
-// The canvas fonts the HUD, the prompts, the hints, the cards and the big
-// screen use in a match (weight -> px; taken from a batting chase and a
-// bowling over, the replay tag and the ceremony cards included; round 15's bigger HUD / card / tag sizes too). The first time the browser meets a font it builds its
-// metrics: 2-6 ms each on a desktop CPU (several times that on the headset),
-// and a prompt that shrinks to fit meets four or five at once -- a long
-// frame the first time it comes up. prewarmFonts() meets them all at load.
-const WARM_FONTS = {
-  500: [18, 19, 20, 21, 22, 23, 25, 27, 28, 30],
-  600: [19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 36, 38, 40, 46],
-  700: [6, 11, 19, 21, 23, 24, 25, 26, 27, 30, 32, 34, 37, 39, 40, 41, 42, 44, 45, 47, 48, 50, 52],
-  800: [7, 13, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 30, 32, 35, 36, 37, 38, 40, 41, 42, 44, 50, 54, 58, 62, 64, 66, 70, 74, 79, 84],
-  900: [13, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 58, 59, 60, 62, 63, 64, 66, 68, 71, 73, 74, 76, 78, 80, 82, 84, 96, 106, 112, 140, 197, 210],
-};
-// (every glyph the panels print, so each size's glyphs are met too, not just the font)
-const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•';
-// Load time (render/warmup.js): returns how many fonts it met. A canvas of its own; nothing is drawn.
-// (and again in every panel's own canvas: a GPU canvas met its first font mid-play otherwise --
-// one first draw of the message strip measured for 200 ms)
+// Load time (render/warmup.js): every font the panels use, met before play. That is one a weight, at the
+// size all their text is shaped at (oneFont.js), in each panel's own canvas (a GPU canvas met its first
+// font mid-play otherwise: one first draw of the message strip measured for 200 ms), with every glyph they
+// print. Returns how many it met; nothing is drawn.
+const WEIGHTS = [500, 600, 700, 800, 900];
+const WARM_TEXT = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz{|}~·—–×…•°−★';
 export function prewarmFonts() {
   if (typeof document === 'undefined') return 0;
-  const g0 = document.createElement('canvas').getContext('2d');
-  if (!g0) return 0;
   let n = 0;
-  for (const g of [g0, ...CanvasPanel.all.map((p) => p.ctx)]) {
-    const f0 = g.font;
-    for (const w of Object.keys(WARM_FONTS)) for (const px of WARM_FONTS[w]) { g.font = FONT(+w, px); g.measureText(WARM_TEXT); n++; }
-    g.font = f0;
+  for (const { ctx: g } of CanvasPanel.all) {
+    g.save();
+    for (const w of WEIGHTS) { g.font = FONT(w, SHAPE_PX); g.measureText(WARM_TEXT); n++; }
+    g.restore();
   }
   return n;
 }
@@ -105,31 +92,18 @@ export function fillFit(g, text, x, y, maxW, weight, size, min = Math.min(size, 
 // renderer (CanvasPanel.renderer, set by ui.js: the HUD, the stadium screen, the message strip,
 // the hints, the cards) is painted on the GPU instead (the raster leaves this thread; the copy into
 // the texture stays on the GPU) and redrawn from CanvasPanel.pump(), once a frame (ui.update),
-// panels in the order they changed, within a small budget, never in a frame with a physics
-// event: a picture shows a frame or two after it changed, never half drawn. (GPU and CPU painting
-// differ only in the antialiasing of edges: within a level or two, a few edge pixels more.)
-const BUDGET = 1.0;                  // ms of panel work a frame
+// panels in the order they changed, ONE STEP A FRAME (the draw, then the upload: never both, nor two
+// panels' uploads, in one frame: at a wicket the HUD, the big screen and the hints all change at once),
+// never in a frame with a physics event: a picture shows a few frames after it changed, never half
+// drawn. (GPU and CPU painting differ only in the antialiasing of edges: within a level or two, a few
+// edge pixels more.)
 const queue = [];
-// Text widths, remembered per canvas: every redraw measures the same labels at the same sizes again
-// (and the text fitting tries size after size), and a measure costs a shaping pass. Keyed by the
-// font, the letter spacing and the text: the same widths, so the same layout.
-function rememberWidths(g) {
-  const measure = g.measureText.bind(g), memo = new Map();
-  g.measureText = (text) => {
-    const k = g.font + '|' + g.letterSpacing + '|' + text;
-    let m = memo.get(k);
-    if (m === undefined) { if (memo.size > 4000) memo.clear(); m = { width: measure(text).width }; memo.set(k, m); }
-    return m;
-  };
-}
-
 export class CanvasPanel {
   static renderer = null;
   static all = [];
   static pump(hold = false) {
     if (hold || !queue.length) return;
-    const t0 = performance.now();
-    do { if (queue[0].step()) queue.shift(); } while (queue.length && performance.now() - t0 < BUDGET);
+    if (queue[0].step()) queue.shift();
   }
   static get pending() { return queue.length; }
 
@@ -139,8 +113,7 @@ export class CanvasPanel {
     this.canvas = document.createElement('canvas');
     this.canvas.width = Math.round(width * ppm);
     this.canvas.height = Math.round(height * ppm);
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: !renderer });     // (redrawn in play: on the GPU; else on the CPU)
-    rememberWidths(this.ctx);
+    this.ctx = oneFont(this.canvas.getContext('2d', { willReadFrequently: !renderer }));     // (redrawn in play: on the GPU; else on the CPU)
     CanvasPanel.all.push(this);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
@@ -199,22 +172,27 @@ export class CanvasPanel {
 
   update() {
     if (!this.dirty) return;
+    if (!this.renderer) { this.dirty = false; this.draw(); this.tex.needsUpdate = true; return; }
+    // (changed again before the last picture went up: that one goes first, then this is drawn; a panel
+    // that changed every frame would never show otherwise)
+    if (this.stepAt === 1 && queue.includes(this)) return;
     this.dirty = false;
-    if (!this.renderer) { this.draw(); this.tex.needsUpdate = true; return; }
-    this.stepAt = 0;                                 // (from the draw again, if it was part way)
+    this.stepAt = 0;
     if (!queue.includes(this)) queue.push(this);
   }
 
-  // One step of a redraw (pump); true when the texture has the new picture (three copies the
-  // canvas into it at the next draw).
+  // One step of a redraw (pump); true when the texture has the new picture.
   step() {
     if (this.stepAt === 0) { this.draw(); this.stepAt = 1; return false; }
+    this.stepAt = 0;
     this.tex.needsUpdate = true;
+    // (now, not at the panel's next draw: one hidden while it changed would go up later, with others)
+    if (this.renderer.initTexture) this.renderer.initTexture(this.tex);
     return true;
   }
 
   // Everything still waiting, now (loading, tests).
-  flush() { if (queue.includes(this)) { while (!this.step()); queue.splice(queue.indexOf(this), 1); } }
+  flush() { if (queue.includes(this)) { while (!this.step()); queue.splice(queue.indexOf(this), 1); if (this.dirty) { this.update(); this.flush(); } } }
 
   draw() {
     const g = this.ctx, W = this.W, H = this.H;
@@ -223,7 +201,7 @@ export class CanvasPanel {
     g.clearRect(0, 0, W, H);
     if (this.bg) drawPanelBg(g, W, H, this.bg, this.title ? this.H * 0.15 : 0);
     // Debug check: any text drawn past the panel's edge is reported.
-    const fill = g.fillText, name = this.mesh.name;
+    const fill = g.fillText, own = Object.prototype.hasOwnProperty.call(g, 'fillText'), name = this.mesh.name;
     g.fillText = function (text, x, y, maxWidth) {
       const tw = Math.min(this.measureText(text).width, maxWidth || Infinity);
       const a = this.textAlign;
@@ -241,7 +219,7 @@ export class CanvasPanel {
       }
       for (const w of this.widgets) this.drawWidget(g, w);
     } finally {
-      delete g.fillText;
+      if (own) g.fillText = fill; else delete g.fillText;
     }
   }
 

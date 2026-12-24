@@ -148,3 +148,31 @@ test('Humanoid.lowest agrees with the skinned mesh and the guard never leaves an
     }
   }
 });
+
+// (the lowest point is asked for some twenty-five times a frame, and only the few points that can be the lowest for the way a bone
+// is turned are looked at (P26): it has to be the one that looking at all of them finds)
+test('the quick way to the lowest point finds the lowest of all of them, however he is twisted, whatever he wears', { skip }, async () => {
+  const { humanoid } = await load(), q = new THREE.Quaternion(), e = new THREE.Euler(); let a = 7;
+  const rnd = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5; };
+  const legs = ['hipR', 'kneeR', 'ankleR'];
+  for (const o of [{ headgear: 'cap' }, { headgear: 'helmet', pads: true, gloves: true }, { headgear: 'helmet', pads: true, gloves: true, keeper: true }, { playerGrip: true }]) {
+    const h = new humanoid.Humanoid({ team: 'home', seed: 3, ...o }), inv = h.mesh.skeleton.boneInverses, B = h.boneList, leg = legs.map((n) => B.indexOf(h.bones[n]));
+    const all = (only) => {
+      const Y = B.map((b, i) => { const E = b.matrixWorld.clone().multiply(inv[i]).elements; return [E[1], E[5], E[9], E[13]]; }); let low = Infinity;
+      h._hull.forEach((H, b) => {
+        if (!H || (only && !only.includes(b))) return;
+        for (let i = 0; i < H.fast.length; i += 3) low = Math.min(low, Y[b][0] * H.fast[i] + Y[b][1] * H.fast[i + 1] + Y[b][2] * H.fast[i + 2] + Y[b][3]);
+        for (let i = 0, k = 0; i < H.n.length; i++) { let y = 0; for (let c = H.n[i]; c > 0; c--, k += 5) { const r = Y[H.e[k]]; y += r[0] * H.e[k + 1] + r[1] * H.e[k + 2] + r[2] * H.e[k + 3] + r[3] * H.e[k + 4]; } low = Math.min(low, y); }
+      });
+      return low;
+    };
+    for (let n = 0; n < 240; n++) {
+      const wild = n % 3 ? n % 3 === 1 ? 0.6 : 0.15 : 3; h.reset();
+      for (const b of B) b.quaternion.multiply(q.setFromEuler(e.set(rnd() * wild, rnd() * wild, rnd() * wild)));
+      h.root.position.set(rnd() * 30, rnd() * 0.3, rnd() * 30); h.root.quaternion.setFromEuler(e.set(n % 6 ? 0 : rnd() * 5, rnd() * 6, n % 6 ? 0 : rnd() * 5));
+      const low = h.lowest(), of = h.lowest(leg);
+      assert.ok(Math.abs(low - all()) < 1e-9, `${JSON.stringify(o)} pose ${n}: ${low}, but the lowest of all is ${all()}`);
+      assert.ok(Math.abs(of - all(leg)) < 1e-9, `${JSON.stringify(o)} pose ${n}, one leg: ${of}, but the lowest of all is ${all(leg)}`);
+    }
+  }
+});

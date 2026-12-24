@@ -12,11 +12,10 @@
 //                the pads wring round the leg), no knee in the turf, and a
 //                kneeling pad resting on it, not through it.
 import * as THREE from 'three';
-import { nm, SIDES, hyp } from './anim.js';
+import { nm, SIDES, hyp, angDiff } from './anim.js';
 
 export const PAD_KNEE = 0.16;       // the knee joint above the turf with the leg down on its pad (model units)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
 const _ax = new THREE.Vector3(), _p = new THREE.Vector3(), _x = new THREE.Vector3(), _kp = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 

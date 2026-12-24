@@ -208,6 +208,7 @@ export class FieldController {
     if (g.crew) {
       if (this.runs.active && !g.crew.pending) g.crew.ballDead({});
       if (g.crew.pending) { const p = g.crew.pending; g.crew.pending = null; g.crew.resolve(p); }
+      g.crew.asThemselves();
     } else this.clearRunners();
   }
   // Everyone stood where he starts (a session beginning or ending: nobody is watching).
@@ -624,6 +625,10 @@ export class FieldController {
       // The batters keep moving after the ball is dead (finishing a run,
       // trotting back, getting up from a dive): nobody is left frozen mid-stride.
       r.stay = !!(g.session && g.session.state === 'review');     // a diver stays down while the third umpire looks at it
+      // (what the runners know, for the drawing -- render/runMotion.js: is there another run in it, and when does the throw get there?)
+      const th = L.throw, away = !!(th && th.released && !L.throwArrived);
+      r.again = this.playerBatting ? (away ? 0 : 1) : this.aiRunsLeft > 0 ? 2 : 0;
+      r.due = th && !L.throwArrived ? th.tArrive - t : Infinity;
       r.update(dt);
       if (r.running && !r.closed && Math.floor(t * 4.5) !== Math.floor((t - dt) * 4.5)) g.sample('footstep', { gain: 0.5 });
       // The AI striker stays in his shot until he actually sets off (the run,

@@ -129,6 +129,9 @@ function floorTable(h, c) {
   return out;
 }
 
+// Load time (render/warmup.js): every clip's table, one a step, on figure h (not the first time a man dives, mid-play).
+export function* warmFloors(h) { if (D) for (const c of D.clips.values()) { if (!c._floor) c._floor = floorTable(h, c); yield; } }
+
 // ------------------------------------------------------------ locomotion
 // Walk (~0.9 m/s), jog (~5 m/s) and sprint (~7.5 m/s for a 1.87 m figure),
 // phase-aligned on the left foot's touchdown and blended by speed. Below the

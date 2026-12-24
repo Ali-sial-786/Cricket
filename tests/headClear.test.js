@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { Runs, RUNNER_CLEAR } from '../src/game/running.js';
 
 let THREE = null;
 try { THREE = await import('three'); } catch { THREE = null; }
@@ -40,15 +41,21 @@ test('your runner coming home along his lane passes round your head, never withi
   const { people, crew, scene } = await load();
   const bv = new people.BatterView(scene, { poseAt() {}, plan: null, advanceAt: () => 0 });
   bv.runnerOnly = true; bv.show(true); bv.avoid = head; bv.avoidFwd = { x: 0, z: -1 };
-  let t = 10, near = Infinity, faded = 0, stoppedAt = null;
-  for (let k = 0; k < 72 * 4; k++) {
+  // (two runs: out to the far end, and home to yours)
+  const r = new Runs(); r.keepOut = { ...head, r: RUNNER_CLEAR, striker: true };
+  r.begin(0, head, { x: -2.4, z: -18.75 }); r.call();
+  let t = 10, near = Infinity, faded = 0, stoppedAt = null, home = 0;
+  for (let k = 0; k < 72 * 9; k++) {
     t += 1 / 72;
-    const z = Math.min(-0.85, -19 + 6.5 * (k / 72)), speed = z > -0.86 ? Math.max(0, 6.5 - (k / 72 - 2.8) * 8) : 6.5;
-    bv.running = { x: -0.85, z, speed, heading: 0, moving: speed > 0.1 };
+    r.again = r.completed === 0 && r.target < 2 ? 2 : 0; r.update(1 / 72);
+    if (!r.running && r.completed === 1) r.call();
+    if (r.completed === 2) home++;
+    bv.running = r.state(true);
     bv.update(t, 1 / 72, null);
+    if (r.completed === 0) continue;
     near = Math.min(near, dist(bv.actor));
-    if ((bv.actor.h.fade ?? 1) < 0.99 && k > 40) faded++;
-    if (speed < 0.1) stoppedAt = dist(bv.actor);
+    if ((bv.actor.h.fade ?? 1) < 0.99) faded++;
+    if (home > 150 && bv.actor.speed < 0.1) stoppedAt = dist(bv.actor);
   }
   assert.ok(near >= crew.EYE_CLEAR - 0.01, `came within ${near.toFixed(2)} m of your head`);
   assert.equal(faded, 0, 'never faded on the way in');

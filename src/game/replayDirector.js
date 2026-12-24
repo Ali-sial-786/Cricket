@@ -40,7 +40,7 @@
 //    run-out / stumping decision and the last ball; a four's second take for
 //    the first four of an over only; other close calls take 1, one an over.
 // Everything is laid out once, when the replay starts (~1-3 ms), from the tape.
-import { keepClear, blocksSight, nearestOnBody, viewShares, CLEAR, SCREEN } from './replayFraming.js';
+import { keepClear, blocksSight, nearBody, viewShares, CLEAR, SCREEN } from './replayFraming.js';
 import { hypot2, hypot3 } from '../physics/math.js';
 
 const D2R = Math.PI / 180;
@@ -180,16 +180,21 @@ export function missBy(pass) {
 //   xr            headset (else the monitor)
 // Returns the plan: { story, tier, n, du, len, T, X, Y, Z, W (yaw), P (pitch, monitor), S (shot), R (rate),
 //   shots, segs, cuts (sample indices), start, end (tape s) } or null.
-export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes = 0 }) {
+export function direct(o) { const g = directing(o); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+
+// The same a step at a time (each at most ~0.3 ms here): Replay spreads them over the frames before the replay
+// starts. (In one go it was a frame of 3-25 ms.)
+export function* directing({ story, tier, m, tape, xr = true, check = true, maxTakes = 0 }) {
   const R = recipe(story, tier, m, tape, false, xr);
   if (!R || !R.segs.length) return null;
+  yield;
   R.takes = R.takes.filter((tk, j, A) => tk.seg < (j + 1 < A.length ? A[j + 1].seg : R.segs.length));   // (a take with nothing in it is none)
   // (replayTakes: take 1 only; take 1's CLOSE IN half (near) is part of it)
   if (maxTakes > 0) { let n = 0; const j = R.takes.findIndex((t) => !t.near && ++n > maxTakes); if (j > 0) { R.segs.length = R.takes[j].seg; R.takes.length = j; } }
   const lim = xr ? DIRECTOR.xr : DIRECTOR.desk;
   // (the plan's take j in the recipe's list, where take 1's CLOSE IN half is an entry of its own)
   const rIdx = (j) => { let n = -1; for (let k = 0; k < R.takes.length; k++) if (!R.takes[k].near && ++n === j) return k; return -1; };
-  let p = layout(R, tape, lim, xr);
+  let p = yield* layout(R, tape, lim, xr);
   // A later take whose camera does not pass the checks is left out (take 1 always plays): no take rather
   // than a weird one. (Laid out again without it: once more at most.)
   // (a take whose camera fails tries the next of its broadcast positions, then its second choice (alt):
@@ -200,16 +205,17 @@ export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes
     for (let j = 1; j < p.takes.length; j++) {
       if (p.takes[j].near) continue;                      // (take 1's own close half: no broadcast checks)
       const sh = p.shots[p.takes[j].shot], r = takeOK(p, j, tape);
+      yield;
       if (r.ok) continue;
       tried.push(`${sh.canon}: ${r.why}`);
       if (sh.cands && sh.cands.length > 1) { const c = sh.pos; sh.cands = sh.cands.filter((q) => hypot2(q.x - c.x, q.z - c.z) > 1.2); again = true; }
       else if (sh.alt) { const a = sh.alt; for (const k of Object.keys(sh)) if (k !== 'i0' && k !== 'i1') delete sh[k]; Object.assign(sh, a); if (a.title) R.takes[rIdx(j)].name = a.title; again = true; }
     }
     if (!again) break;
-    p = layout(R, tape, lim, xr);
+    p = yield* layout(R, tape, lim, xr);
   }
   const drop = [], why = [];
-  for (let j = 1; check && j < p.takes.length; j++) { if (p.takes[j].near) continue; const r = takeOK(p, j, tape); if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
+  for (let j = 1; check && j < p.takes.length; j++) { if (p.takes[j].near) continue; const r = takeOK(p, j, tape); yield; if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
   if (drop.length) {
     const keep = [], takes = [];
     for (let j = 0, rj = -1; j < R.takes.length; j++) {
@@ -220,12 +226,12 @@ export function direct({ story, tier, m, tape, xr = true, check = true, maxTakes
       for (let q = a; q < b; q++) keep.push(R.segs[q]);
     }
     R.segs = keep; R.takes = takes;
-    p = layout(R, tape, lim, xr);
+    p = yield* layout(R, tape, lim, xr);
     // (a boundary whose own take 2 failed everywhere: THE SHOT, side-on to the batter, if it passes)
     if ((story === 'four' || story === 'six') && m.hit != null && p.takes.length === 1 && maxTakes !== 1) {
       const S2 = recipe(story, tier, m, tape, true, xr);
       if (S2 && S2.takes.length > 1) {
-        const q = layout(S2, tape, lim, xr), r = takeOK(q, 1, tape);
+        const q = yield* layout(S2, tape, lim, xr), r = takeOK(q, 1, tape);
         if (r.ok) p = q; else why.push(`THE SHOT: ${r.why}`);
       }
     }
@@ -247,10 +253,7 @@ export function takeOK(p, j, tape) {
   if (!sh || !CANON[sh.canon]) return { ok: false, why: `not a broadcast position (${sh && sh.canon})` };
   const c = sh.pos;
   if (c.y < C.minY - 1e-6) return { ok: false, why: `low (${c.y.toFixed(1)} m)` };
-  for (let i = i0; i <= i1; i += 9) for (const b of tape.bodies(p.T[i])) {
-    const q = nearestOnBody(c, b);
-    if (hypot3(c.x - q.x, c.y - q.y, c.z - q.z) < C.clear - 1e-6) return { ok: false, why: `within ${C.clear} m of a figure` };
-  }
+  for (let i = i0; i <= i1; i += 9) for (const b of tape.bodies(p.T[i])) if (nearBody(c, b, C.clear - 1e-6)) return { ok: false, why: `within ${C.clear} m of a figure` };
   // the key moment (the nearest sample of this take to it), and the last frame
   let ik = i0, best = Infinity;
   for (let i = i0; i <= i1; i++) { const d = Math.abs(p.T[i] - tk.key); if (d < best - 1e-9) { best = d; ik = i; } }
@@ -561,8 +564,7 @@ function creaseShot(tape, cz, sz, kb) {
     const pos = { x: side * d, y: C.y, z: cz };
     let bad = 0;
     for (const b of bodies) {
-      const q = nearestOnBody(pos, b);
-      if (hypot3(pos.x - q.x, pos.y - q.y, pos.z - q.z) < CLEAR + 0.2) bad += 3;
+      if (nearBody(pos, b, CLEAR + 0.2)) bad += 3;
       if (Math.abs(b.b.x) > 1.2 && blocksSight(pos, at, b)) bad += 1;     // (the batters at the crease are what you are watching)
     }
     bad += (d - C.d) * 0.08 + (side < 0 ? 0.01 : 0) + (Math.abs(from.x) > 1 && Math.sign(from.x) !== side ? 0.6 : 0);
@@ -590,7 +592,7 @@ function strokeShot(tape, hit) {
     let bad = (n++) * 0.01 + (side === away ? 2 : 0);
     if (Math.abs(pos.x) < 1.8 && pos.z > -21 && pos.z < 1.9) bad += 4;               // (not on the pitch)
     for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < 2.5) { bad += 5 + (2.5 - e); break; } }
-    for (const b of bodies) { const g = nearestOnBody(pos, b); if (hypot3(pos.x - g.x, pos.y - g.y, pos.z - g.z) < DIRECTOR.checks.clear + 0.05) { bad += 3; break; } }
+    for (const b of bodies) if (nearBody(pos, b, DIRECTOR.checks.clear + 0.05)) { bad += 3; break; }
     for (const b of atHit) if (b.k !== bat.k && blocksSight(pos, P, b)) bad += 1;
     if (!best || bad < best.bad) best = { bad, pos };
   }
@@ -628,7 +630,7 @@ function catchShot(tape, ct, from, r = 4) {
     let bad = (n++) * 0.01;
     if (Math.abs(pos.x) < 1.8 && pos.z > -21 && pos.z < 1.9) bad += 4;               // (not on the pitch)
     for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < 2.5) { bad += 5 + (2.5 - e); break; } }
-    for (const b of bodies) { const g = nearestOnBody(pos, b); if (hypot3(pos.x - g.x, pos.y - g.y, pos.z - g.z) < DIRECTOR.checks.clear + 0.05) { bad += 3; break; } }
+    for (const b of bodies) if (nearBody(pos, b, DIRECTOR.checks.clear + 0.05)) { bad += 3; break; }
     for (const b of atCt) if (b.k !== who.k && blocksSight(pos, P, b)) bad += 1;
     if (!best || bad < best.bad) best = { bad, pos };
   }
@@ -666,7 +668,7 @@ function landingAfter(tape, cross, last) {
 // real time u): the ball near the middle of the view at a bounded turn rate,
 // never close to the camera or high over it, the subject at the end at a good
 // distance, nobody too close or in the way of the subject.
-export function chooseSpot(samples, sh, bodies, lim) {
+function* chooseSpot(samples, sh, bodies, lim) {
   const E = sh.subj, cands = [];
   if (sh.cands) for (const c of sh.cands) cands.push({ x: c.x, y: c.y, z: c.z, name: c.name });   // (the broadcast positions)
   else if (sh.along) {
@@ -702,17 +704,29 @@ export function chooseSpot(samples, sh, bodies, lim) {
   const endBodies = bodies.filter((b) => b.t === bodies.end);
   let nearest = null, nd = Infinity;
   for (const b of endBodies) { const d = hypot2(b.b.x - E.x, b.b.z - E.z); if (d < nd) { nd = d; nearest = b; } }
-  let best = null;
+  // Every spot's cost but what its pictures show (viewShares: most of the work, and never below nothing), then the
+  // pictures, the most promising spot first, until a spot costs more without them than the best does with them. The
+  // same spot as if every one were looked through (of two alike the first), for a tenth of the looking.
+  const spots = [];
   for (const c of cands) {
     const rc = hypot2(c.x, c.z - CZ);
     if (!c.out && (rc > (sh.rope ? (sh.rimMax ?? DIRECTOR.rim + 2.5) + 1e-6 : DIRECTOR.rim) || rc < (sh.rimMin ?? 0))) continue;
     if (Math.abs(c.x) < 2.2 && c.z > -23 && c.z < 2.5 && !sh.near) continue;     // (not on the pitch, in the way of play)
     if (Math.abs(c.x) < SCREEN.half + 2.5 && Math.abs(c.z - CZ) > SCREEN.dist - 1.5) continue;   // (not in a sightscreen, nor behind one among its braces)
-    const cc = crowdCost(c, bodies, endBodies, nearest, E);
+    const q = spotCost(c, samples, sh, lim);
+    q.i = spots.length; q.cc = crowdCost(c, bodies, endBodies, nearest, E); q.least = q.before + q.after + q.wedge + q.wide + q.cc;
+    spots.push(q);
+    if (spots.length % 12 === 0) yield;
+  }
+  const order = spots.slice().sort((a, b) => a.least - b.least);
+  let best = null, looks = 0;
+  for (const q of order) {
+    if (best && q.least > best.cost + 1e-6) break;
+    if (++looks % 6 === 0) yield;
     for (const A of sh.stands || ONE) {
       if (A) sh.stand = A;
-      const cost = spotCost(c, samples, sh, lim) + cc;
-      if (!best || cost < best.cost) best = { cost, c, A };
+      const cost = spotLook(q, samples, sh) + q.cc;
+      if (!best || cost < best.cost || (cost === best.cost && q.i < best.i)) best = { cost, c: q.c, A, i: q.i };
     }
   }
   if (best && best.A) sh.stand = best.A;
@@ -722,7 +736,8 @@ export function chooseSpot(samples, sh, bodies, lim) {
   return { x: best.c.x, y: best.c.y, z: best.c.z };
 }
 
-// How well a spot follows the ball (the turn it needs, simulated at the turn limits).
+// How well a spot follows the ball (the turn it needs, simulated at the turn limits), its distances and angles:
+// all of its cost but its pictures (spotLook), in the parts it adds up from: { before, after, wedge, wide }.
 function spotCost(c, S, sh, lim) {
   let yaw = null, w = 0, miss = 0, n = 0, minD = Infinity, maxEl = 0, turn = 0, prevB = null, bx = 0, bz = 0;
   const lead = Math.max(1, Math.round(DIRECTOR.lead / Math.max(1e-3, (S[1] ? S[1].u - S[0].u : 1 / 15))));
@@ -750,6 +765,7 @@ function spotCost(c, S, sh, lim) {
   let cost = (n ? miss / n : 0) * 20;
   cost += Math.max(0, sh.endDist[0] - dE) * 0.4 + Math.max(0, dE - sh.endDist[1]) * 0.25;
   cost += Math.max(0, 4 - minD) * 3 + Math.max(0, maxEl - (sh.seats ? 32 : sh.rope ? 50 : 38) * D2R) / D2R * (sh.seats ? 0.6 : 0.12);
+  let chase = 0, wedge = 0, wide = 0;
   if (sh.rope) {
     cost += (dE - sh.endDist[0]) * 0.3;                    // (by the rope: as close to where it ends as the turn allows)
     // looking out at the stand across the rope (40° or less off straight out), not along the boards (a board
@@ -757,34 +773,40 @@ function spotCost(c, S, sh, lim) {
     const re = hypot2(sh.subj.x, sh.subj.z - CZ) || 1, cosOut = ((sh.subj.x - c.x) * sh.subj.x + (sh.subj.z - c.z) * (sh.subj.z - CZ)) / (re * Math.max(1e-3, dE));
     const ang = Math.acos(clamp(cosOut, -1, 1)) / D2R;
     if (ang > 40 && !sh.along && !sh.seats && !c.out) cost += (ang - 40) * 0.12;
-    // what the last picture shows, looked at level toward its subject (as a headset viewer sees it), a coarse
-    // look at plan time: no sightscreen, big screen, pavilion, covered seats or sky in the middle of it, the
-    // boards a band at most, no sightscreen wall at its side; a six: the people at least half of it
+    // the fielder chasing it in the picture with the ball
+    const F = sh.fielder;
+    if (F) { const off = Math.abs(wrap(Math.atan2(F.x - c.x, F.z - c.z) - Math.atan2(sh.subj.x - c.x, sh.subj.z - c.z))); if (off < 25 * D2R && hypot2(F.x - c.x, F.z - c.z) > 2.5) chase = 0.8; }
+    // never ending on a sightscreen, the dark wedges straight behind either end
+    const ux = (sh.subj.x - c.x) / Math.max(1e-3, dE), uz = (sh.subj.z - c.z) / Math.max(1e-3, dE), ox = c.x, oz = c.z - CZ;
+    const bq = ox * ux + oz * uz, k = -bq + Math.sqrt(Math.max(0, bq * bq - (ox * ox + oz * oz - 70 * 70)));
+    const deg = ((Math.atan2(ox + ux * k, oz + uz * k) / D2R) + 360) % 360;
+    if (Math.min(deg, 360 - deg) < 14 || Math.abs(deg - 180) < 14) wedge = 2.5;
+  }
+  if (sh.cands && dE > (sh.far ?? 55)) cost += 50;
+  // (a six: from inside the ground looking out, so the stands and the crowd are behind the landing)
+  if (sh.wide) wide = (1 - (sh.subj.x * (sh.subj.x - c.x) + (sh.subj.z - CZ) * (sh.subj.z - c.z)) / Math.max(1, hypot2(sh.subj.x, sh.subj.z - CZ) * dE)) * 1.5;
+  return { c, before: cost - chase, after: turn / Math.PI * 0.6, wedge, wide };
+}
+// A spot's whole cost (q: from spotCost): what its last picture shows added, looked at level toward its subject
+// (as a headset viewer sees it), a coarse look at plan time: no sightscreen, big screen, pavilion, covered seats
+// or sky in the middle of it, the boards a band at most, no sightscreen wall at its side; a six: the people at
+// least half of it.
+function spotLook(q, S, sh) {
+  const c = q.c;
+  let cost = q.before;
+  if (sh.rope) {
     // (toward where the view ends: the stand, or the ball as last seen)
     const A = sh.stand ? standLook(c, sh) : lastVis(S) || sh.subj, ay = Math.atan2(A.x - c.x, A.z - c.z), sv = viewShares(c, ay, 0, { hfov: 40, vfov: 30, n: 10, nv: 8 });
     const sw = viewShares(c, ay, 0, { hfov: 100, vfov: 90, n: 12, nv: 8 });
     cost += (sv.screen + sv.bigscreen + sv.pavilion + sv.covers) * 40 + sv.sky * 10 + sv.boards * 25 + sw.screen * 30 + (sv.screen + sv.bigscreen + sv.pavilion > DIRECTOR.checks.none ? 20 : 0);   // (over the limit: as good as out)
     if (sh.seats) cost += Math.max(0, 0.5 - sv.stand) * 20;
-    // the fielder chasing it in the picture with the ball
-    const F = sh.fielder;
-    if (F) { const off = Math.abs(wrap(Math.atan2(F.x - c.x, F.z - c.z) - Math.atan2(sh.subj.x - c.x, sh.subj.z - c.z))); if (off < 25 * D2R && hypot2(F.x - c.x, F.z - c.z) > 2.5) cost -= 0.8; }
   }
   if (sh.cands) {
     // (a broadcast position: not ending on a sightscreen, the big screen, the pavilion or sky)
     const A = sh.stand ? standLook(c, sh) : sh.subj, v = viewShares(c, Math.atan2(A.x - c.x, A.z - c.z), 0, { hfov: 40, vfov: 30, n: 10, nv: 8 });
-    cost += (v.screen + v.bigscreen + v.pavilion + v.covers) * 40 + v.sky * 10 + v.boards * 10 + (dE > (sh.far ?? 55) ? 50 : 0);
+    cost += (v.screen + v.bigscreen + v.pavilion + v.covers) * 40 + v.sky * 10 + v.boards * 10;
   }
-  cost += turn / Math.PI * 0.6;
-  // (by the rope: never ending on a sightscreen, the dark wedges straight behind either end)
-  if (sh.rope) {
-    const ux = (sh.subj.x - c.x) / Math.max(1e-3, dE), uz = (sh.subj.z - c.z) / Math.max(1e-3, dE), ox = c.x, oz = c.z - CZ;
-    const bq = ox * ux + oz * uz, k = -bq + Math.sqrt(Math.max(0, bq * bq - (ox * ox + oz * oz - 70 * 70)));
-    const deg = ((Math.atan2(ox + ux * k, oz + uz * k) / D2R) + 360) % 360;
-    if (Math.min(deg, 360 - deg) < 14 || Math.abs(deg - 180) < 14) cost += 2.5;
-  }
-  // (a six: from inside the ground looking out, so the stands and the crowd are behind the landing)
-  if (sh.wide) { const out = (sh.subj.x * (sh.subj.x - c.x) + (sh.subj.z - CZ) * (sh.subj.z - c.z)) / Math.max(1, hypot2(sh.subj.x, sh.subj.z - CZ) * dE); cost += (1 - out) * 1.5; }
-  return cost;
+  return cost + q.after + q.wedge + q.wide;
 }
 function lastVis(S) { for (let i = S.length - 1; i >= 0; i--) if (S[i].vis) return S[i]; return null; }
 // A six's last look from spot c: on to the stand point, but no more than 28° round from where the ball
@@ -796,13 +818,13 @@ function standLook(c, sh) {
 }
 function crowdCost(c, bodies, endBodies, nearest, E) {
   let cost = 0;
-  for (const b of bodies) { const q = nearestOnBody(c, b); if (hypot3(c.x - q.x, c.y - q.y, c.z - q.z) < CLEAR + 0.4) { cost += 3; break; } }
+  for (const b of bodies) if (nearBody(c, b, CLEAR + 0.4)) { cost += 3; break; }
   for (const b of endBodies) if (b !== nearest && blocksSight(c, E, b)) cost += 1.2;
   return cost;
 }
 
 // ---------------------------------------------------------------- layout
-function layout(R, tape, lim, xr) {
+function* layout(R, tape, lim, xr) {
   const du = DIRECTOR.du, segs = R.segs, len = segsLength(segs);
   const n = Math.max(2, Math.ceil(len / du) + 1);
   const T = new Float64Array(n), X = new Float32Array(n), Y = new Float32Array(n), Z = new Float32Array(n), W = new Float32Array(n), P = new Float32Array(n);
@@ -837,7 +859,7 @@ function layout(R, tape, lim, xr) {
       const tEnd = T[i1];
       for (let j = 0; j <= 4; j++) { const t = T[i0] + (tEnd - T[i0]) * j / 4; for (const b of tape.bodies(t)) { b.t = t; bodies.push(b); } }
       bodies.end = tEnd;
-      sh.pos = chooseSpot(samples, sh, bodies, lim);
+      sh.pos = yield* chooseSpot(samples, sh, bodies, lim);
       if (sh.stand) sh.look = standLook(sh.pos, sh);
     } else {
       const bodies = [];
@@ -845,6 +867,7 @@ function layout(R, tape, lim, xr) {
       sh.pos = keepClear({ ...sh.pos }, bodies);
     }
   }
+  yield;
   // which way each sample faces: the target's bearing (leading the ball), then a bounded turn
   const lead = Math.round(DIRECTOR.lead / du);
   const bx = new Float64Array(n), by = new Float64Array(n), bz = new Float64Array(n);
@@ -880,6 +903,7 @@ function layout(R, tape, lim, xr) {
       X[i] = sh.pos.x; Y[i] = sh.pos.y; Z[i] = sh.pos.z;
     }
     track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du, xr);
+    yield;
   }
   const cuts = [];
   for (let i = 1; i < n; i++) if (S[i] !== S[i - 1]) cuts.push(i);

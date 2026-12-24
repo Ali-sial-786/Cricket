@@ -84,7 +84,7 @@ test('turned back, or let go half way: he steps back, back foot first, and is in
 // ---- the session: the game carries you
 function session(over = {}) {
   const g = {
-    simTime: 10, realDt: DT, rigOffset: { x: 0, z: 0 }, settings: {}, say() {}, playerBat: {}, playerBatProvider: {}, runs: {}, ui: { prompt() {} }, world: { ball: { padded: false, active: true, batted: false } },
+    simTime: 10, realDt: DT, rigOffset: { x: 0, z: 0 }, settings: {}, say() {}, playerBat: {}, playerBatProvider: {}, runs: {}, ui: { prompt() {} }, world: { ball: { padded: false, active: true, batted: false, pos: { x: 0, y: 1, z: -10 } } },
     setRigOffset(x, z) { g.rigOffset.x = x; g.rigOffset.z = z; },
     input: { xr: false, desktop: { side: 0, ballY: 0.6 }, left: { stick: { x: 0, y: 0 }, buttons: { a: {} }, connected: false }, right: { buttons: { trigger: { pressed: false }, squeeze: { pressed: false }, a: {} }, connected: true, angVel: new Vec3() } },
   };
@@ -121,6 +121,15 @@ test('on a monitor the sweep is aimed at the height the ball has where you meet 
   const at = crossingAtZ(P.pred, -2.2 - B.advanceDistance).y;
   assert.ok(Math.abs(at - P.sweepY) > 0.05, 'this one is at another height there');
   assert.ok(Math.abs(g.input.desktop.ballY - at) < 0.04, `aimed at ${g.input.desktop.ballY.toFixed(2)} m, the ball ${at.toFixed(2)}`);
+});
+
+test('on a monitor the bat is told when no ball can be met any more: past you, however far down the pitch you are, hit, or not bowled yet', { skip }, () => {
+  const { g, s } = session(), D = g.input.desktop, gone = (z) => { g.world.ball.pos.z = z; s.step(); return D.gone; };
+  assert.ok(!gone(-10) && !gone(-1.3) && gone(-0.9), 'at the crease');
+  g.input.right.buttons.trigger.pressed = true; s.step(60);
+  assert.ok(!gone(-3.5) && gone(-1.3), 'a stride and a half down the pitch');
+  s.hit = { t: g.simTime }; assert.ok(gone(-3.5), 'hit'); s.hit = null; assert.ok(!gone(-3.5));
+  s.state = 'idle'; assert.ok(gone(-10), 'none on its way');
 });
 
 // ---- the monitor: the bat and the camera

@@ -26,13 +26,14 @@
 //     the game moves you.
 import * as THREE from 'three';
 import { font, rr } from '../ui/theme.js';
+import { oneFont } from '../ui/oneFont.js';
 import { Humanoid } from '../render/humanoid.js';
 import { headForward, yawOfForward, wrapAngle } from './calibration.js';
 import { Vec3, hypot2, hypot3 } from '../physics/math.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { pathStats, replayAt, tailFor, TAIL } from './replayFraming.js';
-import { classify, direct, planAt, replayMode, replayTakes, missBy, prewarm, DIRECTOR } from './replayDirector.js';
+import { classify, directing, planAt, replayMode, replayTakes, missBy, prewarm, DIRECTOR } from './replayDirector.js';
 import { decisionPending } from './quickSkip.js';
 export { TAIL, tailFor };
 
@@ -42,9 +43,10 @@ const SECONDS = 24;              // ring buffer length (a ball can be live for 2
 const CAP = RATE * SECONDS;
 const KEYS = 32;                 // the ball's exact moments (bat, bounce, stumps) kept beside the frames
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
-const _cam = {}, _arms = [1, 1], _o = { x: 0, y: 0, z: 0 };
+const _cam = {}, _o = { x: 0, y: 0, z: 0 };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FADE_IN = 0.22;            // real seconds the view takes to come in from dark after it was moved
+const PLAN_STEPS = 2;            // steps of the plan (replayDirector.js directing, ~0.1-0.3 ms each) a frame before the replay starts
 const LABEL_SECS = 1.5, LABEL_FADE = 0.5;   // the REPLAY label: up this long (real s), then fades out over this
 // The on-demand replay's card (the first time between balls in a game).
 const AGAIN_HINT = { hand: 'R', button: 'b', label: 'REPLAY', sub: 'press B: see it again', key: 'X' };
@@ -58,7 +60,8 @@ export class Replay {
     this.keyT = new Float64Array(KEYS).fill(-1); this.keyP = new Float32Array(KEYS * 3); this.keyHead = 0;
     this.marks = {};
     this.active = false;
-    this.pending = null;
+    this.pending = null;                               // (a replay due: { at })
+    this.job0 = null;                                  // (its plan under way: ready())
     this.vignette = buildVignette();
     game.scene.add(this.vignette);
     this.fade = new ViewFade(game.scene);
@@ -79,14 +82,9 @@ export class Replay {
     for (const h of this.humans) for (const x of h.extras || []) this.extras.push(x);
     this.pieces = [...g.stumps.batting.pieces, ...g.stumps.bowling.pieces].map((p) => p.mesh);
     this.nb = this.humans[0].boneList.length;
-    this.hStride = 1 + 3 + 4 + 1 + 3 + this.nb * 4;
+    this.hStride = 1 + 3 + 4 + 1 + 3 + this.nb * 4 + 3;     // (seen, root, its size, hips, joints; the bowler's fingers round the ball, how far each arm is lengthened)
     this.stride = 7 + 9 + 8 + this.humans.length * this.hStride + this.extras.length * 8 + this.pieces.length * 7;
     this.buf = new Float32Array(CAP * this.stride);
-    // your figure's arm lengths (its arms lengthen to keep the gloves on a bat out of its reach), per frame:
-    // the joints alone would put the gloves off the handle
-    const pb = g.playerBody;
-    this.armK = pb && pb.armsNow ? this.humans.indexOf(pb.actor.h) : -1;
-    this.arms = new Float32Array(CAP * 2).fill(1);
     this.head = 0; this.count = 0;                     // (frames in the old layout can't be read any more)
   }
 
@@ -167,30 +165,28 @@ export class Replay {
       // (THREE.Quaternion's own fields, not its x/y/z/w getters: ~2000 reads a frame, each a call
       // while this runs below the top tier)
       for (let i = 0; i < bl.length; i++) { const q = bl[i].quaternion; B[o++] = q._x; B[o++] = q._y; B[o++] = q._z; B[o++] = q._w; }
+      o = putHands(B, o, h);
     }
     for (let k = 0; k < this.extras.length; k++) { const x = this.extras[k]; o = put(B, o, x.position, x.quaternion); B[o++] = x.visible ? 1 : 0; }
     for (let k = 0; k < this.pieces.length; k++) { const m = this.pieces[k]; o = put(B, o, m.position, m.quaternion); }
-    this.putArms(slot, this.armK >= 0 ? g.playerBody.armsNow() : null);
   }
-  putArms(slot, a) { this.arms[slot * 2] = a ? a[0] : 1; this.arms[slot * 2 + 1] = a ? a[1] : 1; }
 
   // Replace figure k's pose in the recorded frame of game time t (Game.frame
   // poses the figures and then records the frame, so a frame holds the pose
   // made at its own time). Only a frame recorded at exactly t is written: a
   // pose made for a frame that was not recorded (frames over RATE are
-  // skipped) is not moved into a neighbouring one. arms: your figure's arm
-  // lengths for that pose ([left, right], null = their own length).
-  overwrite(k, t, h, arms = null) {
+  // skipped) is not moved into a neighbouring one.
+  overwrite(k, t, h) {
     const i = this.find(t);
     if (i < 0 || Math.abs(this.timeAt(i) - t) > 1e-6) return;
     const B = this.buf;
-    if (k === this.armK) this.putArms(this.slotAt(i), arms);
     let o = this.slotAt(i) * this.stride + 7 + 9 + 8 + k * this.hStride;
     o += 1;                                                 // (visibility as recorded)
     const r = h.root;
     o = put(B, o, r.position, r.quaternion); B[o++] = r.scale.x;
     const hp = h.bones.hips.position; B[o++] = hp.x; B[o++] = hp.y; B[o++] = hp.z;
     for (const b of h.boneList) { const q = b.quaternion; B[o++] = q.x; B[o++] = q.y; B[o++] = q.z; B[o++] = q.w; }
+    putHands(B, o, h);
   }
 
   // Frame slots in time order.
@@ -313,8 +309,22 @@ export class Replay {
     return null;
   }
 
-  // The cut for the ball just finished (replayDirector.js direct), or null.
-  plan(again = false) {
+  // The cut for the ball just finished, or null (replayDirector.js): planned in one go...
+  plan(again = false) { const J = this.planJob(again); return J ? this.planOn(J, true) : null; }
+
+  // ...or a few steps a frame (PLAN_STEPS), so that no frame pays for all of it: J, from planJob (null: no
+  // replay in it). Returns the plan, null for none, undefined while there is more to do.
+  planOn(J, all = false) {
+    for (let i = 0; all || i < PLAN_STEPS; i++) {
+      const r = J.gen.next();
+      if (!r.done) continue;
+      if (r.value) r.value.arrive = J.arrive;
+      return r.value || null;
+    }
+    return undefined;
+  }
+
+  planJob(again = false) {
     const m = this.marks;
     if (m.release == null || !this.count) return null;
     const first = this.timeAt(0), last = this.timeAt(this.count - 1);
@@ -324,9 +334,7 @@ export class Replay {
     const M = { release: m.release, arrive, hit: m.hit, pad: m.pad, wicket: m.wicket, brk: m.break, brkEnd: m.breakEnd, caught: m.caught, held: m.held,
       dropT: m.dropT, diveT: m.diveT, throwAt: m.throwAt, cross: m.cross, land: m.land, dead: m.dead, safeT: m.safeT, savedT: m.savedT, overthrow: m.overthrow };   // (land: where a six came down, if play marked it)
     const tape = { first, last, ball: (t, o) => this.tapeBall(t, o), bodies: (t) => this.bodiesAt(t), figure: (k, t, o) => this.figureAt(k, t, o) };
-    const p = direct({ story: m.story, tier: m.tier, m: M, tape, xr: !!this.g.input.xr, maxTakes: again ? 0 : m.maxTakes || 0 });
-    if (p) p.arrive = arrive;
-    return p;
+    return { arrive, again, gen: directing({ story: m.story, tier: m.tier, m: M, tape, xr: !!this.g.input.xr, maxTakes: again ? 0 : m.maxTakes || 0 }) };
   }
 
   // When the ball first got to the batter's end of the pitch after the release (null: never on the tape).
@@ -455,8 +463,7 @@ export class Replay {
     ui.clearHints?.();
     ui.prompt('', 0);
     if ('boardSting' in ui) ui.boardSting = null;
-    this.labelSub = xr ? `${this.skipHand().hand} trigger: next ball` : 'Space skips · N: next ball';
-    setLabel(this.label, (plan.takes && plan.takes[0] && plan.takes[0].name) || 'REPLAY', this.labelSub);
+    this.tag(plan);
     this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0;
     this.slowTag.visible = false; this.slowTag.material.opacity = 0;
     if (g.ballView.trail) g.ballView.clearTrail?.();
@@ -513,7 +520,7 @@ export class Replay {
     if (!this.active) {
       if (this.againReady()) {
         const b = g.input.right.buttons.b;
-        if (b.down) { if (b.swallow) b.swallow(); const p = this.plan(true); if (p) { this.start(p, true); return; } }
+        if (b.down && !this.job0) { if (b.swallow) b.swallow(); this.job0 = this.planJob(true); }
         // (a card for it, once a game, on a later ball than the skip card's)
         const cs = g.coachSeen;
         if (g.coach && cs && !cs.has('again') && g.session.state === 'settle') {
@@ -522,8 +529,10 @@ export class Replay {
           else if (this.skipCardBall === undefined) this.skipCardBall = this.marks.release;
           else if (this.skipCardBall !== this.marks.release) g.coach('again', [AGAIN_HINT], 3.5);
         }
-      }
+        if (this.job0 && this.job0.again && this.ready()) return;
+      } else if (this.job0 && this.job0.again) this.job0 = null;
       const p = this.pending;
+      if (this.job0 && !this.job0.again && this.job0.of !== p) this.job0 = null;
       if (!p) return;
       const ses = g.session;
       if (replayMode(g.settings) === 'off' || !ses || g.state !== 'play') { this.pending = null; return; }
@@ -531,10 +540,11 @@ export class Replay {
       // Due — or play is about to move on: it plays first. (A batting session
       // waits between balls, 'idle', for its replay; the due time moves on if
       // the stumps are broken a moment after the result: tailFor.)
-      if (g.simTime >= this.dueAt() || (ses.state !== 'settle' && ses.state !== 'idle')) {
-        const plan = this.plan();
-        if (plan) this.start(plan); else this.pending = null;
-      }
+      const now = ses.state !== 'settle' && ses.state !== 'idle';
+      if (now || g.simTime >= this.dueAt()) {
+        if (!this.job0 && (this.job0 = this.planJob())) this.job0.of = p;
+        if (this.job0) this.ready(now); else this.pending = null;
+      } else this.job0 = null;                           // (the due time moved on: planned again then, with what happened since)
       return;
     }
     const fade = this.fade, P = this.path, busy = !!(g.quickSkip && g.quickSkip.busy);
@@ -569,6 +579,30 @@ export class Replay {
     }
   }
 
+  // The plan under way (job0) taken on, a few steps a frame (now: all of it at once): then its label drawn and
+  // uploaded, and the frame after that the replay starts. True when it has just started.
+  ready(now = false) {
+    const J = this.job0;
+    if (J.plan === undefined) {
+      J.plan = this.planOn(J, now);
+      if (J.plan === undefined) return false;
+      if (!J.plan) { this.job0 = null; if (!J.again) this.pending = null; return false; }
+      this.tag(J.plan);
+      const r = this.g.renderer;
+      if (r && r.initTexture) r.initTexture(this.label.userData.tex);
+      if (!now) return false;
+    }
+    this.job0 = null;
+    this.start(J.plan, J.again);
+    return true;
+  }
+
+  // The label as plan p's first take has it.
+  tag(p) {
+    this.labelSub = this.g.input.xr ? `${this.skipHand().hand} trigger: next ball` : 'Space skips · N: next ball';
+    setLabel(this.label, (p.takes && p.takes[0] && p.takes[0].name) || 'REPLAY', this.labelSub);
+  }
+
   // A new take (at the cut into it): its name on the label ("ANOTHER ANGLE", "THE CATCH", "SIDE-ON"...),
   // up again for its moment. (Drawn once a take.)
   strap(i) {
@@ -593,7 +627,7 @@ export class Replay {
   stepJob() {
     const J = this.job;
     if (!J) return;
-    const pb = this.g.playerBody, write = J.write || (J.write = (t, h) => this.overwrite(J.k, t, h, pb.armsNow()));   // (made once a replay)
+    const pb = this.g.playerBody, write = J.write || (J.write = (t, h) => this.overwrite(J.k, t, h));   // (made once a replay)
     let done = pb.resolveStep(J.job, 4, write), extra = 12;
     while (!done && extra-- > 0 && J.job.t >= J.job.t0 - 0.05 && J.job.t < this.rt + 0.15) done = pb.resolveStep(J.job, 1, write);
     if (done) { pb.resolveEnd(J.job); this.job = null; }
@@ -619,7 +653,6 @@ export class Replay {
     a += 9; b += 9;
     lerpTo(B, a, b, k, g.batMesh.position, g.batMesh.quaternion); g.batMesh.visible = B[a + 7] > 0.5;
     a += 8; b += 8;
-    const sa = this.slotAt(i0) * 2, sb = this.slotAt(i1) * 2, A = this.arms;
     for (let n = 0; n < this.humans.length; n++) {
       const h = this.humans[n], vis = B[a] > 0.5;
       h.visible = vis;
@@ -635,8 +668,7 @@ export class Replay {
           bl[j].quaternion.slerpQuaternions(_q, _q2, k);
           o += 4; p += 4;
         }
-        // (your figure's arms as long as they were, between the same two frames as its joints)
-        if (n === this.armK) { _arms[0] = mix(A[sa], A[sb], k); _arms[1] = mix(A[sa + 1], A[sb + 1], k); g.playerBody.setArms(_arms); }
+        h.setGrip(mix(B[o], B[p], k)); h.setArms(mix(B[o + 1], B[p + 1], k), mix(B[o + 2], B[p + 2], k));
         r.updateMatrixWorld(true);
         h.syncShadow();
       }
@@ -826,6 +858,7 @@ function put(B, o, p, q) {
   B[o++] = p.x; B[o++] = p.y; B[o++] = p.z; B[o++] = q.x; B[o++] = q.y; B[o++] = q.z; B[o++] = q.w;
   return o;
 }
+function putHands(B, o, h) { B[o++] = h.u.uGrip.value; B[o++] = h.arms[0]; B[o++] = h.arms[1]; return o; }
 function mix(a, b, k) { return a + (b - a) * k; }
 function lerpTo(B, a, b, k, pos, quat) {
   pos.set(mix(B[a], B[b], k), mix(B[a + 1], B[b + 1], k), mix(B[a + 2], B[b + 2], k));
@@ -868,15 +901,18 @@ function buildLabel() {
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.21, h = w * 120 / 576;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
-  m.userData = { canvas: c, tex, w, h };
+  m.userData = { canvas: c, ctx: oneFont(c.getContext('2d', { willReadFrequently: false })), tex, w, h };     // (redrawn in play: on the GPU, like the panels)
   m.renderOrder = 22;
   m.frustumCulled = false;
   m.visible = false;
+  setLabel(m, "REPLAY · BOWLER'S END", 'trigger: next ball');                 // (its first drawing, and its fonts, at load)
   return m;
 }
 function setLabel(m, title, sub) {
   // The broadcast replay tag: the word on a red slash, the skip control under it, on a near-opaque back.
-  const { canvas: c, tex } = m.userData, x = c.getContext('2d');
+  const { canvas: c, tex, ctx: x } = m.userData, key = title + '|' + sub;
+  if (m.userData.key === key) return;                  // (as it is)
+  m.userData.key = key;
   const W = c.width, H = c.height;
   x.clearRect(0, 0, W, H);
   x.fillStyle = 'rgba(8,14,26,0.9)';

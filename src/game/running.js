@@ -51,6 +51,10 @@ export class Runs {
     this.t0 = 0;
     this.sStart = { x: -0.4, z: -1.1 };
     this.nStart = { x: -1.35, z: -18.75 };
+    this.side = -1;
+    this.calls = 0;          // times they have been told to go, or to go back (the drawing: a new way to go)
+    this.again = 0;          // will they run another when this one is done? 0 no, 1 they may (yours to call), 2 yes (set by the controller, for the drawing)
+    this.due = Infinity;     // s until the throw that is coming in gets to the stumps (the same)
     this.closed = false;     // ball dead: no more calls
     this.boundary = false;   // closed by a boundary
     this.official = null;    // { completed, crossed } as they stood when the ball went dead
@@ -62,6 +66,7 @@ export class Runs {
     this.t0 = t;
     if (strikerStart) this.sStart = { x: strikerStart.x, z: strikerStart.z };
     if (nonStrikerStart) this.nStart = { x: nonStrikerStart.x, z: nonStrikerStart.z };
+    this.pickSide();
   }
 
   get running() { return this.active && Math.abs(this.p - this.target) > 1e-6; }
@@ -73,15 +78,18 @@ export class Runs {
   // Call a run. Only possible when the batters are in their ground.
   call() {
     if (!this.active || this.closed || this.running || this.down > 0.3) return false;   // still getting up
-    this.target = this.completed + 1;
+    this.target = this.completed + 1; this.calls++; this.pickSide();
     this.diving = false; this.diveWanted = false; this.down = 0;
     return true;
   }
 
+  // Which side of the pitch the non-striker runs down (1: +x), for this run.
+  pickSide() { const ko = this.keepOut; this.side = ko && ko.striker ? (ko.x > 0 ? -1 : 1) : this.nStart.x > 0 ? 1 : -1; }
+
   // Send them back (mid-run only).
   turnBack() {
     if (!this.running || this.goingBack) return false;
-    this.target = Math.floor(this.p + 1e-6);
+    this.target = Math.floor(this.p + 1e-6); this.calls++;
     this.diving = false; this.diveWanted = false;
     return true;
   }
@@ -145,10 +153,7 @@ export class Runs {
       if (!(this.stay && this.down >= F.getUp - LIE)) this.down = Math.max(0, this.down - dt);
     }
     if (this.running) {
-      const first = this.completed === 0 && !this.goingBack && this.p < 1;
-      let rate = 1 / (first ? F.runFirst : F.runNext);
-      if (first) rate *= 0.55 + 0.9 * ss(0, 0.35, this.p);            // getting going from a standing start
-      if (this.closed && !this.safe) rate *= this.boundary ? 0.4 : 0.6;   // ball dead: easing up (walking, after a boundary)
+      let rate = this.pace(this.p);
       const left = this.remaining * CREASE_TO_CREASE;
       if (!this.diving && !this.closed && (this.diveHeld || this.diveWanted) && left <= F.diveFrom && left > 0.4) {
         this.diving = true; this.diveStarted = true; this.diveT = 0;
@@ -174,6 +179,22 @@ export class Runs {
     this.rate = dt > 0 ? (this.p - prev) / dt : 0;
   }
 
+  // Runs a second at p on the way they are going now (a dive apart).
+  pace(p) {
+    const F = this.cfg.field, first = this.completed === 0 && !this.goingBack && p < 1;
+    let rate = 1 / (first ? F.runFirst : F.runNext);
+    if (first) rate *= 0.55 + 0.9 * ss(0, 0.35, p);            // getting going from a standing start
+    if (this.closed && !this.safe) rate *= this.boundary ? 0.4 : 0.6;   // ball dead: easing up (walking, after a boundary)
+    return rate;
+  }
+  // s until they are where they are going, at that pace (0: there).
+  get timeLeft() {
+    if (!this.running) return 0;
+    let p = this.p, t = 0;
+    if (this.completed === 0 && !this.goingBack) for (const to = Math.min(0.35, this.target); p < to - 1e-9;) { const d = Math.min(0.035, to - p); t += d / this.pace(p + d / 2); p += d; }
+    return t + Math.abs(this.target - p) / this.pace(p);
+  }
+
   // Metres short of the popping crease for the batter heading to either end
   // (both are equally far from their ground at any moment). <= 0: in.
   shortBy() {
@@ -193,15 +214,15 @@ export class Runs {
     return strikerTo === end ? 'striker' : 'nonStriker';
   }
 
-  // The x each batter runs along. The striker on -X, the non-striker on +X;
-  // when the player is in the way, the AI runner's lane passes him wide (on
-  // the far side of him from the striker when he is the striker).
+  // The x each batter runs along: the non-striker down the side of the pitch he
+  // starts on (when the player is the striker: the far side of him, wide of him),
+  // the striker down the other; an AI runner's lane passes the player wide.
   lane(striker) {
-    const ko = this.keepOut;
-    let lane = striker ? -LANE : LANE;
+    const ko = this.keepOut, side = striker ? -this.side : this.side;
+    let lane = side * LANE;
     if (!ko || (striker && ko.striker)) return lane;
     const r = ko.r ?? RUNNER_CLEAR;
-    if (ko.striker) return ko.x > 0 ? Math.min(-LANE, ko.x - r) : Math.max(LANE, ko.x + r);
+    if (ko.striker) return side > 0 ? Math.max(LANE, ko.x + r) : Math.min(-LANE, ko.x - r);
     if (Math.abs(lane - ko.x) < r) lane = ko.x + (lane - ko.x >= 0 ? r : -r);
     return lane;
   }
@@ -213,22 +234,14 @@ export class Runs {
   state(striker) {
     const p = Math.max(0, this.p);
     let leg = Math.floor(p + 1e-6), f = p - leg;
-    if (f < 1e-6 && this.rate < 0) { leg -= 1; f = 1; }
+    if (f < 1e-6 && this.rate < 0 && leg > 0) { leg -= 1; f = 1; }
     const fromBat = striker ? leg % 2 === 0 : leg % 2 === 1;
     const z0 = fromBat ? Z_BAT : Z_BOWL, z1 = fromBat ? Z_BOWL : Z_BAT;
     const lane = this.lane(striker);
     const start = striker ? this.sStart : this.nStart;
     let x = lane, z = z0 + (z1 - z0) * f;
-    if (leg === 0) { x = start.x + (lane - start.x) * ss(0, 0.25, f); z = start.z + (z1 - start.z) * f; }
-    // Never through the player: pushed out to the edge of his space.
-    const ko = this.keepOut;
-    if (ko && !(striker && ko.striker)) {
-      const dx = x - ko.x, dz = z - ko.z, d = hypot2(dx, dz), r = ko.r ?? RUNNER_CLEAR;
-      if (d < r) {
-        const ux = d > 1e-6 ? dx / d : (lane >= ko.x ? 1 : -1), uz = d > 1e-6 ? dz / d : 0;
-        x = ko.x + ux * r; z = ko.z + uz * r;
-      }
-    }
+    if (leg === 0) { x = intoLane(start.x, lane, f); z = start.z + (z1 - start.z) * f; }
+    const ko = striker && this.keepOut && this.keepOut.striker ? null : this.keepOut, at = pushOut(ko, lane, x, z, { x, z });
     const moving = Math.abs(this.rate) > 1e-4;
     const dir = Math.sign(z1 - z0) * (this.rate < 0 ? -1 : 1);
     // The dive (and the moment on the ground after it) belongs to one batter.
@@ -239,8 +252,28 @@ export class Runs {
       : mine && this.down > 0 ? { t: this.diveT, down: Math.max(1e-3, this.rest), up: Math.min(1, Math.max(0, (G - this.down - LIE) / Math.max(1e-3, G - LIE))) } : null;
     const heading = (dive && !this.diving ? this.diveDir : dir) >= 0 ? 0 : Math.PI;
     if (this.diving) this.diveDir = dir;
-    return { x, z, speed: Math.abs(this.rate) * CREASE_TO_CREASE, heading, moving, diving: !!dive, dive, f };
+    // (for the drawing, render/runMotion.js: the crease he is off to and how long he has, `len` m a run for him, `short` m of
+    // the line there, and the lane he goes along: from x0, z0 on his first run; easy: the ball is dead and it no longer counts)
+    const run = this.running, from = leg === 0 ? start.z : z0;
+    return { x: at.x, z: at.z, speed: Math.abs(this.rate) * CREASE_TO_CREASE, heading, moving, diving: !!dive, dive, f,
+      run, end: this.goingBack ? z0 : z1, len: Math.abs(z1 - from), left: this.timeLeft, short: this.shortBy(), lane, first: leg === 0, x0: start.x, z0: start.z,
+      ko, calls: this.calls, again: this.closed ? 0 : this.again, due: this.closed ? Infinity : this.due, back: this.goingBack, easy: this.closed && !this.safe };
   }
+}
+
+// Out of where he starts (x0) into his lane, f of the way through his first run: the further it is, the longer he takes.
+export const intoLane = (x0, lane, f) => x0 + (lane - x0) * ss(0, Math.min(0.75, Math.max(0.25, 0.3 * Math.abs(lane - x0))), f);
+
+// Never through the player (ko: { x, z, r }, or null): x, z pushed out to the edge of his space, into `out`.
+export function pushOut(ko, lane, x, z, out) {
+  out.x = x; out.z = z;
+  if (!ko) return out;
+  const dx = x - ko.x, dz = z - ko.z, d = hypot2(dx, dz), r = ko.r ?? RUNNER_CLEAR;
+  if (d < r) {
+    const ux = d > 1e-6 ? dx / d : (lane >= ko.x ? 1 : -1), uz = d > 1e-6 ? dz / d : 0;
+    out.x = ko.x + ux * r; out.z = ko.z + uz * r;
+  }
+  return out;
 }
 
 // AI calling: how many runs to attempt given an estimate of when the ball

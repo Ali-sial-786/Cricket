@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated after the strokes from footage (every batting stroke rebuilt)._
+_Last updated after the hands-and-grip round (how everybody holds the bat) and the running between the wickets._
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -246,7 +246,7 @@ several static cameras. `tools/video_shots/` turns it into the batting shots (`a
 ## Strokes from footage (every batting stroke rebuilt)
 The strokes did not look like cricket: the bat went 9-15 cm through the batter, he turned right round, the hands were
 wrong. Rebuilt from frames of real batters (YouTube) and held to it by `tests/strokes.test.js`; the decisions are
-ST1-ST15 in DECISIONS.md.
+ST1-ST16 in DECISIONS.md.
 - **The AI striker** (`src/render/strokes.js`): forward and back defence, push, straight / cover / lofted drive, charge,
   back-foot punch, flick, square and late cut, pull, hook, the leaves, each with its own feet, trunk and path of the
   hands. The bat round contact is the physics' own; how the AI chooses and hits, and the contact physics, are unchanged.
@@ -267,6 +267,57 @@ ST1-ST15 in DECISIONS.md.
   `strokes.mjs` and `ownStrokes.mjs` (tools/harness/scenarios).
 - Not used any more, left in place: `src/render/coverDrive.js`, `src/render/swingProfile.js`, `tools/build_swing.mjs`,
   the captures `assets/anim/shots.*` (still loaded).
+
+## Hands and grip (every stroke, everybody who bats)
+Your picture of the mouse's leg-side shot was right: nobody holds a bat like that. Both hands were on the wrong side of the
+handle, the wrists bent further than wrists go and the front elbow hung under his hands across his chest, in every stroke and
+on every figure. Worked out afresh from photographs of real batters; decisions ST17-ST22 (and ST6) in DECISIONS.md.
+- **The hold** (`src/render/arms.js`): both V's down the back of the handle, the bottom hand loose; wrists, forearms and
+  shoulders go as far as a person's do, arms keep out of the ribs and the helmet, elbows never jump.
+- **The front elbow leads a straight bat**, up beside his face; in pulls, hooks and cuts both arms go out straight. All
+  fifteen strokes, the stance and the way back to guard were refitted for it: chest more open, hands well out in front.
+- **On a monitor** hands and body go to the ball together (forward to a full one, back to a short one), the hands go out
+  after the ball and up into a finish, the bat slows down like a bat, the feet stay where the stroke put them; the sweeps
+  have paths of their own.
+- **Your own figure in the headset** sits right under your eyes and has a batter's arms round your bat; through your own eyes
+  the front elbow stays out of your face.
+- `tests/grip.test.js` holds all of it to this. Measuring: `node tools/strokes/arms.mjs [names]`; after changing a stroke's
+  table `node tools/strokes/elbows.mjs --write`; the mouse's paths are fitted by `tools/strokes/mouse.mjs`.
+- Not tried on a real headset yet: whether the arms feel like your own there is the first thing to look at (TESTING.md).
+
+## Running between the wickets
+Decisions ST23-ST24 in DECISIONS.md; `tests/runners.test.js`.
+- The batters slide the bat in over the line, turn low and push off again for the next run; with no other to come they run
+  through and pull up; yours to call, they wait for it down on the bat; sent back, they turn out on the pitch. They used to
+  stop dead at the line, spin on the spot and never ground the bat.
+- Nobody's run got shorter or longer: runs and run-outs are worked out as before, and the drawn bat crosses the line when the
+  game says so.
+- Pictures: `RUNS=2 node tools/harness/run.mjs tools/harness/scenarios/runs.mjs <out>`.
+
+## Frame rate (your own body, stutters)
+Measured, not guessed, but on a computer: nobody has timed it on a headset yet. Decisions P21-P26 in DECISIONS.md.
+- **Your own body** (looking down at your bat, pads and feet) was the dearest thing in the picture just when you bat: the
+  headset's graphics chip worked through up to four whole pictures' worth of its pixels an eye, most of them thrown away.
+  Now 0.05-0.26 of a picture, in a program less than half as long (`src/render/ownBody.js`). It looks the same.
+- **Stutters**: the first ball, the first result, the ball leaving your hand, a replay about to start and new lettering on
+  the boards each took one long frame. The work is done while loading or spread over many frames.
+- **The processor's share**: the new arms had made an ordinary frame a fifth dearer. They are worked out for about a third of
+  that now, the search for everybody's lowest point for a quarter, and a frame costs what it did before the hands-and-grip
+  round (within 2 %, over eight passages). Your arms are stiller for it too: with the bat held still they do not move at all.
+- **Found on the way**: every player's boots were inside out, a cocked wrist stuck out through its glove, and your bent
+  elbows were torn in the headset. Put right.
+- Checking: `tests/seen.test.js`, `tests/oneFont.test.js`, `tests/rehearse.test.js`, `tests/arms.test.js`; costs against another tree:
+  `BASE_ROOT=<tree> node tools/harness/scenarios/cost.mjs <out>` (one run says little: a machine's own ups and downs are bigger
+  than what is looked for; `RUNS=3` or more, and its min-of-runs lines).
+
+## Bowling with your own hand
+Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the scripted bowler of `tests/bowlingTracks.js`.
+- Your hand round the ball is now your player's own hand, with a seam grip, on an arm and shoulder that follow the
+  action; it was a stand-in made of tubes. The ball lies in the fingers where the game lets go of it.
+- In the headset the ball ran up to 8 cm ahead of the hand during the run-up: put right.
+- Bowling, batting and running you are the same person now.
+- Not done: your bowling figure still runs through the release (its legs have no delivery stride of their own); you see
+  it only from behind and in replays.
 
 ## Known issues / not verified
 - **Not tested on a real headset.** All XR paths ran only under Meta's IWER emulator in headless Chromium
@@ -298,8 +349,8 @@ ST1-ST15 in DECISIONS.md.
 - Strokes from footage: the references were still frames (the videos themselves could not be played there), so the timing
   within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
   bat is there too. The AI striker does not sweep.
-- Batters running between the wickets still stop dead at the line and turn on the spot; fielders' throw and pick-up
-  were not reworked in this pass.
+- The fielders' throw and pick-up were not reworked in this pass. A dive for the line is still the game's own, a slide
+  along the turf as before.
 - Only the pads have a collider (for LBW). The ball passes through the rest of a body.
 - Left-handed batting is not supported yet.
 - Desktop bowling with the mouse is awkward by nature. Use **B** (auto-bowl at the marker) for quick tests.

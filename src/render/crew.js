@@ -17,11 +17,8 @@ import { BatterActor } from './actors.js';
 import { steerAmong, STUMP_CLEAR } from '../game/fielding.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
-import { sstep, clamp, hyp } from './anim.js';
+import { sstep, clamp, hyp, angDiff } from './anim.js';
 import { EYE_CLEAR } from '../game/playerSpace.js';
-
-const TAU = Math.PI * 2;
-const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
 
 // The pavilion gate in the boundary boards (off side, square of the pitch).
 export const GATE = { x: CONFIG.field.boundaryRadius - 1.5, z: PITCH.centerZ + 2.5 };
@@ -115,13 +112,25 @@ export class BatterCrew {
   get pool() { return this.all; }
   setTeam(team) { this.team = team; for (const a of this.pool) a.h.setTeam(team); }
 
+  // Your runner is you: he sets off looking as you do. By the next ball he is the other batter: he looks as the man who
+  // ran to your end, and became you, did (and one still on his way off, or into you, stays as he is till he has gone).
+  asYou(a) { a.was ||= a.h.likeness(); a.h.copyLook(this.g.playerBody.actor.h); }
+  asThemselves() {
+    const g = this.g, bv = g.batterView, r = bv.actor;
+    for (const a of this.pool) {
+      if (!a.was || this.leaving.includes(a) || (bv.shown && (a === r || a === g.nonStrikerView.actor))) continue;
+      if (a === g.nonStrikerView.actor && !r.was) { a.h.copyLook(r.h); r.h.copyLook(a.was); } else a.h.copyLook(a.was);
+      a.was = null;
+    }
+  }
+
   // A session starts or ends: nobody is walking anywhere.
   reset() {
     const g = this.g;
     this.pending = null;
     for (const a of this.leaving) { a.task = null; a.visible = false; a.h.setFade(1); }
     this.leaving.length = 0;
-    for (const a of this.pool) { a.task = null; a.h.setFade(1); if (a !== g.batterView.actor && a !== g.nonStrikerView.actor) { a.visible = false; a.h.replayVisible = false; } }
+    for (const a of this.pool) { a.task = null; a.h.setFade(1); if (a !== g.batterView.actor && a !== g.nonStrikerView.actor) { a.visible = false; a.h.replayVisible = false; } if (a.was) { a.h.copyLook(a.was); a.was = null; } }
     g.batterView.blend = null;
   }
 
@@ -225,12 +234,13 @@ export class BatterCrew {
       else out = you ? null : S;                         // (you, bowled or caught: there is no figure of you to walk off)
     }
     const stay = [sUp ? S : null, N].filter((a) => a && a !== out);
-    // the one nearer the far end is the non-striker
-    stay.sort((a, b) => a.pos.z - b.pos.z);
+    // the one nearer the far end is the non-striker (as the run has them: the men you see are a stride or two off it, render/runMotion.js)
+    const zOf = (a) => (r.active ? r.state(a === S).z : a.pos.z);
+    stay.sort((a, b) => zOf(a) - zOf(b));
     let nsA = null, stA = null;
     if (N) {
       if (stay.length === 2) { nsA = stay[0]; stA = stay[1]; }
-      else if (stay.length === 1) { if (stay[0].pos.z < PITCH.centerZ) nsA = stay[0]; else stA = stay[0]; }
+      else if (stay.length === 1) { if (zOf(stay[0]) < PITCH.centerZ) nsA = stay[0]; else stA = stay[0]; }
     } else stA = stay[0] || null;
     r.reset();
     bv.running = null; ns.running = null;
@@ -288,7 +298,7 @@ export class BatterCrew {
     if (this.pending) {
       this.pending.wait += dt;
       // (the batters finish what they were doing first: the run, the slide, getting up; and a man who is out, his shot)
-      const p = this.pending, still = (r.active && (r.running || r.down > 0)) || (p.wicket && g.batterView.finishing(t));
+      const p = this.pending, still = (r.active && (r.running || r.down > 0)) || g.batterView.motion?.busy || g.nonStrikerView.motion?.busy || (p.wicket && g.batterView.finishing(t));
       if (!still || p.wait > 6) { this.pending = null; this.resolve(p); }
     }
     this.advanceLeaving(dt);

@@ -15,7 +15,7 @@ export async function load(root = new URL('../../', import.meta.url).href) {
   await humanoid.loadAthlete(root + 'assets/models/'); await clips.loadClips(root + 'assets/anim/'); await shots.loadShots(root + 'assets/anim/');
   return { THREE, makeRng: (await at('src/physics/math.js')).makeRng, PhysicsWorld: (await at('src/physics/world.js')).PhysicsWorld,
     machineDelivery: (await at('src/physics/bowlingMachine.js')).machineDelivery, AIBatter: (await at('src/game/aiBatter.js')).AIBatter,
-    CONFIG: (await at('src/config.js')).CONFIG, BatterView: (await at('src/render/people.js')).BatterView, strokeName: (await at('src/render/strokes.js')).strokeName,
+    CONFIG: (await at('src/config.js')).CONFIG, BatterView: (await at('src/render/people.js')).BatterView, strokeName: (await at('src/render/strokes.js')).strokeName, leaveKind: (await at('src/render/strokes.js')).leaveKind,
     Runs: (await at('src/game/running.js')).Runs, walkTask: (await at('src/render/crew.js')).walkTask, stepWalk: (await at('src/render/crew.js')).stepWalk };
 }
 

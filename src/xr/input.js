@@ -3,7 +3,7 @@
 // Controller objects in WORLD space using physics math types, so game code
 // has one path.
 import * as THREE from 'three';
-import { Vec3, Quat, Pose, angularVelocityFromQuats, clamp, smoothstep } from '../physics/math.js';
+import { Vec3, Quat, Pose, angularVelocityFromQuats, clamp, smoothstep, curve } from '../physics/math.js';
 import { CONFIG } from '../config.js';
 
 class Button {
@@ -27,6 +27,7 @@ export class Controller {
     this.hand = hand;
     this.connected = false;
     this.tracked = true;           // false while the runtime has no pose (e.g. blurred session)
+    this.seen = true;              // false until it has had a pose since it was connected
     this.source = null;            // XRInputSource
     this.gripPose = new Pose();    // world
     this.gripRef = new Pose();     // reference space (before rig)
@@ -148,9 +149,16 @@ export class InputManager {
     this.headPose.p.set(_p.x, _p.y, _p.z);
     this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
     for (const c of [this.left, this.right]) {
-      if (!c.connected || !c.tracked) continue;
+      if (!c.connected || !c.seen) continue;
       const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
       if (!slot) continue;
+      if (!c.tracked) {              // (the headset has lost sight of it: it goes on with you, held where it was last)
+        _p.set(c.gripRef.p.x, c.gripRef.p.y, c.gripRef.p.z).applyMatrix4(this.rig.matrixWorld);
+        _q.set(c.gripRef.q.x, c.gripRef.q.y, c.gripRef.q.z, c.gripRef.q.w).premultiply(_rq);
+        c.gripPose.p.set(_p.x, _p.y, _p.z);
+        c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
+        continue;
+      }
       slot.grip.matrixWorld.decompose(_p, _q, _s);
       c.gripPose.p.set(_p.x, _p.y, _p.z);
       c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
@@ -210,12 +218,13 @@ export class InputManager {
         c.connected = false; c.source = null;
         continue;
       }
-      if (!c.connected) c.resetMotion();
+      if (!c.connected) { c.resetMotion(); c.seen = false; }
       c.connected = true;
       c.source = slot.source;
       // three hides the grip group when the runtime has no grip pose.
       c.tracked = slot.grip.visible !== false;
       if (!c.tracked) { c.linVel.set(0, 0, 0); c.angVel.set(0, 0, 0); c.hasXRVel = false; c.resetMotion(); c.releaseButtons(); continue; }
+      c.seen = true;
       slot.grip.matrixWorld.decompose(_p, _q, _s);
       c.gripPose.p.set(_p.x, _p.y, _p.z);
       c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
@@ -291,6 +300,12 @@ export class DesktopControls {
     this.mode = 'bat';             // 'bat' | 'bowl' | 'menu'
     this.batHand = new Vec3(-0.12, 1.02, -1.15);
     this.ballY = SWEPT.ballY;      // how high the ball will be where a sweep meets it (batting.js, at the release)
+    this.stride = { near: 1, step: 0, home: 0, wait: 1 };   // how far your batter is on his way to the ball (game/stride.js; batting.js, every frame)
+    this.aim = 0;                  // how far across the crease the pointer has the bat (m), and him with it (BattingSession.bodyState())
+    this.sweeping = false; this.sw = 0; this.top = 0; this.gap = [0, 0];     // the sweep key, its hold on the bat (0..1), and where it was let go of (batPose)
+    this.angV = 0;                 // rad/s the bat is swinging at (swung)
+    this.gone = true; this.past = 1;   // no ball can be met any more: hit, or past him (batting.js); 0..1, his arms going out after it (ARC.gone)
+    this.walk = 0; this.wide = 0;  // m/s the game is taking him across to the off side (batting.js); m further that way he has the bat for it (clear)
     this.bowlShoulder = new Vec3(0.6, 1.55, -19.4);
     this.wheel = 0;
     this._q = new Quat(); this._qa = new Quat(); this._qb = new Quat();
@@ -330,7 +345,7 @@ export class DesktopControls {
 
   update(t, input) {
     const R = input.right, L = input.left;
-    R.connected = true; L.connected = true;
+    R.connected = L.connected = R.tracked = L.tracked = R.seen = L.seen = true;
     R.source = null; L.source = null;
     // Left "controller" = mouse pointer for menus.
     // Keyboard stand-ins for the controller buttons (see README).
@@ -343,7 +358,7 @@ export class DesktopControls {
     R.buttons.a.set(this.held('KeyZ'));
     R.buttons.b.set(this.held('KeyX'));
     R.buttons.trigger.set((this.mouseDown && this.mode === 'bowl') || (this.mode === 'bat' && this.held('ShiftLeft')));  // bowl / come down the pitch
-    R.buttons.squeeze.set(this.mode === 'bat' && this.held('KeyS'));                        // sweep
+    R.buttons.squeeze.set(this.mode === 'bat' && this.sweepKey(this.held('KeyS')));         // sweep
     L.rayPose.p.set(0, 0, 0);
 
     if (this.mode === 'bowl') this.bowlPose(R);
@@ -359,6 +374,9 @@ export class DesktopControls {
     }
   }
 
+  // The sweep key, held or not: a sweep on its way down is played to its end, whenever in it the key is let go.
+  sweepKey(down) { return this.sweeping = down || (this.sweeping && this.sw > 0 && this.angV > 1); }
+
   // Bat swing from the mouse. Pose is the BAT pose directly (offset = identity).
   // Light exponential smoothing (~15 ms) removes mouse-event jitter without
   // adding noticeable lag to a flick. sweep: the sweep key is held.
@@ -368,42 +386,90 @@ export class DesktopControls {
     const k = dt > 0 ? 1 - Math.exp(-dt / 0.015) : 1;
     this.sx = this.sx == null ? this.nx : this.sx + (this.nx - this.sx) * k;
     this.sy = this.sy == null ? this.ny : this.sy + (this.ny - this.sy) * k;
-    const alpha = clamp(-this.sy, -1, 1) * 2.15;          // up = backlift, down = follow-through
+    let alpha = this.swung(clamp(-this.sy, -1, 1) * 2.15, dt);      // up = backlift, down = follow-through
+    this.lifting = this.angV < 0.5;                       // (whatever else it does: not a swing at the ball, BattingSession.bodyState())
+    // The sweep key's hold on the bat (SWEPT). Let go of, the sweep in it stays where it was as it fades (gap: rad ahead of the
+    // pointer, of the sweep and of the bat as a whole); after the ball that takes longer, for it comes up with him as he gets to
+    // his feet, and the bat is not back down before he is up.
+    const G = this.gap;
+    if (sweep) { const e = Math.exp(-dt / 0.06); G[0] *= e; G[1] *= e; this.top = alpha + G[0]; }
+    const past = this.top > ARC.from;
+    this.sw = clamp(this.sw + (sweep ? SWEPT.rate[0] : -SWEPT.rate[past ? 2 : 1]) * dt, 0, 1);
+    if (!sweep) { this.top = Math.max(this.top, alpha); G[0] = this.sw > 0 ? this.top - alpha : 0; G[1] = past ? G[0] * smoothstep(0, 0.6, this.sw) : 0; }
+    const swept = alpha + G[0];
+    alpha = this.swing = alpha + G[1];
     const beta = clamp(this.sx, -1, 1) * 0.6;             // right = off side
-    const back = smoothstep(ARC.from, ARC.to, -alpha), thru = smoothstep(ARC.from, ARC.to, alpha);
-    // Hands move forward slightly through the swing, and on a batter's arc outside where the ball is met.
-    const along = Math.sin(clamp(alpha, -1.2, 1.2)) * 0.18, fwd = along + ARC.thru[1] * thru - ARC.back[1] * back;
-    const across = clamp(this.sx, -1, 1) * 0.3;         // hands move across the crease too
-    const p = R.gripPose.p.set(this.batHand.x + across + Math.sin(beta) * fwd, this.batHand.y + Math.abs(Math.sin(alpha)) * 0.06 + ARC.thru[0] * thru + ARC.back[0] * back, this.batHand.z - Math.cos(beta) * fwd);
-    // The sweep key: the same swing on its side, round in front of the pad at the ball's height (SWEPT); with the
-    // pointer well over to the off side as the bat comes down, the other way round (a reverse sweep).
-    // (let go in the follow-through: it stays round there until the bat comes back)
-    this.sw = clamp((this.sw || 0) + (sweep ? SWEPT.rate[0] : thru > 0.3 ? 0 : -SWEPT.rate[1]) * dt, 0, 1);
-    const S = SWEPT;
-    let roll = 0, turn = 0, swing = alpha;
-    if (this.sw > 0) {
-      if (this.side == null || back > 0.9) this.side = this.sx > S.reverse ? -1 : 1;
-      const s = this.sd = this.sd == null ? this.side : this.sd + clamp(this.side - this.sd, -S.flip * dt, S.flip * dt), r = (1 - s) / 2;
-      this.low = this.low == null ? this.ballY : this.low + (this.ballY - this.low) * (1 - Math.exp(-dt / 0.08));
-      // (the other way round the bat goes up in front of him, not back behind his shoulder)
-      // (and the hands go out in front before the blade comes round to leg)
-      const lift = -0.95 * Math.tanh(-alpha / 0.95), kq = smoothstep(0.4 * r, 1, this.sw), kp = smoothstep(0, 1 - 0.4 * r, this.sw);
-      if (alpha < 0) swing = alpha + (lift - alpha) * r * kq;
-      swing += r * S.round * this.sw * (1 - this.sw);
-      const yaw = S.yaw[0] + (S.yaw[1] - S.yaw[0]) * r;
-      roll = s * S.roll * (1 + (1.35 * r - 0.5) * back) * kq; turn = s * (yaw + S.wrap * thru) * kq;
-      // (however wide to leg he reached for it, his hands finish by the shoulder)
-      const bk = smoothstep(S.from, ARC.to, -alpha), x = this.batHand.x + across * (1 - thru * (1 - r)) + swept(0, r, bk, thru) - s * Math.sin(yaw) * along;
-      const y = clamp(this.low, S.low[0], S.low[1]) + swept(1, r, bk, thru) + S.clear * (1 - s * s), z = swept(2, r, bk, thru) - Math.cos(yaw) * along;
-      p.x += (x - p.x) * kp; p.y += (y - p.y) * kp; p.z += (z - p.z) * kp;
-    } else this.side = this.sd = null;
-    // face toward the bowler: 180° about Y; then swing about X; then plane yaw.
-    this._q.set(0, 1, 0, 0);
-    this._qa.setFromAxisAngle(_X, swing);
-    this._qb.setFromAxisAngle(_Y, turn - beta);
-    R.gripPose.q.multiplyQuats(this._qa, this._q);
-    if (roll) R.gripPose.q.premultiply(this._qa.setFromAxisAngle(_Z, roll));
-    R.gripPose.q.premultiply(this._qb).normalize();
+    // Hands move forward slightly through the swing, and on a batter's way outside where the ball is met (ARC).
+    const A = curve(alpha < 0 ? ARC.lift : ARC.thru, Math.abs(alpha), _arc);
+    // (his arms go out after a ball that is gone; as long as it can still be met the bat is where the pointer has it, to the millimetre)
+    this.past = clamp(this.past + (this.gone ? dt / ARC.gone[0] : -dt / ARC.gone[1]), 0, 1);
+    if (alpha > 0 && this.past < 1) { const k = Math.max(smoothstep(0, 1, this.past), smoothstep(ARC.from, ARC.from + 0.35, alpha)); for (let i = 1; i < 8; i++) A[i] *= k; }
+    const fwd = reach(alpha) - A[3], cb = Math.cos(beta), sb = Math.sin(beta);
+    // (on guard they are lower and nearer him: a swing takes them out to where the ball is met, his stride a little on to a full one)
+    const rest = (1 - this.stride.near) * (1 - smoothstep(ARC.rest[0], ARC.rest[1], alpha)), out = ARC.full * Math.max(0, this.stride.step);
+    const across = this.aim = clamp(this.sx, -1, 1) * 0.3;         // hands move across the crease too
+    const p = R.gripPose.p.set(this.batHand.x + across + sb * fwd + cb * A[1], this.batHand.y + Math.abs(Math.sin(alpha)) * 0.06 + A[2] - ARC.guard[0] * rest, this.batHand.z - cb * fwd + sb * A[1] + ARC.guard[1] * rest - out);
+    const q = turned(R.gripPose.q, alpha + A[4], A[5], A[7], A[6] - beta);
+    if (this.sw > 0) this.sweepPose(p, q, swept, beta, across, dt); else this.side = this.sd = null;
+    p.x += this.clear(alpha, dt);
+    q.normalize();
+  }
+
+  // Coming back from a stroke he takes the bat round in front of him, clear of his knees, and walking across to the off side he has it
+  // ahead of his legs: how much further that way (m) it is for it. By the time a ball gets to him it is where the pointer has it.
+  clear(alpha, dt) {
+    const back = this.free && this.angV < -1 ? ARC.round * (1 - smoothstep(0.9, 1.5, alpha)) : 0;
+    const S = this.stride, to = Math.max(back, ARC.round * S.home, ARC.carry * clamp(this.walk, 0, 1) * (1 - S.near));
+    this.wide += (to - this.wide) * (1 - Math.exp(-dt / (to > this.wide ? 0.05 : 0.15)));
+    return this.wide = Math.min(this.wide, ARC.round * S.wait);
+  }
+
+  // The bat with the sweep key held, from the ordinary one (p, q): the same swing on its side, round in front of the pad at the
+  // ball's height (SWEPT); with the pointer well over to the off side as it comes down, the other way round (a reverse sweep).
+  sweepPose(p, q, alpha, beta, across, dt) {
+    const S = SWEPT, along = reach(alpha), k = smoothstep(0, 1, this.sw), back = smoothstep(ARC.from, ARC.to, -alpha), thru = smoothstep(ARC.from, ARC.to, alpha), first = this.sd == null;
+    if (this.side == null || back > 0.9) this.side = this.sx > S.reverse ? -1 : 1;
+    // (the other way round: up as for any sweep, and over in front of his face to the other shoulder with the bat held high; not
+    // lifted: up over the pad, once he is down; past the ball it is too late to begin)
+    if (alpha > ARC.from && this.sd > 0) this.side = 1;
+    if (first) this.sd = 1; else if (back > 0.3 || this.sw === 1) this.sd += clamp(this.side - this.sd, -S.flip * dt, S.flip * dt);
+    this.low = this.low == null ? this.ballY : this.low + (this.ballY - this.low) * (1 - Math.exp(-dt / 0.08));
+    const s = this.sd, r = (1 - s) / 2, over = 1 - s * s, T = alpha < 0 ? S.lift : S.thru, W = curve(T[0], Math.abs(alpha), _arc), V = curve(T[1], Math.abs(alpha), _arc1);
+    turned(_qs, alpha + W[4], W[5], S.roll + W[7], S.yaw[0] + W[6] - beta);
+    turned(_qr, alpha + V[4], V[5], V[7] - S.roll, V[6] - S.yaw[1] - beta);
+    // (from one to the other the way round it was begun, to the end: which way that is only changes while it cannot be seen. Before
+    // the ball it is the one that is short at the ball, whatever it is with the bat up: turned() makes both with the same sign)
+    if (r === 0) this.wayR = _qs.dot(_qr) < 0 ? -1 : 1; else _qs.slerpQuats(_qs, _qr, r, this.wayR);
+    if (first) this.way = 1; else if (k === 1) this.way = alpha > ARC.from ? (q.dot(_qs) < 0 ? -1 : 1) : r === 1 ? this.wayR : 1;
+    q.slerpQuats(q, _qs, k, this.way);
+    const yaw = S.yaw[0] + (S.yaw[1] - S.yaw[0]) * r, a = S.at[0], b = S.at[1];
+    // (however wide to leg he reached for it, his hands finish by the shoulder)
+    const x = this.batHand.x + across * (1 - thru * (1 - r)) + mix(a[0] + W[1], b[0] + V[1], r) - s * Math.sin(yaw) * along;
+    const y = clamp(this.low, S.low[0], S.low[1]) + mix(a[1] + W[2], b[1] + V[2], r) + S.over[0] * over * (1 - back);
+    const z = mix(a[2] + W[3], b[2] + V[3], r) - Math.cos(yaw) * along - S.over[1] * over * back;
+    p.x += (x - p.x) * k; p.y += (y - p.y) * k; p.z += (z - p.z) * k;
+  }
+
+  // How far the bat has swung (rad), the pointer being at `to`. Until it is past the ball (or the ball gone) it is where the pointer
+  // is, exactly. From there it runs on at its own speed and comes to rest where the pointer is, which can stop dead or jump, as no bat
+  // does. It comes back at a batter's pace, until it has the pointer again; a pointer that comes down for another swing takes it along.
+  swung(to, dt) {
+    const F = this.gone ? 0 : ARC.from, was = this.ang, by = to - this.to; this.to = to;
+    if (dt <= 0 || was == null) { this.free = to > F; this.angV = 0; return this.ang = to; }
+    let a = was, v = this.angV, h = dt;
+    if (!this.free) {
+      if (to <= F) { this.angV = by / dt; return this.ang = to; }
+      this.free = true; v = by / dt; if (to - by < F) { h *= (to - F) / by; a = F; }      // (as far as there with the pointer, and on from there)
+    }
+    if (by > 0 && to < F) { a = to + (was + by - to) * Math.exp(-ARC.again * by); v = (a - was) / dt; }
+    else {
+      const y = a - to, j = (v + ARC.ease * y) * h, e = Math.exp(-ARC.ease * h);
+      a = to + (y + j) * e; v = (v - ARC.ease * j) * e;
+      if (a < was - ARC.back * dt) { a = was - ARC.back * dt; v = -ARC.back; }
+    }
+    if (to <= F && Math.abs(a - to) < 0.02) { this.free = false; a = to; }
+    this.angV = v;
+    return this.ang = a;
   }
 
   // Overarm bowling arc from the mouse: top of screen = arm back, bottom =
@@ -421,20 +487,35 @@ export class DesktopControls {
   }
 }
 const _X = new Vec3(1, 0, 0), _Y = new Vec3(0, 1, 0), _Z = new Vec3(0, 0, 1), _fwdTravel = new Vec3(0, 0, 1);
-// Where the mouse's hands go as the bat swings: through the ball (up to `from` rad either side of
-// hanging straight down) they are what they always were; by `to` rad they are up behind the back hip in
-// the backlift, and high in front of the face after the shot. [m up, m along the swing], from the
-// tracked hands of the coaching footage: 0.15 m up and 0.33 m back at the top of a drive's backlift,
-// 0.4-0.6 m up and 0.35-0.45 m on at its finish (tools/video_shots/takes.json).
-const ARC = { from: 0.7, to: 2.05, back: [0.1, 0.15], thru: [0.42, 0.14] };
-// The mouse's sweep, to leg and (the second of each pair) the other way round, a reverse sweep: the plane of the swing rolled over
-// (rad) so that the blade comes round nearly level, meeting the ball out in front of the pad with its face the way it goes (yaw, rad),
-// and wrapping round (wrap) at the end. Hands: [m to the off side of guard, m above the ball, z] as they meet it, and from there to
-// the top of the backlift (from: rad, coming down out of it a little longer than for a straight bat) and to the finish: beside the front shoulder, or the back one.
-const SWEPT = { roll: 1.22, yaw: [0.55, 0.95], wrap: 1, at: [[-0.43, 0.2, -1.8], [0.06, 0.2, -1.75]], back: [[0.35, 0.35, 0.55], [-0.28, 0.35, 0]], thru: [[-0.42, 0.36, 0.34], [0.05, 0.36, 0.35]],
-  from: 0.45, low: [0.2, 0.85], ballY: 0.45, reverse: 0.75, round: 5.6, clear: 0.5, flip: 14, rate: [4.5, 3.5] };      // (reverse: the pointer this far to the off side; flip, rate: 1/s, the turn to it, and down into a sweep and up as the figure goes: batting.js SWEEP_IN, SWEEP_OUT)
-// Where the hands are in it, one axis of the three: r 0 to leg .. 1 the other way, back, thru 0..1.
-function swept(i, r, back, thru) {
-  const f = (p) => p[0][i] + (p[1][i] - p[0][i]) * r;
-  return f(SWEPT.at) + f(SWEPT.back) * back + f(SWEPT.thru) * thru;
+// How the mouse's bat swings. As long as a ball can be met it is, up to `from` rad either side of hanging straight down, the
+// pendulum it always was. Otherwise it goes the way a batter's arms can take it (tools/strokes/mouse.mjs works it out), by how many
+// rad it is from hanging down: the hands from where the pendulum's would be [m to the off side, up, to the stumps]; the bat swung
+// on (rad), its face opened to off about its own length, turned to leg about the vertical, leant over to leg.
+//   lift   the backlift: hands behind the back hip, the bat up toward the slips with its face open to off
+//   thru   after the ball: his arms go out after it, the bat out and up on the off side, the wrists roll, and it ends over the
+//          front shoulder (gone: s his arms take to go out once the ball is hit or past him, and to be ready for the next one)
+// to: rad, the top of it; guard: m lower and nearer the stumps while he waits (rest: rad, gone by the time the bat hangs down); full: m
+// further out to a full ball; ease: 1/s, how fast the bat past the ball comes to rest (arms cannot follow one that whips on much
+// faster: the top wrist folds); back: rad/s, the most it comes back at; again: 1/rad, how soon a new swing has it; round, carry: m
+// further to off, round his knees on the way back and as he walks across (clear)
+export const ARC = { from: 0.7, to: 2.05, guard: [0.27, 0.2], rest: [-0.6, -0.05], full: 0.2, ease: 11, back: 7, again: 2.5, round: 0.16, carry: 0.12, gone: [0.05, 0.3],
+  lift: [[0.7, 0, 0, 0, 0, 0, 0, 0], [1.1, 0.11, -0.03, 0.04, -0.18, 0.22, 0.7, 0.29], [1.55, 0.15, 0.01, 0.14, -0.35, 0.45, 0.76, 0.37], [2.1, 0.16, 0.08, 0.35, -0.41, 0.72, 0.73, 0.23]],
+  thru: [[0, 0, 0, 0, 0, 0, 0, 0], [0.35, 0.03, 0.02, -0.02, -0.06, 0, -0.09, 0.06], [0.7, 0.06, 0.04, -0.03, -0.04, -0.1, -0.3, 0.15], [1.05, 0.07, 0.07, -0.05, 0.15, -0.37, -0.67, 0.26], [1.4, 0.05, 0.14, -0.04, 0.59, -0.68, -1.05, 0.3], [1.75, -0.02, 0.23, 0.02, 1.05, -0.87, -1.29, 0.16], [2.15, -0.14, 0.36, 0.16, 1.47, -0.94, -1.47, -0.14]] };
+const _arc = new Array(8).fill(0), _arc1 = new Array(8).fill(0), _qa = new Quat(), _qs = new Quat(), _qr = new Quat();
+const mix = (a, b, k) => a + (b - a) * k, reach = (alpha) => Math.sin(clamp(alpha, -1.2, 1.2)) * 0.18;       // (m the pendulum's hands go forward)
+// The bat (into q) with its face to the bowler, hanging straight down, turned: about its own length, swung on, leant over to leg, round to leg.
+function turned(q, swing, open, roll, turn) {
+  q.set(0, 1, 0, 0).multiply(_qa.setFromAxisAngle(_Y, -open)).premultiply(_qa.setFromAxisAngle(_X, swing));
+  return q.premultiply(_qa.setFromAxisAngle(_Z, roll)).premultiply(_qa.setFromAxisAngle(_Y, turn));
 }
+// The mouse's sweep, to leg and (the second of each pair) the other way round, a reverse sweep: the plane of the swing rolled over
+// (rad) so that the blade comes round nearly level, meeting the ball out in front of the pad with its face the way it goes (yaw, rad).
+// Hands: [m to the off side of guard, m above the ball, z] as they meet it; lift, thru: the way they and the bat go from there, as in ARC.
+// over: m, on its way from one side of him to the other the bat goes this much higher, or, held up, this much further in front of
+// him; reverse: the pointer this far to the off side; flip: 1/s, the turn to it; rate: 1/s, down into a sweep and up from it as the
+// figure goes (batting.js SWEEP_IN, SWEEP_OUT), and up from it once the bat is past the ball
+export const SWEPT = { roll: 1.22, yaw: [0.55, 0.95], at: [[-0.43, 0.2, -1.8], [0.06, 0.2, -1.75]], low: [0.2, 0.85], ballY: 0.45, reverse: 0.75, over: [0.5, 0.22], flip: 14, rate: [4.5, 3.5, 1.5],
+  lift: [[[0.45, 0, 0, 0, 0, 0, 0, 0], [1, 0.06, 0.05, 0.05, 0.85, 0.13, -0.48, 0.85], [1.55, 0.13, 0.13, 0.17, 1.42, 0.28, -0.93, 1.39], [2.1, 0.23, 0.22, 0.3, 1.89, 0.36, -1.34, 1.7]],
+    [[0.45, 0, 0, 0, 0, 0, 0, 0], [1, -0.02, 0.1, -0.06, 1.16, 0.35, 0.53, -0.85], [1.55, -0.11, 0.15, -0.03, 1.82, 0.44, 1.31, -1.45], [2.1, -0.32, 0.22, 0.02, 2.03, -0.04, 2.01, -1.72]]],
+  thru: [[[0.7, 0, 0, 0, 0, 0, 0, 0], [1.05, -0.07, 0.03, 0.07, -0.51, -0.15, 0.22, 0.73], [1.4, -0.12, 0.07, 0.15, -0.9, -0.28, 0.49, 1.29], [1.75, -0.14, 0.13, 0.21, -1.36, -0.38, 0.72, 1.67], [2.15, -0.14, 0.22, 0.27, -1.96, -0.51, 0.95, 1.97]],
+    [[0.7, 0, 0, 0, 0, 0, 0, 0], [1.05, -0.08, 0.06, 0.17, 0.51, 0.67, 0.96, 0.17], [1.4, -0.13, 0.1, 0.25, 1.06, 1.18, 1.67, 0.44], [1.75, -0.17, 0.16, 0.3, 1.43, 1.46, 2.16, 0.84], [2.15, -0.18, 0.23, 0.36, 1.65, 1.56, 2.58, 1.38]]] };
