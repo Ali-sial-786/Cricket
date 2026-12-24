@@ -39,6 +39,7 @@ tested without a headset.
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |
 | Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 1 to 20 overs a side (Settings → Overs; 5 overs and 5 wickets by default, all ten wickets from ten overs). Level at the end: a super over. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page. |
 | Crease Cup | Eight teams, two groups: three group games, a semi-final and the final. Win it and the cup is yours to pick up and hold over your head. |
+| Challenges | Twelve short tasks with a bronze, silver and gold medal each: five with the bat (strokes through a gate, sixes, the last over, the new ball, spin on a dust bowl), four with the ball (a mat to land it on, the tail, their openers, a web of spin) and three in the field. |
 | Mixed reality nets | Passthrough. Place the stumps on your real floor; the pitch runs off into the room. |
 
 **Difficulty** (Settings): *Easy* plays the ball in flight at 70% speed (a 140 km/h ball feels like ~100), with a
@@ -271,6 +272,7 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Mouse move | Up lifts the bat (backlift), a fast flick down swings it. Left/right moves your hands and turns the swing plane (right = off side). | Arm angle of a virtual overarm action |
 | Left button | Hold it as you swing (from well up): the ball goes in the air | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
 | Mouse, to a short ball | With the bat lifted the same flick pulls it. With the pointer over to the off side it cuts a ball outside off stump. Further across sends it squarer. | — |
+| Mouse, a catch | — | The picture turns to the ball by itself; your hand is where the pointer is: put it on the ball as it gets to you |
 | `Space` / `Enter` | Next ball · call a run | — |
 | `Shift` (hold) | Come down the pitch, bat and all: you meet the ball up to 1.6 m earlier, so swing sooner | — |
 | `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |

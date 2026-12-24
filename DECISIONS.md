@@ -670,7 +670,7 @@ the frame was made: 10.4% of the picture lit (the wedge) -> 0%.
 | NS4 | **A six is seen into the stands before its replay** (2.8 s after it crosses the rope; a four 1.6 s, flying stumps 1.5 s; it was 1 s for all). | The view was cut away before anybody had cheered. |
 | NS5 | **The night does something to the ball** (`timeOfDay.js` airAt): under the lights the new ball swings up to 30 % more for the first third of an innings; on a chase dew comes down after that, the ball skids on and turns a quarter less. Measured: a swing bowler gets a batter out about 9 % sooner with the new ball, a spinner about 10 % later in the dew. Told at the toss; the other captain would rather chase at night. By day the numbers are exactly the old ones. | A day-night game should be one to think about. |
 
-## Feel and learning: the shot card, a left hand, the ball on the body (the five rounds, four)
+## Feel and learning: the shot card, a left hand, the ball on the body, challenges (the five rounds, four)
 
 | # | Decision | Why |
 |---|----------|-----|
@@ -695,6 +695,17 @@ the frame was made: 10.4% of the picture lit (the wedge) -> 0%.
 | MS5 | **The hands go to the ball by themselves in height, across, and up to 0.3 m along the pitch** if he is a little early or late. Beyond that you miss it. A waist-high ball also takes the hands of an upright stroke up with it (`stride.js` `RISE`). | The mouse says when and which way; it has no word for how high. Without the last part a pull had to be timed to 0.02 s; now about 0.1 s, as an upright stroke. |
 | MS6 | **With the bat lifted he waits longer before he ducks** (0.2 s from the ball, not 0.34: `batting.js` `AWAY`). | Lifted means that you may still play at it. |
 | MS7 | **What the machine is set to counts from the next ball.** It had been worked out a ball ahead, so a change came one ball late. | |
+| CH1 | **Twelve challenges, each a couple of minutes, each with a bronze, silver and gold** (`game/challenges.js`; five with the bat, four with the ball, three in the field). Main menu, Challenges. Your best and its medal are kept for each at each level. | A match is long and the nets have no end. This is something to play in five minutes, and to come back to. |
+| CH2 | **They use the game's own bowlers, batters, fielders and Laws** (`batting.js`, `bowling.js`, `catchPractice.js` take a `challenge`); only what a ball is worth is new. The machine's balls and the mats are the same every time. | Nothing to learn that does not count in a match, and one go compares with the next. |
+| CH3 | **The goals come from many goes by stand-in players of three strengths**, not from a guess: bronze is about an ordinary go, silver a good one, gold needs a run of them. Every challenge was won and lost by them before the numbers were set. | The first guesses were off both ways: 60 for a gold at the gate, 4 wickets for one against the tail (nobody took more than 3). |
+| CH4 | **Through the Gate asks for a stroke by the ball it bowls**: the gate stands where that ball is best hit, and is also on the field map. A ball goes through it if it passes between the posts, along the ground or in the air, however far it runs on. | Behind point or square leg you cannot see it as you stand there; the map says where it is. |
+| CH5 | **At the mat there is no aim marker** and nobody bats: length and line are your own arm's. The mat lies on the pitch, with half the points for as much again round it. | With the marker everybody hits the mat. |
+| CH6 | **Reflexes: the ball comes at you nearly twice as fast as in practice** (the time scale is 0.4, not 0.22), harder still at the higher level. | With practice's slow motion any hand took all ten. |
+| CH7 | **A medal is told as it is won** (a card, a sting on the big screen), then the page shows the score, the three goals, every ball, and *Again* first of its buttons. | |
+| CL1 | **On a monitor the camera watches the ball you are to catch** and comes down with it to the place where it is taken (`game/catchLook.js`; a damped spring, never quicker than a head turns). Where the ball and the take will not go into one picture, the picture opens out up to 1.3 times. | The camera was held level: a high ball was never in the picture and a low or wide one was taken outside it. In a match nobody with a mouse could have held most of them. The headset has your own head for it. |
+| CL2 | **The mouse's hand is as far out as the take**, and a skier is taken above the eyes there (`CONFIG.catching.deskUp`), so you point at the ball and the hand is under it. Its reach is a quarter less than a controller's (`deskHand`). | It was at a fixed 0.55 m, and wide balls are 1.1 m away. A pointer has no tremor: with the full reach a hand 16 cm out held everything. |
+| CL3 | **Caught and bowled from another camera is seen through your own eyes** like any other catch, and the bowler is in the picture from every camera but your own. | From the side the ball came to a place outside the picture, and from behind the batter to a hand 25 m away. |
+| CL4 | **The ball finder's arrow shows on a monitor only while the ball is out of the picture**; in the headset more than 24 degrees off, as before. | |
 
 ## Presentation beats (round four)
 
