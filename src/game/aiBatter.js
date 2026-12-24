@@ -8,7 +8,7 @@
 // the same swept collision as the player's bat: it can middle it, edge it,
 // miss it or be bowled. After the bounce it gets one late, partial correction.
 
-import { Vec3, Quat, Pose, clamp, smoothstep, angularVelocityFromQuats, hypot3 } from '../physics/math.js';
+import { Vec3, Quat, Pose, clamp, lerp, smoothstep, angularVelocityFromQuats, hypot3 } from '../physics/math.js';
 import { BatGeometry } from '../physics/bat.js';
 import { predict, crossingAtZ } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
@@ -79,7 +79,15 @@ export const SHOTS = {
              top: [0.24, 1.26, 0.3], topDir: [-0.15, 0.75, 0.64], topFace: [0.75, -0.3, -0.3], fin: ['H', -0.08, 1.46, -0.36], roll: [0, -0.6], drop: 0.07, weight: 0.4 },
   flick:   { zc: -1.95, hand: [0.06, 0.5, -0.12], speed: 10, th: [-1.9, 2.3], loft: 0.05, foot: 'front', handMove: 0.12, linW: 0.5,
              top: [0.3, 1.04, 0.2], fin: ['C', -0.32, 1.36, 0.05], roll: [0.3, -1.0], drop: 0.1, weight: 0.64 },
+  // Down on the back knee, the front foot out to the pitch of a spinner's ball, the bat all but flat, round from the off side:
+  // rolled over it, square or finer; or a full swing up under it, over midwicket (slog).
+  sweep:   { zc: -2.6, hand: [-0.1, 0.24, 0.5], speed: 15, th: [-2.0, 2.5], loft: -0.05, foot: 'front', kneel: true, handMove: 0.12, linW: 0.5,
+             top: [0.3, 1.02, 0.1], topDir: [-0.1, 0.8, 0.6], topFace: [0.75, -0.35, -0.3], fin: ['H', -0.25, 0.95, 0.3], roll: [0, -0.7], drop: 0.42, weight: 0.6 },
+  slogsweep: { zc: -2.5, hand: [-0.16, 0.3, 0.45], speed: 19, th: [-2.0, 2.7], loft: 0.5, foot: 'front', kneel: true, handMove: 0.12, linW: 0.5,
+             top: [0.3, 1.05, 0.12], topDir: [-0.1, 0.8, 0.6], topFace: [0.75, -0.35, -0.3], fin: ['H', -0.25, 1.35, 0.3], roll: [0, -0.7], drop: 0.38, weight: 0.6 },
 };
+
+const templateOf = (shot) => SHOTS[shot.push ? 'push' : shot.type === 'sweep' && shot.slog ? 'slogsweep' : shot.type];
 
 // What the batter perceives about a delivery.
 // (spinRead: how much of the spin he picks -- from the hand and the flight he reads turn better than
@@ -103,7 +111,45 @@ export const fullness = (L, speed = 33) => clamp((3.3 + 0.035 * speed - L) / 1.2
 // fast bowler, 4.5 m from a spinner.
 export const goodLength = (speed = 33) => 1.0 + 0.15 * speed;
 
+// The way the ball goes for the way he means to hit it (rad): the bat turns it further than its face, and the
+// slower he hits it the further: a push goes three or four times as far round. Measured, tests/gaps.test.js.
+const TURN = {
+  drive: (a, sp) => a * (sp < 27.5 ? 1.5 : 1.72), push: (a, sp) => a * (sp < 27.5 ? 3.0 : 3.9) - 0.08,
+  pull: (a) => a * 1.37 - 0.12, flick: (a) => a * 1.78, cut: (a) => a * 1.25,
+};
+// How fast it leaves the bat along the ground, and how far off the way he means it goes (rad).
+const OFF_BAT = { drive: 33, push: 8.5, pull: 32, flick: 24, cut: 28 }, STRAY = { drive: 0.06, push: 0.16, pull: 0.12, flick: 0.06, cut: 0.1 };
+// Where he can hit it to: how far round from the natural line, either way (rad, the bat), in steps.
+const ROOM = { drive: [-0.26, -0.13, 0, 0.13, 0.26], pull: [-0.24, -0.12, 0, 0.12, 0.24], flick: [-0.28, -0.14, 0, 0.12], cut: [-0.24, -0.12, 0, 0.12] };
+const FORCE = 1.1;          // runs it costs him (the chance of a mishit) to hit it as far round as he can
+
+// The field he sees (info.men, gaps.js FieldRead) and where he hits it: into the gap nearest the natural way.
+function intoGap(type, ang, info, r, lo, hi) {
+  const sp = info.speed || 33;
+  let best = -Infinity, at = ang;
+  for (const d of ROOM[type]) {
+    const a = clamp(ang + d, lo, hi);
+    const v = info.men.runs(TURN[type](a, sp), OFF_BAT[type], STRAY[type]) - FORCE * (d / 0.26) ** 2 + 0.8 * r();
+    if (v > best) { best = v; at = a; }
+  }
+  return at;
+}
+// ...and the push for one: to leg or to off, squarer or straighter.
+function pushGap(xb, info, r) {
+  const sp = info.speed || 33, own = clamp(xb * 0.3, -0.06, 0.08);
+  let best = -Infinity, at = 0;
+  for (const s of [-1, 1]) for (const m of [0.15, 0.22, 0.29, 0.35]) {
+    const a = s * m + own;
+    // (off the stumps the natural side is leg, outside off it is off)
+    const v = info.men.runs(TURN.push(a, sp), OFF_BAT.push, STRAY.push) + s * clamp(1.6 * (xb - 0.12), -0.3, 0.3) + 0.5 * r();
+    if (v > best) { best = v; at = a; }
+  }
+  return at;
+}
+
 // Shot selection. info from analyzeDelivery; skill = CONFIG.ai[difficulty];
+// info.men: the field he plays to (gaps.js FieldRead), or none: he takes no account of it. He looks for the gap as
+// often as he is good at it (skill.gaps, 0..1); a man back on the rope he sees well enough whoever he is.
 // aggression 0..1. Returns { type, ang, loft, push?, pow }.
 //   A half-volley he drives when he means to go for it (more readily the more he attacks); a
 //   good-length ball he defends, leaves outside off, or pushes into a gap for one -- driven only
@@ -111,7 +157,7 @@ export const goodLength = (speed = 33) => 1.0 + 0.15 * speed;
 //   swing: a drive's power with how full the ball is.
 export function chooseShot(info, skill, aggression, rng = Math.random) {
   const r = typeof rng === 'function' ? rng : Math.random;
-  const { length: L, xb, yb, hitsStumps } = info;
+  const { length: L, xb, yb, hitsStumps, men } = info;
   const sp = info.speed || 33;
   const full = fullness(L, sp);
   const attack = r() < aggression;
@@ -172,27 +218,31 @@ export function chooseShot(info, skill, aggression, rng = Math.random) {
   if (type === 'leave') return { type: 'leave', ang: 0, loft: 0, pow: 1 };
   const t = SHOTS[push ? 'push' : type];
   let ang = 0;
+  const sees = men ? r() < (skill.gaps ?? 0) : false;
   // (backed away to leg: hit inside-out through extra cover -- jammed out from a yorker, straighter still)
   if (type === 'drive' && info.pre === 'away') ang = L >= 0 && L < 1.5 ? clamp(xb * 1.1, -0.1, 0.4) : clamp(xb * 1.3, 0, 0.5);
-  else if (type === 'drive') ang = clamp(xb * 2.2, -0.55, 0.8);
+  else if (type === 'drive') { ang = clamp(xb * 2.2, -0.55, 0.8); if (sees) ang = intoGap('drive', ang, info, r, -0.55, 0.85); }
   else if (dig) ang = dab ? 0.42 + 0.15 * r() : (r() < 0.5 ? -1 : 1) * (0.2 + 0.18 * r());   // dug out: squeezed to third man, or angled into a gap
   else if (dab) ang = 0.5 + 0.15 * r();                            // opened the face: down to third man
   // into the gap in front of square: off the stumps to leg (into the bigger gap), outside off to the off side
+  else if (push && sees) ang = pushGap(xb, info, r);
   else if (push) ang = (r() < clamp(0.75 - 3 * xb, 0.2, 0.85) ? -1 : 1) * (t.ang[0] + (t.ang[1] - t.ang[0]) * r()) + clamp(xb * 0.3, -0.06, 0.08);
   else if (deadBat) ang = clamp(xb * 0.5, -0.12, 0.15);
   else if (type === 'defend' || type === 'backdef') ang = clamp(xb * 1.1, -0.3, 0.4);
-  else if (type === 'pull') ang = -0.75 + (r() - 0.5) * 0.4;
-  else if (type === 'cut') ang = 1.2 + (r() - 0.5) * 0.3;
+  else if (type === 'pull') { ang = -0.75 + (r() - 0.5) * 0.4; if (sees) ang = intoGap('pull', ang, info, r, -1.05, -0.45); }
+  else if (type === 'cut') { ang = 1.2 + (r() - 0.5) * 0.3; if (sees) ang = intoGap('cut', ang, info, r, 0.95, 1.4); }
   else if (glance) ang = -0.95 - 0.25 * r();                       // helped round the corner to fine leg
-  else if (type === 'flick') ang = -0.45 + (r() - 0.5) * 0.3;      // worked through midwicket, not swiped across the line
+  else if (type === 'flick') { ang = -0.45 + (r() - 0.5) * 0.3; if (sees) ang = intoGap('flick', ang, info, r, -0.8, -0.2); }   // worked through midwicket, not swiped across the line
+  // (in the air with a man back under it: he thinks again; nobody back at all: over the top)
+  const air = !men || !TURN[type] ? 1 : men.out === 0 ? 1.2 : 1 - lerp(CONFIG.ai.under, 1, Math.min(1, 1.5 * (skill.gaps ?? 0))) * men.back(TURN[type](ang, sp));
   let loft = t.loft;
   // (in the air only off a ball he can get under: a half-volley, a full toss, a short one)
   // (over the top only when he goes for it -- and then properly over the top, not a chip to the ring; otherwise kept down)
   // (the pull: in the air the more he goes for it -- unless, with a man back on the leg side, he rolls his
   // wrists and keeps it down, as a better batter does more often: skill.keepDown, DECISIONS CM5)
-  if (type === 'pull') loft += r() < (skill.keepDown ?? 0) ? -0.12 : aggression * 0.3 * r();
+  if (type === 'pull') loft += r() < (men ? 1 - (1 - (skill.keepDown ?? 0)) * air : skill.keepDown ?? 0) ? -0.12 : aggression * 0.3 * r();
   else if (slog) loft = 0.3 + 0.15 * r();
-  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < (skill.loftDrive ?? 0.3) + 0.9 * aggression ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
+  else if (type === 'drive' && (L < 0 || (full > 0.25 && L >= 1.5))) loft = attack && r() < ((skill.loftDrive ?? 0.3) + 0.9 * aggression) * air ? 0.26 + 0.14 * r() : -0.12;   // (a half-volley comes up off the pitch: a face kept over it)
   else if (type === 'drive') loft = -0.06;
   else if (deadBat) loft = -0.28;
   return push ? { type, push, ang, loft, pow } : slog ? { type, ang, loft, pow, slog } : { type, ang, loft, pow };
@@ -278,8 +328,11 @@ export class AIBatter {
   // The bowler is in the delivery stride: pick the bat up.
   setReady(t) { if (this.tReady == null) this.tReady = t; }
 
+  // How much he goes for it against this field: nobody back, he takes it on; the men spread, he takes what is there.
+  eager(men) { return men ? clamp(this.aggression + (men.out <= 1 ? 0.06 : men.out >= 4 ? -0.08 : 0), 0, 1) : this.aggression; }
+
   // Called at release with the live ball state (cloned) and the release time.
-  // opts.charge: 0..1 chance scale of coming down the pitch to a slow ball.
+  // opts.charge: 0..1 chance scale of coming down the pitch to a slow ball. opts.men: the field (gaps.js FieldRead).
   planDelivery(state, t0, rng = Math.random, opts = {}) {
     const r = typeof rng === 'function' ? rng : Math.random;
     const gauss = () => { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -298,9 +351,10 @@ export class AIBatter {
       const L = down ? (info.length < 0 || info.length - pre.d < 0.3 ? -1 : info.length - pre.d) : info.length;
       rel = { ...info, length: L, xb: info.xb + (pre.kind === 'away' ? pre.d : pre.kind === 'across' ? -pre.d : 0), pre: pre.kind };
     }
-    rel.expect = exp;
+    rel.expect = exp; rel.men = opts.men || null;
+    const eager = this.eagerNow = this.eager(rel.men);
     // (intent: a better batter backs himself to go after the ball he can hit)
-    const shot = chooseShot(rel, this.skill, clamp(this.aggression + (this.skill.intent || 0), 0, 1), r);
+    const shot = chooseShot(rel, this.skill, clamp(eager + (this.skill.intent || 0), 0, 1), r);
     const plan = { shot, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0, seen: null };
     if (shot.type === 'leave') {
       plan.leavePose = shot.duck ? DUCK_POSE : LEAVE_POSE;
@@ -334,7 +388,7 @@ export class AIBatter {
     }
     // What goes wrong (if anything) in playing it: decided now, carried through the late correction.
     const ex = this.misplay(info, shot, speed, r, plan, rel);
-    const T = SHOTS[shot.push ? 'push' : shot.type];
+    const T = templateOf(shot);
     let zc = T.zc - plan.adv;
     if (shot.type === 'drive' && !plan.adv && info.length >= 0 && info.length < 1.6) zc = -1.35; // dig out yorkers
     const c = crossingAtZ(info.pred, zc) || crossingAtZ(info.pred, -1.2);
@@ -397,7 +451,7 @@ export class AIBatter {
     // (to a spinner he has longer to see it: a misplay is rarer -- the men round the bat punish the ones he makes)
     // (errFull: a better batter is surer against the full straight one -- his misplays come more at a good length)
     const fullStraight = (info.hitsStumps || Math.abs(info.xb) < 0.12) && rel.length >= 0 && (rel.length < 1.6 || fullness(rel.length, speed) > 0);
-    const p = clamp(this.skill.err * (fullStraight ? this.skill.errFull ?? 1 : 1) * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * this.aggression) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
+    const p = clamp(this.skill.err * (fullStraight ? this.skill.errFull ?? 1 : 1) * H * (attacking ? 1.3 : 1) * (0.55 + 0.9 * (this.eagerNow ?? this.aggression)) * (speed < 27.5 ? 0.65 : 1), 0, 0.85);
     ex.p = p; ex.H = H;
     // The slog skied: going over the top (a lofted drive) he gets under it, off the bottom of the bat --
     // up, and not far: a skier for the man in the deep or the one running back from the ring. More when
@@ -445,7 +499,7 @@ export class AIBatter {
       case 'gate': ex.dx = j(0.12, 0.16); break;       // outside the line: through the gate between bat and pad
       // down the wrong line: the bat outside it, the front pad across in line with the ball (beaten on the inside, hit on the pad)
       case 'line': ex.dx = j(0.1, 0.14); ex.inside = 0.04; break;
-      case 'edge': ex.dx = -j(0.065, 0.09); break;     // inside the line: the outside edge
+      case 'edge': ex.dx = -j(0.05, 0.09); break;      // inside the line: the outside edge, thick to thin
       case 'miss': ex.dx = -j(0.2, 0.26); break;       // well inside it: beaten, past the outside edge
       case 'under': ex.dt = j(0.09, 0.11); break;      // (late coming down on the yorker: under the bat)
       case 'top': ex.dy = -j(0.06, 0.1); break;
@@ -528,6 +582,10 @@ export class AIBatter {
       const cz = type === 'pull' ? clamp(Hz + 0.42, -1.25, -0.6) : clamp(Hz + 0.3, -1.2, -0.62);
       feet.R = [cx + 0.02, cz + 0.22];
       feet.L = type === 'pull' ? [cx - 0.2, cz - 0.36] : [cx + 0.06, cz - 0.34];
+    } else if (T.kneel) {
+      // the front foot out by the pitch of the ball, just to leg of where it comes; the back one drags up so that its knee can go down
+      feet.L = [clamp(Cp.x - 0.1, -0.6, 0.3), clamp(Cz + 0.42, -2.4, -1.6)];
+      feet.R = [STANCE_FEET.R[0] + 0.02, Math.min(STANCE_FEET.R[1], feet.L[1] + 0.95)];
     } else if (T.foot === 'front') {
       const reach = type === 'defend' ? 0.12 : type === 'flick' ? 0.17 : 0.14;      // foot to the pitch of the ball
       // (shuffled across to work it to leg: the front foot opens toward leg of the ball, the bat comes down outside the pad)

@@ -5,6 +5,7 @@
 import { C, TEAMS, font, rr, slant, vgrad, hgrad, caps, chip, teamBlock, ballDot, drawIcon, drawWordmark, teamByName, shadow } from './theme.js';
 import { fitText, reportOverflow } from './panel.js';
 import { wagonShots } from '../game/scoring.js';
+import { inPowerplay } from '../game/fields.js';
 import { SQUADS } from '../game/squad.js';
 
 const oversOf = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
@@ -102,7 +103,7 @@ export function matchState(game) {
     target: inn.target, need: inn.runsNeeded, ballsLeft,
     rrr: inn.target != null && ballsLeft > 0 ? (inn.runsNeeded * 6) / ballsLeft : null,
     crr: legal ? (inn.runs * 6) / legal : 0,
-    over, overLabel, freeHit: !!inn.freeHit, wicketsLeft: inn.wicketsLeft,
+    over, overLabel, freeHit: !!inn.freeHit, powerplay: !inn.complete && inPowerplay(inn), wicketsLeft: inn.wicketsLeft,
     striker: card ? card.onStrike : null, non: card ? card.offStrike : null, bowler: card ? card.bowler : null,
     reviews: s.reviews ? { left: s.reviews.player, per: s.reviews.per } : null,
   };
@@ -161,7 +162,8 @@ export function drawScoreBug(g, W, H, d, st) {
     const room = Math.max(120, right - sx - 20 - ow), r = fit(g, score, sx, by + bh / 2 + 4, room, 900, 70, 46, C.text, 'left', N);
     g.font = font(900, r.size);
     const ox = sx + Math.min(r.width, room) + 20;
-    caps(g, 'OVERS', ox, by + 18, F, C.text2);
+    const oe = ox + caps(g, 'OVERS', ox, by + 18, F, C.text2) + 12;
+    if (st.powerplay && oe + 38 <= right) chip(g, 'P', oe, by + 1, 34, { bg: C.accent, fg: '#1a1406', px: 28, pad: 10, weight: 900 });     // (the powerplay)
     runs(g, [[st.overs, 800, 42, C.text], [`/ ${st.oversLimit}`, 600, F, C.text2, 3]], ox, by + 58, Math.max(60, right - ox - 2), 'left', 0.28, F);
   } else if (d.score) {
     fit(g, String(d.score || ''), sx, by + bh / 2 + 2, Math.max(80, right - sx - 8), 800, 56, 32, C.text, 'left', N);
@@ -375,7 +377,8 @@ export function drawBigScreen(g, W, H, { lines = [], st = null, title = '', stin
   const r = fit(g, `${st.runs}/${st.wkts}`, sx, y0 + h0 / 2 + 6, 360, 900, 140, 90, '#ffffff', 'left', N);
   g.font = font(900, r.size);
   const ox = sx + Math.min(360, r.width) + 28;
-  caps(g, 'OVERS', ox, y0 + 30, 30, C.text3);
+  const oe = ox + caps(g, 'OVERS', ox, y0 + 30, 30, C.text3) + 14;
+  if (st.powerplay && oe + 40 <= bx - 16) chip(g, 'P', oe, y0 + 13, 34, { bg: C.accent, fg: '#1a1406', px: 28, pad: 10, weight: 900 });
   runs(g, [[st.overs, 800, 84, C.text], [`/${st.oversLimit}`, 700, 44, C.text3, 10]], ox, y0 + 98, bx - ox - 16);
   rr(g, bx, y0 + 6, boxW, h0 - 12, 16); g.fillStyle = 'rgba(255,255,255,0.08)'; g.fill();
   if (st.target != null) {

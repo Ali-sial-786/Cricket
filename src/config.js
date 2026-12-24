@@ -263,9 +263,11 @@ export const CONFIG = {
     // slog (x his aggression, from aggression slogFrom): a good-length ball hit over the top; loftDrive: the base
     // chance (+ 0.9 x aggression) a half-volley is driven in the air; keepDown: the share of pulls he keeps on
     // the ground with a man back at deep midwicket (DECISIONS CM5, CM9).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55, slog: 0.3, keepDown: 0.0 },
-    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.115, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.09, premed: 0.55, slog: 0.2, slogFrom: 0.55, loftDrive: 0.2, errFull: 1.2, keepDown: 0.7 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.36, miscue: 0.08, flight: 0.05, premed: 0.6, slog: 0.35, slogFrom: 0.3, loftDrive: 0.6, keepDown: 0.9 },
+    // gaps: how often he looks for the gap in your field when he hits it along the ground, and how surely he sees
+    // the man back under one in the air (gaps.js; under: how much less any of them hits it up straight at that man).
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55, slog: 0.3, keepDown: 0.0, gaps: 0.2 },
+    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.12, catchSkill: 0.72, line: 0.3, miscue: 0.52, flight: 0.09, premed: 0.55, slog: 0.2, slogFrom: 0.55, loftDrive: 0.2, errFull: 1.2, keepDown: 0.7, gaps: 0.4 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.03, catchSkill: 0.88, line: 0.36, miscue: 0.08, flight: 0.05, premed: 0.6, slog: 0.35, slogFrom: 0.3, loftDrive: 0.6, keepDown: 0.9, gaps: 0.5 },
     // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
     // the full one before it is bowled (Y5: at easy as often as at medium -- a weaker batter still reads a bowler
     // who bowls one ball every ball; set up, he is out more often too, so easy stays easy). fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
@@ -275,6 +277,7 @@ export const CONFIG = {
     // given another length, x `caught` as hard.
     fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2,
       spinOut: 0.6, spinOutM: [0.9, 1.5], acrossM: [0.25, 0.4] },   // (to the spinner: down the pitch spinOut of the time, else across to off)
+    under: 0.15,
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust

@@ -13,6 +13,7 @@ import { BatterView } from '../render/people.js';
 import { AIBatter } from './aiBatter.js';
 import { playerDelivery } from './bowlingInput.js';
 import { Fielding } from './fielding.js';
+import { FieldRead } from './gaps.js';
 
 const DT = 1 / 72;
 // (a full one outside off he drives, a short one he pulls)
@@ -61,6 +62,10 @@ export function* rehearse() {
       if (i % 40 === 0) yield;
     }
   }
+  // (what the batter makes of your field)
+  const read = new FieldRead(new Fielding({ rng: makeRng(5) }).fielders);
+  for (let a = -1.6; a <= 1.6; a += 0.1) { read.runs(a, 33, 0.06); read.runs(a, 8.5, 0.16); }
+  yield;
   // (and the ball out of your hand: its launch solved for the marker, twice)
   for (const z of [-9, -4]) {
     playerDelivery({ releasePos: new Vec3(0.45, 2.0, -19), handVel: new Vec3(0, -1.5, 13), handAngVel: new Vec3(), aim: { x: 0, z }, assist: true, rng: makeRng(3) });

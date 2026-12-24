@@ -16,21 +16,15 @@ import { Vec3, clamp, makeRng, hypot2 as hyp, distGT, distGE, distLT } from '../
 import { PITCH, groundDistance } from '../physics/pitch.js';
 import { predict } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
+import { fieldAt, assign } from './fields.js';
 import { THROW, ENDS, STUMPS_Z, CREASE_TO_CREASE, throwSpeedFor, decideThrow, aimThrow, throwPoint, continuation, deflectOffStumps, glovesPoint, stumpsAim, crossedNow, boundaryOverthrowRuns } from './throwing.js';
 
-// Standard field for a right-handed batter (off side = +X). Keeper first.
+// The eleven as they first stand (off side = +X): the keeper, the nine men of the standard field (fields.js: the
+// others the captain, or you, can set), the bowler where his follow-through takes him (he only fields when the AI bowls).
 export const FIELD = [
   { name: 'keeper', x: 0.0, z: CONFIG.keeper.standBack, keeper: true },
-  { name: 'slip', x: 1.5, z: CONFIG.keeper.standBack + 1.1 },
-  { name: 'point', x: 22, z: -1.5 },
-  { name: 'cover', x: 19, z: -15 },
-  { name: 'mid-off', x: 9, z: -29 },
-  { name: 'mid-on', x: -9, z: -29 },
-  { name: 'midwicket', x: -23, z: -13 },
-  { name: 'square leg', x: -25, z: -1 },
-  { name: 'fine leg', x: -30, z: 38 },
-  { name: 'third man', x: 30, z: 38 },
-  { name: 'bowler', x: 0.6, z: -17.4, bowler: true },  // follow-through; only fields when the AI bowls
+  ...fieldAt('standard'),
+  { name: 'bowler', x: 0.6, z: -17.4, bowler: true },
 ];
 
 const pretty = (n) => n.replace(/\b\w/g, (c) => c.toUpperCase());
@@ -262,11 +256,12 @@ export class Fielding {
     // whole life of the object, so the per-frame code that reads it stays fast)
     this.keepOut = undefined; this.obstacles = undefined; this.lobTarget = undefined; this.lobFrom = undefined;
     this.keeperUp = undefined; this.keeperHow = undefined; this.attack = undefined; this.pendingRuns = undefined;
-    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this._states = null; this.nStatic = -1; this.nowT = 0;
+    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this.hitEnd = null; this._states = null; this.nStatic = -1; this.nowT = 0;
     // (every field a fielder ever has, from the start and in this order: one
     // shape for all eleven, so the per-frame loops over them stay monomorphic)
     this.fielders = FIELD.map((f) => ({
       name: f.name, x: f.x, z: f.z, keeper: !!f.keeper, bowler: !!f.bowler,
+      close: !!f.close, cordon: !!f.cordon,          // (a catching man near the bat; one of the slips: fields.js)
       home: new Vec3(f.x, 0, f.z),
       pos: new Vec3(f.x, 0, f.z),
       vel: new Vec3(),
@@ -280,39 +275,49 @@ export class Fielding {
       coverSide: 0, noGatherUntil: 0, stopTried: false, prevStop: Infinity, _way: null,
       huddleUntil: null, huddleCenter: false, huddleAt: null, huddleInner: undefined, huddleMood: null,
     }));
-    // (you bowl, a seamer: the AI's field has a man in the deep where his lofted shots come down --
-    // CONFIG.field.aiBatting; to the spinner he stays in the ring. setSpinner moves him.)
-    this.deep = [];
-    if (!bowlerFields) for (const f of this.fielders) {
-      const m = cfg.field.aiBatting && cfg.field.aiBatting[f.name];
-      if (m) this.deep.push({ f, ring: { x: f.x, z: f.z, name: f.name }, deep: { x: m[0], z: m[1], name: m[2] || f.name } });
-    }
+    // The field set (fields.js), and which of its places each of the nine men (fielders 1 to 9) has.
+    this.fieldKey = 'standard'; this.powerplay = false; this.at = null;
     this.setSpinner(spinner);
     this.reset();
   }
 
+  // The keeper up at the stumps, and the slips with him, to a spinner; back to the quicks. (You bowl: to a quick
+  // the standard field's square leg goes back to deep midwicket, where the AI's lofted shots come down.)
   setSpinner(on) {
-    const k = this.fielders[0], s = this.fielders[1];
-    const back = this.cfg.keeper.standBack;
-    k.home.set(0, 0, on ? 0.75 : back);
-    s.home.set(on ? 0.9 : 1.5, 0, on ? 1.8 : back + 1.1);
-    for (let i = 0; i < this.deep.length; i++) {
-      const D = this.deep[i], f = D.f, at = on ? D.ring : D.deep;
-      if (f.home.x === at.x && f.home.z === at.z) continue;
-      f.home.set(at.x, 0, at.z); f.name = at.name;
-      if (!this.started) { f.pos.copy(f.home); f.state = 'set'; f.target = null; f.speed = 0; f.vel.set(0, 0, 0); }
-      else if (f.state === 'set') { f.state = 'return'; f.target = null; }
+    on = !!on;
+    if (this.keeperUp === on && this.at) return;
+    this.keeperUp = on;
+    this.sendTo(this.fielders[0], 0, on ? 0.75 : this.cfg.keeper.standBack);
+    this.placeField(false);
+  }
+  // Another field for the next ball (fields.js FIELDS), or the same one in or out of the powerplay.
+  // True if anybody has to move.
+  setField(key, { powerplay = false } = {}) {
+    if (key === this.fieldKey && powerplay === this.powerplay) return false;
+    this.fieldKey = key; this.powerplay = powerplay;
+    return this.placeField(true);
+  }
+  // Everyone to his place in it: on his feet between balls, like everyone returning to his mark (whoever is still
+  // busy with the last ball goes there after it); only before any ball has been bowled are they simply stood there.
+  // again: who has which place is decided afresh, for the shortest walks; else every man keeps his own.
+  placeField(again) {
+    const to = fieldAt(this.fieldKey, { spinner: this.keeperUp, powerplay: this.powerplay, you: !this.bowlerFields }), F = this.fielders;
+    if (!this.at || (again && !this.started)) this.at = to.map((_, i) => i);
+    else if (again) this.at = assign(F.slice(1, 1 + to.length).map((f) => f.pos), to);
+    let moved = false;
+    for (let i = 0; i < to.length; i++) {
+      const p = to[this.at[i]], f = F[1 + i];
+      f.name = p.name; f.close = p.close; f.cordon = p.cordon;
+      if (this.sendTo(f, p.x, p.z)) moved = true;
     }
-    // Between balls they go to the new position (up to the stumps for spin,
-    // back for pace) on their feet, like everyone else returning to his mark;
-    // only before any ball has been bowled are they simply stood there.
-    if (this.keeperUp !== !!on && this.hitT == null && !this.keeperHold) {
-      for (const f of [k, s]) {
-        if (!this.started) { f.pos.copy(f.home); f.state = 'set'; f.target = null; f.speed = 0; f.vel.set(0, 0, 0); }
-        else if (f.state === 'set') { f.state = 'return'; f.target = null; }
-      }
-    }
-    this.keeperUp = !!on;
+    return moved;
+  }
+  sendTo(f, x, z) {
+    if (f.home.x === x && f.home.z === z) return false;
+    f.home.set(x, 0, z);
+    if (!this.started) { f.pos.copy(f.home); f.state = 'set'; f.target = null; f.speed = 0; f.vel.set(0, 0, 0); f.face = f.yaw = this.restFace(f); }
+    else if (f.state === 'set' && (this.dead || this.hitT == null) && !this.keeperHold) { f.state = 'return'; f.target = null; }
+    return true;
   }
 
   reset() {
@@ -322,7 +327,7 @@ export class Fielding {
     this.outcome = null;
     this.fielded = false;
     this.caught = false;
-    this.boundary = null; this.boundaryAt = null;
+    this.boundary = null; this.boundaryAt = null; this.hitEnd = null;      // (hitEnd: where a hit was first fielded or caught, or went over the rope: { x, z })
     this.throw = null;
     this.ballOverride = null;
     this.message = '';
@@ -360,7 +365,7 @@ export class Fielding {
   // their marks instead of teleporting.
   newBall() {
     this.hitT = null; this.boundaryT = null; this.plan = null; this.outcome = null; this.fielded = false; this.caught = false;
-    this.boundary = null; this.boundaryAt = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false;
+    this.boundary = null; this.boundaryAt = null; this.hitEnd = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false;
     this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = false; this.fetchT0 = null;
     this.throwArrived = null;
     this.cover = { batting: null, bowling: null }; this.backer = null; this.overthrow = null; this.events = []; this.planT0 = null; this.lob = null; this.hitPending = null;
@@ -560,7 +565,7 @@ export class Fielding {
       // (the AI bowler still out fielding the last ball -- the next one asked for at once, before he was
       // back: he is in his own figure on his mark now, running in; his fielding figure is hidden, states())
       if (f.bowler && this.bowlerFields && f.out) { f.out = false; f.state = 'set'; f.target = null; f.action = null; f.leap = null; f.speed = 0; f.vel.set(0, 0, 0); continue; }
-      if (f.keeper || f.name === 'slip' || f.bowler || f.state !== 'set') continue;
+      if (f.keeper || f.close || f.bowler || f.state !== 'set') continue;
       const dx = 0 - f.home.x, dz = -1.0 - f.home.z;
       const d = hyp(dx, dz);
       const step = d > 45 ? 2.2 : 3.2;
@@ -604,7 +609,7 @@ export class Fielding {
     if (end) {
       let n = null, nd = Infinity;
       for (const f of this.fielders) {
-        if (f.state !== 'set' || f.keeper || (f.bowler && !this.bowlerFields) || (this.keeperUp && f === this.fielders[1])) continue;
+        if (f.state !== 'set' || f.keeper || (f.bowler && !this.bowlerFields) || (this.keeperUp && f.cordon)) continue;
         const d = hyp(end.x - f.home.x, end.z - f.home.z);
         if (d < nd) { nd = d; n = f; }
       }
@@ -636,20 +641,20 @@ export class Fielding {
       if (f.bowler && !this.bowlerFields) continue;
       if (byes && f.keeper && !ground) continue;
       if (f === exclude || f.playerControlled) continue;
-      const react = (f.keeper || f.name === 'slip' ? F.keeperReaction : F.fielderReaction) + (byes && !ground ? 0.25 : 0) + (f.state === 'backstop' ? -0.15 : extra);
+      const react = (f.keeper || f.close ? F.keeperReaction : F.fielderReaction) + (byes && !ground ? 0.25 : 0) + (f.state === 'backstop' ? -0.15 : extra);
       for (let si = 0; si < samples.length; si++) {
         const s = samples[si];
         if (s.t > boundaryT) break;
         const airborne = !byes && !ground && s.bouncesSinceBat === 0;
         const reachable = airborne ? s.y <= F.catchHeightMax && s.y >= 0.05 : s.y <= 1.2;
         if (!reachable) continue;
-        // (a keeper standing up, and the slip beside him, stay at the stumps for a ball pushed into the
+        // (a keeper standing up, and the slips beside him, stay at the stumps for a ball pushed into the
         // ring: the dab at their feet and the edge are theirs, the push into the gap is the ring's to
         // field -- and a single)
-        if (this.keeperUp && (f.keeper || fi === 1) && !ground && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) break;
-        // (nor, standing back, does he or his slip go for a catch out in front of the wicket -- a leading
+        if (this.keeperUp && (f.keeper || f.cordon) && !ground && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) break;
+        // (nor, standing back, does he or a slip go for a catch out in front of the wicket -- a leading
         // edge ballooning into the ring is the ring's: square and behind, it can be his)
-        if ((f.keeper || fi === 1) && airborne && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;
+        if ((f.keeper || f.cordon) && airborne && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;
         const d = hyp(s.x - f.pos.x, s.z - f.pos.z);
         const reach = airborne ? F.diveReach : F.reach;
         const need = this.runTime(Math.max(0, d - reach), react);
@@ -706,7 +711,7 @@ export class Fielding {
     if (s.y < 0.3 || s.y > this.cfg.field.catchHeightMax) return null;
     const ux = hv > 0.5 ? s.vx / hv : 0, uz = hv > 0.5 ? s.vz / hv : 0;
     const sx = s.x + ux * STAND_BACK, sz = s.z + uz * STAND_BACK;
-    if (hyp(sx, sz) > this.cfg.field.boundaryRadius - 0.6) return null;
+    if (groundDistance(sx, sz) > this.cfg.field.boundaryRadius - 0.6) return null;
     // (facing back up its line: the way it comes from)
     const face = hv > 0.5 ? Math.atan2(-ux, -uz) : Math.atan2(-sx, -sz);
     return { t: s.t, x: s.x, y: s.y, z: s.z, sx, sz, face };
@@ -911,7 +916,7 @@ export class Fielding {
       return;
     }
     this.boundary = e.onFull && !this.byes ? 6 : 4;
-    if (e.pos) this.boundaryAt = { x: e.pos.x, z: e.pos.z };       // (where it went over: the nearest men turn to watch it, reactBoundary)
+    if (e.pos) this.boundaryAt = this.hitEnd = { x: e.pos.x, z: e.pos.z };       // (where it went over: the nearest men turn to watch it, reactBoundary)
     this.outcome = { kind: 'boundary', runs: this.boundary };
     this.message = this.boundary === 6 ? 'SIX' : 'FOUR';
   }
@@ -1135,7 +1140,7 @@ export class Fielding {
         maxV = d > 14 ? F.fielderSpeed : d > 5 ? 4.6 : 3.4;
         if (this.hurry > 0) maxV = Math.max(maxV, Math.min(F.fielderSpeed, d / Math.max(0.4, this.hurry - 0.6)));
       }
-      const react = f.keeper || f.name === 'slip' ? F.keeperReaction : F.fielderReaction;
+      const react = f.keeper || f.close ? F.keeperReaction : F.fielderReaction;
       const moving = this.hitT == null || t - this.hitT > react || f.state === 'return' || f.state === 'gather';
       if (d > ARRIVE && moving) {
         // Round the player, the umpires, the batters, the stumps and the other fielders.
@@ -1258,6 +1263,7 @@ export class Fielding {
           if (success) {
             this.caught = true;
             this.fielded = true;
+            this.hitEnd = { x: ball.pos.x, z: ball.pos.z };
             this.outcome = { kind: 'caught', by: pretty(f.name) };
             this.message = `Caught by ${pretty(f.name)}`;
             this.ballOverride = { pos: new Vec3(f.pos.x, 1.2, f.pos.z), holder: i };
@@ -1348,7 +1354,7 @@ export class Fielding {
     let p = this.catchSkill;
     p *= 1 - 0.35 * clamp((sp - 18) / 25, 0, 1);         // hard-hit chances
     p *= dist > this.cfg.field.reach ? 0.65 : 1;           // diving
-    if (f.keeper || f.name === 'slip') p = Math.min(0.97, p * 1.1);
+    if (f.keeper || f.close) p = Math.min(0.97, p * 1.1);
     if (plan && plan.fi === this.fielders.indexOf(f) && plan.slack < 0.15 && dist > this.cfg.field.reach) p *= 0.85;
     return this.rng() < p;
   }
@@ -1356,6 +1362,7 @@ export class Fielding {
   gather(f, ball, t, world) {
     const F = this.cfg.field;
     this.fielded = true;
+    if (!this.hitEnd) this.hitEnd = { x: ball.pos.x, z: ball.pos.z };
     f.state = 'throwing';          // (he pulls up over the ball: update() brakes him)
     f.runIn = null; f.coverEnd = null; f.backEnd = null;
     if (this.cover.batting === f) this.cover.batting = null;
@@ -1682,6 +1689,7 @@ export class Fielding {
   // The player (as a fielder) took / dropped the catch.
   playerCaught(f) {
     this.caught = true; this.fielded = true;
+    this.hitEnd = { x: f.pos.x, z: f.pos.z };
     this.outcome = { kind: 'caught', by: 'you' };
     this.message = 'Caught!';
     f.playerControlled = false;
@@ -1789,7 +1797,7 @@ export class Fielding {
       s.x = f.pos.x; s.z = f.pos.z; s.face = f.yaw; s.speed = f.speed;
       s.hidden = f.bowler && (!this.bowlerFields || !f.out);      // (out: the fielding figure is standing in for the AI bowler's own)
       s.state = f.state; s.action = f.action; s.leap = f.leap;
-      s.crouch = f.state === 'set' && (f.keeper || f.name === 'slip');
+      s.crouch = f.state === 'set' && (f.keeper || f.close);
       // over the stumps, waiting for the throw: gloves up, a little crouched
       s.await = f.state === 'stumps' && !!f.target && distLT(f.pos.x - f.target.x, f.pos.z - f.target.z, 0.5) && !this.dead;
       s.armsUp = f.state === 'celebrate';

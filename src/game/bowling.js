@@ -18,6 +18,7 @@ import { isWide, shouldAppeal, heldBallAlpha, strikerHeights, isShortPitched, Bo
 import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
 import { Innings, runsText, shotAngle, firstInningsAggression } from './scoring.js';
+import { FIELDS, YOUR_FIELDS, inPowerplay } from './fields.js';
 import { batProfile, SQUADS } from './squad.js';
 import { playerBowler, seamFromWrist, stepDelivery, deliveryInfo, PLAYER_BOWLER_ORDER, autoPaceKmh } from './bowlerTypes.js';
 import { RunUp } from './runup.js';
@@ -58,6 +59,7 @@ export class BowlingSession {
     this.noBall = false; this.freeHit = false; this.stumpAt = 0;
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
     this.keeperUp = false;           // the keeper stands up to the spinners
+    this.fieldKey = 'standard';      // the field you have set (fields.js), kept until you change it
     this.seamYaw = 0;                // how far the wrist has been turned since gripping the ball (rad)
     this.pick = null;                // the delivery picked with A / B (null = the stock ball)
     this.run = null;                 // the run-up (see runup.js), made at your mark
@@ -97,6 +99,26 @@ export class BowlingSession {
     this.updateHud();
     return true;
   }
+  // Your field, from the next ball on: the men go to it while you are at your mark (X, the bowler page), two of them
+  // back at the most while the powerplay lasts. True if the powerplay has just begun or ended.
+  setField(key = this.fieldKey) {
+    if (!this.field) return false;
+    this.fieldKey = key;
+    const on = inPowerplay(this.innings), was = this.field.logic.powerplay;
+    this.field.setField(key, { powerplay: on });
+    return on !== was;
+  }
+  // X at your mark: the next of your fields.
+  stepField(dir = 1) {
+    const g = this.game, n = YOUR_FIELDS.length;
+    if (!this.field) return;
+    this.setField(YOUR_FIELDS[(YOUR_FIELDS.indexOf(this.fieldKey) + dir + n) % n]);
+    const F = FIELDS[this.fieldKey];
+    g.input.left.pulse(0.15, 15); g.sfx.ui(); g.ui.wakeCards();
+    g.ui.prompt(`Field: ${F.label}\n${F.tip}`, 2, '#cfe3f5');
+    g.ui.setHud({ last: this.howTo() });
+  }
+
   // The bowler page (opening a menu pauses play).
   chooseBowler() { this.game.ui.openMenu('bowler'); }
   stepPick(dir) {
@@ -254,6 +276,7 @@ export class BowlingSession {
     if (this.field) this.field.enter();
     this.keeperUp = this.bowler.spinner;
     if (this.field) this.field.setSpinner(this.keeperUp);
+    this.setField();
     if (this.innings) { g.say('toss', { choice: 'bowl' }); g.say('innings', { chase: this.innings.target != null }); }
     // By feel there is no delivery card: show the old hints.
     if (g.settings.bowlByFeel) g.coach('bowl', this.bowler.spinner ? [HINTS.bowl] : [HINTS.bowl, HINTS.outswing, HINTS.inswing], 8);
@@ -290,14 +313,16 @@ export class BowlingSession {
     if (g.settings.bowlByFeel) {
       return g.input.xr
         ? (this.bowler.spinner ? 'Roll the wrist at release · back of the hand = the wrong \'un' : 'Turn the wrist before you bowl (or A/B) = swing · roll at release = cutter · back of hand = slower')
-        : 'Mouse: hold, sweep down, release · B auto-bowl · Q/E wrist roll (+F back of hand) · Z/X swing · 1–4 bowler';
+        : 'Mouse: hold, sweep down, release · B auto-bowl · Q/E wrist roll (+H back of hand) · Z/X swing · 1–4 bowler';
     }
+    if (this.field) { const F = FIELDS[this.fieldKey]; return `Field: ${F.label} · ${F.tip}`; }      // (how to bowl it is on the delivery card)
     return g.input.xr
       ? `${run ? 'Hold GRIP to run in · ' : ''}hold TRIGGER, bowl overarm, let go · A / B: delivery`
       : `${run ? 'Hold R to run in · ' : ''}mouse: hold, sweep down, release · Z / X: delivery · B: auto-bowl`;
   }
 
   footer() {
+    if (this.field) return this.game.input.xr ? 'Sticks: aim, look · A/B: delivery · X: field · B: appeal · A: review · Y: menu' : 'Arrows: aim · R: run in · Z/X: delivery · F: field · B: auto-bowl · Esc: menu';
     return this.game.input.xr ? 'L / R stick: aim / look · A/B: delivery · B appeal · A review · Y: menu' : 'Arrows: aim · R: run in · Z/X: delivery · B: auto-bowl · 1–4: bowler · Esc: menu';
   }
 
@@ -334,6 +359,7 @@ export class BowlingSession {
         else g.ui.prompt(`${this.bowler.label}: roll the wrist at release`, 1.5, '#cfe3f5');
       }
       if (!input.xr) PLAYER_BOWLER_ORDER.forEach((k, i) => { if (D.took('Digit' + (i + 1))) this.setBowler(k); });
+      if ((input.xr ? L.buttons.a.down : D.took('KeyF')) && !this.runStarted()) this.stepField();
       if (R.buttons.trigger.down) {
         this.holding = true; this.seamYaw = 0; this.seamShown = 0; g.sfx.ui();
         if (!this.run.enabled) this.startedRunning();
@@ -410,7 +436,7 @@ export class BowlingSession {
     const roll = (D.held('KeyQ') ? 1 : 0) - (D.held('KeyE') ? 1 : 0);
     const w = new Vec3(Math.sin(az), 0, Math.cos(az)).scale(roll * 30);
     const dirv = new Vec3(Math.sin(az), 0, Math.cos(az));
-    this.bowl({ releasePos: rel, handVel: v, handAngVel: w, palmDir: D.held('KeyF') ? dirv.scale(-1) : dirv });
+    this.bowl({ releasePos: rel, handVel: v, handAngVel: w, palmDir: D.held('KeyH') ? dirv.scale(-1) : dirv });
   }
 
   neutralElev() { return typeof this.game.settings.bowlNeutralElevDeg === 'number' ? this.game.settings.bowlNeutralElevDeg : null; }
@@ -464,7 +490,7 @@ export class BowlingSession {
     const prof = card && card.onStrike ? batProfile(card.onStrike.position, SQUADS.away.team) : null;
     g.aiBatter.setProfile(diff, prof);
     g.aiBatter.aggression = clamp(this.aggressionNow() + (prof ? prof.aggr : 0) + (this.freeHit ? 0.4 : 0), 0.05, 1);
-    const plan = g.aiBatter.planDelivery(g.world.ball.clone(), g.world.time, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1) });
+    const plan = g.aiBatter.planDelivery(g.world.ball.clone(), g.world.time, g.rng, { charge: (CONFIG.ai.charge[diff] ?? 0.4) * (prof ? prof.charge : 1) * (this.freeHit ? 1.3 : 1), men: this.field ? this.field.read() : null });
     const sp = setUpCall(plan);
     if (sp) { if (sp.say) g.say(sp.say); g.ui.prompt(sp.text, 1.2, '#ffd34d'); }
     if (this.field) { if (!this.field.delivering) this.field.beginDelivery(); this.field.released(); }
@@ -794,6 +820,7 @@ export class BowlingSession {
       big = `NOT OUT — ${this.noBall ? 'no-ball' : 'free hit'}`; color = '#ffb347'; outcome.wicket = null;
     }
     // Everyone starts for where the next ball needs him (src/render/crew.js, Fielding.ballDead).
+    if (this.field) this.field.mapHit(this.hit ? { runs: outcome.boundary || outcome.runs, out: outcome.wicket === 'caught' } : null);
     if (this.field) this.field.ballDead({ wicket: outcome.wicket, who: res.who });
     this.waitPeople = 0;
     // Byes: runs off a ball that was not hit are extras.
@@ -844,6 +871,7 @@ export class BowlingSession {
     g.ui.setHud({ big, bigColor: color });
     if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     this.updateHud();
+    if (this.setField()) g.ui.setHud({ detail: 'Powerplay over: five men can go back' });
     if (g.bowlCalibPending && this.calibSamples.length >= g.bowlCalibPending) this.finishReleaseCalibration();
   }
 

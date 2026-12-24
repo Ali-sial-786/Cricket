@@ -39,7 +39,8 @@ const PLAYER_PAD = { halfX: 0.15, front: 0, back: 0.36, top: 0.7, dx: -0.07 };  
 // from its ankle, a pad's width either way along the pitch, to past the knee (which bends toward the off side).
 const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
-import { Innings, runsText, shotAngle } from './scoring.js';
+import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
+import { Captain, inPowerplay } from './fields.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3(), _padAt = new THREE.Vector3();
@@ -113,6 +114,7 @@ export class BattingSession {
     this.bowler = bowler;          // 'machine' | 'ai'
     this.field = fielders;         // FieldController or null
     this.aiBowler = aiBowler;
+    this.captain = innings && aiBowler && fielders ? new Captain(game.settings.difficulty) : null;     // (the other side's: his field for every ball)
     this.bowlerFig = null;
     this.onDone = onDone;
     this.isBowling = false;
@@ -152,6 +154,7 @@ export class BattingSession {
     g.nonStrikerView.reset();
     g.umpires.place(false);
     g.umpires.show(!!this.field);
+    this.captainSets();
     if (this.field) this.field.enter();
     this.resetEnds();
     this.updateHud();
@@ -392,6 +395,7 @@ export class BattingSession {
       lines.push(`${next.bowler} — ${next.bowlerLabel}`);
       g.say('over', { style: next.spinner ? 'SPIN' : next.bowlerType === 'swing' ? 'SWING' : 'FAST', balls: this.innings ? this.innings.ballsLeft : 6 });
     }
+    if (this.fieldNews) { lines.push(this.fieldNews); this.fieldNews = null; }
     if (freeHit) { lines.push('FREE HIT — you can only be run out'); g.umpires.signal('freehit', g.clock); }
     if (this.aiBowler) g.ui.setHud({ sub: this.aiBowler.describe(next) });
     if (!lines.length) return false;
@@ -428,6 +432,17 @@ export class BattingSession {
     this.timer = this.autoNext() ? hold : 0;
     if (!this.announced) this.announce(SKIP_ANNOUNCE);
     return 'next';
+  }
+
+  // The other captain's field for the next ball, decided the moment this one is dead: his men walk straight to it.
+  captainSets() {
+    const inn = this.innings, C = this.captain, B = this.aiBowler;
+    if (!C || inn.complete) return;
+    if (inn.ballsLimit) B.setOvers(Math.ceil(inn.ballsLimit / 6));
+    const key = C.decide(inn, B.bowlerForOver(Math.floor(inn.legal / 6)), wagonShots(inn.log));
+    const pp = inPowerplay(inn), was = this.field.logic.powerplay;
+    if (pp !== was) this.fieldNews = pp ? 'Powerplay: only two men back' : 'Powerplay over: five men can go back';      // (told before the next ball: announce)
+    this.field.setField(key, { powerplay: pp, note: C.why || (was && !pp ? 'powerplay over' : '') });
   }
 
   // Decide the next delivery and tell everyone where it needs them (they walk there).
@@ -924,6 +939,7 @@ export class BattingSession {
       big = `NOT OUT — ${this.noBall ? 'no-ball' : 'free hit'}!`; color = '#7dff8a'; outcome.wicket = null;
     }
     // Everyone starts for where the next ball needs him (src/render/crew.js, Fielding.ballDead).
+    if (this.field) this.field.mapHit(this.hit ? { runs: outcome.boundary || outcome.runs, out: outcome.wicket === 'caught' } : null);
     if (this.field) this.field.ballDead({ wicket: outcome.wicket, who: res.who });
     this.waitField = 0;
     // Byes: runs off a ball that was not hit go down as extras, not to you.
@@ -971,6 +987,7 @@ export class BattingSession {
       g.commentary.situation = { runs: inn.runs, wickets: inn.wickets, balls: inn.legal, ballsLimit: inn.ballsLimit, target: inn.target, wicketsLimit: inn.wicketsLimit, partnershipRuns: this.partnership, dotsInRow: this.dots, battingIsPlayer: true };
       if (!this.hit && !outcome.wicket) g.say('swing', { result: res.kind === 'beaten' && !res.padded ? 'miss' : 'leave' });
       g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone });
+      this.captainSets();
       g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;

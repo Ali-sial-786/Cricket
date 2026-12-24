@@ -17,6 +17,8 @@ import { SQUADS } from '../game/squad.js';
 import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
 import { TEAMS as SIDES } from '../game/teams.js';
+import { FieldMap } from './fieldMap.js';
+import { FIELDS, YOUR_FIELDS } from '../game/fields.js';
 import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -97,6 +99,7 @@ export class UI {
     // HUD (world-locked, beside the pitch): the score bug.
     this.hud = new CanvasPanel({ width: 1.3, height: 1.05, ppm: 600, name: 'hud', bg: 'rgba(9,15,27,0.95)', interactive: false });
     this.scene.add(this.hud.mesh);
+    this.fieldMap = new FieldMap(this.scene);      // (under it: where the fielders stand)
     this.hudData = { title: 'Crease VR', score: '', sub: '', players: '', drs: '', last: '', big: '', bigColor: '#ffd34d', detail: '', footer: '' };
 
     // Big stadium scoreboard: an opaque LED face, mipmapped (it is seen from
@@ -241,6 +244,8 @@ export class UI {
     P.set(this.hintList.map((h, i) => ({ type: 'custom', draw: (g) => drawHintCard(g, x0 + i * (cw + gap), 6, cw, ch, h, desktop) })), '');
   }
   clearHints() { this.hintUntil = 0; }
+  // The cards at your bowling mark up at full strength for a moment (markFade): something on them has changed.
+  wakeCards() { this.cardWakeUntil = this.clock + MARK_WAKE; }
 
   // The bowling delivery card (null hides it). See BowlingSession.updateCard().
   setBowlCard(d) {
@@ -372,6 +377,7 @@ export class UI {
   // oz: the bowling run-up offset (the board comes with you to your mark).
   setHudPose(end, oz = 0) {
     const m = this.hud.mesh;
+    this.fieldMap.place(end, oz);
     // Scaled up so the smallest text (HUD_MIN, 38 px) is a 16 px cap in the headset where the panel
     // sits in your view (REVIEW13 #13); its bottom edge where it was. Its centre ~23-24 degrees off the
     // line you look down (was ~32): with a straight-ahead gaze all of it sits inside both eyes' views
@@ -792,8 +798,10 @@ export class UI {
       const ses = g.session, cur = s.bowlerType;
       const chosen = this.pendingPick ? this.pendingPick.key : cur;
       const canChange = !ses || !ses.canChangeBowler || ses.canChangeBowler();
-      header('Choose your bowler', 'ball');
-      const cw = (CW - 16) / 2, chh = 196, y0 = 116;
+      // (a match: your field too, in a row under the bowlers -- picking the bowler closes the page)
+      const field = !!(ses && ses.isBowling && ses.field && ses.setField);
+      header(field ? 'Your bowler and field' : 'Choose your bowler', 'ball');
+      const cw = (CW - 16) / 2, chh = field ? 172 : 196, y0 = field ? 110 : 116;
       PLAYER_BOWLER_ORDER.forEach((k, i) => {
         const b = PLAYER_BOWLERS[k], r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen;
         const ru = CONFIG.bowling.runUp[k], tw = r.w - 44;
@@ -806,14 +814,22 @@ export class UI {
           if (here) drawIcon(c, 'check', r.x + r.w - 40, r.y + 46, 40, '#ffffff', { weight: 3.2 });
         });
         label(r.x + 82, r.y + 46, b.label, { size: 40, bold: true, weight: 900, color: here ? '#ffffff' : C.text, maxW: tw - 120 });
-        label(r.x + 24, r.y + 98, `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : C.accentHi, maxW: tw });
+        label(r.x + 24, r.y + (field ? 90 : 98), `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : C.accentHi, maxW: tw });
         const names = b.deliveryList.map((d) => d.label);
         const lines = names.length > 4 ? [names.slice(0, 3).join(' · '), names.slice(3).join(' · ')] : [names.slice(0, 2).join(' · '), names.slice(2).join(' · ')];
-        label(r.x + 24, r.y + 138, lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : C.text2, maxW: tw, maxH: r.h - 138 + 6 });
+        label(r.x + 24, r.y + (field ? 124 : 138), lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : C.text2, maxW: tw, maxH: field ? 56 : r.h - 138 + 6 });
       });
+      if (field) {
+        const fy = y0 + 2 * chh + 16 + 14, lw = 84, n = YOUR_FIELDS.length, fw = (CW - lw - 8 * (n - 1)) / n;
+        label(M, fy + 29, 'Field', { size: 27, bold: true, weight: 900, color: C.text });
+        YOUR_FIELDS.forEach((k, i) => btn('fld-' + k, { x: M + lw + i * (fw + 8), y: fy, w: fw, h: 58 }, FIELDS[k].label, () => { ses.setField(k); this.refresh(); }, { active: ses.fieldKey === k, size: 25 }));
+      }
+      const pp = field && ses.field.logic.powerplay;
       const note = !canChange ? 'You can change bowler at the start of the next over'
-        : ses && ses.innings ? 'Pick for this over · your mark is behind you' : 'Pick a bowler · change any time from the menu';
-      label(PW / 2, PH - 50, note, { align: 'center', size: 27, color: canChange ? C.text2 : C.warn, maxW: PW - 60 });
+        : pp ? 'Powerplay: only two men back · pick your bowler to start the over'
+          : field ? `${FIELDS[ses.fieldKey].tip[0].toUpperCase()}${FIELDS[ses.fieldKey].tip.slice(1)} · pick your bowler to start the over`
+            : ses && ses.innings ? 'Pick for this over · your mark is behind you' : 'Pick a bowler · change any time from the menu';
+      label(PW / 2, PH - (field ? 38 : 50), note, { align: 'center', size: field ? 25 : 27, color: canChange ? (pp ? C.accentHi : C.text2) : C.warn, maxW: PW - 60 });
       P.set(W, '');
     } else if (this.page === 'result') {
       const r = g.resultInfo || { title: 'Done', lines: [] };
@@ -1022,7 +1038,7 @@ export class UI {
         // down the pitch: the head's yaw near the line to the batter (at the origin), its pitch near level
         const tx = -eye.x, tz = -eye.z, th = Math.hypot(tx, tz) || 1, fh = Math.hypot(f.x, f.z) || 1;
         const down = (f.x * tx + f.z * tz) / (fh * th) > Math.cos(MARK_YAW * DEG) && Math.abs(f.y) < Math.sin(MARK_PITCH * DEG);
-        if (down && !this.markLooked(this.card, f, eye, g.input) && !this.markLooked(this.hud, f, eye, g.input)) target = MARK_DIM;
+        if (down && !this.markLooked(this.card, f, eye, g.input) && !this.markLooked(this.hud, f, eye, g.input) && !this.markLooked(this.fieldMap.panel, f, eye, g.input)) target = MARK_DIM;
       }
     }
     // (eased toward the target; snaps to full away from the mark)
@@ -1056,6 +1072,7 @@ export class UI {
     this.hud.mesh.visible = this.hudOn && !this.quiet && !replay && !this.menuOpen;   // (not behind a menu or the result card)
     this.markFade(this.game.realDt || 0.016);
     this.hud.update();
+    this.fieldMap.update(this.hud.mesh.visible, this.markAlpha, !!g.input.xr);
     // The screen: a sting ends, a replay starts or ends: one redraw each.
     if (this.boardSting && this.clock >= this.boardSting.until) { this.boardSting = null; this.drawBoard(); }
     if (this.boardOver && this.clock >= this.boardOver.until) { this.boardOver = null; this.drawBoard(); }

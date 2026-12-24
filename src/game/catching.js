@@ -111,8 +111,8 @@ export function overShoulder(s, from, C = CONFIG.catching) {
 export function planFrom(L, F = CONFIG.field) {
   const p = L.plan, f = p ? L.fielders[p.fi] : null;
   if (!f) return { planT: null, from: null, react: 0, up: false };
-  const close = f.keeper || p.fi === 1;
-  return { planT: p.t, from: { x: f.pos.x, z: f.pos.z }, react: f.keeper || f.name === 'slip' ? F.keeperReaction : F.fielderReaction, up: !!(L.keeperUp && close) };
+  const close = f.keeper || f.cordon;
+  return { planT: p.t, from: { x: f.pos.x, z: f.pos.z }, react: f.keeper || f.close ? F.keeperReaction : F.fielderReaction, up: !!(L.keeperUp && close) };
 }
 
 // A fair chance (every one you are given):

@@ -14,6 +14,9 @@ import { Vec3, clamp, smoothstep as sstep, hypot2, hypot3 } from '../physics/mat
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { HINTS } from '../ui/controllerHint.js';
+import { FIELDS } from './fields.js';
+import { FieldRead } from './gaps.js';
+import { SQUADS } from './squad.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
@@ -115,10 +118,12 @@ export class FieldController {
     this.logic.runs = g.runs;
     g.fieldView.update(0, this.logic.states(), { t: g.simTime, ball: null, delivering: false });
     this.clearRunners();
+    this.mapField();
   }
   exit() {
     const g = this.game;
     g.fieldView.show(false);
+    g.ui.fieldMap.hide();
     g.ballOverride = null;
     this.endCatchView(true);
     this.clearRunners();
@@ -226,7 +231,37 @@ export class FieldController {
   beginDelivery() { this.delivering = true; this.logic.walkIn(); }
   released() { this.logic.onRelease(); }
   endDelivery() { this.delivering = false; }
-  setSpinner(on) { this.logic.setSpinner(on); }
+  setSpinner(on) {
+    if (this.logic.keeperUp === !!on) return;
+    this.logic.setSpinner(on);
+    if (this.mapped) this.mapField(this.mapped);
+  }
+  // Another field (fields.js FIELDS) from the next ball on: everyone walks to it. o: { powerplay, note } (note: the
+  // line under the map, why he has set it).
+  setField(key, o = {}) {
+    const from = this.homes(), moved = this.logic.setField(key, o);
+    this.note = o.note || '';
+    if (this.mapped) this.mapField(this.logic.started ? from : null);       // (before the first ball they are simply stood there)
+    return moved;
+  }
+  // Where everyone stands for the next ball, on the map beside the pitch (ui/fieldMap.js). from: where they stood till now.
+  homes() { return this.logic.fielders.map((f) => ({ x: f.home.x, z: f.home.z })); }
+  // The field as the batter you bowl to reads it (gaps.js), kept for as long as it stands.
+  read() {
+    const L = this.logic, key = `${L.fieldKey} ${L.powerplay} ${L.keeperUp}`;
+    if (!this.seen || this.seen.key !== key) this.seen = Object.assign(new FieldRead(L.fielders), { key });
+    return this.seen;
+  }
+  mapField(from = null) {
+    const L = this.logic, F = FIELDS[L.fieldKey];
+    this.mapped = from || this.homes();
+    this.game.ui.fieldMap.set({
+      label: F.label, powerplay: L.powerplay, note: this.note || '', button: this.playerBatting ? null : this.game.input.xr ? 'X' : 'F', you: this.playerBatting ? 'bat' : 'bowl', team: (this.playerBatting ? SQUADS.away : SQUADS.home).team,
+      men: L.fielders.map((f, i) => ({ x: f.home.x, z: f.home.z, keeper: f.keeper, bowler: f.bowler, from: from && !f.keeper && !f.bowler && hypot2(from[i].x - f.home.x, from[i].z - f.home.z) > 3 ? from[i] : null })),
+    });
+  }
+  // ...and where the last ball was hit to (the runs off it; out: caught), or null: it was not hit.
+  mapHit(hit) { const e = this.logic.hitEnd; this.game.ui.fieldMap.shot(hit && e ? { x: e.x, z: e.z, runs: hit.runs, out: hit.out } : null); }
   // The keeper goes for the wicket (bails off, or a throw at the stumps from
   // where he stands back). Returns when it will be broken (or the throw gets there).
   keeperAttack(t) { return this.logic.keeperAttack(t, this.game.rng, CONFIG.keeper.shyHit[this.game.settings.difficulty] ?? 0.5); }

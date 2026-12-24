@@ -198,7 +198,7 @@ export class Game {
     this.xrMode = null;              // null | 'vr' | 'ar'
     this.mr = false;
     this.xrSupported = { vr: false, ar: false };
-    this.desktopView = 0;
+    this.desktopView = 0; this.desktopViews = {};       // (the camera on a monitor; what each end's was: setEnd)
     this.resultInfo = null;
     this.stats = { frames: 0, fpsAccum: 0, fps: 0 };
     this.actions = makeActions(this);
@@ -415,8 +415,9 @@ export class Game {
     } else {
       if (this.camRig.position.lengthSq() > 0) this.camRig.position.set(0, 0, 0);
       if (this.settings.view !== this._lastView) {
-        // On a monitor the setting picks the matching camera (C still cycles).
-        this.desktopView = this.settings.view === 'behind' ? (this.end === 'bowling' ? 3 : 0) : this.end === 'bowling' ? 0 : 1;
+        // On a monitor the setting picks each end's camera (C still cycles the one you are at).
+        this.desktopViews = {};
+        this.desktopView = this.deskViewFor(this.end);
         this.placeDesktopCamera();
       }
     }
@@ -451,7 +452,11 @@ export class Game {
   }
 
   // ------------------------------------------------------------- rig / ends
+  deskViewFor(end) { return this.settings.view === 'behind' ? (end === 'bowling' ? 3 : 0) : end === 'bowling' ? 0 : 1; }
+
   setEnd(end) {
+    // (a monitor's camera is each end's own: the other end's number is another view)
+    if (end !== this.end) { const V = this.desktopViews; V[this.end] = this.desktopView; this.desktopView = V[end] ?? this.deskViewFor(end); }
     this.end = end;
     this.ui.setHudPose(this.mr && end !== 'bowling' ? 'mr' : end);
     if (this.mr) {
