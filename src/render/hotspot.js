@@ -83,7 +83,7 @@ export function hotspotCaption(marks, dims = batDims()) {
     const where = bat.where === 'glove' || bat.where === 'handle' || vb > 1 ? '' : ` · ${cm} cm FROM THE TOE`;
     return `MARK ${what}${where}${pad ? ' · AND ON THE PAD' : ''}`;
   }
-  if (pad) return `NO MARK ON THE BAT · MARK ON THE ${pad.on === 'body' ? 'THIGH PAD' : 'PAD'}`;
+  if (pad) return `NO MARK ON THE BAT · MARK ON THE ${pad.on === 'body' ? pad.label || 'THIGH PAD' : 'PAD'}`;
   return 'NO MARK ON THE BAT OR PAD';
 }
 

@@ -143,3 +143,12 @@ test('openers who have not faced yet are on the card (not out)', () => {
   const bats = parseBatters(c.lines());
   assert.deepEqual(bats.map((b) => `${b.name}${b.notOut ? '*' : ''}${b.balls}`), ['A1', 'B*0', 'C*0']);
 });
+
+test('leg byes stand beside the byes among the extras; a ball faced, nothing against the bowler', () => {
+  const c = new Scorecard(['A. One', 'B. Two', 'C. Three']); c.setBowler('X. Y');
+  const inn = new Innings({ balls: 12, wickets: 2, card: c });
+  for (const b of [{ runs: 1, byes: true, legBye: true }, { runs: 2, byes: true }, { runs: 4, boundary: 0, byes: true, legBye: true }, { runs: 1 }]) inn.record(b);
+  assert.deepEqual(c.extras, { wides: 0, noBalls: 0, byes: 2, legByes: 5 });
+  assert.equal(c.extrasTotal(), 7); assert.equal(c.total(), inn.runs); assert.equal(c.extrasList(), 'b 2, lb 5, w 0, nb 0');
+  assert.equal(c.bowler.runs, 1);
+});

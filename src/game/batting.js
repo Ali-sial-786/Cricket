@@ -17,7 +17,9 @@ import { PITCH, lengthName, lineName, groundDistance, battingPoppingZ } from '..
 import { machineDelivery } from '../physics/bowlingMachine.js';
 import { predict, crossingAtZ } from '../physics/trajectory.js';
 import { BallState } from '../physics/ball.js';
-import { LbwFlow, padHit, deflectOffPad } from './lbwFlow.js';
+import { LbwFlow } from './lbwFlow.js';
+import { Seen, meets, strikes, judge, edgeOnto, shapeNow, pathTo, BLOWS } from './struck.js';
+import { SAID } from './bodyHit.js';
 import { isWide, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
 import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
@@ -35,10 +37,6 @@ const UNHIT_DEAD = 6;           // s of game time after the release: a ball nobo
 const ATTACK_DEAD = 2.5;         // s after the keeper's attack was due: dead ball, whatever became of it
 const PAD_GO = 0.6;              // m behind your eyes the bat still gets its go at a ball that has met your pads
 const PAD_BAT_NEAR = 1.0;        // m: a bat further than this from that ball is not playing at it (the pad at once)
-const PLAYER_PAD = { halfX: 0.15, front: 0, back: 0.36, top: 0.7, dx: -0.07 };   // (on a monitor, no figure under you: m from your stance)
-// In the headset your pads are the legs you see when you look down (pads()): each
-// from its ankle, a pad's width either way along the pitch, to past the knee (which bends toward the off side).
-const LEG_PAD = { halfX: 0.1, front: 0.12, back: 0.1, top: 0.7, dx: 0.02 };
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
@@ -47,8 +45,19 @@ import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
-const _hand = new THREE.Vector3(), _padAt = new THREE.Vector3();
+const _hand = new THREE.Vector3();
 const STANCE = { x: -0.4, z: -1.05 };
+// A monitor's batter and a short ball you do not play at (stepAway); times in s, lengths in m:
+const AWAY = {
+  from: 0.34, to: 0.12,             // he goes this long before the ball is at him, and stays down this long after
+  in: 0.2, out: 0.5,                // how long going takes him, and coming back up
+  body: 0.26, front: 0.15,          // his middle from where his feet are: across, and toward the ball
+  wide: 0.36,                       // a ball further than this to the side of it is let go by
+  ribs: 1.0, chest: 1.26, over: 1.95,          // he sways from a ball above his ribs, ducks one above his chest; over: it clears him anyway
+  under: (y) => clamp(1.98 - y, 0.45, 0.68),   // how far he goes down for a ball at height y
+  lean: 0.24,                       // how far he sways
+  swing: 3,                         // rad/s: a bat this quick is a shot at it
+};
 const ANNOUNCE = 1.8;            // s a new bowler's card / a free hit is up before the bowler sets off
 const SKIP_ANNOUNCE = 1.0;       // ... after a skip to the next ball (skipToNext)
 // Between balls the bowler waits for everyone to be in place: after
@@ -100,7 +109,7 @@ export function runControls(input, off) {
 // the machine counts down) rather than in the frame the ball leaves the hand: the ball exactly as
 // world.launch will set it up (BallState.reset, then the delivery's position, velocity, spin, swing,
 // seam), and predict() is deterministic (no random seam: rng null), so the result is the same.
-// Returns { d, cT, cY, length, sweepY, crease, pred } (times from the release; pred: the path itself).
+// Returns { d, cT, cX, cY, length, sweepY, crease, pred } (times from the release; pred: the path itself).
 const _relBall = new BallState();
 export function releasePath(d) {
   const b = _relBall.reset();
@@ -109,7 +118,7 @@ export function releasePath(d) {
   b.swing = d.swing ?? 0; b.seamDeg = d.seamDeg ?? 0; b.seamRandomScale = 1; b.active = true;
   const pred = predict(b, { maxTime: 3, h: 1 / 240, stop: (bb) => bb.pos.z > 0.5 });
   const c = crossingAtZ(pred, -1.5), b0 = pred.bounces[0], k = crossingAtZ(pred, battingPoppingZ), f = crossingAtZ(pred, SWEEP_AT);
-  return { d, cT: c ? c.t : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, sweepY: f ? f.y : null, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null, pred };
+  return { d, cT: c ? c.t : null, cX: c ? c.x : null, cY: c ? c.y : null, length: b0 ? -b0.pos.z : -1, sweepY: f ? f.y : null, crease: k ? { y: k.y, bounced: !!b0 && b0.pos.z < battingPoppingZ } : null, pred };
 }
 
 export class BattingSession {
@@ -140,6 +149,8 @@ export class BattingSession {
     this.noBall = false; this.freeHit = false; this.noBallWhy = '';
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
     this.path = [];
+    this.seen = new Seen(); this.struck = this.judging = null;       // the ball from frame to frame; where it hit you this ball (struck.js)
+    this.played = false; this.duckK = 0; this.away = { k: 0, down: 0, side: 0 };      // (a monitor's batter out of a short ball's way: stepAway)
     this.offer = new ShotEvidence();     // did you play at this ball (shotOffered.js)
     { const B = new BatGeometry(CONFIG.bat); this.swing = new SwingRecord({ toeY: B.toeY, shoulderY: B.shoulderY, sweetY: B.sweetY, half: B.bladeHalf.x }); }   // your swing at it (timing.js):
     this.swingOn = false; this.swingDue = null; this.shot = null; this.coach = new Coach();      // being recorded; the real time it is read at; what it says
@@ -232,26 +243,6 @@ export class BattingSession {
     return { x: STANCE.x + this.crease.x, z: STANCE.z + this.crease.z - this.advance };
   }
 
-  // Your pads, front leg first: [{ x, z, box }] for padHit. In the headset, the
-  // two legs your figure stands on (footwork.js: they stay planted while your
-  // head goes over the ball, up to 0.4 m to the off side of them), so what you
-  // see is what the ball hits; never a box hung under your eyes, where the bat is.
-  pads() {
-    const g = this.game, S = g.input.xr && g.playerBody && g.playerBody.feet ? g.playerBody.feet.s : null;
-    if (!S || !S.init) { const p = this.body(); return [{ x: p.x, z: p.z, box: PLAYER_PAD }]; }
-    return [S.L, S.R].map((f) => ({ x: f.x, z: f.z, box: LEG_PAD }));
-  }
-
-  // pads(), into kept objects: for the check every frame a ball is on its way (read at once, not kept).
-  padsNow() {
-    const g = this.game, S = g.input.xr && g.playerBody && g.playerBody.feet ? g.playerBody.feet.s : null;
-    const K = this._padsK || (this._padsK = { one: [{ x: 0, z: 0, box: PLAYER_PAD }], two: [{ x: 0, z: 0, box: LEG_PAD }, { x: 0, z: 0, box: LEG_PAD }] });
-    if (!S || !S.init) { const p = this.body(), o = K.one[0]; o.x = p.x; o.z = p.z; return K.one; }
-    const a = K.two[0], b = K.two[1];
-    a.x = S.L.x; a.z = S.L.z; b.x = S.R.x; b.z = S.R.z;
-    return K.two;
-  }
-
   // ------------------------------------------------------------- input (real time)
   handleInput(input) {
     const g = this.game, L = input.left, R = input.right, B = CONFIG.bat, dt = g.realDt || 0.016;
@@ -284,7 +275,7 @@ export class BattingSession {
       if (c) input.desktop.ballY = c.y;
     }
     // (the mouse's hands stride to the ball with the batter made up for you)
-    if (!input.xr && input.desktop) { const D = input.desktop, b = g.world.ball; strideTo(this.ballInfo, g.simTime, D.stride || (D.stride = {})); D.walk = go.x; D.gone = !(this.state === 'live' && !this.hit && !b.batted && b.pos.z < GONE_BY + g.rigOffset.z); }
+    if (!input.xr && input.desktop) { const D = input.desktop, b = g.world.ball; strideTo(this.ballInfo, g.simTime, D.stride || (D.stride = {})); D.walk = go.x; D.away = this.away; D.gone = !(this.state === 'live' && !this.hit && !b.batted && b.pos.z < GONE_BY + g.rigOffset.z); }
     const f = this.advance / B.advanceDistance;
     g.playerBat.mods = { faceLed: B.faceLed, power: 1 + B.advancePower * f, sigmaScale: 1 - B.advanceSweetShrink * f, loftPower: 0.2 * f };
 
@@ -343,6 +334,7 @@ export class BattingSession {
     // Your real back foot follows your head every frame (it is planted unless your head moves it).
     this.ground();
     if (this.swingOn) this.watchSwing(t);
+    this.stepAway(g.realDt || dt, t);
     this.creasePin = clamp(this.creasePin + (this.stumpAt && (this.state === 'live' || this.state === 'review') ? 6 : -3) * (g.realDt || dt), 0, 1);
     g.timeScaleTarget = this.state === 'live' && !this.hit && !this.byes && !g.world.ball.padded && g.world.ball.active && g.world.ball.pos.z < 0.5 ? g.diff.timeScale : 1;   // (the slow-down is for the ball coming at you: past you, it is over)
     if (this.state === 'idle') {
@@ -515,7 +507,7 @@ export class BattingSession {
     this.relPath = this.incoming = null;
     this.announced = false;
     this.settingsUsed = settings;
-    this.hit = null; this.byes = null; this.firstBounce = null; this.wide = false; this.crossedCrease = false; this.padPending = null; this.padDone = false; this.shortChecked = false; this.bouncerNote = '';
+    this.hit = null; this.byes = null; this.firstBounce = null; this.wide = false; this.crossedCrease = false; this.padPending = null; this.padDone = false; this.struck = this.judging = null; this.seen.reset(); this.shortChecked = false; this.bouncerNote = '';
     this.offer.reset(); this.stumpAt = 0; this.stumpBroke = false; this.path.length = 0; this.shotName = '';
     this.pendingRes = null; this.reviewFlow = null;
     this.backFoot.reset();           // taking guard
@@ -556,7 +548,8 @@ export class BattingSession {
     {
       const P = this.relPath && this.relPath.d === d ? this.relPath : releasePath(d);
       this.relPath = null;
-      this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: P.cT != null ? t + P.cT : null, y: P.cY, length: P.length };
+      this.ballInfo = { id: (this.ballInfo ? this.ballInfo.id : 0) + 1, arrive: P.cT != null ? t + P.cT : null, x: P.cX, y: P.cY, length: P.length };
+      this.played = false;
       this.atCrease = P.crease;   // (the height it would have passed you at)
       if (!g.input.xr && P.sweepY != null) g.input.desktop.ballY = P.sweepY;     // (the mouse says nothing of height: its sweep goes to the ball's)
       this.incoming = P.pred; this.sweepFrom = 0;
@@ -571,6 +564,7 @@ export class BattingSession {
 
   checkLive(t) {
     const g = this.game, b = g.world.ball;
+    if (this.judging) { judge(this, t); return; }            // (it hit you a frame ago: struck.js)
     if (b.active && !b.batted) this.path.push({ x: b.pos.x, y: b.pos.y, z: b.pos.z });
     // Did you play at it? The middle of your bat while the ball comes to you (shotOffered.js):
     // played and missed vs left alone, and the LBW "shot offered".
@@ -589,55 +583,29 @@ export class BattingSession {
         else if (!r.noBall) this.bouncerNote = bouncerCall(r);
       }
     }
-    // Into your legs: not a wide (Law 22.3). (With no LBW the ball goes through them.)
-    if (this.wide && !(this.field && g.diff.lbwAgainstPlayer) && !this.hit) { const c = b.clone(); if (this.pads().some((p) => padHit(c, p.x, p.z, p.box))) this.wide = false; }
-    // Struck on the pad: LBW appeal (match modes, not on easy).
-    if (this.field && g.diff.lbwAgainstPlayer && !b.thrown) {                   // (not a throw going past you)
-      // Your pads are the legs you see (pads()), and in VR a swing is often late: so
-      // the bat always gets its go. A ball that meets your pads is not stopped
-      // there: it carries on through your legs (padPending) for as far as a
-      // late bat could still reach it (PAD_GO m behind your eyes, never into
-      // the stumps). Hit it and it never touched the pad; miss it and it
-      // goes back to where it struck you. A bat nowhere near (a leave): at once.
-      const P = this.padPending;
-      const strike = (impact, path, padAt) => {
-        b.copyFrom(impact); b.padAt = padAt;
-        deflectOffPad(b, g.rng);
-        this.wide = false;                                   // it hit you: not a wide (Law 22.3)
-        if (this.noBall || this.freeHit) { this.finish({ kind: 'beaten', padded: true }); return; }
-        this.state = 'review';
-        this.lbw.start({ impactState: impact, path, shotOffered: this.offer.offered, playerIsBatter: true });
-      };
-      if (P) {
-        const d = g.batDistance(b.pos);
-        P.near = P.near && d <= 0.3;                         // (the bat right on it all the way: it goes through, as before)
-        if (this.hit || b.batted) this.padPending = null;    // the bat got it
-        else if (!b.active || b.pos.z > P.exitZ || b.vel.z <= 0 || b.pos.z + b.vel.z * (g.realDt || 1 / 72) * 1.5 > PITCH.battingStumpsZ - 0.1) {   // (or it would be into the stumps next frame)
-          this.padPending = null;
-          if (!P.near && b.active) { strike(P.impact, P.path, P.padAt); return; }
-        }
-      } else if (!this.hit && !this.padDone) {
-        const body = this.body();
-        const was = this.path.length > 1 ? this.path[this.path.length - 2] : null, at = _padAt.copy(b.pos);
-        const pads = this.padsNow();
-        let met = false;
-        for (let i = 0; i < pads.length && !met; i++) met = padHit(b, pads[i].x, pads[i].z, pads[i].box, was);
-        if (met) {
-          this.padDone = true;                               // (one meeting with the pads a ball)
-          const impact = b.clone(), padAt = b.padAt, path = this.path.slice();
-          b.pos.copy(at); b.padAt = null;
-          const d = g.batDistance(b.pos), exitZ = body.z + PAD_GO;
-          if (d > PAD_BAT_NEAR || b.pos.z > exitZ || b.pos.z + b.vel.z * (g.realDt || 1 / 72) * 1.5 > PITCH.battingStumpsZ - 0.1) { strike(impact, path, padAt); return; }
-          this.padPending = { impact, path, padAt, exitZ, near: d <= 0.3 };
+    // Into you: the first of you it meets, pads to helmet, where your figure stands (struck.js) -- in the headset the two legs it
+    // stands on, which stay planted while your head goes over the ball: what you see is what the ball hits.
+    // In VR a swing is often late, so the bat always gets its go: a ball that meets you is not stopped there but carries on
+    // through you (padPending) for as far as a late bat could still reach it (PAD_GO m behind your eyes, never into the
+    // stumps). Hit it and it never touched you; miss it and it goes back to where it struck you. A bat nowhere near (a leave):
+    // at once.
+    this.seen.look(b.pos, g.world.time ?? t);
+    if (!b.thrown && !b.batted && !this.hit && !b.padded) {
+      const gone = (z) => b.pos.z > z || b.pos.z + b.vel.z * (g.realDt || 1 / 72) * 1.5 > PITCH.battingStumpsZ - 0.1;   // (or it would be into the stumps next frame)
+      let S = this.padPending;
+      if (S) { this.padPending = null; if (!b.active || b.vel.z <= 0) S = null; else if (!gone(S.exitZ)) { this.padPending = S; S = null; } }
+      else if (!this.padDone) {
+        S = meets(b, this.seen, shapeNow(g, true));
+        if (S) {
+          this.padDone = true;                               // (one meeting a ball)
+          S.path = pathTo(this.path, S); S.exitZ = this.body().z + PAD_GO;
+          if (g.batDistance(b.pos) <= PAD_BAT_NEAR && !gone(S.exitZ)) { this.padPending = S; S = null; }
         }
       }
-    }
-    // An edge onto the pad (lbwFlow.js batPad): an LBW shout (the review finds the bat first), or still in play.
-    if (this.field && g.diff.lbwAgainstPlayer && this.hit && this.hit.edge && !this.noBall && !this.freeHit && !b.padded) {
-      const leg = this.pads().reduce((a, p) => (Math.abs(p.z - b.pos.z) < Math.abs(a.z - b.pos.z) ? p : a));   // (the leg it is at)
-      const bp = this.lbw.batPad(b, leg, leg.box, { path: this.path.slice(), shotOffered: this.offer.offered, playerIsBatter: true, since: t - this.hit.t, field: this.field, t });
-      if (bp === 'appeal') { this.state = 'review'; this.reviewFlow = null; return; }
-    }
+      if (S) { strikes(this, S, t, { offered: this.offer.offered, yours: true }); return; }
+    } else this.padPending = null;                           // (the bat got it)
+    // An edge into you: on the pads maybe a shout for LBW (the review finds the bat first); else it goes on from there.
+    if (this.hit && this.hit.edge && !b.padded && edgeOnto(this, shapeNow(g, true), this.seen, t - this.hit.t, t, { offered: this.offer.offered, yours: true, law: !!this.field && g.diff.lbwAgainstPlayer && !this.noBall && !this.freeHit }) === 'appeal') { this.state = 'review'; this.reviewFlow = null; return; }
     if (this.field && (b.batted || this.byes)) {
       const res = this.field.result();
       // A catch off an edge: the umpire's decision, and maybe a review (lbwFlow.js caught).
@@ -831,6 +799,8 @@ export class BattingSession {
     if (e.type === 'bat' && this.state !== 'live') return;
     if (e.type === 'bat' && e.batId === 'player' && !this.hit) {
       const b = g.world.ball;
+      this.seen.turned(e.pos, e.t);
+      this.byes = null;                        // (off him and then the bat: runs are the bat's, Law 23.2)
       if (this.sweepHeld()) this.applySweep(e);
       const pred = predict(b, { maxTime: 9, h: 1 / 240 });
       const land = pred.bounces[0];
@@ -871,6 +841,22 @@ export class BattingSession {
   // Non-striker backs up while the ball is being bowled.
   backingUp() { return this.state === 'runup' || this.state === 'cue' || (this.state === 'live' && !this.game.world.ball.batted); }
 
+  // In the headset you get out of the way of a short ball yourself. On a monitor there is no way to: your batter does it for
+  // you as long as you do not play at the ball -- under one at his head or his chest, inside one at his ribs.
+  stepAway(dt, t) {
+    const g = this.game, D = g.input.xr ? null : g.input.desktop, b = g.world.ball, W = this.away, A = AWAY;
+    let on = false;
+    if (D && this.state === 'live' && !this.hit && b.active && !b.batted && !b.padded && b.vel.z > 5) {
+      if (D.angV > A.swing || this.sweepHeld()) this.played = true;
+      // (where it will come to him: from the ball as it is, off the pitch)
+      const me = this.body(), left = (me.z + A.front - b.pos.z) / b.vel.z, y = b.pos.y + (b.vel.y - 4.9 * left) * left, off = b.pos.x + b.vel.x * left - me.x - A.body;
+      if (left > 0) on = !this.played && left < A.from && Math.abs(off) < A.wide && y > A.ribs && y < A.over; else on = this.duckK > 0 && !this.played && left > -A.to;
+      if (on && !(this.duckK > 0)) { W.down = y > A.chest ? A.under(y) : 0; W.side = W.down ? 0 : off < 0 ? A.lean : -A.lean; }
+    }
+    this.duckK = clamp(this.duckK + (on ? dt / A.in : -dt / A.out), 0, 1);
+    W.k = this.duckK * this.duckK * (3 - 2 * this.duckK);
+  }
+
   // What your body is doing, for the figure that stands in for you.
   // sweep: held (k 0..1), slog, reverse; ball: this delivery (id, live, arrival time and
   // height at the batter, length); hit: the contact once it happens (time, launch angle, shot).
@@ -887,6 +873,7 @@ export class BattingSession {
       moved: this.game.rigOffset, going: this.going, ahead: (this.advanceTo || 0) - this.advance,
       // (a monitor) how far across the crease the pointer has the bat (m)
       aim: D ? D.aim : null, lifting: !!D && D.lifting,       // (and that the bat is not coming down)
+      away: this.away,       // (getting out of a short ball's way: stepAway)
     };
   }
 
@@ -972,7 +959,7 @@ export class BattingSession {
         if (res.closeCall != null && res.closeCall < 0.9 && res.runs > 0) big += ' — just home!';
         outcome.runs = res.runs;
         break;
-      case 'beaten': big = res.padded ? 'Not out' : res.backInTime ? 'NOT OUT — back in time!' : res.shyMissed ? 'Keeper misses the stumps!' : 'Beaten!'; color = '#ffb347'; break;
+      case 'beaten': big = res.part ? SAID[res.part] : res.padded ? 'Not out' : res.backInTime ? 'NOT OUT — back in time!' : res.shyMissed ? 'Keeper misses the stumps!' : 'Beaten!'; color = '#ffb347'; break;
       case 'left': big = 'Left alone'; break;
       default: big = this.hit ? `Carried ${Math.round(this.hit.carry)} m` : 'Dot ball';
     }
@@ -988,10 +975,11 @@ export class BattingSession {
     this.waitField = 0;
     // Byes: runs off a ball that was not hit go down as extras, not to you.
     if (this.byes && !outcome.wicket) {
+      const leg = outcome.legBye = !!this.byes.leg;
       outcome.byes = true; outcome.boundary = 0;
-      big = res.kind === 'boundary' && !res.overthrows ? 'FOUR BYES!' : outcome.runs ? runsText({ ...res, runs: outcome.runs, byes: true }) : 'No run';
+      big = res.kind === 'boundary' && !res.overthrows ? (leg ? 'FOUR LEG BYES!' : 'FOUR BYES!') : outcome.runs ? runsText({ ...res, runs: outcome.runs, byes: true, leg }) : leg ? SAID[this.byes.leg] : 'No run';
       color = '#ffd34d';
-      if (outcome.runs) g.umpires.signal('bye', now);
+      if (outcome.runs) g.umpires.signal(leg ? 'legbye' : 'bye', now);
     }
     if (this.noBall && this.innings) { outcome.noBall = true; if (!outcome.wicket && !outcome.boundary) big = `No-ball${outcome.runs ? ` + ${outcome.runs}` : ''}`; }
     else if (this.wide && !this.hit && !outcome.wicket && this.innings) { outcome.wide = true; big = outcome.runs ? `Wide + ${outcome.runs}` : 'Wide'; g.umpires.signal('wide', now); }
@@ -1013,7 +1001,7 @@ export class BattingSession {
       g.sample('applause_polite', { gain: 0.7 });
       if (res.closeCall != null && res.closeCall < 0.9) g.crowdReact('close');
     } else if (res.kind === 'beaten' && !res.padded && !res.backInTime) g.crowdReact(this.offer.wild ? 'miss' : 'beaten');
-    else if (res.backInTime || (res.kind === 'beaten' && res.padded)) g.crowdReact('close');
+    else if (res.backInTime || (res.kind === 'beaten' && res.padded)) { if (!BLOWS.has(res.part)) g.crowdReact('close'); }      // (a blow on the body: struck.js)
     else if (outcome.wide || outcome.noBall) { /* nothing */ } else g.crowdReact('dot');
 
     let overDone = false;
@@ -1030,8 +1018,8 @@ export class BattingSession {
       this.dots = outcome.runs || outcome.wide || outcome.noBall ? 0 : this.dots + 1;
       const inn = this.innings;
       g.commentary.situation = { runs: inn.runs, wickets: inn.wickets, balls: inn.legal, ballsLimit: inn.ballsLimit, target: inn.target, wicketsLimit: inn.wicketsLimit, partnershipRuns: this.partnership, dotsInRow: this.dots, battingIsPlayer: true };
-      if (!this.hit && !outcome.wicket) g.say('swing', { result: res.kind === 'beaten' && !res.padded ? 'miss' : 'leave' });
-      g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone });
+      if (!this.hit && !outcome.wicket && !(res.padded || this.byes)) g.say('swing', { result: res.kind === 'beaten' ? 'miss' : 'leave' });
+      g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, blow: BLOWS.has(this.struck), overDone });
       this.fieldDue = true;                     // (his field for the next ball: a frame on, update())
       g.ballScored?.(this, { carry: this.hit ? this.hit.carry : 0, exit: this.hit ? this.hit.exit : 0 });     // (the records; the game kept: season.js)
     }
@@ -1039,7 +1027,7 @@ export class BattingSession {
     // (one that did not come up as it should: a worn pitch)
     const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';
     // (what you did to it is on the shot card, readSwing: here only where there is none)
-    const detail = this.newBatter ? `New batter in: ${this.newBatter}` : odd;
+    const detail = this.newBatter ? `New batter in: ${this.newBatter}` : res.plumb ? 'LBW, in a match' : odd;      // (nets: struck.js)
     g.ui.setHud({ big, bigColor: color, last: ballText, detail: detail || (this.hit && !this.shot && !this.swingOn ? shotNumbers(this.hit)[0] : '') });
     if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     else if (outcome.noBall) g.ui.prompt(`NO BALL${this.noBallWhy ? ` — ${this.noBallWhy}` : ''} — free hit next`, 2.6, '#ffb347');

@@ -112,6 +112,21 @@ export class Replay {
     }
   }
 
+  // The ball turned off the batter at t, at p, and went on at v -- found a frame or a few later (batting.js: the bat gets its go
+  // first): the frames recorded since have it going on through him. Put right, so that what is shown is the ball hitting him.
+  // (off one part of him into another: it left him for good at q, `took` s after p)
+  struck(t, p, v, took = 0, q = p) {
+    if (this.active || !this.buf) return;
+    if (this.marks.release != null && this.marks.pad == null) this.marks.pad = t;
+    const B = this.buf;
+    for (let i = this.count - 1; i >= 0 && this.count - i < 12 && this.timeAt(i) > t; i--) {
+      const o = this.slotAt(i) * this.stride + 7, d = this.timeAt(i) - t - took, k = d < 0 ? 1 + d / took : 1, f = d < 0 ? 0 : d;
+      B[o] = p.x + (q.x - p.x) * k + v.x * f; B[o + 1] = p.y + (q.y - p.y) * k + v.y * f; B[o + 2] = p.z + (q.z - p.z) * k + v.z * f;
+    }
+    const k = this.keyHead; this.keyHead = (k + 1) % KEYS;
+    this.keyT[k] = t; this.keyP[k * 3] = p.x; this.keyP[k * 3 + 1] = p.y; this.keyP[k * 3 + 2] = p.z;
+  }
+
   // While the ball is live (game.recordForReplay): the field's moments the
   // director reads (read only: Fielding's own state).
   observe(ses, t) {
@@ -132,6 +147,7 @@ export class Replay {
   note(res, outcome) {
     const m = this.marks;
     if (m.release == null || !res) return;
+    m.part = res.part || (this.g.session && this.g.session.struck) || null;       // (where it hit the batter: struck.js)
     m.res = { kind: res.kind, runs: res.runs, closeCall: res.closeCall, margin: res.margin, padded: !!res.padded, backInTime: !!res.backInTime, shyMissed: !!res.shyMissed, overthrows: res.overthrows || 0 };
     m.out = { wicket: outcome ? outcome.wicket : null, boundary: outcome ? outcome.boundary || 0 : 0 };
   }
@@ -222,7 +238,7 @@ export class Replay {
     }
     // (the ball that ends an innings or the match: the winning runs, the last wicket, the last ball)
     const ses = this.g && this.g.session, last = !!(ses && ses.innings && ses.innings.complete);
-    return classify({ res: r, wicket: o.wicket, boundary: o.boundary, review: m.review != null, edge: !!m.edge, behind, nearMiss, batGap, headGap, safe, saved, last,
+    return classify({ res: r, wicket: o.wicket, boundary: o.boundary, review: m.review != null, edge: !!m.edge, behind, nearMiss, batGap, headGap, safe, saved, last, part: m.part,
       dropped: m.dropT != null, dive: m.diveT != null, direct: !!m.direct, overthrow: m.overthrow != null, brk: m.break != null });
   }
 

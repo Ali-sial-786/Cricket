@@ -34,8 +34,8 @@ import {
   appealWorthy, edgeQuestion, caughtReview, aiWillReview, EDGE,
 } from './edgeTrack.js';
 
-// Has an unbatted ball reached the batter's legs? (bx, bz) = where the batter
-// stands. The box reaches `front` m toward the bowler and `back` m behind.
+// Has an unbatted ball reached a batter's legs, taken as a box? (In the game it is the legs he is drawn with: struck.js. This
+// is for the balance runs, which have no figure: tests/aiBalance.js.) (bx, bz) = where the batter stands. The box reaches `front` m toward the bowler and `back` m behind.
 // (Where he stood is kept on the ball for the contact log / Hot Spot.)
 // dx: the box's centre this far to the side of bx (his legs are to the leg
 // side of his head). from: where the ball was a frame ago -- a 150 km/h ball
@@ -54,24 +54,6 @@ export function padHit(ball, bx, bz, { halfX = 0.2, front = 0.24, back = 0.24, t
   }
   if (hit) ball.padAt = { x: cx, z: bz, halfX };
   return hit;
-}
-
-// An edge onto the pad: a batted ball, EDGE.batPadGap s or less after the bat,
-// still going toward the stumps, in the same box.
-export function padHitAfterEdge(ball, bx, bz, box = {}, since = 0) {
-  if (!ball.active || !ball.batted || ball.padded || ball.thrown || ball.vel.z <= 0.5 || since > EDGE.batPadGap) return false;
-  const { halfX = 0.2, front = 0.24, back = 0.24, top = 0.74, dx = 0 } = box;
-  const p = ball.pos, cx = bx + dx;
-  const hit = p.y < top && Math.abs(p.x - cx) < halfX && p.z > bz - front && p.z < bz + back;
-  if (hit) ball.padAt = { x: cx, z: bz, halfX };
-  return hit;
-}
-
-// Take the pace off the ball after it hits the pad.
-export function deflectOffPad(ball, rng = Math.random, k = 1) {
-  ball.padded = true;
-  ball.vel.set(ball.vel.x * 0.3 + (rng() - 0.5) * 2.5 * k, Math.abs(ball.vel.y) * 0.3 + 0.6 * k, -ball.vel.z * 0.12);
-  ball.spin.scale(0.2);
 }
 
 // The ball changed course off the pad after the bat: the fielders plan again
@@ -117,12 +99,12 @@ export class LbwFlow {
   fieldersQuiet(track = null) { return !!track && isMarginal(track) && this.rng() < APPEAL.quiet; }
 
   // The pad strike in the live log now (the log itself would only see it on
-  // the next physics step).
-  notePad(impactState) {
+  // the next physics step). at: when it was (null: now).
+  notePad(impactState, at = null) {
     const c = this.g.contacts, b = this.g.world && this.g.world.ball;
     if (!c || c._padSeen) return;
     c._padSeen = true;
-    c.addPad({ t: this.g.world ? this.g.world.time : 0, pos: impactState.pos, vin: impactState.vel, at: (b && b.padAt) || impactState.padAt || null });
+    c.addPad({ t: at ?? (this.g.world ? this.g.world.time : 0), pos: impactState.pos, vin: impactState.vel, at: (b && b.padAt) || impactState.padAt || null });
   }
 
   _init({ kind, path = null, playerIsBatter, outRes = null, notOutRes = null, behind = false, log = null }) {
@@ -189,13 +171,12 @@ export class LbwFlow {
     return true;
   }
 
-  // An edge onto the pad. Returns null (no pad), 'appeal' (the fielders go up
+  // An edge onto the pad: the ball is at it (struck.js edgeOnto). Returns 'appeal' (the fielders go up
   // for LBW: the review will find the bat first) or 'play' (off the pad, still
-  // in play: the fielders plan again). at: where the batter stands { x, z }.
-  batPad(ball, at, box = undefined, { path = null, shotOffered = true, playerIsBatter, since = 0, field = null, t = 0 } = {}) {
-    if (!padHitAfterEdge(ball, at.x, at.z, box, since)) return null;
-    const impact = ball.clone();
-    deflectOffPad(ball, () => this.rng(), 0.6);
+  // in play: the fielders plan again). at: the leg it met { x, z, halfX }; turn(): the ball off it.
+  batPad(ball, at, { turn, path = null, shotOffered = true, playerIsBatter, field = null, t = 0 } = {}) {
+    const impact = ball.clone(); impact.padAt = ball.padAt = at;
+    turn();
     this.notePad(impact);
     let track = null;
     try { track = trackLbw({ impactState: impact, cfg: CONFIG }); } catch { track = null; }

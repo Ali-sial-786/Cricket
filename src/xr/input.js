@@ -330,6 +330,7 @@ export class DesktopControls {
     this.sweeping = false; this.sw = 0; this.top = 0; this.gap = [0, 0];     // the sweep key, its hold on the bat (0..1), and where it was let go of (batPose)
     this.angV = 0;                 // rad/s the bat is swinging at (swung)
     this.gone = true; this.past = 1;   // no ball can be met any more: hit, or past him (batting.js); 0..1, his arms going out after it (ARC.gone)
+    this.away = null;              // getting out of a short ball's way: { k, down, side } (BattingSession.stepAway; tuck)
     this.walk = 0; this.wide = 0;  // m/s the game is taking him across to the off side (batting.js); m further that way he has the bat for it (clear)
     this.bowlShoulder = new Vec3(0.6, 1.55, -19.4);
     this.wheel = 0;
@@ -440,7 +441,17 @@ export class DesktopControls {
     const q = turned(R.gripPose.q, alpha + A[4], A[5], A[7], A[6] - beta);
     if (this.sw > 0) this.sweepPose(p, q, swept, beta, across, dt); else this.side = this.sd = null;
     p.x += this.clear(alpha, dt);
+    if (this.away && this.away.k > 0) this.tuck(p, q, this.away);
     q.normalize();
+  }
+
+  // Out of a short ball's way his hands drop: under it, low in front of his knee with the bat laid back; inside it, to about where
+  // they are on guard, and with him to the side he sways to.
+  tuck(p, q, W) {
+    const T = W.down > 0 ? TUCK.duck : TUCK.sway, B = this.batHand;
+    p.x += (B.x + T.at[0] + W.side - p.x) * W.k; p.y += (T.at[1] - p.y) * W.k; p.z += (B.z + T.at[2] - p.z) * W.k;
+    turned(_qs, T.bat[0], T.bat[1], T.bat[2], T.bat[3]);
+    q.slerpQuats(q, _qs, W.k);
   }
 
   // Coming back from a stroke he takes the bat round in front of him, clear of his knees, and walking across to the off side he has it
@@ -536,6 +547,9 @@ function turned(q, swing, open, roll, turn) {
   q.set(0, 1, 0, 0).multiply(_qa.setFromAxisAngle(_Y, -open)).premultiply(_qa.setFromAxisAngle(_X, swing));
   return q.premultiply(_qa.setFromAxisAngle(_Z, roll)).premultiply(_qa.setFromAxisAngle(_Y, turn));
 }
+// The mouse's bat while he gets out of a short ball's way: the hands [m to the off side of the mouse's, m up, m toward the stumps],
+// the bat as turned() has it [swing, open, roll, turn].
+const TUCK = { duck: { at: [0.1, 0.6, 0.12], bat: [-1.05, 0.3, 0, 0.1] }, sway: { at: [0.02, 0.76, 0.2], bat: [-0.45, 0.2, 0, 0.1] } };
 // The mouse's sweep, to leg and (the second of each pair) the other way round, a reverse sweep: the plane of the swing rolled over
 // (rad) so that the blade comes round nearly level, meeting the ball out in front of the pad with its face the way it goes (yaw, rad).
 // Hands: [m to the off side of guard, m above the ball, z] as they meet it; lift, thru: the way they and the bat go from there, as in ARC.

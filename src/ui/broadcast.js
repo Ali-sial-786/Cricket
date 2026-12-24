@@ -493,8 +493,7 @@ export function drawResultBody(g, rect, { inn = null, lines = [] } = {}) {
     fit(g, String(b.balls), x + lw - 8, cy, 50, 600, Math.round(fs * 0.86), 14, C.text3, 'right', N);
     yy += rh;
   });
-  const e = card.extras;
-  fit(g, `Extras  (b ${e.byes}, w ${e.wides}, nb ${e.noBalls})`, x + 10, yy + rh / 2, lw - 100, 500, Math.round(fs * 0.82), 14, C.text3, 'left', N);
+  fit(g, `Extras  (${card.extrasList()})`, x + 10, yy + rh / 2, lw - 100, 500, Math.round(fs * 0.82), 14, C.text3, 'left', N);
   fit(g, String(ex), x + lw - 70, yy + rh / 2, 70, 800, Math.round(fs * 0.9), 14, C.text2, 'right', N);
   yy += rh;
   g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(x, yy + 2, lw, 2);

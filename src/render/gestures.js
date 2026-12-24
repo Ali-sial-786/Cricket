@@ -10,6 +10,7 @@
 //   poseArms(h, fwd, kind, w, t, S)  the hands where the gesture puts them (IK), by weight w
 //   restAt / restTurn         a hand resting on him: on his hip, behind his back, in front of his belt, on his thigh
 //   lookSteady(h, target, amt, dt, S) Humanoid.lookAt, turning no faster than a neck does
+//   noteBlow / flinch         a batter has been hit by the ball: his head at that moment; where it hurts (lastBlow)
 //
 // Gestures are drawn over whatever the body is already doing (idle, walk):
 // the legs are untouched, so nothing slides; the arms are solved onto points
@@ -24,10 +25,10 @@ const EVENT_MOOD = {
   wicketAgainst: 'celebrate', wicketFor: 'celebrate',
   four: 'dejected', six: 'dejected', boundaryAgainst: 'dejected', dropped: 'dejected',
   beaten: 'ooh', miss: 'ooh', close: 'ooh',
-  appeal: 'appeal',
+  appeal: 'appeal', blow: 'blow',
 };
-const RANK = { ooh: 1, dejected: 2, appeal: 3, celebrate: 4 };
-export const MOOD_DUR = { celebrate: 3.4, dejected: 2.8, ooh: 1.7, appeal: 1.6 };
+const RANK = { ooh: 1, blow: 2, dejected: 2, appeal: 3, celebrate: 4 };
+export const MOOD_DUR = { celebrate: 3.4, dejected: 2.8, ooh: 1.7, appeal: 1.6, blow: 3 };
 export const moodFor = (kind) => EVENT_MOOD[kind] || null;
 
 const M = { mood: null, t0: -1e9, n: 0 };
@@ -56,6 +57,20 @@ const J = { t0: -1e9 };
 export const JOY_DUR = 4.5;
 export function joyAt(t) { const u = t - J.t0; return u > 0 && u < JOY_DUR ? envelope(u, JOY_DUR, 0.35, 0.6) : 0; }
 
+// The ball has hit a batter (game/struck.js): on the thigh, in the ribs, on the arm or the helmet, at t.
+export const lastBlow = { part: null, t: -1e9 };
+export function noteBlow(part, t) { lastBlow.part = part; lastBlow.t = t; }
+// His head at that moment: snapped back by a helmet blow, down over one lower: gone in half a second.
+export function flinch(h, t) {
+  const u = t - lastBlow.t;
+  if (!(u >= 0 && u < 0.6)) return;
+  const k = sstep(0, 0.05, u) * (1 - sstep(0.14, 0.6, u)), B = lastBlow.part;
+  if (B === 'helmet') { h.addRot('neck', -0.3 * k, 0.22 * k, 0.1 * k); h.addRot('head', -0.16 * k, 0.1 * k, 0); }
+  else { h.addRot('neck', 0.3 * k, 0, 0); h.addRot('head', 0.14 * k, 0, 0); }
+}
+// Where his free hand goes for it afterwards, and how far he bends to it (rad: forward, to that side).
+export const SORE = { thigh: ['soreThigh', 0.2, 0.05], body: ['soreRibs', 0.3, 0.12], arm: ['soreArm', 0.14, 0], helmet: ['soreHead', 0.12, 0.05] };
+
 // The ball while it is live (FieldView sets it every frame; the bowler watches it after letting it go).
 export const live = { ball: null };
 
@@ -67,6 +82,7 @@ const VARIANTS = {
   dejected: ['head', 'hips', 'knees', 'hips', 'head'],
   ooh: ['head', 'head', 'hips'],
   appeal: ['appeal'],
+  blow: ['hips', 'head', 'hips', null],
 };
 // How this man reacts to the n-th event: a variant, how late he reacts (s), and
 // a little more or less of it (each man is his own: the field never moves as one).
@@ -75,7 +91,7 @@ const VARIANTS = {
 export function reactionFor(mood, seed, n = 0, far = 0) {
   const V = VARIANTS[mood];
   if (!V) return null;
-  if ((mood === 'appeal' && far > 24) || (mood === 'ooh' && far > 32)) return { kind: null, delay: 0, amt: 0 };
+  if (((mood === 'appeal' || mood === 'blow') && far > 24) || (mood === 'ooh' && far > 32)) return { kind: null, delay: 0, amt: 0 };
   const r = hash01(seed, n * 7.3 + 1), r2 = hash01(seed + 3.1, n * 5.7 + 2);
   const kind = mood === 'celebrate' && far > 50 ? (r < 0.6 ? 'clap' : 'arms') : V[Math.floor(r * V.length) % V.length];
   return { kind, delay: 0.05 + 0.4 * r2 + Math.min(0.3, far * 0.004), amt: 0.8 + 0.2 * hash01(seed, n + 9) };
@@ -104,13 +120,16 @@ export function gestureStore() { return { q: ARMS.map(() => new THREE.Quaternion
 // mirrored. So the hand lies on his cloth however he stands, not in it (the joint the hips hang on is near his back: his
 // seat is 3 cm behind it, his belt 23 cm in front). behind, front: two hands held together, one in the other, the left
 // a hand's thickness further forward (the kit shader cups them: CUP); hips: round the hip bone, the fingers forward; wipe, knees:
-// down the front of the thigh.
+// down the front of the thigh; sore...: where the ball has hit him.
 const REST = {
   behind: ['hips', 0.075, 1.007, -0.154, -0.8, -0.6, 0, 0, 0, -1],
   front: ['hips', 0.075, 0.987, 0.246, -0.8, -0.6, 0.12, 0, 0, -1],
   hips: ['hips', 0.222, 1.035, -0.02, -0.18, -0.38, 0.905, -0.945, 0, -0.324],
   wipe: ['hip', 0.14, 0.86, 0.195, 0, -0.99, 0.08, 0, 0, -1],
   knees: ['hip', 0.155, 0.68, 0.165, 0, -0.99, 0.08, 0, 0, -1],
+  soreThigh: ['hip', 0.232, 0.88, 0.105, -0.12, -0.97, 0.2, -0.74, 0, -0.67],
+  soreRibs: ['chest', 0.235, 1.2, 0.1, -0.7, 0.12, 0.7, -0.71, 0, -0.7],
+  soreHead: ['head', 0.195, 1.6, 0.075, -0.2, 0.96, 0.18, -0.96, -0.2, -0.18],
 };
 const _rm = new THREE.Matrix4(), _ca = new THREE.Vector3(), _cn = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const carried = (h, side, R) => h.carried(R[0] === 'hip' ? nm('hip', side) : R[0], _rm);
@@ -167,6 +186,22 @@ export function poseArms(h, fwd, kind, w, t, S) {
       const rub = 0.05 * Math.sin(t * 9 + (side === 'L' ? 0 : 2));
       restAt(h, side, kind, rub, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(fwd, -0.2).addScaledVector(_u, -0.3);
+    } else if (kind === 'soreThigh' || kind === 'soreRibs' || kind === 'soreHead' || kind === 'soreArm') {
+      // (a batter hit by the ball: his free hand -- the left, the right has the bat -- on the place, or, that arm itself hit, shaken out)
+      if (side === 'R') continue;
+      const rub = 0.035 * Math.sin(t * 10);
+      if (kind === 'soreArm') {
+        h.worldPos('chest', _t).addScaledVector(fwd, 0.33 * sc).addScaledVector(_l, 0.13 * sc).addScaledVector(_u, (-0.16 + 0.03 * Math.sin(t * 24)) * sc);
+        _p.copy(sh).addScaledVector(_l, 0.45).addScaledVector(_u, -0.6);
+      } else {
+        restAt(h, side, kind, kind === 'soreHead' ? 0.3 * rub : rub, _t);
+        _p.copy(sh).addScaledVector(_l, 0.55).addScaledVector(fwd, kind === 'soreHead' ? 0.25 : -0.2).addScaledVector(_u, -0.35);
+      }
+    } else if (kind === 'sorry') {
+      // (the bowler who has hit him: a hand up, the palm to him)
+      if (side === 'L') continue;
+      _t.copy(sh).addScaledVector(_u, 0.36 * sc).addScaledVector(fwd, 0.24 * sc).addScaledVector(_l, -0.1 * sc);
+      _p.copy(sh).addScaledVector(_l, -0.6).addScaledVector(_u, -0.45);
     } else if (kind === 'knees') {
       restAt(h, side, kind, 0, _t);
       _p.copy(sh).addScaledVector(_l, sg * 0.5).addScaledVector(_u, -0.2);
@@ -203,6 +238,7 @@ export function poseArms(h, fwd, kind, w, t, S) {
     } else return;
     h.ikArm(side, _t, _p);
     if (REST[kind]) restTurn(h, side, kind);
+    else if (kind === 'sorry') { h.handTurn(side, _u, fwd, _cq); h.setWorldQuat(nm('hand', side), _cq); }
   }
   if (w < 1) for (let i = 0; i < 6; i++) { _q.copy(B[ARMS[i]].quaternion); B[ARMS[i]].quaternion.copy(S.q[i]).slerp(_q, w); }
 }

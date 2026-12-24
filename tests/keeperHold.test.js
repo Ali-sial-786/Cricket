@@ -82,15 +82,15 @@ for (const [name, Session, expect] of [
 }
 
 // A ball left lying still at (x, z), played out until it is back over the stumps (or `secs`).
-function loose(x, z, { byes = false, spinner = true, keepOut = null, secs = 8 } = {}) {
+function loose(x, z, { byes = false, offHim = false, spinner = true, keepOut = null, secs = 8, vx = 0, vz = 0.05 } = {}) {
   const world = new PhysicsWorld();
-  world.launch({ pos: new Vec3(x, CONFIG.ball.radius, z), vel: new Vec3(0, 0, 0.05) });
+  world.launch({ pos: new Vec3(x, CONFIG.ball.radius, z), vel: new Vec3(vx, 0, vz) });
   world.ball.batted = !byes; world.ball.bounces = 2; world.ball.bouncesSinceBat = 2;
   const f = new Fielding({ rng: makeRng(3) });
   f.autoRuns = false;
   f.reset(); f.setSpinner(spinner); f.newBall(); f.onRelease();
   f.keepOut = keepOut;
-  f.onHit(world.ball, 0, predict(world.ball, { maxTime: 9 }), { byes });
+  f.onHit(world.ball, 0, predict(world.ball, { maxTime: 9 }), { byes, offHim });
   let t = 0, held = null;
   for (; t < secs && !f.throwArrived; t += 1 / 72) {
     world.advanceTo(t);
@@ -116,6 +116,13 @@ test('a ball that beat the keeper and stopped behind him is his to pick up (not 
   const { f, t } = loose(-1.2, 1.6, { byes: true, keepOut: YOU });
   assert.ok(f.throwArrived, 'it never got back');
   assert.ok(t < 3, `took ${t.toFixed(1)} s`);
+});
+
+test('off the batter (leg byes) the keeper goes for it like anybody: it has not beaten him', () => {
+  const at = (offHim) => loose(-0.4, 0.5, { byes: true, offHim, vx: -0.3, vz: 9, keepOut: YOU });
+  const a = at(true), b = at(false);
+  assert.ok(a.f.throwArrived && a.held < 0.2, `his at once: ${a.held}`);
+  assert.ok(b.held > 1 && b.t > a.t + 2, `one that has gone past him is run after: ${b.held}`);
 });
 
 test('the keeper with the ball by his stumps and nobody running: settled at once (no 2 s run-in)', () => {

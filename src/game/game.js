@@ -43,6 +43,8 @@ import { Commentary } from '../audio/commentary.js';
 import { AudioDirector } from '../audio/director.js';
 import { DRSView } from '../render/drsView.js';
 import { ContactLog } from './edgeTrack.js';
+import { BodyShape } from './bodyHit.js';
+import { shapeOf } from '../render/bodyShape.js';
 import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
@@ -52,7 +54,7 @@ import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
 import { MIRROR, setMirror, mirroredAt, said } from './hands.js';
-import { noteCrowd } from '../render/gestures.js';
+import { noteCrowd, noteBlow } from '../render/gestures.js';
 import { PerfControl } from '../render/perf.js';
 
 export const BAT_HEAD = { z: -1.05, legOffset: -0.35 };      // head relative to guard (hand) x
@@ -360,6 +362,9 @@ export class Game {
     return this.playerBat.geom.sdf(_bd);
   }
 
+  // Where the batter is, for the ball: his figure's capsules as it was last posed, yours or the computer's (struck.js).
+  batterShape(yours) { return shapeOf((yours ? this.playerBody : this.batterView).actor.h, this._shape || (this._shape = new BodyShape())); }
+
   // Unit vector out of the right palm (world), from the calibrated bat face.
   palmDir(out) {
     const base = this.input.xr ? (this.calibration || _defaultOff) : _identity;
@@ -388,8 +393,14 @@ export class Game {
     const S = SQUADS[side];
     try { this.env.moment?.(kind, S ? S.team.fans : null, at); } catch { /* optional */ }
   }
+  // The ball has hit the batter, on the thigh, in the ribs, on the arm or the helmet (struck.js).
+  blow(part) {
+    noteBlow(part, this.simTime);               // (what he does about it)
+    if (part !== 'thigh') this.crowdReact('blow');
+  }
   crowdReact(kind, strength) {
     noteCrowd(kind, this.simTime);              // (the players' body language: src/render/gestures.js)
+    if (kind === 'blow') kind = 'close';        // (the stands gasp)
     if (kind === 'wicketFor' || kind === 'wicketAgainst') this.moment('wicket', kind === 'wicketFor' ? 'home' : 'away');
     else if (kind === 'milestone') this.moment('milestone', 'home');
     try { this.env.crowdReact?.(kind, strength, this.world.ball.pos); } catch { /* optional: the stands react even with the sound off */ }
@@ -673,7 +684,7 @@ export class Game {
   deskEyes(dt = 0) {
     const ses = this.session, on = this.settings.sweepDrop !== false && ses && !ses.isBowling && ses.sweepDrop && this.state === 'play' && !this.ui.menuOpen && !(this.playerBody.st.walk > 0.3) && ses.sweepDrop();
     const u = this.deskDrop = clamp((this.deskDrop || 0) + (on ? dt / DROP_IN : -dt / DROP_OUT), 0, 1), k = u * u * u * (u * (u * 6 - 15) + 10);
-    const x = this.rigOffset.x, z = this.rigOffset.z, y = 1.62 - DESK_DROP[0] * k;
+    const W = ses && !ses.isBowling && ses.away, x = this.rigOffset.x + (W ? W.k * W.side : 0), z = this.rigOffset.z, y = 1.62 - DESK_DROP[0] * k - (W ? W.k * W.down : 0);      // (and out of a short ball's way: batting.js stepAway)
     this.camera.position.set(-0.42 + x, y, -0.85 + z);
     this.camera.lookAt(_lk.set(0.25 + x, y - 0.27 - DESK_DROP[1] * k, -19 + z));
   }

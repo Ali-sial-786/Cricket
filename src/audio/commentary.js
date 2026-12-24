@@ -493,6 +493,7 @@ export class Commentary {
       else if (runs === 1) this._speak('single', ctx);
       else if (runs === 2) this._speak('two', ctx);
       else if (runs >= 3) this._speak('three', ctx);
+      else if (ctx.blow) { /* it has hit him in the ribs, on the arm, on the helmet: no line is about that, and one about his shot would be wrong */ }
       else if (this.ducked) this._speak('ducked', ctx);
       else if (this.bouncer && (this.missed || (!['leave', 'block', ''].includes(this.shotName) && !this.edged))) this._speak('beaten_bouncer', ctx);
       else if (overDone) { /* the end-of-over line says it */ }
@@ -525,7 +526,7 @@ export class Commentary {
         if (this.always || this.rng() < 0.4 + 0.6 * this.chattiness) this._speak('end_over_score', { ...score, prio: 2 });
       }
     }
-    if (!this.ballSpoken && !inningsDone) this._maybeChat(ctx);
+    if (!this.ballSpoken && !inningsDone && !ctx.blow) this._maybeChat(ctx);
     // (courtside clears these at the next "release"; cleared here too for games that only send "ball")
     this._newBall();
   }

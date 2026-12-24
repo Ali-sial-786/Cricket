@@ -212,12 +212,13 @@ export function phaseTime(p) { const i = clamp(Math.floor(p), 0, 2); return mix(
 
 const NAMES = { defend: 'forward_defence', backdef: 'back_defence', flick: 'flick' };
 // How he leaves a ball: swaying out of a short one's way, a late withdrawal from one close to off stump (now and then), or
-// shouldering arms. null: he plays at it, or ducks.
+// shouldering arms. null: he plays at it, or ducks. (Over the top of the stumps at the height of his ribs his lifted arms would
+// be in its way: he sways from it. The hands drawn back late stay low: only over a ball below them.)
 export function leaveKind(p) {
   const I = p.info, s = p.shot, now = (k) => (p.t0 * k) % 1;
   if (s.type !== 'leave' || !I) return null;
-  if (s.duck) return I.yb < 1.7 && now(5.17) < 0.5 ? 'sway' : null;
-  return I.yb > 1.15 ? 'sway' : I.xb > 0.05 && I.xb < 0.42 && now(7.31) < 0.6 ? 'late' : 'shoulder';
+  if (s.duck) return I.yb < 1.7 && I.xb > -0.22 && now(5.17) < 0.5 ? 'sway' : null;      // (swaying his head goes to leg: only from a ball outside it)
+  return I.yb > (I.xb < 0.06 ? 0.8 : I.xb < 0.3 ? 0.98 : 1.15) ? 'sway' : I.yb < 0.8 && I.xb > 0.05 && I.xb < 0.42 && now(7.31) < 0.6 ? 'late' : 'shoulder';
 }
 // The stroke a plan is played with.
 export function strokeName(p) {

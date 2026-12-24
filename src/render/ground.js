@@ -169,17 +169,19 @@ function* paintMacro(c, L) {
   // The soft, large features go on a quarter-size canvas (16x less to fill), scaled up after.
   const Q = 512, kl = Q / S, [lc, g0] = canvas2d(Q, Q, true);
   let g = g0;
+  // (a canvas only notes what is drawn on it until it is read: read here, a pixel of it, so that the work is done a part at a time)
+  const settle = (x = g0) => x.getImageData(0, 0, 1, 1);
   g.setTransform(kl, 0, 0, kl, (S / 2) * kl, (S / 2 - CZ) * kl);
   g.fillStyle = rgb(OUT); g.fillRect(-S, CZ - S, 2 * S, 2 * S);
   // Large-scale variation: lusher, drier and bluer patches tens of metres across.
   // (strong enough to read at 30-70 m from the crease: the far field is otherwise one flat green)
   for (let i = 0; i < 80; i++) {
-    if (i % 10 === 9) yield;
+    if (i % 10 === 9) { settle(); yield; }
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 84, rr = 6 + r() * 24;
     const col = [[135, 169, 81], [66, 132, 60], [84, 143, 96], [122, 164, 74]][i % 4];
     blob(g, Math.sin(a) * d, CZ + Math.cos(a) * d, rr, rr * (0.6 + r() * 0.6), col, 0.2 + r() * 0.14, r() * 3);
   }
-  yield;
+  settle(); yield;
   // Drier patches: a few paler, straw-tinged areas where the irrigation does not quite reach.
   for (let i = 0; i < 14; i++) {
     const a = r() * Math.PI * 2, d = 30 + r() * 30, rr = 5 + r() * 9;
@@ -195,11 +197,11 @@ function* paintMacro(c, L) {
   }
   // Mid-scale mottling (0.5..3 m): what the eye reads between the blades and the patches.
   for (let i = 0; i < 2600; i++) {
-    if (i % 80 === 0) yield;
+    if (i % 80 === 0) { settle(); yield; }
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 86, rr = 0.5 + r() * 2.5;
     blob(g, Math.sin(a) * d, CZ + Math.cos(a) * d, rr, rr * (0.5 + r() * 0.5), r() < 0.5 ? [130, 172, 81] : [65, 125, 59], 0.10 + r() * 0.08, r() * 3);
   }
-  yield;
+  settle(); yield;
   // The cross-cut: faint bands across the stripes (the mower's second pass), 4.8 m wide.
   // (stronger than a hint: these are what still separate 40 m from 60 m down the ground)
   for (let z = CZ - S / 2 - 2.4; z < CZ + S / 2; z += 9.6) {
@@ -215,7 +217,7 @@ function* paintMacro(c, L) {
     // Beyond the rope: a duller apron, and a dark contact line where the cushion sits.
     g.save(); g.beginPath(); g.arc(0, CZ, S, 0, Math.PI * 2); g.arc(0, CZ, R + 0.15, 0, Math.PI * 2, true); g.fillStyle = rgb([78, 131, 65], 0.55); g.fill('evenodd'); g.restore();
   }
-  yield;
+  settle(); yield;
   // Bowlers' run-ups beyond each end of the square: worn, sandier, wider near the crease.
   for (const [z0, dir] of [[SQ_Z1 - 0.5, 1], [SQ_Z0 + 0.5, -1]]) {
     for (let i = 0; i < 60; i++) {
@@ -232,7 +234,7 @@ function* paintMacro(c, L) {
     if (Math.hypot(x, z - CZ) < R - 3 && !(Math.abs(x) < SQ_HALF_W + 2 && z > SQ_Z0 - 2 && z < SQ_Z1 + 2)) blob(g, x, z, 2.2, 2.2, [59, 128, 59], 0.22);
   }
 
-  yield;
+  settle(); yield;
   // Full size: the soft layer, then everything with an edge.
   const gb = c.getContext('2d');
   gb.setTransform(1, 0, 0, 1, 0, 0);
@@ -302,22 +304,25 @@ function* paintMacro(c, L) {
   const M2 = 512, k2 = M2 / S, [mc2, mg2] = canvas2d(M2, M2, true);
   const toMap = () => mg2.setTransform(k2, 0, 0, k2, (S / 2) * k2, (S / 2 - CZ) * k2);
   const ledR = R + CONFIG.field.boardsOffset;
-  if (L.lamps) lampFall(mg2, toMap, M2, ledR);
+  if (L.lamps) { lampFall(mg2, toMap, M2, ledR); settle(mg2); }
   else {
     // The stands' and towers' shadow, in the cool shade colour (sky light only).
     const M = 256, mask = new Float32Array(M * M), shade = shadeRatio(undefined, L);
     yield* shadowMask(mask, M, L);
-    const [mc, mg] = canvas2d(M, M, true), img = mg.createImageData(M, M);
+    const [mc, mg] = canvas2d(M, M, true), img = mg.createImageData(M, M), D = img.data;
     const sr = Math.pow(shade.r, 1 / 2.2), sg = Math.pow(shade.g, 1 / 2.2), sb = Math.pow(shade.b, 1 / 2.2);
     for (let i = 0; i < M * M; i++) {
       const m = mask[i];
-      img.data[i * 4] = 255 * (1 + (sr - 1) * m); img.data[i * 4 + 1] = 255 * (1 + (sg - 1) * m); img.data[i * 4 + 2] = 255 * (1 + (sb - 1) * m); img.data[i * 4 + 3] = 255;
+      D[i * 4] = 255 * (1 + (sr - 1) * m); D[i * 4 + 1] = 255 * (1 + (sg - 1) * m); D[i * 4 + 2] = 255 * (1 + (sb - 1) * m); D[i * 4 + 3] = 255;
+      if ((i & 16383) === 16383) yield;
     }
     mg.putImageData(img, 0, 0);
     // The low things' sun shadows, finer (512^2, 34 cm): the boards and the rope cushion along the
     // edge (each a strip of quads: its foot, and its top edge pushed down the sun's rays) and the
     // sightscreens. 'darken' keeps the deepest, so a shadow inside the stands' shade is not doubled.
+    yield;
     mg2.imageSmoothingEnabled = true; mg2.drawImage(mc, 0, 0, M2, M2);
+    settle(mg2); yield;
     toMap();
     mg2.globalCompositeOperation = 'darken';
     const sx = L.shadowX, sz = L.shadowZ;
@@ -329,10 +334,10 @@ function* paintMacro(c, L) {
         const x0 = Math.sin(a0) * rr, z0 = CZ + Math.cos(a0) * rr, x1 = Math.sin(a1) * rr, z1 = CZ + Math.cos(a1) * rr;
         mg2.moveTo(x0, z0); mg2.lineTo(x1, z1); mg2.lineTo(x1 + h * sx, z1 + h * sz); mg2.lineTo(x0 + h * sx, z0 + h * sz); mg2.closePath();
       }
-      mg2.fillStyle = shadeCss(f); mg2.fill();
+      mg2.fillStyle = shadeCss(f); mg2.fill(); settle(mg2);
     };
-    strip(ledR + 0.1, CONFIG.field.boardsHeight, 0.95);
-    strip(R, 0.17, 0.8);
+    strip(ledR + 0.1, CONFIG.field.boardsHeight, 0.95); yield;
+    strip(R, 0.17, 0.8); yield;
     // Contact: a darker line where each stands on the grass, both sides.
     mg2.lineWidth = 0.45;
     for (const rr of [ledR + 0.1, R]) { mg2.strokeStyle = shadeCss(0.55); mg2.beginPath(); mg2.arc(0, CZ, rr, 0, Math.PI * 2); mg2.stroke(); }

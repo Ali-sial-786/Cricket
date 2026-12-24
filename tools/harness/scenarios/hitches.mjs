@@ -84,6 +84,9 @@ function installHitches(draw) {
     if (g.aiBatter) wrap(g.aiBatter, 'planShot', 'planShot');
     if (g.drs) wrap(g.drs, 'update', 'drs');
   };
+  // (the next light on the ground is worked out for so many ms a frame, env.js work(): with a clock that stands still within a
+  // frame that is all of it at once. Here a step for each ms instead, the same in every run.)
+  if (g.env && g.env.work) { const f = g.env.work; g.env.work = (ms, painting) => { let more = true; for (let i = Math.max(1, Math.round(ms)); i > 0 && more; i--) more = f(0, painting); return more; }; }
   const sample0 = g.sampleFrame; let last = { upd: 0, rend: 0 };
   g.sampleFrame = function (n, work, upd, rend) { if (!H) last = { upd, rend }; return sample0.call(this, n, work, upd, rend); };
   if (H) { const f = g.frame, d = r.render; g.frame = function (...a) { const t = now(); f.apply(this, a); last = { upd: now() - t, rend: 0 }; }; r.render = function (...a) { const t = now(); d.apply(this, a); last.rend += now() - t; }; }

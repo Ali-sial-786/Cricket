@@ -22,7 +22,7 @@ export function unpackInnings(o) {
   if (!o) return null;
   const inn = Object.assign(new Innings(), o);
   inn.log = o.log.map((b) => ({ ...BALL, total: 0, ...b }));
-  if (o.card) { const c = Object.assign(new Scorecard([]), o.card); c.bowler = c.bowlers[o.card.bowler] || null; inn.card = c; }
+  if (o.card) { const c = Object.assign(new Scorecard([]), o.card); c.extras = { legByes: 0, ...c.extras }; c.bowler = c.bowlers[o.card.bowler] || null; inn.card = c; }      // (saved before leg byes were kept)
   return inn;
 }
 const packPair = (p) => (p ? { home: packInnings(p.home), away: packInnings(p.away), homeFirst: p.homeFirst } : null);

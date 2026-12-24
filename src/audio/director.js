@@ -342,7 +342,7 @@ export class AudioDirector {
     for (let i = S.n; i < ev.length; i++) {
       const c = ev[i];
       if (c.type !== 'pad' && c.type !== 'body') continue;
-      const part = c.type === 'body' && c.pos.y > 1.45 ? 'helmet' : c.type;
+      const part = c.part === 'helmet' || (!c.part && c.type === 'body' && c.pos.y > 1.45) ? 'helmet' : c.type;
       this.sfx.pad(c.pos, c.speed, part);
       if (part === 'pad') this.samples.play('pad', { gain: 0.6, pos: c.pos, rate: rr(), prio: 2 });
       this.lastPad = this.t;

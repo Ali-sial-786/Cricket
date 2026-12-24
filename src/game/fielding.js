@@ -332,7 +332,7 @@ export class Fielding {
     this.ballOverride = null;
     this.message = '';
     this.dropped = false;
-    this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = false; this.fetchT0 = null;
+    this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = this.offHim = false; this.fetchT0 = null;
     this.throwArrived = null;
     this.bowlEndReceiver = null;
     this.cover = { batting: null, bowling: null };   // who is covering each set of stumps
@@ -366,7 +366,7 @@ export class Fielding {
   newBall() {
     this.hitT = null; this.boundaryT = null; this.plan = null; this.outcome = null; this.fielded = false; this.caught = false;
     this.boundary = null; this.boundaryAt = null; this.hitEnd = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false;
-    this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = false; this.fetchT0 = null;
+    this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = this.offHim = false; this.fetchT0 = null;
     this.throwArrived = null;
     this.cover = { batting: null, bowling: null }; this.backer = null; this.overthrow = null; this.events = []; this.planT0 = null; this.lob = null; this.hitPending = null;
     this.dead = true;
@@ -595,14 +595,15 @@ export class Fielding {
   // from the contact (samples carry `t` relative to the hit).
   // byes: the ball was not hit — it beat the batter and the keeper — so there
   // is nothing to catch, the keeper does not chase it, and it is fielded
-  // like any ball along the ground.
-  onHit(ball, t, pred, { byes = false } = {}) {
+  // like any ball along the ground. offHim: it came off the batter instead (leg byes): nothing to catch either, but the
+  // keeper has not been beaten, and goes after it like anybody else.
+  onHit(ball, t, pred, { byes = false, offHim = false } = {}) {
     this.hitT = t;
     this.started = true; this.dead = false;
-    this.byes = byes;
+    this.byes = byes; this.offHim = byes && offHim;
     if (byes) this.keeperHold = false;               // (his shy at the stumps has missed: the ball is loose)
     this.boundaryT = pred.boundary ? pred.boundary.t : null;
-    const best = this.planChase(pred, t, { byes });
+    const best = this.planChase(pred, t, { byes, offHim });
     // A backup fielder drifts toward the ball line.
     const samples = pred.samples;
     const end = samples[samples.length - 1];
@@ -617,7 +618,7 @@ export class Fielding {
     }
     // A ball that has been hit never reaches the keeper: no leap or dive for it.
     const k = this.fielders[0];
-    if (!byes && !this.keeperHold && !this.keeperMissed) { k.leap = null; if (k.state === 'gather') k.state = 'set'; }
+    if ((!byes || offHim) && !this.keeperHold && !this.keeperMissed) { k.leap = null; if (k.state === 'gather') k.state = 'set'; }
     // The keeper and the bowler go to their stumps (from wherever they are),
     // or whoever is free if one of them is busy with the ball; someone backs
     // up behind the end the ball is likely to come to.
@@ -631,7 +632,7 @@ export class Fielding {
   // count from t0) after it; with nobody, the nearest man toward where it
   // crosses the rope. ground: the ball can no longer be caught (an
   // overthrow); exclude: a man who cannot go (he has just thrown it).
-  planChase(pred, t0, { byes = false, ground = false, exclude = null, react: extra = 0 } = {}) {
+  planChase(pred, t0, { byes = false, offHim = false, ground = false, exclude = null, react: extra = 0 } = {}) {
     const F = this.cfg.field;
     let best = null;
     const samples = pred.samples;
@@ -639,7 +640,7 @@ export class Fielding {
     for (let fi = 0; fi < this.fielders.length; fi++) {
       const f = this.fielders[fi];
       if (f.bowler && !this.bowlerFields) continue;
-      if (byes && f.keeper && !ground) continue;
+      if (byes && !offHim && f.keeper && !ground) continue;
       if (f === exclude || f.playerControlled) continue;
       const react = (f.keeper || f.close ? F.keeperReaction : F.fielderReaction) + (byes && !ground ? 0.25 : 0) + (f.state === 'backstop' ? -0.15 : extra);
       for (let si = 0; si < samples.length; si++) {
@@ -1247,7 +1248,7 @@ export class Fielding {
       if (f.noGatherUntil > t) continue;                 // (it has just left his hands / gone past him)
       const airborne = ball.batted && ball.bouncesSinceBat === 0;
       // (it has already beaten him -- until it has all but stopped: then it is his to pick up like anyone's)
-      if (this.byes && f.keeper && hyp(ball.vel.x, ball.vel.z) > LOOSE_SLOW) continue;
+      if (this.byes && !this.offHim && f.keeper && hyp(ball.vel.x, ball.vel.z) > LOOSE_SLOW) continue;
       if (airborne) {
         const reach = this.catchReach(f, t - (this.hitT ?? t), f.state === 'chase' ? F.diveReach : F.reach);
         // Take the catch when the ball arrives (within normal reach), or dive

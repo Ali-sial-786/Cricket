@@ -102,7 +102,7 @@ const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, 
 const logEntry = () => ({
   t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null,
   _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(),
-  _extra: { sweep: null, hit: null, crease: null, live: null, lifting: false, step: 0.5, near: 0.5, at: 0.5, aim: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
+  _extra: { sweep: null, hit: null, crease: null, live: null, lifting: false, step: 0.5, near: 0.5, at: 0.5, aim: 0.5, down: 0.5, side: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
 });
 const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
 const xyz = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; return o; };
@@ -232,6 +232,7 @@ export class PlayerBodyView {
       const m = extra.moved, go = extra.going;
       x.mx = m ? m.x : 0; x.mz = m ? m.z : 0; x.vx = go ? go.x : 0; x.vz = go ? go.z : 0; x.left = extra.ahead || 0;
       x.aim = extra.aim ?? batPos.x - x.mx + 0.01; x.lifting = !!extra.lifting;
+      const W = extra.away; x.down = W ? W.k * W.down : 0; x.side = W ? W.k * W.side : 0;      // (out of a short ball's way)
       e.extra = x;
     } else e.extra = null;
     e.sc = h.root.scale.x; e.turn = turn || 0;
@@ -333,7 +334,7 @@ export class PlayerBodyView {
       const f = this.feet.s, ty = mix(deskAt(1, step, near), DESK.sweep[1], sw) - (f.init ? DESK.down * sstep(0.45, 0.8, hyp(f.L.x - f.R.x, f.L.z - f.R.z)) : 0);
       const D = st.desk || (st.desk = { x: tx, y: ty, z: tz, sw: 0 }), k = Math.min(1, dt / DESK.tau);
       D.x += (tx - D.x) * k; D.y += (ty - D.y) * k; D.z += (tz - D.z) * k;
-      hp = this._hp || (this._hp = { x: 0.5, y: 0.5, z: 0.5 }); hp.x = D.x + mx; hp.y = standJ + EYES + D.y; hp.z = D.z + mz;
+      hp = this._hp || (this._hp = { x: 0.5, y: 0.5, z: 0.5 }); hp.x = D.x + mx + ((e.extra && e.extra.side) || 0); hp.y = standJ + EYES + D.y - ((e.extra && e.extra.down) || 0); hp.z = D.z + mz;
       // (going down into a sweep: where he is going, all the way)
       if (sw > 0 && sw >= D.sw) { to = this._to || (this._to = { x: 0, z: 0 }); to.x = tx + mx; to.z = DESK.sweep[2] + mz; }
       D.sw = sw;

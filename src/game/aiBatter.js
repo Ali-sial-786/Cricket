@@ -804,8 +804,9 @@ export class AIBatter {
     return out;
   }
 
-  // His pads as the ball meets them (bowling.js padHit): the box { x, z,
-  // halfX, front, back } on the ground plan, into `out`. Playing forward
+  // His pads as a box { x, z, halfX, front, back } on the ground plan, into
+  // `out`: for the balance runs, which have no figure (tests/aiBalance.js; in
+  // the game it is the legs he is drawn with: struck.js). Playing forward
   // (drive, defend, flick) it is the front pad, where his front foot goes
   // (plan.feet.L, reached as the stride lands, as bodyAt's): just inside the
   // line of the bat and a little behind where it meets the ball, as a

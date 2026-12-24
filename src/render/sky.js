@@ -352,7 +352,7 @@ function* paintSkyline(f, L) {
   const g = c.getContext('2d', { willReadFrequently: true });
   g.clearRect(0, 0, W, H);
   // (a canvas only notes what is drawn on it until it is read: read here, a pixel of it, so that the work is done a part at a time)
-  const settle = () => fg.drawImage(c, 0, 0, 1, 1, 0, 0, 1, 1);
+  const settle = () => g.getImageData(0, 0, 1, 1);
   const groundY = H - Math.round((9 / 70) * H);            // y = 0 on the canvas
   const haze = [L.haze.r, L.haze.g, L.haze.b].map((v) => Math.round(255 * Math.pow(v, 1 / 2.2)));
   const dim = night ? 0.09 : 1;
@@ -389,6 +389,7 @@ function* paintSkyline(f, L) {
       for (let i = 0; i < n; i++) {
         const t = r(), x = o + X(a0 + (a1 - a0) * t), mid = 1 - Math.abs(t - 0.5) * 1.6;      // taller in the middle of a cluster
         building(x, 6 + r() * 16, 14 + r() * hmax * (0.35 + 0.65 * mid), k, tone + r() * 14);
+        if (i % 12 === 11) { settle(); yield; }
       }
     }
     settle();
@@ -405,7 +406,7 @@ function* paintSkyline(f, L) {
   yield;
   // Treeline: overlapping crowns, darker low down, a few tall poplars.
   for (let i = 0; i < 4200; i++) {
-    if (i % 300 === 299) { settle(); yield; }
+    if (i % 60 === 59) { settle(); yield; }
     const x = r() * W, tall = r() < 0.06, tr = tall ? 4 + r() * 3 : 5 + r() * 9, y = groundY - (tall ? 18 + r() * 14 : 5 + r() * 14), v = r();
     g.fillStyle = hz([46 + v * 30, 70 + v * 34, 48 + v * 20], 0.32);
     g.beginPath();

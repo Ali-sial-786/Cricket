@@ -91,6 +91,9 @@ export class PerfControl {
   // The eye buffers' scale for the next session: the player's setting (the headset's own size unless they ask for more).
   get sharpness() { const xm = this.game.xrManager; return sharpnessScale(this.sharp, xm && xm.nativeScale); }
 
+  // Nobody judges the next s seconds: work done on purpose while the view is black (daylight.js).
+  rest(s) { this.cut = Math.max(this.cut, s); }
+
   // Would the game's own work fit the period of `hz` with room to spare?
   fits(hz, share = 0.7) { return this.stats.work < share * 1000 / hz; }
 

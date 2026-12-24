@@ -24,7 +24,7 @@ import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
 import { poseRun } from './runPose.js';
-import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT } from './gestures.js';
+import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT, SORE } from './gestures.js';
 
 const TAU = Math.PI * 2;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -63,6 +63,7 @@ export class Actor {
     this.poseKey = '';                         // which kind of pose: a change cross-fades (see smooth())
     this.seed = (opts && opts.seed) || Math.floor(this.idleOff * 1000);
     this._gs = gestureStore();                 // (gestures.js: arms under a gesture, the head's last turn)
+    this.bowls = false;                        // (the man who bowls: BowlerActor)
     // (what the frame code sets later, declared now: one shape per kind of figure)
     this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0; this._sides = [];
     this._react = null; this._moodW = 0; this._mood = null; this._idleK = 1; this.folded = 0;
@@ -153,7 +154,7 @@ export class Actor {
     this._moodW = 0; this._mood = null;
     if (!md) return null;
     let r = this._react;
-    if (!r || r.n !== md.n) r = this._react = Object.assign(reactionFor(md.mood, this.seed, md.n, hyp(this.pos.x, this.pos.z - PITCH.battingStumpsZ)), { n: md.n });
+    if (!r || r.n !== md.n) r = this._react = Object.assign(reactionFor(md.mood, this.seed, md.n, hyp(this.pos.x, this.pos.z - PITCH.battingStumpsZ)), { n: md.n }, md.mood === 'blow' && this.bowls ? { kind: 'sorry', delay: 0.7, amt: 1 } : null);     // (the man who bowled it: a hand up)
     const w = envelope(md.age - r.delay, MOOD_DUR[md.mood] - r.delay, 0.38, 0.5) * r.amt;
     let kind = r.kind;
     if (moving && kind === 'knees') kind = 'head';            // (nobody walks bent double)
@@ -1043,6 +1044,7 @@ export class BowlerActor extends Actor {
     this.style = BOWL.pace;
     this.side = 1;
     this.hand = 'R';                   // the one he bowls with
+    this.bowls = true;
     this.state = 'idle';
     // (what the frame code sets later, declared now as it was -- unset -- so every bowler has one shape)
     this.next = undefined; this.hurry = undefined; this._fkLeg = undefined; this._fkA = undefined; this._ikA = undefined;
@@ -2598,6 +2600,9 @@ export class BatterActor extends Actor {
     lookSteady(h, look, 0.8, dt, this._gs);
     // (the body cross-fades first; then the hand goes onto the bat, wherever the bat is)
     this.smooth(dt);
+    // (the ball has hit him: bent to the place, his free hand on it: below)
+    const hurt = opt && opt.soreW > 0.001 ? SORE[opt.sore] : null;
+    if (hurt) { h.addRot('spine', hurt[1] * opt.soreW, 0, 0); h.addRot('chest', 0.3 * hurt[1] * opt.soreW, 0, hurt[2] * opt.soreW); h.addRot('neck', -0.4 * hurt[1] * opt.soreW, 0, 0); h.update(); }
     // Bat: toe grounded ~45 cm ahead to the right, handle up toward the hand.
     this.forward(_fwd);
     _left.set(_fwd.z, 0, -_fwd.x);
@@ -2662,8 +2667,9 @@ export class BatterActor extends Actor {
       if (both < 1) { _ql.copy(B.shoulderL.quaternion); B.shoulderL.quaternion.copy(Q[0]).slerp(_ql, both); _ql.copy(B.elbowL.quaternion); B.elbowL.quaternion.copy(Q[1]).slerp(_ql, both); }
     }
     // A boundary (or a let-off) for his side: a pump of the free fist, eyes up.
+    if (hurt && both < 0.01) { this.forward(_fwd); poseArms(h, _fwd, hurt[0], opt.soreW, t, this._gs); }
     const md = moodAt(t);
-    if (md && md.mood === 'dejected' && both < 0.01) { this.forward(_fwd); poseArms(h, _fwd, 'fistL', envelope(md.age - 0.3, 2.2, 0.2, 0.5), t, this._gs); }
+    if (md && md.mood === 'dejected' && both < 0.01 && !hurt) { this.forward(_fwd); poseArms(h, _fwd, 'fistL', envelope(md.age - 0.3, 2.2, 0.2, 0.5), t, this._gs); }
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the arm on the bat)
     h.syncShadow();

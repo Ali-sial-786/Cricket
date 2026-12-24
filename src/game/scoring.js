@@ -19,7 +19,7 @@ export class Innings {
     this.freeHit = false;          // the next ball is a free hit (follows a no-ball)
   }
 
-  // Record a delivery. outcome: { runs, wide, noBall, byes, wicket: null | 'bowled'
+  // Record a delivery. outcome: { runs, wide, noBall, byes, legBye (with byes: off the batter), wicket: null | 'bowled'
   // | 'caught' | 'lbw' | 'stumped' | 'run out', boundary: 0|4|6, who, fielder }.
   // A wide or a no-ball costs one run and is bowled again; a no-ball also
   // makes the next ball a free hit.
@@ -34,7 +34,7 @@ export class Innings {
     if (o.boundary === 6) this.sixes++;
     if (o.wicket) this.wickets++;
     if (o.noBall) this.freeHit = true; else if (!o.wide) this.freeHit = false;
-    const sym = o.wicket ? 'W' : o.wide ? `${total}wd` : o.noBall ? `${total}nb` : o.byes && total ? `${total}b` : String(total === 0 ? '•' : total);
+    const sym = o.wicket ? 'W' : o.wide ? `${total}wd` : o.noBall ? `${total}nb` : o.byes && total ? `${total}${o.legBye ? 'lb' : 'b'}` : String(total === 0 ? '•' : total);
     this.thisOver.push(sym);
     this.log.push({ ...o, total, sym, over: Math.floor((this.legal - (extra ? 0 : 1)) / 6) });
     const overDone = !extra && this.legal % 6 === 0;
@@ -121,12 +121,13 @@ export function firstInningsAggression(inn, base = 0.5) {
 // The result line for runs off a ball, overthrows included: "2 runs",
 // "2 + 2 overthrows", "4 overthrows", "1 + 4 overthrows" (runs: all the runs
 // off the ball; overthrows: those of them that came from the throw getting
-// away), "2 byes + 2 overthrows". Null for no runs.
-export function runsText({ runs = 0, overthrows = 0, byes = false } = {}) {
+// away), "2 byes + 2 overthrows", "1 leg bye" (leg: byes off the batter). Null for no runs.
+export function runsText({ runs = 0, overthrows = 0, byes = false, leg = false } = {}) {
   const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   if (!runs) return null;
-  if (!overthrows) return pl(runs, byes ? 'bye' : 'run');
+  const bye = leg ? 'leg bye' : 'bye';
+  if (!overthrows) return pl(runs, byes ? bye : 'run');
   const base = runs - overthrows, ot = pl(overthrows, 'overthrow');
-  if (base <= 0) return byes ? `${ot} (byes)` : ot;
-  return byes ? `${pl(base, 'bye')} + ${ot}` : `${base} + ${ot}`;
+  if (base <= 0) return byes ? `${ot} (${bye}s)` : ot;
+  return byes ? `${pl(base, bye)} + ${ot}` : `${base} + ${ot}`;
 }

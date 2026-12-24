@@ -83,8 +83,8 @@ export function drawCard(c, rect, inn) {
     say(c, `${b.runs}${at ? '*' : ''}`, cx + cw - 52, cy, 60, 900, fs, 15, at ? C.accentHi : C.text, 'right');
     say(c, String(b.balls), cx + cw - 6, cy, 42, 600, Math.round(fs * 0.84), 14, C.text3, 'right');
   });
-  const e = card.extras, L = cell(bats.length);
-  say(c, `Extras  (b ${e.byes}, w ${e.wides}, nb ${e.noBalls})`, L.cx + 8, L.cy, cw - 90, 500, Math.round(fs * 0.86), 14, C.text3);
+  const L = cell(bats.length);
+  say(c, `Extras  (${card.extrasList()})`, L.cx + 8, L.cy, cw - 90, 500, Math.round(fs * 0.86), 14, C.text3);
   say(c, String(card.extrasTotal()), L.cx + cw - 52, L.cy, 60, 800, fs, 15, C.text2, 'right');
   // The bowlers, a cell each.
   const by = y + h - foot + 12, bw = w / Math.max(4, bowl.length);

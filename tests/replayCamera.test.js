@@ -119,6 +119,9 @@ test('classify: wickets, boundaries, close calls and every moment a viewer would
   assert.deepEqual(C({ res: { kind: 'beaten', backInTime: true } }), { story: 'stumped', tier: 'close' });
   assert.deepEqual(C({ res: { kind: 'runs', runs: 2 }, dropped: true }), { story: 'dropped', tier: 'close' });
   assert.deepEqual(C({ res: { kind: 'beaten', padded: true }, review: true }), { story: 'lbw', tier: 'close' }, 'an lbw shout');
+  for (const part of ['body', 'arm', 'helmet']) assert.deepEqual(C({ res: { kind: 'beaten', padded: true, part }, part }), { story: 'struck', tier: 'close' }, part);
+  assert.deepEqual(C({ res: { kind: 'boundary', runs: 4 }, part: 'helmet' }), { story: 'four', tier: 'boundary' }, 'four leg byes off his helmet: the four');
+  assert.notEqual(C({ res: { kind: 'dot', padded: true, part: 'pad' }, part: 'pad' })?.story, 'struck', 'on the pads, no shout: nothing to see again');
   assert.deepEqual(C({ res: { kind: 'runs', runs: 0 }, edge: true, behind: true }), { story: 'edge', tier: 'close' });
   assert.deepEqual(C({ res: { kind: 'beaten' }, nearMiss: 0.05 }), { story: 'beaten', tier: 'close' });
   assert.deepEqual(C({ res: { kind: 'beaten' }, nearMiss: 0.094 }), { story: 'beaten', tier: 'close' }, 'played and missed by 9 cm');

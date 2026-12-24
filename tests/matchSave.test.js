@@ -10,7 +10,7 @@ import { Reviews } from '../src/game/reviews.js';
 import { makeRng } from '../src/physics/math.js';
 
 const newInnings = (over = {}) => new Innings({ balls: 60, wickets: 10, batting: 'player', label: 'Harbour Kings', card: new Scorecard(TEAMS.HK.players, { team: 'Harbour Kings' }), ...over });
-const KINDS = [{ runs: 1, dir: 0.4321987 }, { runs: 4, boundary: 4, dir: -1.2 }, {}, { runs: 2 }, { runs: 6, boundary: 6, dir: 0.01 }, { wide: true }, { noBall: true, runs: 1 }, { wicket: 'caught', man: 'Dane Halvorsen', fielder: 'Cover' }, { runs: 1, byes: true }, { wicket: 'run out', runs: 1, who: 'nonStriker' }, { runs: 3 }, { wicket: 'bowled' }];
+const KINDS = [{ runs: 1, dir: 0.4321987 }, { runs: 4, boundary: 4, dir: -1.2 }, {}, { runs: 2 }, { runs: 6, boundary: 6, dir: 0.01 }, { wide: true }, { noBall: true, runs: 1 }, { runs: 1, byes: true, legBye: true }, { wicket: 'caught', man: 'Dane Halvorsen', fielder: 'Cover' }, { runs: 1, byes: true }, { wicket: 'run out', runs: 1, who: 'nonStriker' }, { runs: 3 }, { wicket: 'bowled' }];
 const bowl = (inn, rng, names) => { inn.card.setBowler(names[Math.floor(inn.legal / 6) % names.length], 'fast'); inn.record({ ...KINDS[Math.floor(rng() * KINDS.length)] }); };
 
 test('stopped after any ball, read back, played on: the same innings and the same card', () => {
@@ -63,4 +63,11 @@ test('wickets by the length of the innings, and how hard a side goes in a long o
   for (const w of [0, 2, 4]) for (const l of [0, 12, 29]) assert.equal(at(l, w, 30), 0.5, 'five overs or fewer: as it was');
   assert.ok(at(50, 2) > at(30, 2), 'the last overs: they go'); assert.ok(at(50, 2) > 0.8, `with wickets in hand at the end ${at(50, 2)}`);
   assert.ok(at(18, 5) < at(18, 1) - 0.2, 'wickets gone early: they rebuild'); assert.ok(at(18, 8) >= 0.15);
+});
+
+test('a game kept before there were leg byes goes on, with none so far', () => {
+  const a = newInnings(); a.card.setBowler('A Adder', 'fast'); a.record({ runs: 2, byes: true });
+  const kept = JSON.parse(JSON.stringify(packInnings(a))); delete kept.card.extras.legByes;
+  const b = unpackInnings(kept); assert.equal(b.card.extras.legByes, 0);
+  b.record({ runs: 1, byes: true, legBye: true }); assert.equal(b.card.extras.legByes, 1); assert.equal(b.card.total(), b.runs);
 });

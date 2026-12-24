@@ -8,7 +8,7 @@
 // chip, also what is behind you.
 const OUT = 0.22, IN = 0.4;                      // s: its own dip
 const HOLD = 2;                                 // frames the black is held after the change (what is new is sent when it is first drawn)
-const BUDGET = { play: 0.7, soon: 2, menu: 4, dark: 40 };      // ms a frame: between balls, nothing due | something due | a menu is up | in the dark
+const BUDGET = { play: 0.7, soon: 1.5, menu: 2, dark: 40 };    // ms a frame: between balls, nothing due | something due | a menu is up | in the dark
 const BUSY = new Set(['cue', 'runup', 'live', 'review']);
 
 export class Daylight {
@@ -50,6 +50,7 @@ export class Daylight {
     if (due && fade && fade.dark) {
       // (not all worked out yet: the black waits for it)
       fade.held = HOLD;
+      if (g.perf && g.perf.rest) g.perf.rest(0.5);               // (long frames, black ones: not what the quality is judged by)
       if (!env.ready(key)) env.work(BUDGET.dark);
       if (env.ready(key)) this.change(key);
       return;

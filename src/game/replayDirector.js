@@ -8,7 +8,7 @@
 //      close     a run-out / stumping chance (the stumps broken or not), a
 //                catch put down, an edge anywhere, any appeal, a play-and-miss
 //                within 25 cm of the stumps or 10 cm of the edge, a bouncer
-//                past the helmet, a lofted shot down by a fielder, a hard hit
+//                past the helmet, a blow on the body, the arm or the helmet, a lofted shot down by a fielder, a hard hit
 //                stopped before the rope, a direct hit, a diving stop, a
 //                misfield / overthrows (DIRECTOR's thresholds);
 //                and the ball that ends an innings or the match, whatever it was;
@@ -146,6 +146,7 @@ export function classify(f) {
   if ((f.review && !r.padded && f.brk) || (r.closeCall != null && r.closeCall <= D.runAttempt)) return { story: 'runout', tier: 'close' };
   if (f.direct && f.brk) return { story: 'direct', tier: 'close' };
   if (r.padded && f.review) return { story: 'lbw', tier: 'close' };
+  if (f.part === 'helmet' || f.part === 'body' || f.part === 'arm') return { story: 'struck', tier: 'close' };      // (it hit him: struck.js)
   if (f.edge) return { story: 'edge', tier: 'close' };                      // (anywhere: behind, into the ground, past gully)
   if (f.review) return { story: 'appeal', tier: 'close' };                  // (any appeal, given or not)
   // played and missed: by a few inches past the stumps, or past the bat's edge; a ball left alone with no
@@ -327,7 +328,7 @@ export function prewarm() {
 
 // How many takes the ball just finished gets (0: no replay), Settings -> Replays and what this over has had
 // already (`over`: { fours, close }, a fresh object each over; updated here). Highlights: a wicket, a six, a
-// dropped catch, a run-out / stumping / direct-hit decision, the last ball: the whole replay; a four: the
+// dropped catch, a run-out / stumping / direct-hit decision, a blow on the body, the last ball: the whole replay; a four: the
 // whole replay for the first DIRECTOR.freq.foursFull of the over, take 1 for the rest; any other close call
 // (an appeal turned down, an edge, a beaten bat, a bouncer, a stop, a lofted shot down safe, a misfield):
 // take 1, DIRECTOR.freq.closePerOver of them an over. An appeal that went up for a decision (the umpire's
@@ -338,7 +339,7 @@ export function replayTakes(mode, story, tier, review, over) {
   if (mode === 'off') return 0;
   const F = DIRECTOR.freq, every = mode === 'every';
   if (tier === 'routine') return every ? 1 : 0;
-  if (tier === 'wicket' || story === 'six' || story === 'dropped' || story === 'runout' || story === 'stumped' || story === 'direct' || story === 'last') return 2;
+  if (tier === 'wicket' || story === 'six' || story === 'dropped' || story === 'runout' || story === 'stumped' || story === 'direct' || story === 'struck' || story === 'last') return 2;
   if (story === 'four') { over.fours = (over.fours || 0) + 1; return over.fours <= F.foursFull ? 2 : 1; }
   if (review) return 2;
   over.close = (over.close || 0) + 1;
@@ -422,6 +423,13 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
     // the bowler's end only (a beaten bat: the ball past the edge, into the keeper's gloves)
     takeOne(hit ?? arr, tier === 'routine' ? 0.8 : clamp((m.held ?? dead) - arr - half + 0.2, T1.post, 0.8));
     return { story, tier, shots, segs, takes, key: arr };
+  }
+  if (story === 'struck') {
+    // The bowler's end, then side-on to him: the ball into him, and what it does to him.
+    const key = m.pad ?? arr, cs = strokeShot(tape, key);
+    takeOne(key, 0.7);
+    if (cs) takeTwo(shot(cs), 'SIDE-ON', key, key - 0.5, Math.min(last, key + 1.1));
+    return { story, tier, shots, segs, takes, key };
   }
   if (story === 'bowled' || story === 'lbw' || story === 'edge' || story === 'appeal') {
     // Take 1 from the bowler's end; then (a wicket, an lbw shout, an appeal) the line of the stumps in front of

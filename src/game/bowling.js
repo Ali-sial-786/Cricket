@@ -12,9 +12,10 @@ const _hold = new Vec3();
 import { PITCH, lengthName, lineName, groundDistance, battingPoppingZ, bowlingPoppingZ } from '../physics/pitch.js';
 import { predict, crossingAtZ } from '../physics/trajectory.js';
 import { playerDelivery } from './bowlingInput.js';
-import { LbwFlow, padHit, deflectOffPad } from './lbwFlow.js';
-import { trackLbw } from './lbw.js';
-import { isWide, shouldAppeal, heldBallAlpha, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
+import { LbwFlow } from './lbwFlow.js';
+import { Seen, meets, strikes, judge, edgeOnto, shapeNow, BLOWS } from './struck.js';
+import { SAID } from './bodyHit.js';
+import { isWide, heldBallAlpha, strikerHeights, isShortPitched, BouncerCount, bouncerCall } from './bowlingRules.js';
 import { ThirdUmpireFlow } from './thirdUmpire.js';
 import { Reviews } from './reviews.js';
 import { Innings, runsText, shotAngle, firstInningsAggression } from './scoring.js';
@@ -57,6 +58,7 @@ export class BowlingSession {
     this.third = new ThirdUmpireFlow(game);
     this.reviewFlow = null; this.pendingRes = null;
     this.path = [];
+    this.seen = new Seen(); this.struck = this.judging = null;       // the ball from frame to frame; where it hit him this ball (struck.js)
     this.partnership = 0; this.dots = 0;
     this.noBall = false; this.freeHit = false; this.stumpAt = 0;
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
@@ -481,6 +483,7 @@ export class BowlingSession {
     this.state = 'live';
     this.hit = null; this.byes = null; this.firstBounce = null; this.adjusted = false; this.crossedCrease = false; this.wide = false; this.beamerChecked = false; this.shortChecked = false;
     this.stumpAt = 0; this.pendingRes = null; this.reviewFlow = null;
+    this.seen.reset(); this.struck = this.judging = null;
     // Overstepping: your head is past the popping crease as you let go.
     this.noBall = false;
     this.freeHit = !!(this.innings && this.innings.freeHit);
@@ -640,6 +643,7 @@ export class BowlingSession {
 
   checkLive(t) {
     const g = this.game, b = g.world.ball;
+    if (this.judging) { judge(this, t); return; }            // (it hit him a frame ago: struck.js)
     if (b.active && !b.batted) this.path.push({ x: b.pos.x, y: b.pos.y, z: b.pos.z });
     if (!this.crossedCrease && b.pos.z > battingPoppingZ) {
       this.crossedCrease = true;
@@ -663,33 +667,14 @@ export class BowlingSession {
     }
     // Gone past a batter who came down the pitch: he scrambles back.
     if (!b.batted && plan && plan.adv && plan.C && b.pos.z > plan.C.z + 0.35) g.aiBatter.retreat(t);
-    // Beaten the bat and struck the pad: appeal.
-    if (!this.hit && !b.thrown && plan && plan.shot.type !== 'pull' && plan.shot.type !== 'cut') {
-      const pad = g.aiBatter.padAt(t, _pad);
-      if (padHit(b, pad.x, pad.z, padBox(pad), this.path.length > 1 ? this.path[this.path.length - 2] : null)) {
-        const impact = b.clone();
-        deflectOffPad(b, g.rng);
-        this.wide = false;                                   // it hit him: not a wide (Law 22.3)
-        if (this.noBall || this.freeHit) { this.finish({ kind: 'dot', padded: true }); return; }
-        const shotOffered = plan.shot.type !== 'leave';
-        // The fielders only go up when it could be out: not when it pitched outside
-        // leg, hit him outside the line playing a shot, or was clearly missing.
-        let track = null;
-        try { track = trackLbw({ impactState: impact, cfg: CONFIG }); } catch { track = null; }
-        // The fielders keep quiet (not out on its face, or unsighted): you can
-        // still appeal (B) once the ball is dead, before its replay (lbwFlow.js).
-        const quiet = !shouldAppeal(track, { shotOffered }) || this.lbw.fieldersQuiet(track);
-        this.state = 'review';
-        this.lbw.start({ impactState: impact, path: this.path.slice(), shotOffered, playerIsBatter: false, by: quiet ? 'offer' : 'fielders' });
-        return;
-      }
+    // Beaten the bat and into him: his pads, or the rest of him where he stands (struck.js). An appeal, leg byes, or dead.
+    this.seen.look(b.pos, g.world.time ?? t);
+    if (!this.hit && !b.batted && !b.thrown && !b.padded && plan) {
+      const S = meets(b, this.seen, shapeNow(g, false));
+      if (S) { strikes(this, S, t, { offered: plan.shot.type !== 'leave' }); return; }
     }
-    // An edge onto the pad (lbwFlow.js batPad): an LBW shout (the review finds the bat first), or still in play.
-    if (this.hit && this.hit.edge && plan && plan.C && !this.noBall && !this.freeHit && !b.padded) {
-      const pad = g.aiBatter.padAt(t, _pad);
-      const bp = this.lbw.batPad(b, { x: pad.x, z: pad.z }, padBox(pad), { path: this.path.slice(), shotOffered: plan.shot.type !== 'leave', playerIsBatter: false, since: t - this.hit.t, field: this.field, t });
-      if (bp === 'appeal') { this.state = 'review'; this.reviewFlow = null; return; }
-    }
+    // An edge into him: on the pads maybe a shout for LBW (the review finds the bat first); else it goes on from there.
+    if (this.hit && this.hit.edge && !b.padded && edgeOnto(this, shapeNow(g, false), this.seen, t - this.hit.t, t, { offered: !plan || plan.shot.type !== 'leave', law: !!(plan && plan.C) && !this.noBall && !this.freeHit }) === 'appeal') { this.state = 'review'; this.reviewFlow = null; return; }
     if (this.field && (b.batted || this.byes)) {
       const res = this.field.result();
       // A catch off an edge: the umpire's decision (your appeal if the fielders keep quiet), maybe a review (lbwFlow.js caught).
@@ -771,6 +756,8 @@ export class BowlingSession {
       g.ui.setHud({ last: ballReport(this.delivery, e, stumpLine(this.atStumps) || ln), speed: this.delivery ? Math.round(this.delivery.vel.length() * 3.6) : null });
     }
     if (e.type === 'bat' && e.batId === 'ai' && !this.hit) {
+      this.seen.turned(e.pos, e.t);
+      this.byes = null;                        // (off him and then the bat: runs are the bat's, Law 23.2)
       const pred = predict(g.world.ball, { maxTime: 8, h: 1 / 240 });
       const v0 = g.world.ball.vel;
       this.hit = { t: e.t, quality: e.quality, edge: e.isEdge, exit: e.speedOut, sixOnFull: !!(pred.boundary && pred.boundary.onFull), pred, dir: { x: v0.x, z: v0.z } };
@@ -821,7 +808,7 @@ export class BowlingSession {
         big = res.runs === 6 ? 'Six…' : 'Four…'; color = '#ff8080'; outcome.runs = res.runs; outcome.boundary = res.runs; break;
       case 'runs': big = res.runs ? runsText(res) : 'Dot ball'; outcome.runs = res.runs || 0; if (res.overthrows) outcome.overthrows = res.overthrows; break;
       default:
-        big = res.noAppeal ? 'Off the pad' : res.padded ? 'Not out' : res.backInTime ? 'Not out — back in time' : res.shyMissed ? 'Keeper misses the stumps' : this.hit ? 'Dot ball' : (g.aiBatter.plan && g.aiBatter.plan.shot.type === 'leave' ? 'Left alone' : 'Beaten!');
+        big = res.part ? SAID[res.part] : res.noAppeal ? 'Off the pad' : res.padded ? 'Not out' : res.backInTime ? 'Not out — back in time' : res.shyMissed ? 'Keeper misses the stumps' : this.hit ? 'Dot ball' : (g.aiBatter.plan && g.aiBatter.plan.shot.type === 'leave' ? 'Left alone' : 'Beaten!');
         if (!this.hit && g.aiBatter.plan && g.aiBatter.plan.shot.type !== 'leave') this.stats.beaten++;
     }
     outcome.who = res.who; outcome.fielder = res.by === 'you' ? 'You' : res.by;
@@ -836,9 +823,10 @@ export class BowlingSession {
     this.waitPeople = 0;
     // Byes: runs off a ball that was not hit are extras.
     if (this.byes && !outcome.wicket) {
+      const leg = outcome.legBye = !!this.byes.leg;
       outcome.byes = true; outcome.boundary = 0;
-      big = res.kind === 'boundary' && !res.overthrows ? 'Four byes' : outcome.runs ? runsText({ ...res, runs: outcome.runs, byes: true }) : 'No run'; color = '#ffb347';
-      if (outcome.runs) g.umpires.signal('bye', now);
+      big = res.kind === 'boundary' && !res.overthrows ? (leg ? 'Four leg byes' : 'Four byes') : outcome.runs ? runsText({ ...res, runs: outcome.runs, byes: true, leg }) : leg ? SAID[this.byes.leg] : 'No run'; color = '#ffb347';
+      if (outcome.runs) g.umpires.signal(leg ? 'legbye' : 'bye', now);
     }
     if (this.noBall) { outcome.noBall = true; if (!outcome.wicket && !outcome.boundary) big = `No-ball${outcome.runs ? ` + ${outcome.runs}` : ''}`; }
     else if (this.wide && !this.hit && !outcome.wicket) { outcome.wide = true; big = outcome.runs ? `Wide + ${outcome.runs}` : 'Wide'; color = '#ffb347'; g.umpires.signal('wide', now); }
@@ -857,7 +845,7 @@ export class BowlingSession {
     }
     const extra = outcome.wide || outcome.noBall;
     if (!outcome.wicket && !outcome.boundary) {
-      if (res.backInTime || res.padded) g.crowdReact('close');
+      if (res.backInTime || res.padded) { if (!BLOWS.has(res.part)) g.crowdReact('close'); }      // (a blow on the body: struck.js)
       else if (!this.hit && g.aiBatter.plan && g.aiBatter.plan.shot.type !== 'leave') g.crowdReact('beaten');
       else if (!outcome.runs) g.crowdReact('dot');
     }
@@ -875,8 +863,8 @@ export class BowlingSession {
       const inn = this.innings;
       g.commentary.situation = { runs: inn.runs, wickets: inn.wickets, balls: inn.legal, ballsLimit: inn.ballsLimit, target: inn.target, wicketsLimit: inn.wicketsLimit, partnershipRuns: this.partnership, dotsInRow: this.dots, battingIsPlayer: false };
       const pl = g.aiBatter.plan;
-      if (!this.hit && !outcome.wicket && pl) g.say('swing', { result: pl.shot.duck ? 'duck' : pl.shot.type === 'leave' ? 'leave' : 'miss', shot: pl.shot.type, short: pl.info && pl.info.yb > 1.3 });
-      g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, overDone: r.overDone });
+      if (!this.hit && !outcome.wicket && pl && !(res.padded || this.byes)) g.say('swing', { result: pl.shot.duck ? 'duck' : pl.shot.type === 'leave' ? 'leave' : 'miss', shot: pl.shot.type, short: pl.info && pl.info.yb > 1.3 });
+      g.say('ball', { runs: outcome.runs, wide: outcome.wide, boundary: outcome.boundary, wicket: outcome.wicket, blow: BLOWS.has(this.struck), overDone: r.overDone });
       g.ballScored?.(this, { pace: this.ballPace || 0, yours: res.by === 'you' });     // (the records; the game kept: season.js)
     }
     g.ui.setHud({ big, bigColor: color });
@@ -998,7 +986,4 @@ function stumpLine(c) {
   return `${cm} cm outside ${c.x > 0 ? 'off' : 'leg'}`;
 }
 
-// The AI batter's pads (AIBatter.padAt), and as padHit's box (its default height).
-const _pad = { x: 0, z: 0, halfX: 0.2, front: 0.24, back: 0.24 }, _box = { halfX: 0.2, front: 0.24, back: 0.24 };
-function padBox(p) { _box.halfX = p.halfX; _box.front = p.front; _box.back = p.back; return _box; }
 function plan0(g) { const p = g.aiBatter.plan; return p ? p.shot.type : 'drive'; }
