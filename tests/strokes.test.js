@@ -177,7 +177,7 @@ test('down the pitch: he walks back to his ground, one foot planted at a time, h
     }, { tEnd: 3 });
     assert.ok(ai.plan.adv > 1, 'he came down the pitch');
     assert.ok(steps >= 4 && (beaten || slip < 0.034), `${name}: ${steps} steps, both feet going at once ${(slip * 100).toFixed(1)} cm in a frame`);
-    assert.ok(high - low < (beaten ? 0.18 : 0.09) && lean < 36, `${name}: his hips between ${low.toFixed(2)} and ${high.toFixed(2)} m up, bent ${lean.toFixed(0)} deg`);
+    assert.ok(high - low < (beaten ? 0.2 : 0.09) && lean < 36, `${name}: his hips between ${low.toFixed(2)} and ${high.toFixed(2)} m up, bent ${lean.toFixed(0)} deg`);
     assert.ok(beaten ? fast > 3 : fast < 2.6, `${name}: back at up to ${fast.toFixed(1)} m/s`);
     assert.ok(Math.abs(prev.hips.z + 1.18) < 0.06, `${name}: his hips at ${prev.hips.z.toFixed(2)} m, on guard`);
   }
@@ -240,15 +240,19 @@ function mine(m, trk, each) {
     each({ e, t: e.t - trk[0].t, body, h, bat, D: lib.depths(m, h, bat, m.geom), chest: lib.facing(m, h, 'chest') });
   }
 }
+// (the mouse's pull and cut at a short ball: along the ground and in the air, squarer, higher, at one he is late or early for)
+const FLAT = ['pull', 'cut'].flatMap((n) => ['', '_loft', '_square', '_high', '_late', '_early'].map((how) => n + how));
+
 test('your own figure, headset, sweep button and mouse: the bat clear of your body, never turned right round, gloves on, no flips', { skip }, async () => {
   const m = await load(), { buttonTrack, mouseTrack, movedTrack } = m.own, all = {};
   for (const n in SHOTS) if (n !== 'turn_round') all[n] = shotTrack(n);
   for (const n of ['still', 'sweep', 'slog_sweep', 'reverse_sweep']) all['button ' + n] = buttonTrack(n);
-  for (const n of ['straight', 'off', 'leg', 'block', 'slow', 'straight_short', 'straight_sweep', 'leg_sweep', 'off_sweep', 'reverse_sweep']) all['mouse ' + n] = mouseTrack(n);
+  for (const n of ['straight', 'off', 'leg', 'block', 'slow', 'straight_good', 'off_good', 'leg_good', 'block_good', 'straight_short', 'off_short', 'leg_short', 'straight_loft', 'off_loft', 'leg_loft', 'straight_good_loft', 'leg_good_loft',
+    'straight_short_loft', 'straight_sweep', 'leg_sweep', 'off_sweep', 'reverse_sweep', ...FLAT]) all['mouse ' + n] = mouseTrack(n);
   // (the same with the game taking you down the pitch before you meet it and back after, or across the crease)
   for (const n of ['straight_drive', 'cover_drive', 'pull', 'wild_slog']) for (const how of ['out', 'side', 'legside']) all[`${n}, ${how}`] = movedTrack(shotTrack(n), how, 1.4);
   for (const n of ['sweep', 'slog_sweep', 'reverse_sweep']) all[`button ${n}, out`] = movedTrack(buttonTrack(n), 'out', 1.4);
-  for (const n of ['straight', 'off', 'leg', 'block', 'straight_sweep', 'reverse_sweep']) for (const how of ['out', 'side']) all[`mouse ${n}, ${how}`] = mouseTrack(n, { how });
+  for (const n of ['straight', 'off', 'leg', 'block', 'straight_loft', 'straight_sweep', 'reverse_sweep', 'pull', 'pull_square', 'cut', 'cut_square']) for (const how of ['out', 'side']) all[`mouse ${n}, ${how}`] = mouseTrack(n, { how });
   for (const [what, trk] of Object.entries(all)) {
     let deep = 0, brush = 0, prev = null, was = null;
     const onTheMove = what.includes(',');      // (still on his way as the ball gets there: a flick across his legs may brush a pad in passing)

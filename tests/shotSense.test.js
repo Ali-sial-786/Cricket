@@ -59,6 +59,12 @@ test('scores: the sweep button makes a low stroke a sweep (slog / reverse as hel
   assert.equal(leaderOf(scoreShots(F({ power: 1, front: 0.8, sweep: { k: 0.5, slog: false, reverse: false } }))), 'sweep');
 });
 
+test('scores: a stroke known to be a pull or a cut (the mouse\'s) is one, whatever the bat looks like; higher a hook, further round a late cut', () => {
+  const at = (cut, round, y) => leaderOf(scoreShots(F({ power: 1, front: 0.8, dirX: 0.7, flat: { cut, round, flatAt: { x: 0, y, z: -1.7 } } })));
+  assert.deepEqual([at(0, 0, 1), at(0, 0.4, 1.05), at(0, 0, 1.5), at(1, 0, 1), at(1, -0.45, 1)], ['pull', 'pull', 'hook', 'square_cut', 'late_cut']);
+  const w = scoreShots(F({ flat: { cut: 0.4, round: 0, flatAt: { x: 0, y: 1.3, z: -1.7 } } })); assert.ok(Math.abs(w.reduce((a, b) => a + b) - 1) < 1e-9);
+});
+
 test('scores are 0..1 and change smoothly with the features (no step anywhere)', () => {
   let prev = null;
   for (let i = 0; i <= 200; i++) {

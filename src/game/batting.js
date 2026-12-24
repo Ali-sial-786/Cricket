@@ -28,7 +28,8 @@ import { HINTS } from '../ui/controllerHint.js';
 import { ShotEvidence, pointVelocity } from './shotOffered.js';
 import { SwingRecord, Coach, TIMING, tipOf, words, faultOf } from './timing.js';
 import { sweepShot } from './sweepShot.js';
-import { strideTo } from './stride.js';
+import { isShort, strideTo } from './stride.js';
+import { CROSS } from '../xr/input.js';
 import { BatGeometry } from '../physics/bat.js';
 
 const _fw = new Vec3(), _toe = new Vec3(), _lever = new Vec3(), _bv = new Vec3(), _mid = new Vec3();
@@ -37,6 +38,7 @@ const UNHIT_DEAD = 6;           // s of game time after the release: a ball nobo
 const ATTACK_DEAD = 2.5;         // s after the keeper's attack was due: dead ball, whatever became of it
 const PAD_GO = 0.6;              // m behind your eyes the bat still gets its go at a ball that has met your pads
 const PAD_BAT_NEAR = 1.0;        // m: a bat further than this from that ball is not playing at it (the pad at once)
+const SHORT_HINTS = [HINTS.pull, HINTS.cut];
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
@@ -50,7 +52,8 @@ const STANCE = { x: -0.4, z: -1.05 };
 // A monitor's batter and a short ball you do not play at (stepAway); times in s, lengths in m:
 const AWAY = {
   from: 0.34, to: 0.12,             // he goes this long before the ball is at him, and stays down this long after
-  in: 0.2, out: 0.5,                // how long going takes him, and coming back up
+  late: 0.2, lift: -0.8,            // ... only this long before it with the bat up (rad back from hanging down, and more): you may still play at it
+  in: 0.2, out: 0.5, bat: 0.06,     // how long going takes him, and coming back up; the bat, once you do play at it
   body: 0.26, front: 0.15,          // his middle from where his feet are: across, and toward the ball
   wide: 0.36,                       // a ball further than this to the side of it is let go by
   ribs: 1.0, chest: 1.26, over: 1.95,          // he sways from a ball above his ribs, ducks one above his chest; over: it clears him anyway
@@ -150,7 +153,7 @@ export class BattingSession {
     this.bouncers = new BouncerCount();   // fast short-pitched balls this over (ICC 41.6)
     this.path = [];
     this.seen = new Seen(); this.struck = this.judging = null;       // the ball from frame to frame; where it hit you this ball (struck.js)
-    this.played = false; this.duckK = 0; this.away = { k: 0, down: 0, side: 0 };      // (a monitor's batter out of a short ball's way: stepAway)
+    this.played = false; this.duckK = 0; this.away = { k: 0, bat: 0, down: 0, side: 0 };      // (a monitor's batter out of a short ball's way: stepAway)
     this.offer = new ShotEvidence();     // did you play at this ball (shotOffered.js)
     { const B = new BatGeometry(CONFIG.bat); this.swing = new SwingRecord({ toeY: B.toeY, shoulderY: B.shoulderY, sweetY: B.sweetY, half: B.bladeHalf.x }); }   // your swing at it (timing.js):
     this.swingOn = false; this.swingDue = null; this.shot = null; this.coach = new Coach();      // being recorded; the real time it is read at; what it says
@@ -183,7 +186,7 @@ export class BattingSession {
       g.say('toss', { choice: this.innings.target != null ? 'bowl' : 'bat' });
       g.say('innings', { chase: this.innings.target != null });
     }
-    g.coach('bat', this.field ? [HINTS.stepOut, HINTS.sweep, HINTS.move] : [HINTS.stepOut, HINTS.sweep, HINTS.next], 7);
+    g.coach('bat', [HINTS.stepOut, HINTS.sweep, !g.input.xr ? HINTS.loft : this.field ? HINTS.move : HINTS.next], 7);
   }
 
   exit() {
@@ -204,7 +207,7 @@ export class BattingSession {
 
   footer() {
     if (this.game.input.xr) return said(this.field ? 'X run · Y back · hold L-trigger dive · stick click: menu' : 'X: next ball · left stick click: menu · hold left grip: recenter');
-    return this.field ? 'Space run · G back · V dive · Shift step out · S sweep · Esc menu' : 'Mouse: bat · Space: next ball · Shift step out · S sweep · Esc menu';
+    return this.field ? 'Space run · G back · V dive · S sweep · Shift out · Button: in the air · Esc menu' : 'Mouse: bat · Space: next ball · S sweep · Shift out · Button: in the air · Esc menu';
   }
 
   usesY() { return !!(this.field && this.state === 'live' && (this.hit || this.byes)); }
@@ -274,6 +277,7 @@ export class BattingSession {
       const c = crossingAtZ(this.incoming, SWEEP_AT + (this.sweepFrom = g.rigOffset.z));
       if (c) input.desktop.ballY = c.y;
     }
+    if (!input.xr && input.desktop) this.aimShort(input.desktop);
     // (the mouse's hands stride to the ball with the batter made up for you)
     if (!input.xr && input.desktop) { const D = input.desktop, b = g.world.ball; strideTo(this.ballInfo, g.simTime, D.stride || (D.stride = {})); D.walk = go.x; D.away = this.away; D.gone = !(this.state === 'live' && !this.hit && !b.batted && b.pos.z < GONE_BY + g.rigOffset.z); }
     const f = this.advance / B.advanceDistance;
@@ -307,6 +311,15 @@ export class BattingSession {
       if (!r.running && !r.closed) g.hint(r.completed > 0 ? [HINTS.another] : [HINTS.run], 0.5);
       else if (r.running) g.hint(RUNNING_HINTS, 0.5);
     } else if (L.buttons.a.down || (input.xr && !L.connected && R.buttons.a.down)) this.requestNext();
+  }
+
+  // (a monitor) A short ball on its way: where a pull and a cut would meet it from where you stand (xr/input.js, CROSS), and where it is.
+  aimShort(D) {
+    const g = this.game, b = g.world.ball, z0 = g.rigOffset.z;
+    if (!this.comesShort || this.state !== 'live' || this.hit || b.batted || b.pos.z > GONE_BY + z0) { D.short = null; return; }
+    const S = D.short = this.shortAt || (this.shortAt = { pull: { x: 0, y: 1 }, cut: { x: 0, y: 1 }, z: -20, v: 30 });
+    for (let i = 0; i < 2; i++) { const c = crossingAtZ(this.incoming, CROSS.z[i] + D.flat.off + z0), at = i ? S.cut : S.pull; if (c) { at.x = c.x - g.rigOffset.x; at.y = c.y; } }
+    S.v = b.vel.z * g.timeScale; S.z = b.pos.z - z0 + S.v * (g.realDt || 0);      // (m/s of your own time; as this frame ends)
   }
 
   // X / Space between balls: the next ball now. During the result ('settle')
@@ -344,6 +357,7 @@ export class BattingSession {
       // needs him (the bowler to his mark, the umpire and the non-striker to
       // the right side of the stumps) before the bowler runs in.
       if (!this.planned && ++this.idleN > 2) this.planNext();         // (not in the frames in which it all begins)
+      if (this.tellShort && !(g.replay && (g.replay.active || g.replay.pending))) { this.tellShort = false; g.coach('short', SHORT_HINTS, 6); }     // (after the first short ball: what the mouse does with one)
       this.waitField = (this.waitField || 0) + dt;
       if (this.timer <= 0 && g.replay && g.replay.pending) { /* (the last ball's replay first: Replay.dueAt) */ }
       else if (this.timer <= 0 && !this.announced && this.announce()) { /* (the card is up: the field walks back meanwhile) */ }
@@ -553,6 +567,7 @@ export class BattingSession {
       this.atCrease = P.crease;   // (the height it would have passed you at)
       if (!g.input.xr && P.sweepY != null) g.input.desktop.ballY = P.sweepY;     // (the mouse says nothing of height: its sweep goes to the ball's)
       this.incoming = P.pred; this.sweepFrom = 0;
+      this.comesShort = isShort(P.cY);
     }
     this.guardX = this.body().x;     // where you took guard: moving across neither makes nor saves a wide
     g.sample('whoosh', { gain: 0.5 }) || g.sfx.whoosh(d.vel.length() * 0.4);
@@ -850,11 +865,12 @@ export class BattingSession {
       if (D.angV > A.swing || this.sweepHeld()) this.played = true;
       // (where it will come to him: from the ball as it is, off the pitch)
       const me = this.body(), left = (me.z + A.front - b.pos.z) / b.vel.z, y = b.pos.y + (b.vel.y - 4.9 * left) * left, off = b.pos.x + b.vel.x * left - me.x - A.body;
-      if (left > 0) on = !this.played && left < A.from && Math.abs(off) < A.wide && y > A.ribs && y < A.over; else on = this.duckK > 0 && !this.played && left > -A.to;
+      if (left > 0) on = !this.played && left < (D.swing < A.lift && !(this.duckK > 0) ? A.late : A.from) && Math.abs(off) < A.wide && y > A.ribs && y < A.over; else on = this.duckK > 0 && !this.played && left > -A.to;
       if (on && !(this.duckK > 0)) { W.down = y > A.chest ? A.under(y) : 0; W.side = W.down ? 0 : off < 0 ? A.lean : -A.lean; }
     }
     this.duckK = clamp(this.duckK + (on ? dt / A.in : -dt / A.out), 0, 1);
     W.k = this.duckK * this.duckK * (3 - 2 * this.duckK);
+    W.bat = this.played ? Math.max(0, Math.min(W.k, W.bat - dt / A.bat)) : W.k;
   }
 
   // What your body is doing, for the figure that stands in for you.
@@ -872,8 +888,9 @@ export class BattingSession {
       // further down the pitch it is taking you (m; -: back)
       moved: this.game.rigOffset, going: this.going, ahead: (this.advanceTo || 0) - this.advance,
       // (a monitor) how far across the crease the pointer has the bat (m)
-      aim: D ? D.aim : null, lifting: !!D && D.lifting,       // (and that the bat is not coming down)
+      aim: D ? D.aim : null, lifting: !!D && D.lifting, loft: D ? D.loft : 0,       // (and that the bat is not coming down)
       away: this.away,       // (getting out of a short ball's way: stepAway)
+      flat: D ? D.flat : null,       // (his pull or cut at one)
     };
   }
 
@@ -1004,6 +1021,8 @@ export class BattingSession {
     else if (res.backInTime || (res.kind === 'beaten' && res.padded)) { if (!BLOWS.has(res.part)) g.crowdReact('close'); }      // (a blow on the body: struck.js)
     else if (outcome.wide || outcome.noBall) { /* nothing */ } else g.crowdReact('dot');
 
+    this.tellShort = this.tellShort || (this.comesShort && !g.input.xr && !g.coachSeen.has('short'));
+
     let overDone = false;
     if (this.innings) {
       const r = this.innings.record(outcome);
@@ -1056,7 +1075,10 @@ export class BattingSession {
     }
   }
 
-  onSettingsChanged() { this.updateHud(); }
+  onSettingsChanged() {
+    if (!this.aiBowler && this.state === 'idle') this.planned = null;      // (the machine's next ball, worked out already: again, as it is set now)
+    this.updateHud();
+  }
 
   complete() {
     this.done = true;

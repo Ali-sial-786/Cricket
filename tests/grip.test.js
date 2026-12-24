@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { ArmGrip } from '../src/render/arms.js';
 import { curve, Quat, Vec3 } from '../src/physics/math.js';
 import { strideTo } from '../src/game/stride.js';
-import { ARC } from '../src/xr/input.js';
+import { ARC, CROSS } from '../src/xr/input.js';
 import { mouseBat, MOUSE } from '../tools/strokes/own.mjs';
 
 let THREE = null;
@@ -48,20 +48,25 @@ function look(m, h, bat) {
 // hand-made ones), mouse:NAME, button:NAME (tools/strokes/arms.mjs).
 function played(m, name) {
   if (m.runs[name]) return m.runs[name];
-  const F = [], see = ({ d, h, bat }) => { if (d !== -9 || !F.length) F.push({ d, ...look(m, h, bat) }); };
-  if (name.startsWith('ai:')) { const [, n, k] = name.split(':'); m.lib.play(m, CASES[n][k], see, { tEnd: 1.4 }); } else { const [trk, tc, eye] = m.arms.ownTrack(name); m.own(trk, tc, see, eye); }
-  return m.runs[name] = { F, guard: F.find((x) => x.d === -9 || x.d >= -0.62), met: F.find((x) => x.d !== -9 && x.d >= -0.004) || F[0] };
+  const F = [], see = ({ d, i, h, bat }) => { if (d !== -9 || !F.length) F.push({ d, i, ...look(m, h, bat) }); };
+  let trk = null;
+  if (name.startsWith('ai:')) { const [, n, k] = name.split(':'); m.lib.play(m, CASES[n][k], see, { tEnd: 1.4 }); } else { const [t, tc, eye] = m.arms.ownTrack(name); trk = t; m.own(trk, tc, see, eye); }
+  return m.runs[name] = { F, guard: F.find((x) => x.d === -9 || x.d >= -0.62), met: F.find((x) => x.d !== -9 && x.d >= -0.004 && (!trk || trk[x.i].swung == null || trk[x.i].swept < 1 || trk[x.i].swung > -0.2)) || F[0] };       // (the mouse's: its bat hanging, as a ball on time is met)
 }
 
 const every = (names) => names.flatMap((n) => CASES[n].map((_, k) => `ai:${n}:${k}`));
 const UPRIGHT = ['straight_drive', 'cover_drive', 'lofted_drive', 'flick', 'forward_defence', 'push', 'charge', 'back_defence'];
 const ACROSS = ['square_cut', 'late_cut', 'pull', 'hook'];
 const HEADSET = ['forward_defence', 'cover_drive', 'straight_drive', 'on_drive', 'back_foot_punch', 'advance_drive', 'deep_back'].map((n) => 'track:' + n);
-const POINTER = ['straight', 'off', 'leg', 'block', 'slow', 'straight_short', 'leg_short', 'off_short', 'block_short'].map((n) => 'mouse:' + n);
+const POINTER = ['straight', 'off', 'leg', 'block', 'slow', 'straight_good', 'off_good', 'leg_good', 'block_good', 'straight_loft', 'off_loft', 'leg_loft', 'straight_good_loft', 'straight_short', 'leg_short', 'off_short', 'block_short'].map((n) => 'mouse:' + n);
+// (its pull and its cut at a short ball)
+const FLAT = ['pull', 'cut'].flatMap((n) => ['', '_loft', '_square', '_high', '_late', '_early'].map((how) => `mouse:${n}${how}`));
 const LOW = ['track:sweep', 'mouse:leg_sweep', 'mouse:reverse_sweep', 'button:sweep', 'button:slog_sweep', 'button:reverse_sweep'];
-const ALL = [...every([...UPRIGHT, ...ACROSS]), ...HEADSET, 'track:cut', 'track:pull', 'track:hook', 'track:wild_slog', ...POINTER, ...LOW];
+const ALL = [...every([...UPRIGHT, ...ACROSS]), ...HEADSET, 'track:cut', 'track:pull', 'track:hook', 'track:wild_slog', ...POINTER, ...FLAT, ...LOW];
 // (a ball at his chest or higher: he blocks it with his hands up there)
 const HIGH = (n) => /back_defence:[23]/.test(n);
+// (the mouse's, up at the waist or over the top, or a hook at his head: the top wrist is bent further for the moment the bat hangs)
+const UP = (n) => /^mouse:(.*_(good|loft)|pull_high)/.test(n);
 
 test('the hold: the back of the top hand to mid-off, the bottom palm behind the handle, from the backlift to the follow-through', { skip }, async () => {
   const m = await load();
@@ -88,7 +93,7 @@ test('wrists: next to straight on guard, no further than a wrist goes as the bal
   for (const n of ALL) {
     const { guard: g, met: x, F } = played(m, n), s = `${n}: wrists bent ${g.L.bend.toFixed(0)} and ${g.R.bend.toFixed(0)} deg on guard, ${x.L.bend.toFixed(0)} and ${x.R.bend.toFixed(0)} as the ball is met`;
     assert.ok(Math.max(g.L.bend, g.R.bend) < 50, s);
-    assert.ok(Math.max(x.L.bend, x.R.bend) < (HIGH(n) ? 82 : 70), s);
+    assert.ok(x.L.bend < (UP(n) ? 92 : HIGH(n) ? 82 : 70) && x.R.bend < (HIGH(n) ? 82 : 70), s);
     // (the headset's hand-made bats end in places no wrist takes them)
     if (HIGH(n) || n.startsWith('track:') || n.startsWith('button:')) continue;
     const I = F.filter((y) => y.d > -0.35 && y.d < 0.5), k = (h) => I.filter((y) => y[h].bend > 60).length / I.length;
@@ -171,11 +176,11 @@ test('the stride a monitor\'s batter takes: out to a full ball, back to a short 
 });
 
 // The mouse's bat, frame by frame: pointer(t) -> [across, up]; gone(t): no ball can be met any more.
-function swung(pointer, gone, { t1 = 3, hz = 72, walk = () => 0, key = () => false } = {}) {
-  const { D, R } = mouseBat(), F = []; let p0 = null, q0 = null;
+function swung(pointer, gone, { t1 = 3, hz = 72, walk = () => 0, key = () => false, y = 0.6, short = () => null, button = () => false } = {}) {
+  const { D, R } = mouseBat(), F = []; let p0 = null, q0 = null; D.mode = 'bat';
   for (let i = 0; i / hz <= t1; i++) {
-    const t = i / hz; strideTo({ arrive: 41, y: 0.6 }, 40 + t, D.stride); D.gone = gone(t); D.walk = walk(t); [D.nx, D.ny] = pointer(t); D.batPose(R, t, D.sweepKey(key(t)));
-    const { p, q } = R.gripPose, f = { t, ang: D.ang, to: -D.sy * 2.15, wide: D.wide, lifting: D.lifting, aim: D.aim, p: { x: p.x, y: p.y, z: p.z }, q: { x: q.x, y: q.y, z: q.z, w: q.w }, v: 0, w: 0 };
+    const t = i / hz; strideTo({ arrive: 41, y }, 40 + t, D.stride); D.gone = gone(t); D.walk = walk(t); D.short = short(t); D.mouseDown = button(t); [D.nx, D.ny] = pointer(t); D.batPose(R, t, D.sweepKey(key(t)));
+    const { p, q } = R.gripPose, f = { t, ang: D.ang, to: -D.sy * 2.15, wide: D.wide, lifting: D.lifting, aim: D.aim, p: { x: p.x, y: p.y, z: p.z }, q: { x: q.x, y: q.y, z: q.z, w: q.w }, flat: { ...D.flat, at: { ...D.flat.at } }, v: 0, w: 0 };
     assert.ok([...Object.values(f.p), ...Object.values(f.q), f.ang].every(Number.isFinite), `not a number ${t.toFixed(2)} s in`);
     if (p0) { f.v = Math.hypot(p.x - p0.x, p.y - p0.y, p.z - p0.z) * hz; f.w = 2 * Math.acos(Math.min(1, Math.abs(q.x * q0.x + q.y * q0.y + q.z * q0.z + q.w * q0.w))) * DEG; }
     p0 = f.p; q0 = f.q; F.push(f);
@@ -220,9 +225,41 @@ test('the sweep key pressed or let go at any moment: a sweep on its way down is 
   }
 });
 
+// The mouse's bat at a short ball, x m across and y m up as it gets to him, `late` s later there than the bat (- sooner): which stroke,
+// how far (cm) the middle of the bat is from the ball as it comes through, and where its face looks (deg round to off, deg up).
+function crossed({ x = 0.1, y = 1.05, sx = 0, late = 0, button = false, sweep = false, from = 0.95, hz = 72 } = {}) {
+  const at = keyed([[0, 0, 0.3], [0.5, sx, 0.3], [0.7, sx, from], [0.9, sx, from], [1.12, sx, -0.95], [3, sx, -0.95]]);
+  let kind = 0; const short = (t) => t > 0.3 ? { pull: { x, y }, cut: { x, y }, z: CROSS.z[kind] - 23 * (1.01 + late - t + 1 / hz), v: 23 } : null;
+  const run = () => swung(at, () => false, { t1: 1.2, hz, y, button: () => button, key: () => sweep, short });
+  let F = run(); if (F[F.length - 1].flat.cut > 0.5) { kind = 1; F = run(); }      // (the ball comes by where a cut meets it a little later)
+  const i = F.findIndex((f, k) => k > 0 && F[k - 1].ang < 0 && f.ang >= 0), A = F[i - 1], B = F[i], u = -A.ang / (B.ang - A.ang), on = B.flat;
+  const s = [A, B].map((f) => { const q = new Quat(f.q.x, f.q.y, f.q.z, f.q.w), d = new Vec3(0, -0.62, 0).applyQuat(q), n = new Vec3(0, 0, 1).applyQuat(q); if (kind ? n.x < 0 : n.x > 0) n.scale(-1); return { p: new Vec3(f.p.x + d.x, f.p.y + d.y, f.p.z + d.z).addScaled(n, 0.06), n }; });
+  const p = s[0].p.lerp(s[1].p, u), n = s[0].n.lerp(s[1].n, u);
+  return { on: on.on, cut: kind === 1, gap: 100 * Math.hypot(p.x - x, p.y - y, p.z - CROSS.z[kind] - on.off), off: on.off, dir: Math.atan2(n.x, -n.z) * DEG, up: Math.asin(n.y) * DEG };
+}
+
+test('a short ball and the bat well up: the mouse pulls it, or cuts one outside his off stump with the pointer over there; the middle of the bat is where the ball is', () => {
+  const say = (o) => JSON.stringify(o);
+  for (const o of [{}, { sx: -0.7 }, { sx: 0.4 }, { y: 0.9 }, { y: 1.4 }, { x: -0.2 }, { late: 0.01 }, { late: -0.01 }, { x: 0.05, sx: 0.65 }, { x: 0.4, sx: -0.2 }, { x: 0.4, sx: 0.65 }, { x: 0.7, sx: 0.65 }, { x: 0.4, sx: 1, y: 1.2 }]) {
+    const r = crossed(o), cut = o.x >= 0.4 && o.sx > 0; assert.ok(r.on && r.cut === cut, `${say(o)}: ${say(r)}`);
+    assert.ok(r.gap < 4 && r.up < 0 && r.up > -12 && (cut ? r.dir > 30 : r.dir < -15), `${say(o)}, along the ground: ${say(r)}`);
+  }
+  // the pointer further across: squarer; the button held: in the air
+  assert.ok(crossed({ sx: -0.7 }).dir < crossed().dir - 10 && crossed({ sx: 0.4 }).dir > crossed().dir + 5); assert.ok(crossed({ x: 0.4, sx: 1 }).dir > crossed({ x: 0.4, sx: 0.4 }).dir + 15);
+  for (const o of [{}, { x: 0.4, sx: 0.65 }]) { const r = crossed({ ...o, button: true }); assert.ok(r.up > 20 && r.gap < 6, `${say(o)}, in the air: ${say(r)}`); }
+  assert.ok(crossed({ late: 0.02 }).off < crossed({ late: -0.005 }).off - 0.15, 'early or late for it his hands go on to where it is');
+  // the bat not lifted, or the sweep key held: neither
+  assert.equal(crossed({ from: 0.4 }).on, false); assert.equal(crossed({ sweep: true }).on, false);
+});
+
+test('the mouse\'s pull and cut (CROSS) are the computer batter\'s own, as his are now: tools/strokes/cross.mjs --write', { skip }, async () => {
+  const m = await load(), { crossWays } = await import('../tools/strokes/cross.mjs'), now = await crossWays(m);
+  for (const n of ['pull', 'cut']) now[n].forEach((row, i) => row.forEach((v, k) => assert.ok(Math.abs(v - CROSS[n + 'Way'][i][k]) < 0.01, `${n}, row ${i}: ${row}, in the table ${CROSS[n + 'Way'][i]}`)));
+});
+
 test('his shot played with the mouse he stays where it left him: no foot stirs till he goes back on guard, his head goes nowhere', { skip }, async () => {
   const m = await load();
-  for (const n of ['straight', 'off', 'leg', 'straight_short', 'leg_short', 'off_short']) {
+  for (const n of ['straight', 'off', 'leg', 'straight_short', 'leg_short', 'off_short', 'pull', 'pull_square', 'cut']) {
     let steps = null, was = null;
     const [trk, tc, eye] = m.arms.ownTrack('mouse:' + n);
     m.own(trk, tc, ({ d, h, body }) => {

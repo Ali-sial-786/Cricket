@@ -269,7 +269,8 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Input | Batting | Bowling |
 |---|---|---|
 | Mouse move | Up lifts the bat (backlift), a fast flick down swings it. Left/right moves your hands and turns the swing plane (right = off side). | Arm angle of a virtual overarm action |
-| Left button | — | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
+| Left button | Hold it as you swing (from well up): the ball goes in the air | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
+| Mouse, to a short ball | With the bat lifted the same flick pulls it. With the pointer over to the off side it cuts a ball outside off stump. Further across sends it squarer. | — |
 | `Space` / `Enter` | Next ball · call a run | — |
 | `Shift` (hold) | Come down the pitch, bat and all: you meet the ball up to 1.6 m earlier, so swing sooner | — |
 | `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |

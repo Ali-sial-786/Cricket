@@ -33,7 +33,7 @@ const v3 = (THREE) => new THREE.Vector3();
 // before(frame): called ahead of his pose for the frame (what the game does to him then: after() below); true: it has posed him.
 export function play(M, c, each, { hz = 72, t0 = -0.7, tEnd = 2.7, before = null } = {}) {
   const s = start(M, c), { world, ai } = s, view = new M.BatterView(new M.THREE.Scene(), ai);
-  view.show(true);
+  view.show(true); view.actor.phase = 0; view.actor.idleOff = (c.seed * 7.31) % 40;      // (how far on he is in standing there: chance in the game, the same every time here)
   let bounced = false, hit = null, Tc = null;
   for (let i = Math.round(t0 * hz); ; i++) {
     const t = i / hz;

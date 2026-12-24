@@ -200,18 +200,18 @@ try {
 } catch { T = null; }
 const skip = T ? false : 'three.js is not installed (npm install)';
 
-// a ball bowled at him on a monitor, nothing done about it (or a swing at `swing` s before it arrives): what his batter does
-function comesAt(x, y, { swing = 9, xr = false, hz = 72, vz = 34, sweep = false } = {}) {
-  const b = new BallState(), D = { angV: 0 }, me = { x: -0.4, z: -1.05 };
-  const s = Object.assign(Object.create(T.BattingSession.prototype), { game: { world: { ball: b }, input: { xr, desktop: D } }, state: 'live', hit: null, played: false, duckK: 0, away: { k: 0, down: 0, side: 0 }, body: () => me, sweepHeld: () => sweep });
-  b.active = true; const at = me.z + 0.15; let best = 0, atHim = null;
+// a ball bowled at him on a monitor, nothing done about it (or a swing at `swing` s before it arrives; up: with the bat lifted): what his batter does
+function comesAt(x, y, { swing = 9, xr = false, hz = 72, vz = 34, sweep = false, up = false } = {}) {
+  const b = new BallState(), D = { angV: 0, swing: up ? -1.9 : -0.6 }, me = { x: -0.4, z: -1.05 };
+  const s = Object.assign(Object.create(T.BattingSession.prototype), { game: { world: { ball: b }, input: { xr, desktop: D } }, state: 'live', hit: null, played: false, duckK: 0, away: { k: 0, bat: 0, down: 0, side: 0 }, body: () => me, sweepHeld: () => sweep });
+  b.active = true; const at = me.z + 0.15; let best = 0, atHim = null, from = null;
   for (let t = -0.55; t < 1; t += 1 / hz) {
     // (as it is off the pitch: up to him and on over him)
     b.vel.set(0, 3 - 9.8 * (t + 0.3), vz); b.pos.set(x, y + (3 - 9.8 * 0.3) * t - 4.9 * t * t, at + vz * t);
     D.angV = -t < swing ? (swing < 9 ? 6 : 0) : 0;
-    s.stepAway(1 / hz, t); best = Math.max(best, s.away.k); if (atHim == null && t >= -1e-9) atHim = { ...s.away };
+    s.stepAway(1 / hz, t); best = Math.max(best, s.away.k); if (from == null && s.away.k > 0) from = -t; if (atHim == null && t >= -1e-9) atHim = { ...s.away };
   }
-  return { ...atHim, best, after: s.away.k };
+  return { ...atHim, best, from, after: s.away.k };
 }
 
 test('on a monitor he gets out of the way of a short ball you do not play at: under it, or inside it; up again after it', { skip }, () => {
@@ -227,12 +227,16 @@ test('on a monitor he gets out of the way of a short ball you do not play at: un
   // you are playing at it: he stays
   assert.equal(comesAt(-0.1, 1.6, { swing: 0.5 }).best, 0); assert.equal(comesAt(-0.1, 1.6, { sweep: true }).best, 0);
   const late = comesAt(-0.1, 1.6, { swing: 0.12 }); assert.ok(late.best > 0.5 && late.k < 1 && late.after === 0, 'a late swing: he comes up to it');
+  assert.ok(late.bat < 0.02 && late.k > 0.3, `...his bat ahead of him: ${JSON.stringify(late)}`);
+  // the bat lifted for a stroke: he waits longer for you to play it before he goes
+  const lifted = comesAt(-0.1, 1.6, { up: true }), slack = comesAt(-0.1, 1.6), set = comesAt(-0.1, 1.6, { up: true, swing: 0.21 });
+  assert.ok(lifted.from < 0.21 && lifted.from > 0.15 && slack.from > 0.3, `he goes ${lifted.from.toFixed(2)} and ${slack.from.toFixed(2)} s before it`); assert.equal(set.best, 0, 'and a stroke begun before that keeps him up');
 });
 
 test('...and his hands drop with him: low and laid back under it, at his guard inside it; back where the mouse has them', { skip }, () => {
   const dom = { addEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1, height: 1 }) };
   const pose = (away) => { const D = new T.DesktopControls(dom, null), R = { gripPose: { p: new Vec3(), q: null } }; R.gripPose.q = new D._q.constructor(); D.nx = 0; D.ny = 0; D.away = away; D.batPose(R, 1); const q = R.gripPose.q; return { p: R.gripPose.p.clone(), toe: new Vec3(0, -1, 0).applyQuat(q), l: Math.hypot(q.x, q.y, q.z, q.w) }; };
-  const plain = pose(null), none = pose({ k: 0, down: 0.5, side: 0 }), duck = pose({ k: 1, down: 0.5, side: 0 }), sway = pose({ k: 1, down: 0, side: 0.24 }), half = pose({ k: 0.5, down: 0.5, side: 0 });
+  const way = (bat, down, side) => pose({ k: 1, bat, down, side }), plain = pose(null), none = way(0, 0.5, 0), duck = way(1, 0.5, 0), sway = way(1, 0, 0.24), half = way(0.5, 0.5, 0);
   assert.deepEqual(none, plain, 'nothing about: the bat is where the mouse has it, to the last digit');
   assert.ok(duck.p.y < 0.65 && duck.p.y < plain.p.y - 0.3, `hands at ${duck.p.y.toFixed(2)} m`); assert.ok(Math.abs(duck.toe.z) > 0.7, 'the bat laid back');
   assert.ok(duck.p.y - 0.75 * Math.abs(duck.toe.y) > 0.05, 'and its toe not in the ground');

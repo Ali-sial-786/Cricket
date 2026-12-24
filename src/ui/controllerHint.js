@@ -2,7 +2,7 @@
 // need lit up (or the key on a desktop keyboard), plus what it does.
 //
 // hint = { hand: 'L' | 'R', button: 'trigger' | 'grip' | 'a' | 'b' | 'ab' | 'stick' |
-//          'stickX' | 'stickY' | 'click', label: 'RUN', sub: 'press X', key: 'Space' }
+//          'stickX' | 'stickY' | 'click', label: 'RUN', sub: 'press X', key: 'Space', how: 'key Space' (said for you) }
 // (On the left controller 'a' / 'b' are drawn as X / Y. All of it as for a right-hander: a left-hander's is the other
 // controller, and its names, as it is drawn: hands.js.)
 import { fillFit } from './panel.js';
@@ -145,7 +145,7 @@ export function drawHintCard(g, x, y, w, h, hint, desktop) {
   g.fillStyle = TXT; g.textAlign = 'center'; g.textBaseline = 'middle';
   fillFit(g, hint.label, x + w / 2, y + h * 0.77, w - 20, 900, h * 0.13, 14, 'hints');
   g.fillStyle = '#a9b8ca';
-  fillFit(g, desktop && hint.key ? `key ${hint.key}` : said(hint.sub || ''), x + w / 2, y + h * 0.9, w - 20, 600, h * 0.08, 12, 'hints');
+  fillFit(g, desktop && hint.key ? hint.how || `key ${hint.key}` : said(hint.sub || ''), x + w / 2, y + h * 0.9, w - 20, 600, h * 0.08, 12, 'hints');
   g.restore();
 }
 
@@ -165,10 +165,14 @@ export const HINTS = {
   appeal:   { hand: 'R', button: 'b', label: 'APPEAL', sub: 'press B', key: 'X' },
   toKeeper: { hand: 'R', button: 'a', label: 'TO KEEPER', sub: 'press A', key: 'Z' },
   toBowler: { hand: 'R', button: 'b', label: "BOWLER'S END", sub: 'press B', key: 'X' },
-  bowl:     { hand: 'R', button: 'trigger', label: 'BOWL', sub: 'hold, swing, let go', key: 'Mouse' },
+  bowl:     { hand: 'R', button: 'trigger', label: 'BOWL', sub: 'hold, swing, let go', key: 'Mouse', how: 'hold, sweep, let go' },
   runIn:    { hand: 'R', button: 'grip', label: 'RUN IN', sub: 'hold grip', key: 'R' },
   delivery: { hand: 'R', button: 'ab', label: 'DELIVERY', sub: 'A next · B back', key: 'Z / X' },
   look:     { hand: 'R', button: 'stickX', label: 'LOOK', sub: 'right stick ◂ ▸', key: '' },
+  // The mouse's bat only (input.js: LOFT, CROSS); the headset's hands do these for real.
+  loft:     { hand: 'R', button: 'trigger', label: 'IN THE AIR', sub: '', key: 'Mouse', how: 'swing, button held' },
+  pull:     { hand: 'R', button: 'trigger', label: 'PULL', sub: '', key: 'Mouse', how: 'short ball: bat up' },
+  cut:      { hand: 'R', button: 'trigger', label: 'CUT', sub: '', key: 'Mouse', how: 'pointer over to off' },
   // By feel only (Settings): the seam from A / B or the wrist.
   outswing: { hand: 'R', button: 'a', label: 'OUT-SWING', sub: 'or turn wrist left', key: 'Z' },
   inswing:  { hand: 'R', button: 'b', label: 'IN-SWING', sub: 'or turn wrist right', key: 'X' },
