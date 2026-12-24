@@ -166,7 +166,7 @@ function* paintMacro(c, L) {
   const R = CONFIG.field.boundaryRadius;
   const OUT = [94, 155, 70];
   // The soft, large features go on a quarter-size canvas (16x less to fill), scaled up after.
-  const Q = 512, kl = Q / S, [lc, g0] = canvas2d(Q, Q);
+  const Q = 512, kl = Q / S, [lc, g0] = canvas2d(Q, Q, true);
   let g = g0;
   g.setTransform(kl, 0, 0, kl, (S / 2) * kl, (S / 2 - CZ) * kl);
   g.fillStyle = rgb(OUT); g.fillRect(-S, CZ - S, 2 * S, 2 * S);
@@ -298,7 +298,7 @@ function* paintMacro(c, L) {
   }
   yield;
   // The light: multiplied in.
-  const M2 = 512, k2 = M2 / S, [mc2, mg2] = canvas2d(M2, M2);
+  const M2 = 512, k2 = M2 / S, [mc2, mg2] = canvas2d(M2, M2, true);
   const toMap = () => mg2.setTransform(k2, 0, 0, k2, (S / 2) * k2, (S / 2 - CZ) * k2);
   const ledR = R + CONFIG.field.boardsOffset;
   if (L.lamps) lampFall(mg2, toMap, M2, ledR);
@@ -306,7 +306,7 @@ function* paintMacro(c, L) {
     // The stands' and towers' shadow, in the cool shade colour (sky light only).
     const M = 256, mask = new Float32Array(M * M), shade = shadeRatio(undefined, L);
     yield* shadowMask(mask, M, L);
-    const [mc, mg] = canvas2d(M, M), img = mg.createImageData(M, M);
+    const [mc, mg] = canvas2d(M, M, true), img = mg.createImageData(M, M);
     const sr = Math.pow(shade.r, 1 / 2.2), sg = Math.pow(shade.g, 1 / 2.2), sb = Math.pow(shade.b, 1 / 2.2);
     for (let i = 0; i < M * M; i++) {
       const m = mask[i];

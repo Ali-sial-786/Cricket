@@ -10,6 +10,7 @@ import { PLAYER_BOWLERS, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
 import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
 import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
+import { GAME_TIMES, TIME_PICKS } from '../game/timeOfDay.js';
 import { CONFIG } from '../config.js';
 import { buildVisionChart } from './visionChart.js';
 import { QUALITY_NAMES, SHARPNESS_NAMES, sharpnessScale } from '../render/quality.js';
@@ -76,6 +77,12 @@ const VISION_YAW = 14 * Math.PI / 180, CHART_YAW = 31 * Math.PI / 180, CHART_W =
 const _UP = new THREE.Vector3(0, 1, 0);
 
 // Settings, by tab: [tab id, label, icon].
+// (Settings -> Match: what each time of day means)
+const TIME_TELL = {
+  surprise: 'Whatever the fixture list says: day, evening, day-night or night',
+  day: 'Every game in the afternoon sun', evening: 'Low sun and long shadows; the lights come on',
+  daynight: 'First innings in the evening, the chase at night', night: 'Every game under the floodlights',
+};
 const SET_TABS = [['gameplay', 'Match'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['ball', 'Ball'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
 
 const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
@@ -711,6 +718,7 @@ export class UI {
           add('step', 'diff', 'Difficulty', 'How good the bowlers, batters and fielders are', { value: s.difficulty, dec: () => g.actions.difficulty(-1), inc: () => g.actions.difficulty(1) });
           add('step', 'overs', 'Overs', `Length of a run chase or match innings: ${wicketsForOvers(s.overs)} wickets a side`, { value: String(s.overs), dec: () => stepOvers(g, -1), inc: () => stepOvers(g, 1) });
           add('step', 'pitch', 'Pitch', PITCHES[s.pitch] ? pitchLine(s.pitch) : 'Whatever the day brings: a different one each game', { value: PITCHES[s.pitch] ? PITCHES[s.pitch].short.toLowerCase() : 'surprise me', dec: () => g.actions.cycle('pitch', PITCH_PICKS, -1), inc: () => g.actions.cycle('pitch', PITCH_PICKS, 1) });
+          add('step', 'time', 'Time of day', TIME_TELL[s.time] || TIME_TELL.surprise, { value: GAME_TIMES[s.time] ? GAME_TIMES[s.time].name : 'surprise me', dec: () => g.actions.cycle('time', TIME_PICKS, -1), inc: () => g.actions.cycle('time', TIME_PICKS, 1) });
           add('step', 'replay', 'Replays', 'A replay from the bowler’s end', { value: REPLAY_NAMES[s.replay] || s.replay, dec: () => g.actions.cycle('replay', REPLAYS, -1), inc: () => g.actions.cycle('replay', REPLAYS, 1) });
           add('step', 'cere', 'Ceremonies', 'Toss, walk-out, wicket and result scenes', { value: CEREMONY_NAMES[s.ceremonies] || 'full', dec: () => g.actions.cycle('ceremonies', CEREMONIES, -1), inc: () => g.actions.cycle('ceremonies', CEREMONIES, 1) });
         } else if (tab === 'ball') {

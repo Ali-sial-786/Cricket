@@ -15,7 +15,8 @@ import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
 import { CatchPractice } from './catchPractice.js';
 import { PITCHES, strip, pitchFor, pitchLine, pitchName } from './pitches.js';
-import { pitchOf } from './cup.js';
+import { pitchOf, timeOf } from './cup.js';
+import { GAME_TIMES, timeFor, lightAt, timeLine } from './timeOfDay.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
 const HOME = SQUADS.home, AWAY = SQUADS.away;
@@ -30,8 +31,23 @@ const bowl = (game, o) => holdSession(game, new SESSIONS.Bowling(game, o));
 // The pitch of the game about to start (pitches.js): the one picked in Settings or today's; the nets have a good one unless you pick.
 const today = (game) => (game.season ? game.season.pitch(game.settings.pitch) : pitchFor(game.settings.pitch));
 const netsPitch = (game) => strip(PITCHES[game.settings.pitch] ? game.settings.pitch : 'balanced');
-// (a session and what it is played on)
-const on = (pitch, session) => { session.pitch = pitch; return session; };
+// When it is played (timeOfDay.js): the one picked in Settings, whatever the game's own is (one left half-way, the cup's), else
+// that, else today's.
+const hour = (game, own = null) => { const pick = game.settings.time; return GAME_TIMES[pick] ? pick : own || (game.season ? game.season.time(pick) : timeFor(pick)); };
+// (a session, what it is played on and when; late: the second innings, a chase; the nets: as light as it is, unless one is picked)
+const on = (pitch, session, time = null, late = false) => { session.pitch = pitch; session.time = time; session.late = late; return session; };
+const netsTime = (game) => (GAME_TIMES[game.settings.time] ? game.settings.time : null);
+export const lightOf = (session) => (session.time ? lightAt(session.time, session.late) : null);
+// The light of the next game, as far as is known: yours in the cup while you look at the cup's page.
+export const nextLight = (game) => lightAt(hour(game, game.ui.page === 'cup' && game.season.cupGame() ? timeOf(game.season.cup) : null));
+// Settings: another time of day picked. It is seen at once, also in a game (left to the day again: that goes on as it is).
+export function timePicked(game) {
+  const s = game.session, M = game.match, pick = GAME_TIMES[game.settings.time] ? game.settings.time : null;
+  if (s && pick) { s.time = pick; if (M && s.kind === 'match') M.time = pick; }
+  game.daylight.set(s ? lightOf(s) : nextLight(game), 0.5);
+}
+// (what is next is known: the light changes in the first dark moment of its scenes)
+const dawn = (game, light) => { if (game.daylight && light) game.daylight.set(light, 3); };
 
 // Ceremonies on (or cards only) for this game?
 const beats = (game) => !!game.ceremony && ceremonyMode(game) !== 'off';
@@ -50,6 +66,7 @@ function begin(game, session, ctx = {}) {
   const inn = session.innings, playerBats = !session.isBowling, card = inn && inn.card;
   const openers = card ? [card.onStrike, card.offStrike].filter(Boolean).map((b) => b.name).join(' and ') : '';
   if (game.ui && game.ui.menuOpen) game.ui.closeMenu();          // (the card it was picked on: the beat takes over)
+  dawn(game, lightOf(session));
   const again = ctx.again && inn ? { score: inn.scoreText, done: inn.overs, need: inn.runsNeeded, left: inn.ballsLeft } : null;     // (carried on: where it stands)
   game.ceremony.play('takeField', {
     playerBats, openers, resumed: again, overs: inn ? inn.ballsLimit / 6 : 1, target: inn ? inn.target : null, balls: inn ? inn.ballsLimit : 0,
@@ -63,7 +80,7 @@ export function createSession(game, kind) {
   const diff = s.difficulty;
   switch (kind) {
     case 'bowlnets':
-      return on(netsPitch(game), bowl(game, { kind: 'bowlnets', title: 'Nets · Bowling' }));
+      return on(netsPitch(game), bowl(game, { kind: 'bowlnets', title: 'Nets · Bowling' }), netsTime(game));
 
     case 'over': {
       const target = DEFEND[diff] || 12;
@@ -81,7 +98,7 @@ export function createSession(game, kind) {
           kept(game, inn, { kind: 'over', won, against: AWAY.id });
           finale(game, info, { winner: won ? 'home' : 'away', fieldingWon: won, title: won ? 'OVER DEFENDED' : `${AWAY.name.toUpperCase()} GOT THERE`, word: won ? 'DEFENDED' : 'CHASED', margin: `${inn.runs} off the over · target ${target}`, sub: info.lines[0] });
         },
-      }));
+      }), hour(game), true);
     }
 
     case 'chase':
@@ -95,14 +112,14 @@ export function createSession(game, kind) {
 
     case 'nets':
     default:
-      return on(netsPitch(game), bat(game, { kind: 'nets', title: 'Nets · Batting' }));
+      return on(netsPitch(game), bat(game, { kind: 'nets', title: 'Nets · Batting' }), netsTime(game));
   }
 }
 
 // A run chase. saved: one left half-way (matchSave.js unpackGame).
 function chaseSession(game, saved = null) {
   const s = game.settings, diff = s.difficulty;
-  const pitch = saved ? saved.pitch : today(game);
+  const pitch = saved ? saved.pitch : today(game), time = hour(game, saved ? saved.time : null);
   const overs = saved ? saved.inn.ballsLimit / 6 : s.overs, target = saved ? saved.inn.target : chaseTarget(diff, overs, PITCHES[pitch].par);
   const inn = saved ? saved.inn : new Innings({ balls: overs * 6, wickets: wicketsForOvers(overs), target, batting: 'player', card: homeCard() });
   return on(strip(pitch, 0.5, 0.5), restore(bat(game, {
@@ -121,7 +138,7 @@ function chaseSession(game, saved = null) {
       kept(game, i, { kind: 'chase', won: r === 'won', tied: r === 'tied', against: AWAY.id, chase: i, hard: diff === 'hard' });
       finale(game, info, { winner: r === 'won' ? 'home' : r === 'tied' ? 'tie' : 'away', fieldingWon: r === 'lost', potm, margin, word: r === 'won' ? `${HOME.short} WIN` : r === 'tied' ? 'TIED' : `${AWAY.short} WIN`, title: r === 'tied' ? 'MATCH TIED' : `${(r === 'won' ? HOME : AWAY).name.toUpperCase()} WIN ${margin.toUpperCase()}` });
     },
-  }), saved));
+  }), saved), time, true);
 }
 
 // A session carried on from where it was left: the reviews and the bowlers' order with it.
@@ -150,10 +167,10 @@ export const slotOf = (game) => (game.session && game.session.kind === 'match' &
 // What the intro's title card says for a mode.
 export function introCtx(game, kind) {
   const s = game.settings, cup = kind === 'cup' ? game.season.cupGame() : null, overs = cup ? game.season.cup.overs : s.overs;
-  const key = kind === 'cup' && cup ? pitchOf(game.season.cup) : today(game), pitch = pitchName(key);
-  if (kind === 'chase') return { mode: 'chase', target: chaseTarget(s.difficulty, overs, PITCHES[key].par), balls: overs * 6, wickets: wicketsForOvers(overs), pitch };
-  if (kind === 'over') return { mode: 'over', target: DEFEND[s.difficulty] || 12, pitch };
-  return { mode: 'match', overs, wickets: wicketsForOvers(overs), toss: true, cup: cup ? cup.name : '', pitch };
+  const key = kind === 'cup' && cup ? pitchOf(game.season.cup) : today(game), pitch = pitchName(key), time = hour(game, cup ? timeOf(game.season.cup) : null);
+  if (kind === 'chase') return { mode: 'chase', target: chaseTarget(s.difficulty, overs, PITCHES[key].par), balls: overs * 6, wickets: wicketsForOvers(overs), pitch, time: timeLine(time, '', true) };
+  if (kind === 'over') return { mode: 'over', target: DEFEND[s.difficulty] || 12, pitch, time: timeLine(time, '', true) };
+  return { mode: 'match', overs, wickets: wicketsForOvers(overs), toss: true, cup: cup ? cup.name : '', pitch, time: timeLine(time), light: lightAt(time) };
 }
 
 // A game started from the menu with ceremonies on: the intro, then the game
@@ -161,7 +178,7 @@ export function introCtx(game, kind) {
 // (Game.startSession(kind) without intro: the harness, tests) skip all this.
 export function startWithIntro(game, kind) {
   const C = game.ceremony;
-  if (kind === 'match' || kind === 'cup') { C.play('intro', introCtx(game, kind), () => startMatch(game, { intro: true, cup: kind === 'cup' })); return; }
+  if (kind === 'match' || kind === 'cup') { const c = introCtx(game, kind); dawn(game, c.light); C.play('intro', c, () => startMatch(game, { intro: true, cup: kind === 'cup' })); return; }
   if (kind === 'catching') { game.startSessionObj(createSession(game, kind)); return; }     // (its own prompt says what it is)
   if (kind === 'nets' || kind === 'bowlnets') {
     game.startSessionObj(createSession(game, kind));
@@ -181,7 +198,7 @@ export function startWithIntro(game, kind) {
 // match's own two innings and the last pair played, { home, away, homeFirst }.
 function newMatch(game, cup) {
   const c = cup && game.season ? game.season.cupGame() : null;
-  return { cup: !!c, pitch: c ? pitchOf(game.season.cup) : today(game), round: c ? c.name : '', overs: c ? game.season.cup.overs : game.settings.overs, first: null, n: 0, main: null, last: null };
+  return { cup: !!c, pitch: c ? pitchOf(game.season.cup) : today(game), time: hour(game, c ? timeOf(game.season.cup) : null), round: c ? c.name : '', overs: c ? game.season.cup.overs : game.settings.overs, first: null, n: 0, main: null, last: null };
 }
 
 // Coin toss, then one innings each. The call and its outcome are the same
@@ -190,6 +207,7 @@ function newMatch(game, cup) {
 // without, the toss is a card.
 export function startMatch(game, { intro = false, cup = false } = {}) {
   const M = game.match = newMatch(game, cup);
+  dawn(game, lightAt(M.time));
   const scene = intro && beats(game) && ceremonyMode(game) === 'on';
   const start = (youBat) => begin(game, matchInnings(game, youBat, null));
   const decide = (side) => {
@@ -202,7 +220,7 @@ export function startMatch(game, { intro = false, cup = false } = {}) {
     if (o.won) {
       game.showResult({
         title: `${o.coin.toUpperCase()} — you win the toss`, color: '#7dff8a', toss: o.coin, compact: scene,
-        lines: [`${HOME.name} v ${AWAY.name}`, `${plural(M.overs, 'over')} a side · ${wicketsForOvers(M.overs)} wickets`, pitchLine(M.pitch), 'Bat first or bowl first?'], pitch: pitchLine(M.pitch),
+        lines: [`${HOME.name} v ${AWAY.name}`, `${plural(M.overs, 'over')} a side · ${wicketsForOvers(M.overs)} wickets${timeLine(M.time, ' · ')}`, pitchLine(M.pitch), 'Bat first or bowl first?'], pitch: pitchLine(M.pitch),
         choices: [
           { text: 'Bat first', fn: () => start(true) },
           { text: 'Bowl first', fn: () => start(false) },
@@ -246,11 +264,13 @@ function matchInnings(game, youBat, first, saved = null) {
     balls: overs * 6, wickets: so ? 2 : wicketsForOvers(overs), target, batting: youBat ? 'player' : 'ai', label: side.name,
     card: new Scorecard(side.batters, { team: side.name, order: so ? bestThree(M.main[youBat ? 'home' : 'away'].card) : null }),
   });
+  M.time = hour(game, M.time || 'day');
   const what = so ? (M.n > 1 ? `Super over ${M.n}` : 'Super over') : M.round || 'Match';
   const onDone = (i) => {
     if (!so) kept(game, i);
     if (first) return matchOver(game, youBat ? i : first, youBat ? first : i, !youBat);
     M.first = i;
+    dawn(game, lightAt(M.time, true));                  // (a day-night match: night has fallen)
     game.say('innings_break');
     inningsBreak(game, i, () => matchInnings(game, !youBat, i), {
       title: youBat ? `You made ${i.scoreText}` : `${AWAY.name} made ${i.scoreText}`,
@@ -262,9 +282,9 @@ function matchInnings(game, youBat, first, saved = null) {
   if (youBat) {
     const ai = new AIBowler(s.difficulty, game.rng, AWAY.team);
     if (so && !saved) { M.soBowler = superBowler(ai.attack, M.main.home.card, M.soBowler); ai.plan = [M.soBowler]; ai.planFor = 1; }
-    return on(half, restore(bat(game, { kind: 'match', title: first ? `${what} · chase ${target}` : so ? `${what} · you bat first` : `${what} · 1st innings (you bat)`, innings: inn, bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), onDone }), saved));
+    return on(half, restore(bat(game, { kind: 'match', title: first ? `${what} · chase ${target}` : so ? `${what} · you bat first` : `${what} · 1st innings (you bat)`, innings: inn, bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), onDone }), saved), M.time, !!first || so);
   }
-  return on(half, restore(bowl(game, { kind: 'match', title: first ? `${what} · defend ${first.runs}` : so ? `${what} · you bowl first` : `${what} · 1st innings (you bowl)`, innings: inn, aggression: so ? 0.85 : first ? 0.35 : 0.5, fielders: fieldForBowling(game), onDone }), saved));
+  return on(half, restore(bowl(game, { kind: 'match', title: first ? `${what} · defend ${first.runs}` : so ? `${what} · you bowl first` : `${what} · 1st innings (you bowl)`, innings: inn, aggression: so ? 0.85 : first ? 0.35 : 0.5, fielders: fieldForBowling(game), onDone }), saved), M.time, !!first || so);
 }
 
 // The three who bat in a super over: who made most of the match's runs (then the order they are in), as places in the eleven.
@@ -330,6 +350,7 @@ function matchOver(game, home, away, homeFirst, { quiet = false } = {}) {
 function superOver(game) {
   const M = game.match, homeFirst = !M.last.homeFirst, level = M.last.home.runs;
   M.n++; M.first = null;
+  dawn(game, lightAt(M.time, true));
   const start = () => matchInnings(game, homeFirst, null), side = homeFirst ? HOME.name : AWAY.name;
   game.say('innings_break');
   if (!beats(game)) return game.showResult({

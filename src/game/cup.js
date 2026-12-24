@@ -6,6 +6,7 @@
 // in localStorage as it is: season.js), and everything in it that is luck comes from its own seed.
 import { TEAMS, TEAM_ORDER } from './teams.js';
 import { wicketsForOvers } from './scoring.js';
+import { GAME_TIMES } from './timeOfDay.js';
 
 export const STAGES = ['group', 'group', 'group', 'semi', 'final'];
 export const ROUND_NAMES = ['First group game', 'Second group game', 'Last group game', 'Semi-final', 'Final'];
@@ -35,6 +36,14 @@ export function pitchOf(cup, round = cup.round) {
   let s = (cup.seed ^ 0x9e3779b9) >>> 0;
   for (let i = 3; i > 0; i--) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; const j = (s >>> 16) % (i + 1); [L[i], L[j]] = [L[j], L[i]]; }
   return L[round];
+}
+
+// When it is played: the group games by day, in the evening and as a day-night match (in an order of the cup's own), the
+// semi-final a day-night one, the final under the lights; or all of it as you have picked it in Settings (what is easy on the
+// eyes is yours to say, final or not).
+export function timeOf(cup, pick = 'surprise', round = cup.round) {
+  if (GAME_TIMES[pick]) return pick;
+  return round >= 4 ? 'night' : round === 3 ? 'daynight' : ['day', 'evening', 'daynight', 'day', 'evening'][round + (cup.seed >>> 3) % 3];
 }
 
 export const yours = (cup, g) => g.a === cup.team || g.b === cup.team;

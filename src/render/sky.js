@@ -345,9 +345,12 @@ function skylineGeometry() {
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function* paintSkyline(f, L) {
   const W = 4096, H = 256, r = mulberry(77), rw = mulberry(78), night = L.lamps, lit = night ? 0.34 : L.key === 'evening' ? 0.07 : 0;
-  const c = canvas(W, H);
-  const g = c.getContext('2d');
+  // (kept on the processor: painted again when the light changes, from one canvas to the other)
+  const c = canvas(W, H), fg = f.getContext('2d', { willReadFrequently: true });
+  const g = c.getContext('2d', { willReadFrequently: true });
   g.clearRect(0, 0, W, H);
+  // (a canvas only notes what is drawn on it until it is read: read here, a pixel of it, so that the work is done a part at a time)
+  const settle = () => fg.drawImage(c, 0, 0, 1, 1, 0, 0, 1, 1);
   const groundY = H - Math.round((9 / 70) * H);            // y = 0 on the canvas
   const haze = [L.haze.r, L.haze.g, L.haze.b].map((v) => Math.round(255 * Math.pow(v, 1 / 2.2)));
   const dim = night ? 0.09 : 1;
@@ -361,6 +364,7 @@ function* paintSkyline(f, L) {
     for (let x = 0; x <= W; x += 8) g.lineTo(x, groundY - base - amp * (0.5 + 0.3 * Math.sin(x * 0.0021 * f + base) + 0.2 * Math.sin(x * 0.0063 * f + 1.7)));
     g.lineTo(W, H); g.fill();
   }
+  settle();
   yield;
   // Town: blocks and towers in clusters.
   const building = (x, w, h, k, tone) => {
@@ -378,15 +382,16 @@ function* paintSkyline(f, L) {
     else if (roof < 0.4) { g.fillStyle = hz(base, k); g.beginPath(); g.moveTo(x, top); g.lineTo(x + w, top); g.lineTo(x + w, top - w * 0.5); g.fill(); }   // a slanted crown
     else if (roof < 0.55) { g.fillStyle = hz(base, k); g.fillRect(x + w / 2 - 1, top - 22, 2, 22); }                  // mast
   };
-  for (const [a0, a1] of [[150, 215], [262, 305]]) wrap((o) => {
+  for (const [a0, a1] of [[150, 215], [262, 305]]) for (const o of [0, -W, W]) {
     for (const [n, k, tone, hmax] of [[70, 0.62, 150, 70], [40, 0.5, 132, 120], [10, 0.45, 120, 165]]) {
       for (let i = 0; i < n; i++) {
         const t = r(), x = o + X(a0 + (a1 - a0) * t), mid = 1 - Math.abs(t - 0.5) * 1.6;      // taller in the middle of a cluster
         building(x, 6 + r() * 16, 14 + r() * hmax * (0.35 + 0.65 * mid), k, tone + r() * 14);
       }
     }
-  });
-  yield;
+    settle();
+    yield;
+  }
   // Elsewhere, a few low roofs and a church spire among the trees (seen through the bank).
   wrap((o) => {
     for (let i = 0; i < 60; i++) { const x = o + r() * W; if ((x / W) * 360 % 360 > 150 && (x / W) * 360 % 360 < 305) continue; building(x, 8 + r() * 14, 8 + r() * 14, 0.5, 150); }
@@ -394,10 +399,11 @@ function* paintSkyline(f, L) {
     g.fillStyle = hz([150, 146, 140], 0.45); g.fillRect(sx, groundY - 34, 7, 34);
     g.beginPath(); g.moveTo(sx - 1, groundY - 34); g.lineTo(sx + 8, groundY - 34); g.lineTo(sx + 3.5, groundY - 62); g.fill();
   });
+  settle();
   yield;
   // Treeline: overlapping crowns, darker low down, a few tall poplars.
   for (let i = 0; i < 4200; i++) {
-    if (i % 600 === 599) yield;
+    if (i % 300 === 299) { settle(); yield; }
     const x = r() * W, tall = r() < 0.06, tr = tall ? 4 + r() * 3 : 5 + r() * 9, y = groundY - (tall ? 18 + r() * 14 : 5 + r() * 14), v = r();
     g.fillStyle = hz([46 + v * 30, 70 + v * 34, 48 + v * 20], 0.32);
     g.beginPath();
@@ -406,8 +412,8 @@ function* paintSkyline(f, L) {
   }
   g.fillStyle = hz([44, 66, 48], 0.32); g.fillRect(0, groundY - 8, W, H - groundY + 8);
   // folded into 2048 x 512 (skylineGeometry): 0-180 deg on top, 180-360 deg below it upside down
+  settle();
   yield;
-  const fg = f.getContext('2d');
   fg.clearRect(0, 0, W / 2, H * 2);
   fg.drawImage(c, 0, 0, W / 2, H, 0, 0, W / 2, H);
   fg.save(); fg.translate(0, H * 2); fg.scale(1, -1); fg.drawImage(c, W / 2, 0, W / 2, H, 0, 0, W / 2, H); fg.restore();

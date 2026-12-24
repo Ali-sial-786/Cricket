@@ -17,6 +17,8 @@ import { loadClips } from './render/clips.js';
 import { loadShots } from './render/shots.js';
 import { buildEnvironment } from './render/env.js';
 import { warmUp } from './render/warmup.js';
+import { loadSettings } from './game/settings.js';
+import { firstLight } from './game/season.js';
 
 const container = document.getElementById('app');
 const statusEl = document.getElementById('status');
@@ -47,7 +49,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.setClearColor(0xcfdbe6, 1);       // (the sky's horizon haze by day: lighting.js TIMES; Game.setTime)
+renderer.setClearColor(0xcfdbe6, 1);       // (the sky's horizon haze by day: lighting.js TIMES; from the stadium on, the time of day's: daylight.js)
 // Neutral (Khronos PBR Neutral) keeps kit and turf hues true and rolls the
 // highlights off gently: whites (kit, pads, ball, creases) stay white without
 // clipping, where ACES pushed reds to orange and greens to yellow.
@@ -90,7 +92,8 @@ try {
 mark('assets');
 progress(0.25, 'Building the stadium');
 await nextFrame();
-const env = buildEnvironment(scene);
+const env = buildEnvironment(scene, { time: firstLight(loadSettings()) });      // (in the light of your next game: game/timeOfDay.js)
+renderer.setClearColor(env.haze);
 mark('stadium');
 progress(0.42, 'Dressing the players');
 await nextFrame();

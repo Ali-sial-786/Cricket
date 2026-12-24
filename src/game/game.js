@@ -16,7 +16,7 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf } from './modes.js';
+import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
@@ -34,6 +34,7 @@ import { FIELD } from './fielding.js';
 import { SQUADS, setFixture } from './squad.js';
 import { Season } from './season.js';
 import { layFor } from './pitches.js';
+import { Daylight } from './daylight.js';
 import { TeamSheet } from './teamSheet.js';
 import { dressSides } from '../render/playerLook.js';
 import { Particles } from '../render/particles.js';
@@ -149,6 +150,7 @@ export class Game {
     this.commentary.setEnabled(this.settings.commentary && this.settings.sound);
     this.audio = new AudioDirector(this);     // where every sound comes from (director.js)
     this.ui = new UI(this);
+    this.daylight = new Daylight(this);   // the time of day: when the light on the ground changes, where nobody sees it (daylight.js)
     this.ceremony = new Ceremony(this);   // the beats between pieces of play: intro, toss, wickets, the result (ceremony.js)
     this.timeScale = 1;              // current game-time scale (slow motion)
     this.timeScaleTarget = 1;
@@ -757,6 +759,7 @@ export class Game {
     this.roomForward = null;              // taken from where you look at the first recenter
     this.sfx.init();
     this.mr = mode === 'ar';
+    this.daylight.force(this.mr ? 'day' : null);      // (your own room is as light as it is)
     this.env.stadium.visible = !this.mr;
     this.ui.board.mesh.visible = !this.mr;
     if (this.session) this.endSession();
@@ -794,6 +797,7 @@ export class Game {
     this.xrMode = null;
     if (this.perf) this.perf.onXREnd();
     this.mr = false;
+    this.daylight.force(null);
     this.input.mode = 'desktop';
     this.pendingRecenter = null;
     // three copied the XR projection onto the user camera: restore it.
@@ -891,6 +895,8 @@ export class Game {
     this.session = session;
     this.state = 'play';
     layFor(session);                        // (the pitch: pitches.js)
+    this.daylight.set(lightOf(session));    // (and the light; the second innings of a day-night match will be at night)
+    this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
     this.ui.setHud({ big: '', last: '', detail: '', players: '' });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
     this.session.enter();
@@ -1000,6 +1006,8 @@ export class Game {
       this.replay.placeOverlays(this.eye, realDt);
     }
     this.ceremony.update(realDt);            // (after the eye: its cards and the coin; the beats on real time)
+    if (this.ui.menuOpen && (!this.session || this.session.done)) this.daylight.ahead(this.mr ? null : nextLight(this));
+    this.daylight.update(realDt);
     this.ui.updatePointer(this.input);
     this.ui.update();
     this.env.update(dt, now);
@@ -1565,6 +1573,7 @@ function makeActions(game) {
       g.settings[key] = values[(Math.max(0, i) + dir + values.length) % values.length];
       if (key === 'contactAssist') g.applyDifficulty();
       if (key === 'view') g.applyView();
+      if (key === 'time') timePicked(g);
       persist();
     },
     toggle: (key) => { g.settings[key] = !g.settings[key]; if (key === 'sound') g.sfx.setEnabled(g.settings.sound); persist(); },

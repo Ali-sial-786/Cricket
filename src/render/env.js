@@ -178,28 +178,36 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
   // the rig, not this): matrices once, not every frame (drawCost.js). Things added later
   // (the stumps, the machine, the scoreboard) keep their own updates.
   freezeStatic(root);
-  // The time of day changes in two parts. prepare(key): everything that has the light painted or baked into it (the stands and the
-  // crowd per vertex, the ground's and the skyline's canvases) worked out again on the processor, work(ms) a little a frame, while
-  // the graphics chip goes on drawing the copies it has. show(key): the new ones sent, the lights, the sky and the haze with them, all
-  // in one frame (a dark one: a tenth of a second's work on a headset).
+  // The time of day changes in two parts (game/daylight.js decides when). prepare(key): everything that has the light painted or baked
+  // into it worked out again on the processor, work(ms) a little a frame, while the graphics chip goes on drawing the copies it has:
+  // the stands and the crowd per vertex, in steps of a fraction of a millisecond, then what is painted (the ground's and the skyline's
+  // canvases: single strokes there take several, so `painting` says whether this is a moment for them). show(key): the new ones sent,
+  // the lights, the sky and the haze with them, all in one frame (a dark one).
   let held = L0.key, making = null;               // (what the processor's copies are lit by, and what is being made)
-  function* make(L) { yield* skyView.prepare(L); yield* bowl.prepare(L); yield* crowd.userData.prepare(L); yield* field.prepare(L); }
+  const PAINT = {};
+  function* make(L) { yield* bowl.prepare(L); yield* crowd.userData.prepare(L); yield PAINT; yield* skyView.prepare(L); yield* field.prepare(L); }
+  const culled = [];
   const env = {
     root, stadium, pitchGroup, crowd, sky, ground,
     time: L0.key,
     prepare(key) {
       key = lightOf(key).key;
       if (making ? making.key === key : held === key) return;
-      held = null; making = { key, it: make(lightOf(key)) };
+      held = null; making = { key, it: make(lightOf(key)), painting: false };
     },
-    // Some of it, for about ms: true while there is more to do.
-    work(ms) {
-      if (!making) return false;
+    // Some of it, for about ms: true while there is more to do (now).
+    work(ms, painting = true) {
+      if (!making || (making.painting && !painting)) return false;
       const t = performance.now();
-      do { if (making.it.next().done) { held = making.key; making = null; return false; } } while (performance.now() - t < ms);
+      do {
+        const r = making.it.next();
+        if (r.done) { held = making.key; making = null; return false; }
+        if (r.value === PAINT) { making.painting = true; if (!painting) return false; }
+      } while (performance.now() - t < ms);
       return true;
     },
     ready(key) { return held === lightOf(key).key; },
+    nearly(key) { return env.ready(key) || (!!making && making.painting && making.key === lightOf(key).key); },      // (all but the painting)
     show(key) {
       const L = lightOf(key);
       if (env.time === L.key) return false;
@@ -209,6 +217,12 @@ export function buildEnvironment(scene, { time = 'day' } = {}) {
       for (const part of [skyView, bowl, crowd.userData, field]) part.show(L);
       ShadowPool.relight();
       return true;
+    },
+    get haze() { return lightOf(env.time).haze; },          // (what the sky is cleared to: main.js, game/daylight.js)
+    // Everything in the ground drawn for a frame, also what is behind you: what is new goes to the graphics chip now, in the dark,
+    // and not when you turn round.
+    drawAll(on) {
+      if (on) { env.drawAll(false); root.traverse((o) => { if (o.isMesh && o.frustumCulled) { o.frustumCulled = false; culled.push(o); } }); } else { for (const o of culled) o.frustumCulled = true; culled.length = 0; }
     },
     screen: { pos: screenPos, look: new THREE.Vector3(0, screenPos.y - 5, CZ) },
     // The stadium screen's panel (ui.js), placed: drawn with the LED boards (stadium.js).

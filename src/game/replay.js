@@ -836,6 +836,7 @@ export class ViewFade {
     scene.add(m);
     this.left = 0; this.sec = 1;
     this.outSec = 0; this.outT = 0;
+    this.held = 0;                  // (frames it stays black, whatever it was doing, which waits: the ground's light changes, daylight.js)
   }
   cut(sec = FADE_IN) { this.sec = sec; this.left = sec; this.outSec = 0; }
   // The other way: from where it is now to dark over `sec` real seconds, and
@@ -843,13 +844,14 @@ export class ViewFade {
   // ball: everyone is put in place while it is dark).
   fadeOut(sec) { const a = this.level; this.outSec = sec; this.outT = a * sec; }
   get fadingOut() { return this.outSec > 0; }
-  get dark() { return this.outSec > 0 && this.outT >= this.outSec; }
-  get level() { if (this.outSec > 0) return Math.min(1, this.outT / this.outSec); return this.left > 0 ? this.left / this.sec : 0; }
+  get dark() { return this.held > 0 || (this.outSec > 0 && this.outT >= this.outSec); }
+  get level() { if (this.held > 0) return 1; if (this.outSec > 0) return Math.min(1, this.outT / this.outSec); return this.left > 0 ? this.left / this.sec : 0; }
   update(eye, dt) {
     const m = this.mesh, a = this.level;
     m.visible = a > 0.01;
     if (m.visible) m.material.uniforms.uOpacity.value = a * a * (3 - 2 * a);
-    if (this.outSec > 0) this.outT = Math.min(this.outSec, this.outT + dt);
+    if (this.held > 0) this.held--;
+    else if (this.outSec > 0) this.outT = Math.min(this.outSec, this.outT + dt);
     else if (this.left > 0) this.left = Math.max(0, this.left - dt);
   }
 }

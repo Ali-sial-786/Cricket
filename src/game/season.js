@@ -7,6 +7,7 @@ import * as R from './records.js';
 import { newCup, nextGame, played, validCup } from './cup.js';
 import { packGame, unpackGame } from './matchSave.js';
 import { pitchFor } from './pitches.js';
+import { timeFor, lightAt } from './timeOfDay.js';
 
 const KEY = { records: 'creasevr.records.v1', cup: 'creasevr.cup.v1', game: 'creasevr.game.v1', cupGame: 'creasevr.cupgame.v1' };
 const WRITE_AFTER = 0.9;             // s after the ball
@@ -34,6 +35,8 @@ export class Season {
   }
   // The pitch of your next game: the one picked in Settings, or each in turn (the cup has its own: cup.js pitchOf).
   pitch(pick) { return pitchFor(pick, this.records.fixture); }
+  // And when it is played (timeOfDay.js; the cup: cup.js timeOf).
+  time(pick) { return timeFor(pick, this.records.fixture); }
 
   // ---- during a game
   // A ball of a game is dead. session: whose innings it was; x: what the records want to know of it; make(): the game
@@ -81,4 +84,6 @@ export class Season {
   endCup() { this.cup = null; this.forget('cupGame'); this.store.remove(KEY.cup); }
   saveCup() { this.store.save(KEY.cup, this.cup); }
 }
+// The light the ground is built in, while loading: your next game's.
+export const firstLight = (settings) => lightAt(new Season().time(settings.time));
 export { packGame };

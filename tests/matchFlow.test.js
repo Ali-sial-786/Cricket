@@ -204,3 +204,41 @@ test('the side you meet: the one picked, or each of the others in turn, from Sum
   g.settings.rival = 'PL'; g.play('over'); assert.equal(SQUADS.away.team.id, 'PL');
   g.settings.team = 'PL'; g.leave(); assert.notEqual(SQUADS.away.team.id, 'PL', 'never yourself'); assert.equal(SQUADS.home.team.id, 'PL');
 });
+
+test('a day-night match: the first innings in the evening, night from the break on, a super over too, also carried on', () => {
+  for (const ceremonies of ['off', 'on', 'short']) {
+    const store = memory(), seen = []; let balls = 0;
+    // (what is asked of the light, and what each ball is played in; the first super over settles it)
+    const open = (time) => {
+      const g = newGame(store, { ceremonies }); g.settings.time = time;
+      g.daylight = { set: (k, wait) => { assert.ok(wait > 0); if (seen.at(-1) !== k) seen.push(k); } };
+      g.script = (s, i) => { balls++; assert.equal(M.lightOf(s), g.match.n || g.match.first ? 'night' : 'evening', `${ceremonies}, ball ${balls}`); return { runs: g.match.n && s.isBowling ? 0 : i < 3 ? 1 : 0 }; };
+      return g;
+    };
+    let g = open('daynight'); g.play('match');
+    assert.equal(run(g, { stop: () => balls >= 9 }), 'left'); assert.deepEqual(seen, ['evening', 'night']); g.leave();
+    // (carried on with the setting back on 'surprise': the match is still a day-night one)
+    g = open('surprise'); assert.ok(g.resumeGame('game')); assert.equal(run(g), 'result'); assert.equal(g.match.n, 1); assert.ok(balls > 13, 'the super over was played'); assert.deepEqual(seen, ['evening', 'night']);
+  }
+});
+
+test('a chase or an over to defend is a second innings: at night on a day-night day; the nets stay as light as it is', () => {
+  const g = newGame(memory(), {});
+  for (const [pick, light] of [['day', 'day'], ['evening', 'evening'], ['daynight', 'night'], ['night', 'night']]) {
+    g.settings.time = pick;
+    for (const kind of ['chase', 'over']) { const s = M.createSession(g, kind); assert.equal(M.lightOf(s), light, `${kind} ${pick}`); }
+    for (const kind of ['nets', 'bowlnets']) assert.equal(M.lightOf(M.createSession(g, kind)), pick === 'daynight' ? 'evening' : light);
+  }
+  g.settings.time = 'surprise'; assert.equal(M.lightOf(M.createSession(g, 'nets')), null); assert.equal(M.lightOf(M.createSession(g, 'chase')), 'day');
+  g.season.records.fixture = 1; assert.equal(M.lightOf(M.createSession(g, 'chase')), 'night'); assert.equal(M.nextLight(g), 'evening');
+});
+
+test('the cup final is played under the lights, unless you have picked something else', () => {
+  for (const [pick, want] of [['surprise', 'night'], ['day', 'day']]) {
+    const g = newGame(memory(), { team: 'GR' }), by = []; g.settings.time = pick;
+    g.season.startCup({ team: 'GR', overs: 1, seed: 11, when: 1 });
+    g.script = (s, i) => { if (i === 0) by.push(M.lightOf(s)); return s.isBowling ? { runs: i % 2 } : { runs: 6, boundary: 6 }; };
+    for (let k = 0; k < 5; k++) { g.play('cup'); assert.equal(run(g), 'result'); g.resultInfo.next(); }
+    assert.equal(by.length, 10); assert.deepEqual(by.slice(8), [want, want]); if (pick === 'surprise') { assert.deepEqual(by.slice(6, 8), ['evening', 'night']); assert.equal(new Set(by.slice(0, 6)).size, 3); }
+  }
+});
