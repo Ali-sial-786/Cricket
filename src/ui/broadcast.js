@@ -440,7 +440,7 @@ function drawScreenSting(g, W, H, s) {
   if (s.icon !== false) drawIcon(g, st.icon, 70, H - 46, 54, '#ffffff', { weight: 2.6 });
   // The line under it, between the icon and the brand.
   const wmW = drawWordmarkWidth(g, 30), x0 = 116, x1 = W - 28 - wmW - 24;
-  if (hasSub) fit(g, String(s.sub).toUpperCase(), (x0 + x1) / 2, H - 46, x1 - x0, 800, 54, 34, '#ffffff', 'center', 'scoreboard');
+  if (hasSub) fit(g, String(s.sub).toUpperCase(), (x0 + x1) / 2, H - 46, x1 - x0, 800, 54, 32, '#ffffff', 'center', 'scoreboard');
   else caps(g, st.tag, (x0 + x1) / 2, H - 46, 44, 'rgba(255,255,255,0.9)', { align: 'center', maxW: x1 - x0 });
   drawWordmark(g, W - 28 - wmW, H - 46, 30, { crease: false, accent: '#ffffff' });
 }

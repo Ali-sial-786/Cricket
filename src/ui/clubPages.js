@@ -23,7 +23,7 @@ function pips(c, word, n, x, y, w, col) {
 
 // ---------------------------------------------------------------- teams
 // (when your next cup game is played; nothing for an ordinary day)
-const hourOf = (cup, s) => { const t = timeOf(cup, s.time); return t === 'day' ? '' : ` · ${GAME_TIMES[t].name}`; };
+const hourOf = (cup, s) => { const t = timeOf(cup, s.time); return t === 'day' ? '' : `${GAME_TIMES[t].name} · `; };
 
 export function teamsPage(ui, h) {
   const { M, CW, PH, btn, custom, header, hint } = h, g = ui.game, s = g.settings, pickRival = ui.teamTab === 'rival';
@@ -101,7 +101,9 @@ export function cupPage(ui, h) {
       caps(c, 'V', cx, 220, 28, C.text3, { align: 'center', weight: 900 });
       text(c, TEAMS[n.against].name, cx, 302, 32, C.text, { weight: 800, align: 'center', maxW: rw - 30 });
       text(c, TEAMS[n.against].style, cx, 336, 22, C.text2, { weight: 500, align: 'center', maxW: rw - 30, min: 17 });
-      text(c, left ? describeGame(left) : `${cup.overs} over${cup.overs === 1 ? '' : 's'} · ${pitchName(pitchOf(cup)).toLowerCase()}${hourOf(cup, s)} · ${s.difficulty}`, cx, 376, 24, left ? C.accentHi : C.text3, { weight: 700, align: 'center', maxW: rw - 30, min: 18 });
+      // (what kind of game: how long and on what; when and how hard)
+      const kind = left ? [describeGame(left)] : [`${cup.overs} over${cup.overs === 1 ? '' : 's'} · ${pitchName(pitchOf(cup)).toLowerCase()}`, `${hourOf(cup, s)}${s.difficulty}`];
+      kind.forEach((t, i) => text(c, t, cx, (kind.length > 1 ? 366 : 376) + i * 27, 23, left ? C.accentHi : C.text3, { weight: 700, align: 'center', maxW: rw - 30, min: 18 }));
     } else {
       const won = cup.champion === cup.team;
       const gl = c.createRadialGradient(cx, 210, 10, cx, 210, 150); gl.addColorStop(0, won ? 'rgba(255,201,60,0.35)' : 'rgba(255,255,255,0.10)'); gl.addColorStop(1, 'rgba(0,0,0,0)');
