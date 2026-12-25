@@ -86,6 +86,13 @@ ball swings more, and later in a chase dew makes it skid on and turn less.
    face toward the bowler. Press **A**. Fine-tune the angle with the left thumbstick, then press **A** to save.
 4. The menu has a **How to play** page with all of this in the headset.
 
+**It stays on your headset.** The first visit puts the whole game on the device (about 10 MB; the page says when it is
+done). From then on it starts from there, without the internet too, and a newer version is fetched when there is one: it is
+used the next time you open the game, never in the middle of one. The commentators' lines are kept as you hear them. Where
+the browser offers to install the game, the start page has an **Install the game on this device** button: it then has an icon
+among your apps, and all of the commentary (another 20 MB) is fetched bit by bit as well. The Quest Browser may also show an
+*Enter VR* button of its own next to the address: it does the same as the one on the page.
+
 Below, everything is told for a right-hander. Left-handed it is all mirrored: the bat or the ball is in your left hand,
 **A**/**B** and **X**/**Y** change places, and so do the sticks, triggers and grips. The hints in the headset, the *How to
 play* page and the monitor's words (off side, leg side) say it your way round.
@@ -308,16 +315,22 @@ IP does not, so use the GitHub Pages deploy (HTTPS) for headset testing. You can
 ## Deploy to GitHub Pages
 
 The workflow `.github/workflows/pages.yml` runs the unit tests on every push. If they pass and the push was to
-the repository's **default branch**, it publishes `index.html`, `src/` and `assets/`.
+the repository's **default branch**, it publishes `index.html`, `src/` and `assets/`, with what keeps the game on a visitor's
+device: `sw.js`, `manifest.webmanifest` and a list of every file with its hash (`tools/site/files.mjs`).
 
 1. In the repo on GitHub, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 2. Push to the default branch, or run the workflow from the **Actions** tab ("Test and deploy to GitHub Pages").
 3. The site goes live at `https://<user>.github.io/<repo>/`. Open that URL in the Quest Browser.
 
+`node tools/site/check.mjs` puts the site together the same way, visits it in Chromium, and checks that it is kept, starts with
+every server gone, takes in a newer version, waits with it in the middle of a game, and mends a copy that is broken.
+
 ## Project layout
 
 ```
 index.html            entry page, import map, desktop help overlay
+sw.js                 the game kept on the device: one whole version at a time, each file checked (src/keep.js is the page's
+                      side of it; manifest.webmanifest and assets/icons/ are for installing it)
 src/config.js         ALL tuning constants (physics, bat, haptics, bowling, fielding, AI, XR)
 src/physics/          pure JS, node-tested: math, ball (aero + bounce), bat (SDF sweep + response),
                       wicket, world (fixed step, bat providers), trajectory (prediction), bowlingMachine (solver)
@@ -346,7 +359,8 @@ src/audio/            sfx.js (synthesised), samples.js (recorded effects), comme
                       crowd.js (crowd reactions and terrace)
 assets/               athlete model, animation clips (anim/), commentary clips, recorded effects (see assets/CREDITS.md)
 tools/                build_athlete.mjs (converts the Courtside athlete for this game),
-                      build_clips.mjs (retargets the animation clips onto the game's 17-bone rig)
+                      build_clips.mjs (retargets the animation clips onto the game's 17-bone rig),
+                      site/ (the list of the published files, and a check of the published site in a browser)
 tests/                node:test suites
 ```
 

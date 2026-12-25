@@ -1,0 +1,20 @@
+{
+  "name": "Crease VR",
+  "short_name": "Crease VR",
+  "description": "Original cricket for Meta Quest: bat, bowl, chase a target or play a match in a full stadium.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0d1520",
+  "theme_color": "#0b1220",
+  "lang": "en",
+  "categories": ["games", "sports"],
+  "icons": [
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512-full.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

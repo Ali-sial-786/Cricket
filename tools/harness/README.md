@@ -1,7 +1,8 @@
 # Headless harness
 
 Loads the game in Chromium with software GL (SwiftShader), with frames stepped by hand, and runs a scenario
-script against `window.__game`. Not part of the site (Pages deploys only `index.html`, `src/`, `assets/`).
+script against `window.__game`. Not part of the site (Pages deploys only `index.html`, `src/`, `assets/`
+and what keeps the game on the device: see `tools/site/`).
 
     tools/harness/setup.sh                                   # once per container
     node tools/harness/run.mjs tools/harness/scenarios/probe.mjs /tmp/out

@@ -80,7 +80,7 @@ const arBtn = document.getElementById('enter-mr');
 let game = null;
 const xr = new XRSessionManager(renderer, {
   onStart: (mode) => { document.body.classList.add('in-xr'); game.onXRStart(mode); },
-  onEnd: () => { document.body.classList.remove('in-xr'); game.onXREnd(); },
+  onEnd: () => { document.body.classList.remove('in-xr'); game.onXREnd(); offer(); },
   onStatus: setStatus,
   onReset: () => game.onReferenceReset(),
   onVisibility: (state) => game.onVisibilityChange(state),
@@ -129,13 +129,15 @@ game.xrManager = xr;
 xr.onSelect = () => { if (game.wantMR != null && game.clock - game.wantMR < 8) { game.wantMR = null; xr.switchTo('ar'); } };
 
 // Entering: compile again whatever changed since loading (a setting can swap a material), then start.
-const enter = (kind) => {
+const enter = (kind, given = null) => {
   if (!game.ready) return;
   game.sfx.init();
   try { renderer.compile(scene, camera); } catch { /* compiled at first use instead */ }
-  xr.start(kind);
+  xr.start(kind, given);
 };
+function offer() { if (game.xrSupported && game.xrSupported.vr) xr.offer((session) => enter('vr', session)); }
 supported.then((s) => {
+  offer();
   if (vrBtn) { vrBtn.disabled = !s.vr; vrBtn.textContent = s.vr ? 'Enter VR' : 'VR not available'; }
   if (arBtn) { arBtn.disabled = !s.ar; arBtn.textContent = s.ar ? 'Enter MR nets' : 'MR not available'; }
   setStatus(s.vr ? 'Headset ready.' : 'No WebXR headset found — desktop debug mode (see controls).');
