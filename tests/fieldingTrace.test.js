@@ -36,17 +36,21 @@
 // who has dived in vain gets up before he goes after it, and a keeper after a ball turns and runs, instead of going backwards.
 // 60 passages (840 balls), the old code against the new: 816 balls the same, 61 catches each, 1275 runs and 1282. In these six the
 // outcomes are the same up to an overthrow in the last one (ball 6), after which its luck is another.
+// All six once more when fielders began to go full length for a ball on its way past them, to let one through now and then, to run
+// flat out after one that is going a long way, and to be let run them out by a run that takes as long as it does (diving.js, sprint.js,
+// running.js). 60 passages (840 balls), the old code against the new: 1271 runs and 1280, 60 catches and 59, 163 fours and 163; 68 dives,
+// 25 of them stops, 12 misfields. (Run out once and 31 times: these batters run by the clock, whatever the throw is doing.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
-  [{ seed: 1, balls: 14 }, 'f8b7d7a4', 12313],
-  [{ seed: 2, balls: 14, spinner: true }, '5fa1453f', 11821],
-  [{ seed: 3, balls: 14, bowlerFields: false }, '69472b35', 12045],
-  [{ seed: 4, balls: 14, greedy: 2 }, 'c5e07313', 12309],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'faf6b779', 12564],
-  [{ seed: 6, balls: 14, greedy: 3 }, '696b2ca1', 13767],
+  [{ seed: 1, balls: 14 }, 'eb29ab08', 12801],
+  [{ seed: 2, balls: 14, spinner: true }, 'd131d9c7', 11809],
+  [{ seed: 3, balls: 14, bowlerFields: false }, 'ac276a5a', 12862],
+  [{ seed: 4, balls: 14, greedy: 2 }, '12c2f4e0', 12227],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'e815b749', 12263],
+  [{ seed: 6, balls: 14, greedy: 3 }, 'bcc64b0b', 12556],
 ];
 
 for (const [opts, digest, frames] of CASES) {

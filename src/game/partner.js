@@ -56,7 +56,7 @@ export class Partner {
     if (w === 'quick' && this.said === 'yes') w = 'yes';                 // (said so already)
     if (w === 'wait' && this.said === 'wait' && s !== -Infinity && t - this.at > CALL.waits) w = 'no';
     if (w === this.said || (this.said !== '' && t - this.at < CALL.again)) return '';
-    if (n > 1 && w === 'wait') return '';                                // (he keeps looking)
+    if (w === 'wait' && (n > 1 || this.said === 'no')) return '';        // (he keeps looking; no was no)
     // (nobody asks for a run in a ball straight to a man; nor again once he has said no)
     const quiet = w === 'no' && !this.ask && (this.was === 'no' || (this.said === '' && s < CALL.idle));
     this.said = w; this.at = t; this.ask = false;

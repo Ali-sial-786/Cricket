@@ -2034,7 +2034,7 @@ const FOOT_ONLY = {}, BOOT_ONLY = {}, HAND_ONLY = {};
 const LOOK_U = ['uSkin', 'uHair', 'uIris', 'uLook', 'uLook2', 'uLook3', 'uLook4', 'uLook5', 'uLook6', 'uBody'];
 // lowest(): the order the bones are tried in (where their joints usually are, lowest first)
 const LOW_NAMES = ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'handL', 'handR', 'hipL', 'hipR', 'hips', 'elbowL', 'elbowR', 'spine', 'head', 'neck', 'chest', 'shoulderL', 'shoulderR'];
-let LOW_ORDER = null;
+let LOW_ORDER = null, OFF_FEET = null;            // (OFF_FEET: all of him but his feet)
 const _fq = new THREE.Quaternion();
 const _wl = new THREE.Matrix4(), _om = new THREE.Matrix4(), _rw = new THREE.Matrix4();
 // The bones whose position (not only rotation) the animation moves: the hips, and the
@@ -2369,6 +2369,7 @@ export class Humanoid {
   // bone's joint is too high for its hull to reach under it, or the box round its points
   // is (a shin's). Unchanged since the last call (the same world matrices): the same answer.
   lowest(only = null) { this.lowestInto(only); return this._lowOut; }
+  get offFeet() { return OFF_FEET || (OFF_FEET = LOW_NAMES.filter((n) => !n.startsWith('ankle')).map((n) => RIG.index[n])); }
   // (the work: the answer left in _lowOut, not returned -- a number returned from a call
   // that is not inlined is a new heap number, several a figure a frame)
   lowestInto(only) {

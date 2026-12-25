@@ -32,10 +32,10 @@ function played(key, deg, v, n = 5) {
   return sum;
 }
 
-test('what he reads in the field is what the fielders do: a push for one to within a fifth of a run on average, a firm drive to within three quarters', () => {
+test('what he reads in the field is what the fielders do: a push for one to within a fifth of a run on average, a firm drive to within half of one', () => {
   for (const key of ['standard', 'spread']) {
     const read = readOf(key);
-    for (const [v, most] of [[8.5, 0.2], [33, 0.75]]) {
+    for (const [v, most] of [[8.5, 0.2], [22, 0.3], [33, 0.5]]) {
       let e = 0, n = 0;
       for (let a = -120; a <= 120; a += 15) { e += Math.abs(read.runs(a * D, v, 0.05) - played(key, a, v)); n++; }
       assert.ok(e / n <= most, `${key} at ${v} m/s: ${(e / n).toFixed(2)} runs out on average`);

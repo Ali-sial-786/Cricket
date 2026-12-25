@@ -92,7 +92,7 @@ function begin(a, P, t, s, up, th) {
   P.on = true; P.planned = P.got = false; P.w = P.wa = 1e-9; P.from = 0.36; for (let n = 0; n < 2; n++) { const F = P.feet[n]; F.on = false; F.ex = F.ez = F.ew = 0; }
   P.grip = 0; P.palm = !!th; P.has = !th; P.gone = -0.5; P.still = true; P.turn = 0.5; P.slow = 5.5; P.tr = 1.1;
   P.way = v > 0.5 ? Math.atan2(G.vx || sin(a.heading), G.vz || cos(a.heading)) : a.heading; P.to = a.heading; P.side = SIDE_ON; P.far = 20;
-  if (th) { P.pick = t - 1; P.x = a.pos.x; P.y = 1; P.z = a.pos.z; return; }
+  if (th) { P.pick = t - 1; P.tr = th.t0 + LEAD - P.pick; P.x = a.pos.x; P.y = 1; P.z = a.pos.z; return; }
   P.pick = up ? up.t0 + up.lag : t + s.meet; P.x = up ? up.at.x : s.mx; P.y = up ? up.at.y : s.my; P.z = up ? up.at.z : s.mz;
   stride(a, P, t); P.lr = P.lead; P.sq = P.still ? 1 : 0;
 }
@@ -118,14 +118,15 @@ function needs(a, to, go) {
 
 // It was at his hand and is gone again, since t0: he is down over the place still, going on his way, and up out of it after the ball.
 function fumbled(a, P, dt, t, t0) {
-  const lost = t - t0; let fx = sin(P.way), fz = cos(P.way);
+  const lost = t - t0, u = ON - 0.01; let fx = sin(P.way), fz = cos(P.way);
   // (where his hand was as it went, from him: that goes along with him, and round as he turns)
   if (P.gone !== t0) { const x = P.x - a.pos.x, z = P.z - a.pos.z; P.gone = t0; P.rx = x * fx + z * fz; P.rz = x * fz - z * fx; }
   if (a.speed > 0.7) { P.way += clamp(angDiff(P.way, a.heading), -4 * dt, 4 * dt); fx = sin(P.way); fz = cos(P.way); }
-  P.x = a.pos.x + fx * P.rx + fz * P.rz; P.z = a.pos.z + fz * P.rx - fx * P.rz; P.y += dt * sstep(0.05, 0.3, lost);
+  const on = P.rx - a.speed * u;                    // (goingIn has him `u` s from it, at the pace he goes)
+  P.x = a.pos.x + fx * on + fz * P.rz; P.z = a.pos.z + fz * on - fx * P.rz; P.y += dt * sstep(0.05, 0.3, lost);
   P.pick = t; P.eyes = false; P.has = true; a.G.len = 1.0001;
   a.poseKey = 'feet';
-  return goingIn(a, P, dt, t, ON - 0.01, 1 - sstep(0.1, FUMBLE, lost));
+  return goingIn(a, P, dt, t, u, 1 - sstep(0.1, FUMBLE, lost));
 }
 
 // ---- the way in: his own strides, timed, a foot down beside the ball at the end of them; and down to it (much: 1; less, up out of it again: fumbled)
@@ -160,7 +161,8 @@ function goingIn(a, P, dt, t, u, much = 1) {
       if (n === P.lead && much === 1) {
         if (keep) P.from = min(P.from, max(0.05, left));
         const A = n ? AT_R : AT_L, w = sstep(P.from, 0.02, left), x = P.x - fx * A.foot[0] * sc + fz * A.foot[1] * sc, z = P.z - fz * A.foot[0] * sc - fx * A.foot[1] * sc, yaw = P.way + (n ? -0.22 : 0.22);
-        if (!keep) { L.ex = (x - F.px) * w; L.ez = (z - F.pz) * w; L.ew = angDiff(F.to, yaw) * w; F.py += (h.ankleHeight * sc - F.py) * w * w; }
+        // (down to it, no lower than its toe has room for; and over there, not there at once, where it has only just come up off the turf)
+        if (!keep) { if (L.on && w > 0.02) F.jump = true; L.ex = (x - F.px) * w; L.ez = (z - F.pz) * w; L.ew = angDiff(F.to, yaw) * w; F.py = min(F.py, max(sc * under(h, F.pt), F.py + (h.ankleHeight * sc - F.py) * w * w)); }
         if (F.on) { L.tw = F.yaw + L.ew; L.tx = F.x + L.ex + sin(L.tw) * HEEL * sc; L.tz = F.z + L.ez + cos(L.tw) * HEEL * sc; } else { L.tx = x; L.tz = z; L.tw = yaw; }
       } else if (!F.on) { const k = Math.exp(-14 * dt); L.ex *= k; L.ez *= k; L.ew *= k; }
       L.on = F.on; F.px += L.ex; F.pz += L.ez; F.to += L.ew;
@@ -332,13 +334,13 @@ function arms(a, P, u, dt, w, e, up) {
 // ---- his feet
 // The landings: when (s from his hand on the ball) each comes down after the one beside it, left and right in turn, the last one the left foot out toward the stumps.
 function times(P, going) {
-  const T = P.T, m = P.m, gap = P.tr - FRONT - ON, last = clamp(0.33 * gap, 0.2, 0.36);
+  const T = P.T, m = P.m, gap = P.tr - FRONT - T[0], last = clamp(0.33 * gap, gap < 0.45 ? 0.14 : 0.2, 0.36);
   if (m > 0 && P.k < m) { const from = P.k > 0 ? T[P.k - 1] : ON, each = (P.tr - FRONT - last - from) / max(1, m - P.k); for (let i = P.k; i < m; i++) if (T[i] === 0 || !going) T[i] = from + max(0.12, each) * (i - P.k + 1); }
   T[m] = P.tr - FRONT;
 }
 function plan(a, P, t, u) {
   const G = a.G, gap = P.tr - FRONT - ON, sc = a.h.root.scale.y;
-  P.planned = true; P.T.fill(0); P.T[0] = ON; P.k = 1;
+  P.planned = true; P.T.fill(0); P.T[0] = P.palm ? u : ON; P.k = 1;             // (it is in his hand already, to throw: his steps from now)
   if (P.still) { P.m = 2; P.lead = 0; } else P.m = P.lead ? (gap > 1.5 ? 5 : 3) : gap > 0.75 ? 4 : 2;
   for (let n = 0; n < 2; n++) {
     const F = P.feet[n], g = G.feet[n];

@@ -358,7 +358,7 @@ export class Actor {
   // allow = false only records the pose (e.g. while a hand must hit an exact point).
   // A change of `poseKey` (e.g. clip -> procedural, run -> throw) always cross-fades.
   // jdt: the frame time the jump is judged on (a pose LOD keypose comes dt after the last, a few frames).
-  smooth(dt, dur = 0.18, allow = true, jdt = dt) {
+  smooth(dt, dur = 0.18, allow = true, jdt = dt, placed = false) {
     const h = this.h;
     const raw = this._raw;
     this._n++;
@@ -377,8 +377,9 @@ export class Actor {
       this._bt += dt;
       const w = sstep(0, 1, this._bt / (this._fd || dur));       // (slowNext: a change of pose that takes its time, e.g. standing up out of a stance)
       // (A cross-fade between two grounded poses can put a foot under the
-      // turf half-way, e.g. legs straightening before the hips rise: re-land it.)
-      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h); h.update(); }
+      // turf half-way, e.g. legs straightening before the hips rise: re-land it.
+      // placed: his feet are put where they go after this, so they do not count.)
+      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h, placed ? h.offFeet : null); h.update(); }
     }
     // (what is shown: the raw pose unless a cross-fade is under way, then kept apart)
     if (this._from) { this._shown = h.snapshot(this._shown || undefined); this._sameShown = false; } else this._sameShown = true;
@@ -780,7 +781,7 @@ export class FielderActor extends Actor {
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
     this.watch(pk !== false && this._pk.eyes ? this._pk.look : ctx.ball, dt, mood);
     if (up > 0.001) h.addRot('head', -0.3 * up, 0, 0);          // (under a skier: the head back, past what a glance gives, to keep it in sight)
-    this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
+    this.smooth(dt, 0.18, true, fdt, feet === PUT || (feet === GOING && this.G.go && this.G.on > 0));  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
     this.feet(dt, feet, pk !== false && this._pk.put);             // (on the pose shown: a cross-fade would slide them)
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);

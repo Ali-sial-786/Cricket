@@ -156,7 +156,8 @@ function arms(a, D, A) {
     _m.lerp(_b.copy(_z).multiplyScalar(-0.35).addScaledVector(_y, 0.45).addScaledVector(_x, 0.6 * first), chest);
   }
   D.at.copy(_at); D.dir.copy(_f);
-  put(a, D.near, _at, _f, _m, w * (held ? 1 : 1 - sstep(0.02, 0.3, g)), _o.set(lx, mix(-0.4, -0.9, chest), lz));
+  // (his elbow under it in the air; down, out to the side: not into the turf)
+  put(a, D.near, _at, _f, _m, w * (held ? 1 : 1 - sstep(0.02, 0.3, g)), _o.set(lx, mix(mix(-0.4, 0.35, ground ? 1 : landed), -0.9, chest), lz));
   if (!a.keeper) h.setGrip(first * D.grip);
   // ---- the other one: with it to a ball that near; else out for balance, and down on the turf beside him; pushing him up from there; to the ball at his chest
   const with2 = D.two ? 1 - sstep(-0.02, 0.1, on) : 0, off = 1 - sstep(0.32, 0.6, g);

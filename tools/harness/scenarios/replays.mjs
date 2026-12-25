@@ -5,6 +5,7 @@
 //   KINDS=six,bowled XR=1 node tools/harness/run.mjs tools/harness/scenarios/replays.mjs <out>
 //
 // Kinds: six (a straight six), six2 (over mid-wicket), four, skier (up to mid-off: caught or dropped),
+// stop (along the ground past mid-off, who goes full length and has it), dive (one in the air he dives for and holds),
 // bowled (a full toss into middle stump, your bat taken out of play), skip (a four whose replay you skip with
 // the off-hand trigger after ~1 s: it must stop within 3 s). Forcing: the ball's velocity is set off the bat as it reaches you (a
 // 'bat' event as the physics would send it), or at release for the bowled one; everything after that is the
@@ -16,6 +17,7 @@
 export const width = +(process.env.W || 2064), height = +(process.env.H || 1104), xr = true;
 const KINDS = (process.env.KINDS || 'six,six2,four,skier,bowled,skip').split(',');
 const VEL = { six: [5, 19, -31], six2: [-17, 17, -24], four: [-14, 6, -26], skip: [-14, 6, -26], skier: [3, 21, -9] };
+const MAN = { stop: { who: 'mid-off', wide: 2.4, v: 30, up: -0.6, got: 2 }, dive: { who: 'mid-off', wide: 2.6, v: 30, up: 4.6, got: -1 } };        // (how wide of him; what comes of it: see fielding.js endDive)
 const s = Math.sin(-35 * Math.PI / 180), c = Math.cos(-35 * Math.PI / 180);
 
 export default async function ({ page, shot, log }) {
@@ -57,7 +59,12 @@ export default async function ({ page, shot, log }) {
     const W = g.world, sub = W.substep.bind(W), launch = W.launch.bind(W);
     window.__force = null;
     W.substep = (t0, t1) => {
-      const b = W.ball, F = window.__force;
+      const b = W.ball, F = window.__force, M = window.__man, L = M && g.session && g.session.field && g.session.field.logic;
+      if (L && L.stop && !L.stop.done) L.stop.got = M.got;
+      if (F && F.who && b.active) {
+        const f = L.fielders.find((q) => q.name === F.who), dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, a = Math.atan2(dx, -dz) + F.wide / Math.hypot(dx, dz);
+        F.vel = [Math.sin(a) * F.v, F.up, -Math.cos(a) * F.v]; if (M.got < 0) L.tryCatch = () => true;
+      }
       if (F && F.vel && b.active && !b.batted && !b.thrown && b.pos.z > -1.5 && b.vel.z > 0) {
         b.vel.set(...F.vel); b.batted = true; b.bouncesSinceBat = 0; b.lastBatTime = t0; b.rolling = false; b.stopped = false; b.maxHeightSinceBat = b.pos.y;
         W.emit({ type: 'bat', t: t0, batId: 'player', quality: 0.95, isEdge: false, face: 'front', speedOut: b.vel.length(), batSpeed: 26, bladeSpeed: 26, load: 1, strength: 0.9, local: { x: 0, y: -0.3, z: 0.02 }, vel: b.vel.clone(), pos: b.pos.clone() });
@@ -117,7 +124,7 @@ export default async function ({ page, shot, log }) {
     log('==', kind);
     await page.evaluate(() => { if (window.__unbat) { for (const bt of window.__game.world.bats) if (bt.id === 'player') bt.enabled = true; window.__unbat = false; } });
     await until("g.session && g.session.state === 'runup'", 72 * 60);
-    await page.evaluate(({ kind, V }) => { window.__force = kind === 'bowled' ? { bowled: true } : { vel: V }; }, { kind, V: VEL[kind] || VEL.four });
+    await page.evaluate(({ kind, V, M }) => { window.__man = M; window.__force = kind === 'bowled' ? { bowled: true } : M ? { ...M } : { vel: V }; }, { kind, V: VEL[kind] || VEL.four, M: MAN[kind] || null });
     await until("g.session && g.session.state === 'settle'", 72 * 30);
     log('result', JSON.stringify(await st()));
     await step(0); await shot(`${kind}_00_result`);
