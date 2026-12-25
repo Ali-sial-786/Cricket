@@ -110,7 +110,13 @@ Use **Run Chase** on *Easy* first.
 
 ## 6. Running, run-outs, umpires (5 min)
 - [ ] Hit into a gap and press **X**. The floating prompt shows RUN / the runs so far. The batters stop after each run.
-      Press **X** again for a second. Try **left trigger** to turn back and **Y** to dive.
+      Press **X** again for a second. Try **Y** to turn back and hold the **left trigger** to dive.
+- [ ] Your partner calls: YES, NO or WAIT as soon as you have hit it, GO BACK or DIVE when a throw is beating you. Do as he
+      says for a few balls, then take on a run he does not fancy.
+  - **Report:** whether his call comes in time to be of use, and whether he is right often enough to be trusted.
+- [ ] Hit a few hard along the ground a metre or two to the side of a fielder. He should go full length for it: some he stops,
+      some he gets a hand to, some go past him.
+  - **Report:** whether the dive looks right from where you stand, and whether you see in time what has come of it.
   - **Report:** whether the prompts make it clear what to press, whether you can judge a run from where the
     fielders are, and whether run-outs feel fair (`field.pickupTime`, `field.throwSpeed`).
 - [ ] Watch the umpire at the bowler's end after a four, a six, a wide and a wicket.

@@ -66,8 +66,10 @@ test('the off-spinner in the same chase: 7-9 an over, dots under half the balls 
 // (REVIEW12: a player new to catching in VR holds far fewer than the level's catchSkill; the wicket
 // rate off good-length spin must not hang on his hands -- some of it is bowled, LBW and stumped)
 test('the off-spinner at a good length, medium: a wicket every 15-24 balls if you hold 72% or 50% of your chances, under 30 if you hold 30%; stumpings come when he charges and is beaten in the flight', () => {
-  const N = 4000, at = (hold) => {
-    const c = bowlAt({ aim: 'goodOff', kind: 'spin', difficulty: 'medium', n: N, seed: 61, aggression: 0.5, auto: true, hold });
+  // (two seeds, 8000 balls: on one the share that is bowled, LBW and stumped runs anywhere from 0.39 to 0.48)
+  const N = 8000, at = (hold) => {
+    const c = {};
+    for (const seed of [61, 62]) { const x = bowlAt({ aim: 'goodOff', kind: 'spin', difficulty: 'medium', n: N / 2, seed, aggression: 0.5, auto: true, hold }); for (const k in x) if (typeof x[k] === 'number') c[k] = (c[k] || 0) + x[k]; }
     return { c, bpw: N / Math.max(1, outs(c)), rpo: 6 * runs(c) / N };
   };
   const a = at(0.72), b = at(0.5), d = at(0.3);
@@ -77,7 +79,8 @@ test('the off-spinner at a good length, medium: a wicket every 15-24 balls if yo
   // (stumped a regular way out off him, not the main one)
   const w = outs(b.c);
   assert.ok(b.c.stumped / w >= 0.08 && b.c.stumped / w <= 0.3, say);
-  assert.ok(b.c.bowled + b.c.lbw + b.c.stumped >= 0.4 * w, say);
+  // (0.54 of them until DECISIONS IF10: knowing better where the gaps are he goes at the ball straighter, and misses it less)
+  assert.ok(b.c.bowled + b.c.lbw + b.c.stumped >= 0.36 * w, say);
 });
 
 test('LBW 15-25% of his dismissals at every level (the fast bowler, chasing)', () => {
@@ -155,9 +158,17 @@ const arm = (aim, difficulty, n, seed, hold, extra = {}) => {
   const c = bowlAt({ aim, kind: 'fast', difficulty, n, seed, aggression: 0.5, auto: false, hold, ...extra });
   return { c, bpw: n / Math.max(1, outs(c)), rpo: 6 * runs(c) / n, dots: (c.r0 + c.beaten + c.left) / n };
 };
+// (the same over several seeds, in one)
+const arms = (aim, difficulty, n, seeds, hold, extra = {}) => {
+  const c = { pre: {} };
+  for (const seed of seeds) { const x = arm(aim, difficulty, n, seed, hold, extra).c; for (const k in x) if (typeof x[k] === 'number') c[k] = (c[k] || 0) + x[k]; for (const k in x.pre) c.pre[k] = (c.pre[k] || 0) + x.pre[k]; }
+  const all = n * seeds.length;
+  return { c, bpw: all / Math.max(1, outs(c)), rpo: 6 * runs(c) / all, dots: (c.r0 + c.beaten + c.left) / all };
+};
 
 test('yorkers every ball at medium (REVIEW13): at least 4 an over and a wicket no more often than a sensible mix -- he sets up for them, and some come out full tosses and half-volleys', () => {
-  const N = 3000, y = arm('yorker', 'medium', N, 71, 0.3), m = arm('mix', 'medium', N, 71, 0.3);
+  // (two seeds: on one the two rates lie anywhere from 0.88 to 1.1 of each other)
+  const S = [71, 72], N = 3000 * S.length, y = arms('yorker', 'medium', 3000, S, 0.3), m = arms('mix', 'medium', 3000, S, 0.3);
   const say = `yorkers: ${f1(y.rpo)} an over, a wicket every ${f1(y.bpw)}, dots ${(100 * y.dots).toFixed(0)}%, b/lbw/c ${y.c.bowled}/${y.c.lbw}/${y.c.caught}, set up out/away ${y.c.pre.out}/${y.c.pre.away}; the mix: ${f1(m.rpo)} an over, every ${f1(m.bpw)}`;
   assert.ok(y.rpo >= 4 && y.rpo <= 8, say);
   assert.ok(y.bpw >= 0.9 * m.bpw, say);
@@ -168,10 +179,12 @@ test('yorkers every ball at medium (REVIEW13): at least 4 an over and a wicket n
   assert.ok(m.c.pre.out + m.c.pre.away < 0.05 * N, say);
 });
 
-test('the yorker he does not expect is still your best ball (under 3.5 an over, a wicket every 9-16 balls, more often than the mix); the same yorker he knows is coming goes for 5 or more', () => {
-  const N = 3000, s = arm('yorker', 'medium', N, 73, 0.3, { expect: 0 }), k = arm('yorker', 'medium', N, 73, 0.3, { expect: 1 }), m = arm('mix', 'medium', N, 73, 0.3);
+// (under 3.5 an over until DECISIONS IF6: one dug out that died on the pitch was nobody's ball, and no run; now somebody has to come in for it, and
+// there is a single in it -- 3.8 to 3.9 an over, six seeds, against 7 for the mix)
+test('the yorker he does not expect is still your best ball (under 4.2 an over, a wicket every 9-16 balls, more often than the mix); the same yorker he knows is coming goes for 5 or more', () => {
+  const S = [73, 74], s = arms('yorker', 'medium', 3000, S, 0.3, { expect: 0 }), k = arms('yorker', 'medium', 3000, S, 0.3, { expect: 1 }), m = arms('mix', 'medium', 3000, S, 0.3);
   const say = `a surprise: ${f1(s.rpo)} an over, a wicket every ${f1(s.bpw)} (b/lbw/c ${s.c.bowled}/${s.c.lbw}/${s.c.caught}); expected: ${f1(k.rpo)}, every ${f1(k.bpw)}; the mix every ${f1(m.bpw)}`;
-  assert.ok(s.rpo < 3.5 && s.bpw >= 9 && s.bpw <= 16 && s.bpw < m.bpw, say);
+  assert.ok(s.rpo < 4.2 && s.rpo < 0.65 * m.rpo && s.bpw >= 9 && s.bpw <= 16 && s.bpw < m.bpw, say);
   assert.ok(k.rpo >= 5 && k.bpw > s.bpw * 1.1, say);
 });
 
@@ -218,7 +231,8 @@ test('your catch chances when you bowl (DECISIONS CM5): about one an over in two
   const per = (cs, k) => 6 * cs.reduce((a, c) => a + (k ? c[k] : c.skyChances + c.closeChances), 0) / (cs.length * N);
   const m = two('fast', 'medium'), h = two('fast', 'hard'), s = two('spin', 'medium');
   const say = `medium: ${per(m).toFixed(2)} an over (skiers ${per(m, 'skyChances').toFixed(2)}); hard ${per(h).toFixed(2)}; the spinner ${per(s).toFixed(2)}`;
-  assert.ok(per(m) >= 0.45, say);
+  // (0.45 over five seeds, 0.43 to 0.47 on one)
+  assert.ok(per(m) >= 0.41, say);
   assert.ok(per(m, 'skyChances') >= 0.35 * per(m), say);
   assert.ok(per(h) < per(m), say);
   assert.ok(per(s) >= 0.35, say);

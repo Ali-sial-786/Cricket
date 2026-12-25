@@ -1,13 +1,17 @@
 # Progress
 
-_Last updated after round six: bowlers who work you out, nets against a bowler, a batting coach._
+_Last updated after round seven: dives and stops in the field, tight runs, a partner who calls._
 
-## Three more rounds (six to eight)
+## Two more rounds (six and seven, done)
 - **Round 6: bowlers who think, and somebody to teach you.** At medium and hard the other side goes by what it has seen of you,
   sets you up over two or three balls, and tells you afterwards how; nets against any of seven kinds of bowler, or the attack you
   meet next, and the same ball again as often as you like; eight batting lessons: watch the stroke, play it along with a
   see-through bat, then six balls on your own, with stars to win. The contact assist waits for the middle of the bat, and a mouse
   swing on time is no longer called early (DECISIONS.md, BM / NB / BC).
+- **Round 7: in the field.** Fielders go full length for a ball on its way past them, stop it, get a hand to it or miss it, and
+  are up again and throw; now and then one goes through somebody; a run takes what it takes, so there are tight ones, batters
+  who turn back or dive, and run-outs; your partner calls *YES!*, *NO!*, *WAIT…*, *GO BACK!*, *DIVE!* (a setting turns him off);
+  the crowd and the replays make something of a good stop. Runs and wickets per ball are where they were (DECISIONS.md, IF).
 
 ## Five rounds of overall improvement (done)
 - **Round 1: something to play for.** Eight teams with their own players, kits, crests, supporters and strengths; 1 to 20

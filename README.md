@@ -109,7 +109,7 @@ play* page and the monitor's words (off side, leg side) say it your way round.
 | **Trigger + grip** | Come down the pitch and slog-sweep (lofted, in front of square). |
 | Get **down low yourself** | Crouch right down (your eyes at about two thirds of your standing height or lower) with the bat low across the line, or swing at the ball from down there, and it is a sweep, exactly as if you held the grip (no extra view drop). A batting crouch, a lunge, ducking under a bouncer with the bat out of the way, or crouching to ground the bat are not sweeps. |
 | **Left stick**, or really stepping | Move around in your crease: stick forward = the way your left controller points. |
-| **X** | Call a run. The batters stop after each run; press **X** again once they are home for another. |
+| **X** | Call a run. The batters stop after each run; press **X** again once they are home for another. Your partner tells you what he thinks: *YES!*, *NO!*, *WAIT…*, and *GO BACK!* or *DIVE!* with a buzz in your left hand when a throw is beating you. What you do is up to you (Settings → Batting → Partner's calls turns him off). |
 | **Y** | Turn back mid-run. |
 | Hold **left trigger** | Dive: as soon as the crease is within about 4 m your batter throws himself full length, bat stretched out along the ground, and slides in. He then needs a moment to get up before another run. (The trigger of your off hand, the one without the bat.) |
 | Look down | You see a faint body (no head): your pads and boots show where you are standing in the crease. A stumping or run-out is judged on those feet **and** on your bat: either one grounded behind the line and you are in (Settings → Own body). |
@@ -180,6 +180,9 @@ view also faces forward by itself before each ball, on recenter, catches and rep
 
 * **Catches:** when a catch comes your way, time slows and you become the fielder. Reach out and get a hand to
   the ball. No button.
+* **Dives and stops:** a fielder goes full length for a ball on its way past him, along the ground or in the air. How far
+  and how hard it is hit decides whether he has it, gets a hand to it or misses it. Now and then one goes through a man who
+  was right behind it: look up, there may be another run in it.
 * **Throws:** the fielders throw like fielders. As soon as the ball is hit the keeper runs to his stumps (from
   wherever he is) and the AI bowler to his (or whoever is free, when one of them has the ball), and a fielder backs
   up behind the end the ball is coming to. When you bowl, nobody comes to stand by your stumps: a throw to your end
@@ -344,13 +347,15 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
                       fields.js (places, fields, the captain), gaps.js (what a batter makes of a field), pitches.js,
                       timeOfDay.js (when a game is, and the night air), daylight.js (when the light changes),
+                      diving.js (who goes full length for it, and what comes of it), sprint.js (a fielder's run), partner.js
+                      (what your partner calls),
                       teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
                       matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
                       playerSpace.js (the player's space: how near a figure may come, walking or fast)
                       calibration.js, settings.js
 src/render/           env (stadium), lighting (the three lights), nightShow (after dark), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
-                      actors + people + anim, clips (authored animation clips), umpires, drsView (review board + ball tracking;
+                      actors + people + anim, clips (authored animation clips), divePose (a fielder at full length), umpires, drsView (review board + ball tracking;
                       snicko / hotspot draw its screen),
                       viewModes (helmet grille, your bowling body, hiding bodies inside your head)
                       headMesh (every figure's head: a signed-distance sculpt meshed at load; the hair, six cuts,

@@ -658,7 +658,7 @@ export class UI {
           { hand: 'L', button: 'trigger', title: 'NEXT BALL', text: 'Ball dead? The left trigger skips the rest (and the replay).' },
         ]],
         ['Running', 'run', [
-          { hand: 'L', button: 'a', title: 'RUN', text: 'After you hit it, X to run. The batters stop after each run: X again for another.' },
+          { hand: 'L', button: 'a', title: 'RUN', text: 'X to run, X again for another. Your partner calls YES or NO.' },
           { hand: 'L', button: 'b', title: 'GO BACK', text: 'Y turns the batters back.' },
           { hand: 'L', button: 'trigger', title: 'DIVE', text: 'Hold the left trigger to dive for the line.' },
           { hand: 'R', button: 'a', title: 'REVIEW', text: 'Given out LBW? A sends it to the third umpire.' },

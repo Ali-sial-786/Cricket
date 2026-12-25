@@ -40,6 +40,7 @@
 // flat out after one that is going a long way, and to be let run them out by a run that takes as long as it does (diving.js, sprint.js,
 // running.js). 60 passages (840 balls), the old code against the new: 1271 runs and 1280, 60 catches and 59, 163 fours and 163; 68 dives,
 // 25 of them stops, 12 misfields. (Run out once and 31 times: these batters run by the clock, whatever the throw is doing.)
+// Seed 3 with them: when you bowl, the keeper sets off for an edge as wide as you are given to catch (fielding.js planChase). Same outcomes and frame count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
@@ -47,7 +48,7 @@ import { playPassage } from './fieldTrace.js';
 const CASES = [
   [{ seed: 1, balls: 14 }, 'eb29ab08', 12801],
   [{ seed: 2, balls: 14, spinner: true }, 'd131d9c7', 11809],
-  [{ seed: 3, balls: 14, bowlerFields: false }, 'ac276a5a', 12862],
+  [{ seed: 3, balls: 14, bowlerFields: false }, '086ca5aa', 12862],
   [{ seed: 4, balls: 14, greedy: 2 }, '12c2f4e0', 12227],
   [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'e815b749', 12263],
   [{ seed: 6, balls: 14, greedy: 3 }, 'bcc64b0b', 12556],

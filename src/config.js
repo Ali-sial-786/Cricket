@@ -232,7 +232,7 @@ export const CONFIG = {
     runNext: 2.9,            // s for each additional run
     setOff: 0.42,            // s after he has hit it before an AI striker is off: he finishes the shot first …
     setOffSoft: 0.3,         // … a block or a push is soon done
-    runSafetyMargin: -0.05,  // s to spare an ordinary batter wants (planRuns: a timid one more, a bold one less)
+    runSafetyMargin: 0.12,   // s to spare an ordinary batter wants (planRuns: a timid one more, a bold one less)
     runMisjudge: 1.3,        // s: how far out he can be about it, at the most (nearly always much less)
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…

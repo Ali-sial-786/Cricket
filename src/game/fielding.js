@@ -661,6 +661,8 @@ export class Fielding {
       if (byes && !offHim && f.keeper && !ground) continue;
       if (f === exclude || f.playerControlled) continue;
       const react = (f.keeper || f.close ? F.keeperReaction : F.fielderReaction) + (byes && !ground ? 0.25 : 0) + (f.state === 'backstop' ? -0.15 : extra);
+      // (when you bowl an edge is yours to take, and you are put where it comes: a chance as wide as catching.js deals them out, not only as far as he could throw himself)
+      const yours = !this.bowlerFields && (f.keeper || f.close) ? this.cfg.catching.stretch : 0;
       for (let si = 0; si < samples.length; si++) {
         const s = samples[si];
         if (s.t > boundaryT) break;
@@ -675,7 +677,7 @@ export class Fielding {
         // edge ballooning into the ring is the ring's: square and behind, it can be his)
         if ((f.keeper || f.cordon) && airborne && s.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;
         const d = hyp(s.x - f.pos.x, s.z - f.pos.z);
-        const reach = airborne ? this.catchReach(f, s.t, reaches(s.t - react) + DIVE.hopes) : F.reach;
+        const reach = airborne ? this.catchReach(f, s.t, Math.max(yours, reaches(s.t - react) + DIVE.hopes)) : F.reach;
         const need = this.runTime(Math.max(0, d - reach), react);
         if (need <= s.t) {
           const cand = { fi, t: s.t, x: s.x, y: s.y, z: s.z, airborne, slack: s.t - need, dist: d, si, take: null };

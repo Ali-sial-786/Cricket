@@ -211,6 +211,17 @@ game's own. Logs each plan (takes, the cameras' spots), a line per picture (take
 the press). Pictures `<kind>_00_result`, `<kind>_NN` every 0.5 s, `<kind>_99_back`. Both eyes at half the headset's
 pixels by default (`W`, `H`, `FOV`). ~2 min.
 
+Kinds `stop` and `dive` are a ball stopped at full stretch and a diving catch.
+
+## dives.mjs, pickups.mjs
+
+    KINDS=mid-off:2.2:20,mid-on:-2.4:16:beaten VIEWS=side,front AT=-0.15,0,0.2,0.45,1,1.6 node tools/harness/run.mjs tools/harness/scenarios/dives.mjs <out>
+    [MISS=1|2] KINDS=in,hard node tools/harness/run.mjs tools/harness/scenarios/pickups.mjs <out>
+
+A fielder going full length for a ball hit past him, and one picking it up and throwing, as strips of pictures a moment apart.
+Dives: who, how far to his side, how fast, and what comes of it (`stop`, `hand`, `beaten`, `catch`, `drop`; left out: as it
+falls). Pick-ups: `MISS=1` out of his hands, `MISS=2` through him.
+
 ## audio.mjs
 
     node tools/harness/run.mjs tools/harness/scenarios/audio.mjs <out>
