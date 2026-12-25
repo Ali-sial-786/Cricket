@@ -8,6 +8,7 @@ import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, dr
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { playerBowler, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { said } from '../game/hands.js';
+import { headYaw } from '../game/calibration.js';
 import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
 import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
 import { GAME_TIMES, TIME_PICKS } from '../game/timeOfDay.js';
@@ -169,6 +170,10 @@ export class UI {
     this.card.mesh.renderOrder = 10;
     this.scene.add(this.card.mesh);
     this.cardData = null;
+    // The count while your place is put (game.js askWay): over the darkened ground, no card behind it.
+    this.wayPanel = new CanvasPanel({ width: 0.95, height: 0.56, ppm: 640, name: 'way', bg: null, interactive: false });
+    this.wayPanel.mesh.visible = false; this.wayPanel.mesh.renderOrder = 42; this.wayPanel.mesh.material.depthTest = false;
+    this.scene.add(this.wayPanel.mesh);
     this._pt = new THREE.Vector3(); this._pq = new THREE.Quaternion(); this._pf = new THREE.Vector3(); this._fdt = 0;
     this.clock = 0;
     this.hudOn = true;           // the HUD panel is wanted (a review board takes its place for a while)
@@ -392,7 +397,8 @@ export class UI {
     panel.update();
   }
 
-  get menuOpen() { return this.menu.mesh.visible; }
+  // (the count of Recenter too: the menu, with its card out of the way)
+  get menuOpen() { return this.menu.mesh.visible || !!(this.game.place && this.game.place.counting); }
 
   // Place the HUD next to the pitch for the current end.
   // oz: the bowling run-up offset (the board comes with you to your mark).
@@ -436,6 +442,7 @@ export class UI {
 
   openMenu(page = 'main') {
     this.page = page;
+    if (this.game.place) this.game.place.stop();
     if (!this.menu.mesh.visible) this.menu.renew();
     this.placeMenu();
     this.menu.mesh.visible = true;
@@ -483,6 +490,32 @@ export class UI {
   // In VR, whenever the world has moved under you while a menu is open (a recentre, Face this way, a session
   // starting or ending, a scene's vantage, a stick turn), it is put in front of you again: centred on your
   // head as it is now, never left where the old world had it (REVIEW15 #2). A compare of three numbers a frame.
+  // The count as your place is put: the number, and what to do while it runs (render/roomMarks.js has the arrow on the grass).
+  countWay(n, end) {
+    const P = this.wayPanel;
+    P.set([{ type: 'custom', draw: (g) => {
+      const x = P.W / 2; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const line = (text, y, size, weight, color, rim) => {
+        g.font = font(weight, size); g.fillStyle = 'rgba(6,10,18,0.8)';
+        for (let k = 0; k < 8; k++) g.fillText(text, x + rim * Math.cos(k * Math.PI / 4), y + rim * Math.sin(k * Math.PI / 4));
+        g.fillStyle = color; g.fillText(text, x, y);
+      };
+      line(end === 'bowling' ? 'Stand at your mark' : 'Stand where you want to bat', 34, 33, 800, C.text, 3);
+      line(end === 'bowling' ? 'and look where the batter should be' : 'and look where the bowler should be', 80, 33, 800, C.accentHi, 3);
+      line(String(n), 210, 170, 900, C.accent, 6);
+    } }], '');
+  }
+  placeWay() {
+    const g = this.game, m = this.wayPanel.mesh, on = !!(g.place && g.place.counting && g.countN), was = m.visible;
+    m.visible = on;
+    if (!on) return;
+    const h = g.input.headPose, a = headYaw(h.q), d = 1.6;
+    this._pt.set(h.p.x - Math.sin(a) * d, h.p.y - 0.06, h.p.z - Math.cos(a) * d);
+    if (was) m.position.lerp(this._pt, Math.min(1, (g.realDt || 0) * 14)); else m.position.copy(this._pt);
+    m.lookAt(h.p.x, h.p.y, h.p.z);
+    this.wayPanel.update();
+  }
+
   keepMenuInFront() {
     const A = this._menuAt, rig = this.game.rig;
     if (!A || !A.rig || !rig || !this.game.input.xr || this.compact() || (this.game.replay && this.game.replay.active)) return;     // (a replay's moving camera: not chased)
@@ -491,6 +524,7 @@ export class UI {
   compact() { return this.page === 'result' && !!(this.game.resultInfo && this.game.resultInfo.compact); }
 
   closeMenu() {
+    if (this.game.place) this.game.place.stop();
     this.pendingPick = null;
     this.menu.mesh.visible = false;
     this.chart.visible = false;
@@ -534,7 +568,7 @@ export class UI {
       });
       label(PW / 2, PH * 0.29, 'Before you play', { align: 'center', size: 48, bold: true, weight: 900, color: C.text });
       label(PW / 2, PH * 0.4,
-        'Clear at least 2.5 × 2.5 m — you will swing hard. Use a\nRoomscale boundary (Quest Settings › Boundary), as big as you can.\nA yellow ring marks the roomiest spot: step into it if you can.\nKeep pets/people away. Wrist strap on. No walking needed.',
+        'Clear at least 2.5 × 2.5 m — you will swing hard. Use a\nRoomscale boundary (Quest Settings › Boundary), as big as you can.\nA yellow ring marks the roomiest spot: step into it if you can.\nThen look where you want the bowler: this card comes with you.\nKeep pets/people away. Wrist strap on. No walking needed.',
         { align: 'center', size: 30, color: C.text2 });
       btn('ok', { x: PW * 0.3, y: PH * 0.76, w: PW * 0.4, h: 84 }, 'My space is clear', () => g.actions.safetyOk(), { variant: 'primary', icon: 'check', size: 32 });
       P.set(W, '');
@@ -574,15 +608,15 @@ export class UI {
       P.set(W, '');
     } else if (this.page === 'main') {
       const playing = !!g.session;
-      // Header: the wordmark; Recenter / Face this way on the right.
+      // Header: the wordmark; Recenter (which way you face, too) on the right.
       custom((c) => {
         drawWordmark(c, M + 8, 50, 44);
         c.fillStyle = hgrad(c, M, PW - M, 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.02)'); c.fillRect(M, 94, CW, 2);
         caps(c, 'PLAY', M + 4, 116, 21, C.text3);
         caps(c, 'MORE', M + 4, 434, 21, C.text3);
       });
-      btn('realign', { x: PW - M - 224, y: 22, w: 224, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
-      btn('recenter', { x: PW - M - 224 - 12 - 180, y: 22, w: 180, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
+      const xr = g.input.xr, rw = xr ? 396 : 200;
+      btn('recenter', { x: PW - M - rw, y: 22, w: rw, h: 56 }, xr ? 'Recenter · face this way' : 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 24 });
       // Play modes: big cards -- the practice (four) over the games (four) -- and the rows under them,
       // all on one four-column grid (every edge shared: REVIEW13 #18).
       const G = 14, colW = (CW - 3 * G) / 4, colX = (c) => M + c * (colW + G), span = (c0, n) => ({ x: colX(c0), w: n * colW + (n - 1) * G });
@@ -1022,7 +1056,7 @@ export class UI {
 
   // ---------------------------------------------------------------- pointer
   updatePointer(input) {
-    if (!this.menuOpen) { this.laser.visible = false; this.dot.visible = false; return; }
+    if (!this.menu.mesh.visible) { this.laser.visible = false; this.dot.visible = false; this.hoverHit = null; return; }
     const has = input.pointerRay(this._o, this._d);
     if (!has) return;
     this.ray.set(this._o, this._d);
@@ -1131,7 +1165,8 @@ export class UI {
   update() {
     this.updatePrompt(this.game.realDt || 0.016);
     if (this.menu.pressed && this.clock >= this.pressUntil) this.menu.release();
-    if (this.menuOpen) this.keepMenuInFront();
+    if (this.menu.mesh.visible) this.keepMenuInFront();
+    this.placeWay();
     this.menu.update();
     // The HUD panel: between balls only (not while a delivery is on, not in a replay).
     const g = this.game, replay = !!(g.replay && g.replay.active);

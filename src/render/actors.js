@@ -2480,7 +2480,8 @@ export class BatterActor extends Actor {
     this.handOut();
     if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
       const B = this.batClock(dt, 0.28);
-      if (B) this.carryOver(B, dt); else { this.placeCarriedBat(); this.toeUp(dt); this.swingOn(dt); this.gripHandle(); }
+      // (it may have begun anew this very frame, from where he had no hold of it: then as it would have without one)
+      if (B && B.hold) this.carryOver(B, dt); else { this.placeCarriedBat(); this.toeUp(dt); this.swingOn(dt); if (B) this.batSmooth(0); this.gripHandle(); }
       this.noteBat();
     } else { this.placeCarriedBat(); if (ground) { this.toeUp(); ground(this); } this.toeUp(dt); this.swingOn(dt); if (ground) this.toeOut(); this.batSmooth(dt); this.gripHandle(); }
   }

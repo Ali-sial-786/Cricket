@@ -140,6 +140,8 @@ export class InputManager {
     this.desktop = new DesktopControls(dom, camera);
     this.headPose = new Pose();
     this.headRef = new Pose();
+    // this frame had a pose of your head; one the headset has seen, not guessed (tracking lost: it goes by its gyros); this session has had one
+    this.headSeen = this.headSure = this.headKept = false;
   }
 
   get xr() { return this.mode === 'xr'; }
@@ -203,7 +205,7 @@ export class InputManager {
     if (this.mode === 'xr') {
       // Prefer this frame's viewer pose (the XR camera matrix is only updated
       // inside render(), i.e. one frame late).
-      let got = false;
+      let got = false, sure = false;
       try {
         const ref = this.renderer.xr.getReferenceSpace();
         const vp = frame && ref ? frame.getViewerPose(ref) : null;
@@ -217,10 +219,19 @@ export class InputManager {
           _q.set(to.x, to.y, to.z, to.w).premultiply(_rq);
           this.headPose.p.set(_p.x, _p.y, _p.z);
           this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
-          got = true;
+          got = true; sure = !vp.emulatedPosition;
         }
       } catch { /* fall back below */ }
-      if (!got) {
+      this.headSeen = got; this.headSure = sure;
+      if (got) this.headKept = true;
+      else if (this.headKept) {
+        // (none this frame: you are where you were in your room, on the rig as it is now)
+        _p.set(this.headRef.p.x, this.headRef.p.y, this.headRef.p.z).applyMatrix4(this.rig.matrixWorld);
+        this.rig.getWorldQuaternion(_rq);
+        _q.set(this.headRef.q.x, this.headRef.q.y, this.headRef.q.z, this.headRef.q.w).premultiply(_rq);
+        this.headPose.p.set(_p.x, _p.y, _p.z);
+        this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      } else {
         // head in ref space = rig^-1 * world
         _m.copy(this.rig.matrixWorld).invert().multiply(cam.matrixWorld).decompose(_p, _q, _s);
         this.headRef.p.set(_p.x, _p.y, _p.z);

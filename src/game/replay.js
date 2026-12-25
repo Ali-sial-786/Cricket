@@ -863,6 +863,7 @@ export class ViewFade {
     this.left = 0; this.sec = 1;
     this.outSec = 0; this.outT = 0;
     this.held = 0;                  // (frames it stays black, whatever it was doing, which waits: the ground's light changes, daylight.js)
+    this.dim = 0; this.dimmed = 1e-9;       // (the ground darkened, this much, while your place is being put: game.js askWay)
   }
   // In from dark over `sec` real seconds, after `hold` frames that stay black (there is work to do that nobody should see).
   cut(sec = FADE_IN, hold = 0) { this.sec = sec; this.left = sec; this.outSec = 0; if (hold > this.held) this.held = hold; }
@@ -874,7 +875,8 @@ export class ViewFade {
   get dark() { return this.held > 0 || (this.outSec > 0 && this.outT >= this.outSec); }
   get level() { if (this.held > 0) return 1; if (this.outSec > 0) return Math.min(1, this.outT / this.outSec); return this.left > 0 ? this.left / this.sec : 0; }
   update(eye, dt) {
-    const m = this.mesh, a = this.level;
+    if (this.dimmed !== this.dim) this.dimmed += clamp(this.dim - this.dimmed, -5 * dt, 5 * dt);
+    const m = this.mesh, a = Math.max(this.level, this.dimmed);
     m.visible = a > 0.01;
     if (m.visible) m.material.uniforms.uOpacity.value = a * a * (3 - 2 * a);
     if (this.held > 0) this.held--;

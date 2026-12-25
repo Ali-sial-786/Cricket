@@ -7,10 +7,11 @@
 // your room and your height is as it was, which is nothing.
 import * as THREE from 'three';
 import { Controller } from '../xr/input.js';
+import { YourPlace } from './yourPlace.js';
 
 const EYES = 1.64;                         // m: how tall whoever wears it stands
 // What the game knows of you in a headset (game.js, where it is worked out).
-const YOURS = ['xrMode', 'roomForward', 'homeRef', 'standEye', 'pendingRecenter', 'rigState', '_driftT'];
+const YOURS = ['xrMode', 'roomForward', 'homeRef', 'standEye', 'pendingRecenter', 'rigState', '_driftT', 'place', 'roomUntil', 'roomAsk'];
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _o = new THREE.Quaternion(), _m = new THREE.Matrix4(), _w = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1);
 
 export class HeadsetStandIn {
@@ -31,7 +32,7 @@ export class HeadsetStandIn {
     I.renderer = { xr: { isPresenting: true, getCamera: () => g.camera, getReferenceSpace: () => here } };
     I.left = new Controller('left'); I.right = new Controller('right');
     I.slots.forEach((s, i) => { s.source = { handedness: i ? 'right' : 'left', gamepad: { buttons: Array.from({ length: 6 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] } }; s.grip.visible = true; });
-    g.xrMode = 'vr'; g.roomForward = null; g.pendingRecenter = 1;
+    g.xrMode = 'vr'; g.roomForward = null; g.pendingRecenter = 1; g.place = new YourPlace();
   }
 
   // Before each frame of the game: where the head and the hands are. ms: its clock.

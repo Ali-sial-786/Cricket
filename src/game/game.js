@@ -16,7 +16,9 @@ import { InputManager } from '../xr/input.js';
 import { UI } from '../ui/ui.js';
 import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
-import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
+import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headYaw, heading, forwardOf, rigToWorld, wrapAngle } from './calibration.js';
+import { YourPlace, PLACE } from './yourPlace.js';
+import { RoomMarks } from '../render/roomMarks.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
 import { ballsOf, ballOf, NET_PACE, FROM } from './netBowler.js';
 import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
@@ -66,6 +68,11 @@ export const BAT_HEAD = { z: -1.05, legOffset: -0.35 };      // head relative to
 export const BOWL_HEAD = { x: 0.75, z: -19.6 };
 
 const DIFFS = ['easy', 'medium', 'hard'];
+// Your place in your room (yourPlace.js): not put anywhere else by a grip in these states of a game, nor by one within OFF_BAT m of the other
+// hand (it holds the bat); the area's edge is on the grass within EDGE_NEAR m of it; an area whose best spot has less room than ROOM_LEAST
+// is no place to swing a bat, and not a play area we were meant to be told of.
+const BUSY = new Set(['live', 'review', 'flight']);
+const OFF_BAT = 0.3, EDGE_NEAR = [0.5, 0.35], ROOM_LEAST = 0.45, ASTRAY = 0.45, PUT_IN = 0.28, CARD_ASIDE = 0.55;
 
 export class Game {
   // env: a prebuilt environment (main.js builds it as its own loading step); deferPrewarm: main.js
@@ -171,6 +178,9 @@ export class Game {
     // (its trigger skips to the next ball once the ball is dead, quickSkip.js, and dives while running).
     this.mainHand = 'right';
     this.rigOffset = { x: 0, z: 0 }; // stick movement / coming down the pitch / the bowling run-up
+    this.place = new YourPlace();    // where you stand in your room and which way you play (headset)
+    this.roomMarks = new RoomMarks(this.rig);      // … and what the grass shows of that
+    this.roomUntil = 0.5; this.roomAsk = 0.5; this.headless = 0; this.cardT = 0.5;
     // Right stick: look around without turning your body. The rig turns by
     // lookYaw about your head; lookOff keeps the head where it was.
     this.lookYaw = 0;
@@ -513,7 +523,7 @@ export class Game {
   changeHands(end) {
     if (!setMirror(mirroredAt(this.settings, end))) return;
     if (this.input.xr && this.replay && this.replay.fade) this.replay.fade.cut(HANDS_IN, picturesToTurn() + 1);       // (everything you see changes sides: in from dark, once the lettering is turned)
-    this.input.changeHands();
+    this.input.changeHands(); this.place.forget();
     for (const o of [this.homeRef, this.roomForward]) if (o) o.x = -o.x;
     const P = this.mrPlacer;
     if (P) { if (P.point) P.point.x = -P.point.x; if (P.placedRig) { P.placedRig.x = -P.placedRig.x; P.placedRig.yaw = -P.placedRig.yaw; } }
@@ -528,47 +538,134 @@ export class Game {
     if (this.session && this.session.onSettingsChanged) this.session.onSettingsChanged();
   }
 
-  // Re-anchor the world around where you stand. The pitch keeps the
-  // direction it has in your room (set the first time, by "Face this way",
-  // or by the Quest's own recenter), so you can look anywhere while you do it.
+  // Your place (the crease, your mark) where you stand, the pitch the way it has gone in your room so far -- you may be looking
+  // anywhere: another end, another game, the ring you have stepped into. (Which way it goes is put right by putHere.)
   recenter() {
     if (this.mr && this.end !== 'bowling') return;
     if (!this.input.xr) { this.placeDesktopCamera(); return; }
     const head = this.input.headRef;
-    if (!this.roomForward) this.roomForward = headForward(head.q);
-    const f = this.roomForward;
-    // You are always put in your place (the crease, your mark) where you stand:
-    // never left away from it because the room's best spot is somewhere else.
-    const at = head.p;
+    if (!this.roomForward) this.roomForward = heading(head.q);
+    // You are always put in your place where you stand: never left away from it because the room's best spot is somewhere else.
+    const at = head.p, f = this.roomForward;
     this.homeRef = { x: at.x, z: at.z };             // (driftCheck)
-    let r;
     this.lookYaw = 0; this.lookOff.x = this.lookOff.z = 0;
-    if (this.end === 'bowling') r = computeRig(at, f, BOWL_HEAD.x, BOWL_HEAD.z, +1);
-    else r = computeRig(at, f, this.settings.guardX + BAT_HEAD.legOffset, BAT_HEAD.z, -1);
-    this.setRig(r);
+    const r = this.end === 'bowling' ? computeRig(at, f, BOWL_HEAD.x, BOWL_HEAD.z, +1)
+      : computeRig(at, f, this.settings.guardX + BAT_HEAD.legOffset, BAT_HEAD.z, -1);
+    // (a replay, a catch or a scene has you somewhere else: you come back to it)
+    if (this.viewOverride || (this.replay && this.replay.active)) this.rigState = r; else this.setRig(r);
   }
 
-  // The Roomscale play area (xr/playArea.js) and the yellow ring on the floor
-  // at the spot with the most room: shown when you are off it, before play
-  // and between balls (it is a spot in your room: a child of the rig). Step
-  // into it and the crease is re-centred on you there.
-  updatePlayArea(xrFrame) {
-    const on = this.input.xr && !this.mr && this.xrManager && this.xrManager.playArea;
-    let A = on ? this.xrManager.playArea(xrFrame) : null;
+  // ------------------------------------------------------------- your place in your own room (yourPlace.js)
+  // Headset, as soon as the head's pose is in: the Meta button held, the grip held, the menu's count -- each puts your place here, this way.
+  updatePlace(dt) {
+    const P = this.place, I = this.input;
+    if (!I.xr) return;
+    const did = I.headSure ? P.watch(this.realNow, I.headRef) : null;
+    if (this.pendingRecenter != null) return;                       // (just gone in: it is about to be put anyway)
+    if (did && this.mr) {
+      // (mixed reality: the stumps stand on your own floor, and stay there -- unless where that is now cannot be told)
+      if (P.jumped && this.state !== 'mrplace') this.carryRoom();
+      else if (did === 'here' && this.mrPlacer && (this.state === 'mrplace' || this.realNow - P.lostAt < 2)) { this.endSession(); this.ui.closeMenu(); this.mrPlacer.restart(); }
+    } else if (did === 'moved') this.carryRoom();
+    else if (did === 'here') this.putHere(P.way(this.realNow));
+    if (P.lostAt === this.realNow && this.ui.menu.mesh.visible) this.ui.placeMenu();       // (the headset on again: the menu where you are now)
+    const L = I.left, held = L.connected && L.buttons.squeeze.pressed;
+    if (P.grip(held, held && this.mayPut(), dt)) { this.putHere(P.looked(PLACE.mean)); this.placed(); }
+    if (P.counting) {
+      const n = P.number;
+      if (P.tick(dt)) {
+        this.putHere(P.looked(PLACE.mean)); this.placed();
+        // (on with the game, if it was between balls; else back to the menu)
+        const s = this.session;
+        if (s && this.state === 'play' && !s.done && s.state !== 'runup' && !BUSY.has(s.state)) this.ui.closeMenu(); else this.ui.openMenu(this.ui.page);
+      } else if (n !== this.countN) { this.countN = n; this.ui.countWay(n, this.end); this.sfx.ui('hover'); L.pulse(0.25, 20); I.right.pulse(0.25, 20); }
+    } else this.countN = 0;
+    if (this.state === 'safety') this.cardComesRound(dt);
+  }
+  // May the grip put your place right just now? Not with a ball on its way or a chance in the air, nor in a replay or a scene; and a hand on
+  // the bat's handle closes its grip to hold the bat.
+  mayPut() {
+    const s = this.session, I = this.input;
+    if ((this.mr && this.end !== 'bowling') || this.place.counting || (this.replay && this.replay.active) || (this.ceremony && this.ceremony.active)) return false;
+    if (this.ui.menuOpen || !s || this.state !== 'play') return true;
+    if (BUSY.has(s.state) || (s.runningIn && s.runningIn())) return false;
+    return s.isBowling || !(I.right.connected && I.right.tracked && I.left.gripRef.p.distanceTo(I.right.gripRef.p) < OFF_BAT);
+  }
+  // Here, this way: your place is where you stand, the pitch goes the way of `yaw` in your room. In a replay, a catch or a scene you stay where
+  // that has you, looking its way, and find your place put right when you are back.
+  putHere(yaw) {
+    const P = this.place, R = this.replay, s = this.session, r = this.rig, H = this.input.headRef.p, O = this.viewOverride;
+    const at = O ? rigToWorld(new Vec3(), { x: r.position.x, z: r.position.z, yaw: r.rotation.y }, P.jumped ? new Vec3(P.from[0], 0, P.from[1]) : H) : null;      // (on the ground, before the jump)
+    this.roomForward = forwardOf(yaw);
+    if (s && s.ownPlace) s.ownPlace();                              // (where the stick had moved you to in the crease)
+    this.recenter();
+    if (R && R.active) R.sit(); else if (O) this.layView(at.x, at.z);
+    if (R) R.fade.cut(PUT_IN);
+    this.roomUntil = this.clock + 4; this.roomAsk = this.clock + 0.7;
+  }
+  placed() { this.sfx.ui(); this.input.left.pulse(0.6, 60); this.input.right.pulse(0.6, 60); }
+
+  // The menu's Recenter: three, two, one, while you stand where you want to play and look down your room. The game waits as for a menu.
+  askWay() {
+    if (!this.input.xr) { this.placeDesktopCamera(); return; }
+    if (this.mr && this.end !== 'bowling') { this.actions.mr(); return; }       // (the stumps are put down anew)
+    this.place.begin();
+    this.ui.menu.mesh.visible = false;
+  }
+
+  // The space of the headset's poses has jumped and nobody asked for it (tracking lost and found): all that the game has told in it is told in
+  // the new one, and the ground stays where it was round you.
+  carryRoom() {
+    const P = this.place, r = this.rig, I = this.input, R = this.replay, M = this.mrPlacer;
+    const live = P.rig({ x: r.position.x, z: r.position.z, yaw: r.rotation.y }), s = this.rigState = P.rig(this.rigState);
+    if (this.roomForward) P.turn(this.roomForward);
+    if (this.homeRef) P.carry(this.homeRef);
+    if (R && R.active && R.at) P.rig(R.at, R.at);
+    if (M && M.placedRig) P.rig(M.placedRig, M.placedRig);
+    if (M && M.point) P.carry(M.point);
+    if (!this.viewOverride && !(R && R.active)) { this.lookOff.x = live.x - s.x - this.rigOffset.x; this.lookOff.z = live.z - s.z - this.rigOffset.z; }
+    r.position.x = live.x; r.position.z = live.z; r.rotation.y = live.yaw;
+    I.right.resetMotion(); I.left.resetMotion();
+    I.refreshHeadWorld();
+    this.snapBat = true;
+    if (this.xrManager && this.xrManager.forgetArea) this.xrManager.forgetArea();
+  }
+
+  // The first card in the headset comes round with you as you find where to stand and which way to play; pressing it puts your place there
+  // (safetyOk).
+  cardComesRound(dt) {
+    const m = this.ui.menu.mesh, h = this.input.headPose, off = m.visible ? Math.abs(wrapAngle(Math.atan2(h.p.x - m.position.x, h.p.z - m.position.z) - headYaw(h.q))) : 0;
+    this.cardT = off > CARD_ASIDE && this.place.steady ? this.cardT + dt : 0;
+    if (this.cardT > 0.4) { this.cardT = 0; this.ui.placeMenu(); }
+  }
+
+  // What the grass shows of your room (render/roomMarks.js). The Roomscale play area (xr/playArea.js): its edge, for a moment after your place
+  // has been put and whenever you are near it, and the yellow ring on the spot with the most room, when you are off it, before play and
+  // between balls -- step into it and your place comes with you. No area told: the ring is where your place is, once you have strayed from it.
+  updatePlayArea(xrFrame, dt) {
+    const I = this.input, M = this.roomMarks, P = this.place, H = this.homeRef;
+    if (!I.xr || this.mr) { this.playArea = null; M.hide(); return; }
+    let A = this.xrManager && this.xrManager.playArea ? this.xrManager.playArea(xrFrame) : null;
     if (MIRROR.on) A = inMirror(A);
-    const p = this.input.headRef.p;
-    if (A && edgeDistance(A.poly, p.x, p.z) < -0.5) A = null;       // (you are well outside it: not an area to trust)
+    const p = I.headRef.p, here = A ? edgeDistance(A.poly, p.x, p.z) : 0;
+    if (A && (here < -0.5 || A.spot.room < ROOM_LEAST)) A = null;       // (you are well outside it, or it has no room: not an area to trust)
     this.playArea = A;
-    if (A && !this.areaMark) { this.areaMark = buildRingMarker(0xffd34d, 0.3); this.areaMark.visible = false; this.rig.add(this.areaMark); }
-    if (!this.areaMark) return;
-    const sst = this.session ? this.session.state : null;
-    const calm = this.state === 'safety' || this.state === 'calibrate' || this.state === 'menu' || (this.state === 'play' && sst !== 'live' && sst !== 'review');
-    const show = !!A && calm && !this.viewOverride && !(this.replay && this.replay.active) && hypot2(p.x - A.spot.x, p.z - A.spot.z) > 0.25;
+    const s = this.session, sst = s ? s.state : null, O = this.viewOverride, replay = !!(this.replay && this.replay.active);
+    const calm = !O && !replay && (this.state === 'safety' || this.state === 'calibrate' || this.state === 'menu' || (this.state === 'play' && sst !== 'live' && sst !== 'review'));
+    const astray = H ? hypot2(p.x - H.x, p.z - H.z) : 0, off = A ? hypot2(p.x - A.spot.x, p.z - A.spot.z) : 0;
     // (the ring is only a suggestion: walk into it and your place comes with you -- re-centred there, not mid-ball)
-    if (A && calm && !this.viewOverride && !(this.replay && this.replay.active) && this.pendingRecenter == null && this.homeRef
-      && hypot2(p.x - A.spot.x, p.z - A.spot.z) < 0.2 && hypot2(this.homeRef.x - p.x, this.homeRef.z - p.z) > 0.3) this.recenter();
-    this.areaMark.visible = show;
-    if (show) this.areaMark.position.set(A.spot.x, this.rigDrop + 0.005, A.spot.z);
+    if (A && calm && this.pendingRecenter == null && H && off < 0.2 && astray > 0.3) this.recenter();
+    const ring = !calm ? null : A ? (off > 0.25 && (A.spot.room - here > 0.15 || astray > ASTRAY) ? A.spot : null) : astray > ASTRAY && this.state === 'play' ? H : null;
+    const way = P.counting || P.held > 0 ? this._way || (this._way = { x: 0.5, z: 0.5, yaw: 0.5, k: 0.5 }) : null;
+    if (way) { way.x = p.x; way.z = p.z; way.yaw = P.looked(0.1); way.k = P.counting ? 1 : P.held; }
+    const edge = !!A && !replay && !(O && O.scene) && (!!way || this.clock < this.roomUntil || this.state === 'safety' || here < EDGE_NEAR[sst === 'live' || O ? 1 : 0]);
+    M.update(dt, O ? -(O.y || 0) : this.rigDrop, ring, A, edge, replay ? null : way);
+    if (this.replay) this.replay.fade.dim = P.counting ? 0.55 : 0;
+    // Your place has just been put where there is little room, and there is more: say so.
+    if (this.roomAsk > 0 && this.clock > this.roomAsk && !this.ui.menuOpen) {
+      this.roomAsk = 0;
+      if (ring && A && here < 0.8 && A.spot.room - here > 0.2) this.ui.prompt('Little room here — step into the yellow ring', 3.5, '#ffd34d');
+    }
   }
 
   // Between balls in VR: wandered well away from the spot play was centred on?
@@ -582,7 +679,7 @@ export class Game {
     const A = this.playArea, near = A && edgeDistance(A.poly, p.x, p.z) < Math.min(1.0, A.spot.room - 0.25);
     if ((d > CONFIG.xr.driftWarn || near) && !(now < (this._driftT || 0))) {
       this._driftT = now + 4;
-      this.ui.prompt(A ? 'Near the edge of your play area — step into the yellow ring' : 'You have drifted — step back to your spot', 2.5, '#ffd34d');
+      this.ui.prompt(A ? 'Near the edge of your play area — step into the yellow ring' : 'You have drifted — step back into the yellow ring', 2.5, '#ffd34d');
       if (this.input.left) this.input.left.pulse(0.3, 60);
     }
   }
@@ -592,21 +689,22 @@ export class Game {
   beginViewOverride(x, z, dirX, dirZ, y = 0) {
     this.viewOverride = { x, z, dirX, dirZ, y };          // (y: m you stand above the turf -- the ceremonies' raised vantage points)
     this.lookYaw = 0; this.lookOff.x = this.lookOff.z = 0;       // set the rig directly; face forward afterwards
-    if (this.input.xr) {
-      const head = this.input.headRef;
-      const r = computeRigFacing(head.p, headForward(head.q), x, z, dirX, dirZ);
-      this.rig.position.set(r.x, y, r.z);
-      this.rig.rotation.set(0, r.yaw, 0);
-      this.rig.updateMatrixWorld(true);
-      this.input.refreshHeadWorld();
-      this.input.right.resetMotion(); this.input.left.resetMotion();
-    } else {
+    if (this.input.xr) this.layView(x, z);
+    else {
       const l = 6 / (hypot2(dirX, dirZ) || 1);
       this.camera.position.set(x, 1.62 + y, z);
       this.camera.lookAt(x + dirX * l, 1.45 + y - (y > 0 ? 0.6 : 0), z + dirZ * l);
       this.camera.updateMatrixWorld(true);
       this.catchLook.on = false;                          // (deskCatch: from here, and to the ball at once if it is in the air)
     }
+  }
+  // (headset) You at (x, z) on the ground, the way you look turned to that view's own.
+  layView(x, z) {
+    const O = this.viewOverride, head = this.input.headRef, r = computeRigFacing(head.p, heading(head.q), x, z, O.dirX, O.dirZ);
+    this.rig.position.set(r.x, O.y, r.z);
+    this.rig.rotation.set(0, r.yaw, 0);
+    this.input.right.resetMotion(); this.input.left.resetMotion();
+    this.input.refreshHeadWorld();
   }
   // On a monitor the camera watches the ball you are to catch and comes down with it to where you take it (catchLook.js) -- in
   // the headset your own head does. Caught and bowled, through your own eyes: a step on from where they look over your shoulder, and back.
@@ -849,6 +947,7 @@ export class Game {
     this.xrMode = mode;
     if (this.perf) this.perf.onXRStart();
     this.roomForward = null;              // taken from where you look at the first recenter
+    this.place = new YourPlace(); this.input.headKept = false; this.headless = 0;
     this.sfx.init();
     this.mr = mode === 'ar';
     this.daylight.force(this.mr ? 'day' : null);      // (your own room is as light as it is)
@@ -866,19 +965,8 @@ export class Game {
     }
   }
 
-  // Point the pitch where you are looking now, then recenter.
-  realign() {
-    if (!this.input.xr) return;
-    this.roomForward = headForward(this.input.headRef.q);
-    this.recenter();
-  }
-
-  // System recenter (long-press Meta button) moved the reference space origin.
-  onReferenceReset() {
-    this.roomForward = null;              // the Quest has re-aimed "forward" for us
-    if (this.mr) { if (this.mrPlacer) { this.endSession(); this.ui.closeMenu(); this.mrPlacer.restart(); } return; }
-    this.pendingRecenter = 2;
-  }
+  // The Meta button held: the headset says that it has moved its space, or is about to (updatePlace).
+  onReferenceReset() { this.place.word(this.realNow ?? 0); }
 
   // Headset taken off / system menu open: pause play.
   onVisibilityChange(state) {
@@ -1059,9 +1147,10 @@ export class Game {
     this.realNow = now;
     this.input.update(now, xrFrame);
 
+    this.updatePlace(realDt);
     this.updateHands();
-    this.updatePlayArea(xrFrame);
-    if (this.pendingRecenter != null && this.input.xr) {
+    this.updatePlayArea(xrFrame, realDt);
+    if (this.pendingRecenter != null && this.input.xr && (this.input.headSeen || ++this.headless > 90)) {      // (frames that have a pose of your head)
       if (--this.pendingRecenter <= 0) { this.pendingRecenter = null; this.recenter(); this.afterXRSettled(); }
     }
 
@@ -1236,11 +1325,6 @@ export class Game {
         else this.ui.openMenu(this.ui.page);   // re-place it in front of you
       } else this.ui.openMenu('main');
     }
-    // Hold left grip ~1 s to recenter (XR).
-    if (this.input.xr && L.buttons.squeeze.pressed) {
-      this.gripHold = (this.gripHold || 0) + dt;
-      if (this.gripHold > 1.0 && !this.gripRecentered) { this.recenter(); this.gripRecentered = true; L.pulse(0.4, 40); }
-    } else { this.gripHold = 0; this.gripRecentered = false; }
     this.handleTurn(dt);
     // Bowler page: keys 1-4 pick on a monitor too.
     if (!this.input.xr && this.ui.menuOpen && this.ui.page === 'bowler') PLAYER_BOWLER_ORDER.forEach((k, i) => { if (D.took('Digit' + (i + 1))) this.actions.pickBowler(k); });
@@ -1545,7 +1629,7 @@ export class Game {
     const R = this.input.right;
     if (!R.connected) return;
     if (this.input.xr) {
-      const f = headForward(this.input.headRef.q);
+      const f = heading(this.input.headRef.q);
       this.calibration = computeBatOffset(R.gripRef.q, f);
       this.recenter();
     }
@@ -1647,6 +1731,7 @@ function makeActions(game) {
     quit: () => { g.ceremony.stop(); if (g.session) g.leaveGame(); g.pickSides(); g.state = 'menu'; g.setEnd('batting'); g.ui.openMenu('main'); g.ui.setHud({ title: 'Crease VR', score: '', sub: 'Choose a mode', big: '', last: '', detail: '' }); },
     safetyOk: () => {
       g.settings.seenSafety = true; g.saveSettings();
+      if (g.input.xr && !g.mr) g.putHere(g.place.looked(PLACE.mean));
       if (!g.calibration && g.input.xr) g.beginCalibration();
       else { g.state = 'menu'; g.ui.openMenu('main'); }
     },
@@ -1655,8 +1740,7 @@ function makeActions(game) {
     calibRedo: () => { g.calib.step = 'capture'; g.ui.refresh(); },
     calibSave: () => g.finishCalibration(),
     calibSkip: () => { g.state = 'menu'; g.ui.openMenu('main'); },
-    recenter: () => g.recenter(),
-    realign: () => { g.realign(); g.ui.closeMenu(); },
+    recenter: () => g.askWay(),
     mr: () => {
       if (g.mr) { g.endSession(); g.ui.closeMenu(); if (g.mrPlacer) g.mrPlacer.restart(); return; }
       if (g.input.xr && g.xrManager) {

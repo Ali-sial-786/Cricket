@@ -258,6 +258,9 @@ export class BattingSession {
     return { x: STANCE.x + this.crease.x, z: STANCE.z + this.crease.z - this.advance };
   }
 
+  // Your place is being put where you stand (game.js putHere): what the stick had moved you in the crease, or down the pitch, is gone.
+  ownPlace() { this.crease.x = this.crease.z = this.advance = 0; this.game.setRigOffset(0, 0); }
+
   // ------------------------------------------------------------- input (real time)
   handleInput(input) {
     const g = this.game, L = input.left, R = input.right, B = CONFIG.bat, dt = g.realDt || 0.016;
