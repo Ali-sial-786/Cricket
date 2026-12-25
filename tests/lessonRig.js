@@ -54,7 +54,7 @@ export function withBat(g, d, { pace = 0.55, hz = 72, late = 0, dx = 0, dy = 0, 
     rec.add(t, t / pace, A, !hit && W.ball.active && W.ball.pos.z < 1.2 ? W.ball.pos : null, null);
     for (const e of W.drainEvents()) if (e.type === 'bat' && !hit) { hit = e; off = e.vel.clone(); if (sweep) sweepShot(off, e, {}); }
   }
-  return what(hit, off, hit ? rec.met(hit.t, hit.local) : rec.missed(), g.tc);
+  return what(hit, off, hit ? rec.met(hit.t, hit.local, bat.geom.bladeHalf.x) : rec.missed(), g.tc);
 }
 
 // g: the pointer's way, planned; late: s your pointer is behind the ring; dx: how far to the off side of it; track(k, planned, real): called
@@ -81,7 +81,7 @@ export async function withMouse(id, g, d, way, { hz = 72, pace = 0.55, late = 0,
     const seen = b.active && !b.batted && !out;
     if (sim > 0 && !(seen && b.pos.z < -7)) rec.add(sim, real, pose, seen && b.pos.z < 1.2 ? b.pos : null, null, D.swingVel(vel));
     if (track && sim > 0) track(k / pace, g.poseAt(k, planned), pose);
-    if (due == null) { if (sim > 0 && (hit || !seen || b.pos.z > 0)) due = real + TIMING.after + 0.03; } else if (real >= due) read = (hit ? rec.met(hit.t, hit.local) : rec.missed()) || { when: 'push', late: 0 };
+    if (due == null) { if (sim > 0 && (hit || !seen || b.pos.z > 0)) due = real + TIMING.after + 0.03; } else if (real >= due) read = (hit ? rec.met(hit.t, hit.local, bat.geom.bladeHalf.x) : rec.missed()) || { when: 'push', late: 0 };
     if (sim > 0) W.advanceTo(sim);
     for (const e of W.drainEvents()) if (e.type === 'wicket') { due ??= real + TIMING.after + 0.03; out = true; } else if (e.type === 'bat' && !hit) { hit = e; off = e.vel.clone(); if (key === 'sweep') sweepShot(off, e, {}); }
   }

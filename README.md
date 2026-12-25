@@ -13,8 +13,9 @@ tested without a headset.
   and throw; batters run, turn and dive; umpires signal.
 * **A live ground:** about 25,000 spectators who stand, bounce and do the Mexican wave, recorded crowd reactions
   (oohs, gasps, cheers, groans) and a terrace of clapping chants, drums and whistles.
-* **Smart opponents:** their captain changes his field to your score and your shots (with a powerplay in longer
-  games), their batters look for the gaps in the field you set, and every side has a left-arm bowler.
+* **Smart opponents:** their bowlers work out what troubles you and set you up for it, their captain changes his field to
+  your score and your shots (with a powerplay in longer games), their batters look for the gaps in the field you set, and
+  every side has a left-arm bowler.
 * **Five pitches:** a good one, a green one that seams, a hard one that is quick and climbs, a dry one that turns more
   and more, a slow one that holds the ball up. They wear as the game goes on, and look it.
 * **Day, evening and night:** a low golden sun, floodlights with four shadows a man, day-night matches and a cup final under
@@ -33,7 +34,8 @@ tested without a headset.
 
 | Mode | What you do |
 |---|---|
-| Nets: Batting | Bowling machine with pace (70–150 km/h), line, length, swing, seam, spin, over/around, variation, auto-feed. Red → amber → green lights and beeps cue each release. |
+| Nets: Batting | Bowling machine with pace (70–150 km/h), line, length, swing, seam, spin, over/around, variation, auto-feed. Red → amber → green lights and beeps cue each release. Or **a bowler**: any of seven kinds, or the attack of the side you meet next, his own mix or one ball every time, slower or quicker; **A** bowls you the same ball again. |
+| Lessons | Eight strokes, from the forward defence to over the top: watch it played, slowed down with a word at each moment that matters; play it along with a see-through bat; then six balls on your own, three points each, for up to three stars. In Nets: Batting. |
 | Nets: Bowling | Bowl to the AI batter from the bowler's end. Stats on dots, beaten balls and edges. |
 | Run Chase | Chase a target against a rotating attack of five AI bowlers, with fielders, a keeper and two umpires. 5 overs, 5 wickets by default. |
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |

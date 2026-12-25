@@ -280,6 +280,15 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
 - [ ] Open the page once, wait for *Kept on this device*, switch the headset's wifi off and open it again. **Report:** whether it starts
       and how long that takes. Then *Install*, if the button is there, and start it from its own tile.
 
+## 18. Bowlers who think, nets with a bowler, lessons (15 min)
+- [ ] Bat ten overs or more on medium or hard and keep missing one kind of ball (a leg-break, a bouncer). **Report:** whether you
+      get more of it, and whether *They think ... troubles you* on the new over's card is true.
+- [ ] Nets, *A bowler*: a leg-spinner, his googly every time. After a ball press **A** for the same one again. **Report:** whether you
+      can read it from the hand, and whether the ball again is the same.
+- [ ] Nets, *Lessons*: the straight drive, the cut and the sweep. **Report:** in *With the bat*, whether you could keep your bat on the
+      see-through one and whether the ball went where the lane is; your points on your own; whether three stars look possible.
+- [ ] While you watch the stroke played: whether you stand well there, and whether the words stay up long enough.
+
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.
 2. A "too much / too little" list for: bat power, bounce, swing, seam, spin, bowling pace, AI difficulty, fielders.

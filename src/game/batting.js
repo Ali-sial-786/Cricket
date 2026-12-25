@@ -816,7 +816,8 @@ export class BattingSession {
     if (this.done || (!h && !this.offer.offered)) return;            // (left alone)
     const on = h && g.contacts ? g.contacts.events.find((e) => e.type === 'bat' && e.batId === 'player') : null;
     const edge = !on ? '' : on.where === 'glove' || on.where === 'toe' ? on.where : on.edge || '';
-    const read = h ? (h.local ? this.swing.met(h.t, h.local) : null) : this.swing.missed();
+    const bat = g.playerBat && g.playerBat.geom;
+    const read = h ? (h.local ? this.swing.met(h.t, h.local, bat ? bat.bladeHalf.x : undefined) : null) : this.swing.missed();
     if (!read) return;
     const w = words(read, edge), nets = !this.innings, swung = read.when !== 'push';
     // (in the nets what to do about it first; in a game what came of it)

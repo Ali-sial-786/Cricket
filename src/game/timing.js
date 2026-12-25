@@ -107,10 +107,11 @@ export class SwingRecord {
     return { i0, i1, top, v: S[top].into };
   }
 
-  // The ball was met at game time t; local: where on the bat (its own frame).
-  met(t, local) {
+  // The ball was met at game time t; local: where on the bat (its own frame); half: half the width of the bat that hit it (wider
+  // than the one you see at easy and medium: what flew out of the middle of that one is no edge).
+  met(t, local, half = this.blade.half) {
     const rc = this.real(t), W = this.swing(rc), B = this.blade;
-    const across = clamp(local.x / B.half, -1.2, 1.2), along = local.y - B.sweetY;
+    const across = clamp(local.x / half, -1.2, 1.2), along = local.y - B.sweetY;
     const r = { hit: true, across, along, spot: spotOf(across, along), when: 'push', late: 0, share: 1, v: W ? W.v : 0 };
     if (!W) return r;
     // (the speed at the ball: between two frames)
