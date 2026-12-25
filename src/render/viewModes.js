@@ -127,7 +127,7 @@ export class PlayerBowlerActor extends Actor {
     this.run = null; this.D = deliveryState();    // (your run-up, src/game/runup.js: set by the game; your last strides, ownDelivery.js)
     // (on a monitor: which bowler you are, whether the mouse has your arm or, run in for you, he bowls himself (MOUSE, SELF, else null), both set by the game;
     // how far on his action is, s from the ball's going; how much each arm is in it, and the right one his own, not the mouse's: 0..1)
-    this.kind = 'fast'; this.has = null; this.act = { u: -0.62, v: -0.62, t: 1e-9, l: 1e-9, r: 1e-9, own: 1 - 1e-9, nod: 1e-9 }; this._arm = ['shoulderR', 'elbowR', 'handR'].map((n) => [this.h.bones[n], new THREE.Quaternion()]);
+    this.kind = 'fast'; this.has = null; this.act = { u: -0.62, v: -0.62, s: -0.62, t: 1e-9, l: 1e-9, r: 1e-9, own: 1 - 1e-9, nod: 1e-9, at: 0.5, turns: false }; this._arm = ['shoulderR', 'elbowR', 'handR'].map((n) => [this.h.bones[n], new THREE.Quaternion()]);
     this.drift = new THREE.Vector2(); this.lead = new THREE.Vector2(); this.under = new THREE.Vector2();      // (m/s you move of yourself, across and along; how far ahead of his feet's middle his head is: standing, followed slowly; and as it is)
     this.held = false; this.grip = 0;             // the ball is in your hand; how far your fingers are round it (0..1)
     this.stand = [0, 1].map(() => ({ p: new THREE.Vector3(), a: 0.5, p0: new THREE.Vector3(), a0: 0.5, y0: 0.5, s0: 0.5, s: 0.5, k: 1 }));
@@ -201,19 +201,21 @@ export class PlayerBowlerActor extends Actor {
     if (!xr) actionArms(h, this.kind, this.act.u, this.act.v, sstep(0, 1, this.act.l), sstep(0, 1, this.act.r));
     if (own > 0) for (const [b, q] of this._arm) q.copy(b.quaternion);
     if (right && own < 1) this.reach('R', xr ? right : this.deskArm(right, own), xr);
-    if (own > 0 && own < 1) { const k = sstep(0.55, 1, own); for (const [b, q] of this._arm) b.quaternion.slerp(q, k); h.setArms(h.arms[0], mix(h.arms[1], 1, k)); }
+    if (own <= 0 || own >= 1) this.act.turns = false;
+    if (own > 0 && own < 1) { const k = sstep(0.2, 1, own); for (const [b, q] of this._arm) b.quaternion.slerp(q, k); h.setArms(h.arms[0], mix(h.arms[1], 1, k)); }
     if (left) this.reach('L', left, xr);
     h.syncShadow();
   }
-  // The mouse's arm (pose: along its +Y) from his own shoulder, straight; and k of the way from there to where his own is, raised, or let down, in front of him. -> the pose, its wrist in this.wrist[1]
+  // The mouse's arm (pose: along its +Y) from his own shoulder, straight; and k of the way from there to where his own is, the
+  // shorter way round (drawn down and back as he loads up). -> the pose, its wrist in this.wrist[1]
   deskArm(pose, k) {
     const h = this.h, W = this.wrist[1], M = this._mid || (this._mid = { q: new THREE.Quaternion() });
     M.q.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w); W.set(0, (ARM_L[0] + ARM_L[1]) * 0.99 * h.root.scale.y, 0).applyQuaternion(M.q);
     h.update(); h.worldPos('shoulderR', _a);
     if (k > 0) {
-      // (rad from straight up, over to the front: a hanging arm is there on the front's side of the mouse's)
-      h.worldPos('handR', _b).sub(_a); const m = Math.atan2(W.z, W.y); let o = Math.atan2(_b.z, _b.y); if (o < -1.3) o += 2 * Math.PI;
-      const a = mix(m, o, k), r = mix(hyp(W.y, W.z), hyp(_b.y, _b.z), k);
+      // (rad from straight up, + to the front; which way round is settled as the one takes over from the other)
+      h.worldPos('handR', _b).sub(_a); const A = this.act, m = Math.atan2(W.z, W.y), from = A.turns ? A.at : m; A.at = from + angDiff(from, Math.atan2(_b.z, _b.y)); A.turns = true;
+      const a = mix(m, A.at, k), r = mix(hyp(W.y, W.z), hyp(_b.y, _b.z), k);
       W.set(mix(W.x, _b.x, k), r * Math.cos(a), r * Math.sin(a)); M.q.premultiply(_q.setFromAxisAngle(_side, a - m));
     }
     W.add(_a);
@@ -226,15 +228,16 @@ export class PlayerBowlerActor extends Actor {
   action(run, bowls, dt, pose) {
     const A = this.act, D = this.D, R = this.run, gone = !!R && R.bowled, self = this.has === SELF, stood = self && !run, on = (bowls && !D.quiet) || gone || stood, to = (v, x, t) => v + clamp(x - v, -dt / t, dt / t);
     // (until the ball goes: by when his front foot lands, and no further than his front arm up; the right arm goes on from the angle the mouse has it at)
-    const u = gone ? A.u + dt : bowls ? (self ? D.c - D.stop - LETS_GO : Math.min(D.c - D.T[D.m] - 0.14, 0.1 * D.over - 0.12)) : stood ? Math.max(A.u, -CONFIG.bowling.armSwing - LETS_GO) + dt : -0.62;
+    A.s = stood && !gone ? A.s + dt : -CONFIG.bowling.armSwing - LETS_GO;
+    const u = gone ? A.u + dt : bowls ? (self ? D.c - D.stop - LETS_GO : Math.min(D.c - D.T[D.m] - 0.14, 0.1 * D.over - 0.12)) : stood ? A.s : -0.62;
     if (gone && A.t === 0) { A.v = -LETS_GO; if (A.own < 0.5 && pose) { _a.set(0, 1, 0).applyQuaternion(_hq.set(pose.q.x, pose.q.y, pose.q.z, pose.q.w)); A.v += clamp(Math.atan2(_a.z, _a.y) / 18, -0.12, 0.08); A.r = 1; } } else A.v = gone ? A.v + dt : A.u;
     A.t = gone ? A.t + dt : 0;
     // (his other arm catches up with it, if it is up)
     if (gone && A.l < 0.3) A.u = A.v;
-    A.u = !on && A.l <= 0.01 ? -0.62 : Math.min(Math.max(A.u, on ? (gone ? Math.max(u, A.v) : u) : A.u + dt), A.u + 3 * dt);
+    A.u = !on && A.l <= 0.01 ? -0.62 : Math.min(Math.max(A.u, on ? (gone ? Math.max(u, A.v) : u) : A.u + dt), A.u + 2.2 * dt);
     A.l = to(A.l, on && A.u < 0.7 ? 1 : 0, 0.18); A.r = to(A.r, on && (gone || self) && A.v < 0.7 ? 1 : 0, 0.18);
     const free = this.has !== MOUSE ? 1 : run && (run.state === 'running' || run.state === 'pulled') ? clamp((run.timeTo(run.spec.commit) - 0.06) / 0.3, 0, 1) : 0;
-    A.own = to(A.own, free, gone ? 0.08 : free > 0.5 ? 0.12 : 0.22); A.nod = to(A.nod, gone || (bowls && self) ? (run ? 1 : 0.3) : 0, 0.2);
+    A.own = to(A.own, free, gone ? 0.12 : 0.22); A.nod = to(A.nod, gone || (bowls && self) ? (run ? 1 : 0.3) : 0, 0.2);
   }
   // Your head is where the headset is, turned as yours is, and the body hangs from it: the trunk upright (bent over when you
   // are down low), the shoulders square but for what your hands need of them, the hips up or down for the rest with the
