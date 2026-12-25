@@ -1,6 +1,6 @@
 // How a batter running between the wickets is posed. render/runMotion.js (M) has where he is, how fast he
-// goes, which way he faces and where the toe of his bat is; here is the body that does it, over the
-// running clips:
+// goes, which way he faces and where the toe of his bat is; here is the body that does it, over his
+// running (gait.js):
 //   - he leans into getting going and back against pulling up, his feet flat on the turf;
 //   - near the line he gets down and forward and runs the bat in along the turf at the end of his arm;
 //   - a turn is two planted feet: the left one down short of where he stops, the right one side on beyond
@@ -8,8 +8,8 @@
 //     as he goes. The strides before it are timed so that the left foot comes down there.
 // BatterActor.updateRunning (actors.js) calls it.
 import * as THREE from 'three';
-import { clipsReady, strideAt, settle } from './clips.js';
-import { strideFor, keys, sstep, clamp, nm, SIDES, hyp } from './anim.js';
+import { HEEL, strideOf, leansOver, GOING, FREE } from './gait.js';
+import { keys, sstep, clamp, nm, SIDES, hyp } from './anim.js';
 import { lookSteady, poseArms } from './gestures.js';
 import { BatGeometry } from '../physics/bat.js';
 import { CONFIG } from '../config.js';
@@ -24,50 +24,47 @@ const PLANT = {
 };
 const PHASE = [[-0.38, 0], [-0.15, 1.9], [0.22, 1.9], [0.5, Math.PI]];      // his stride meanwhile (0: left foot down, half a turn on: the right one)
 const SINK = [[-0.56, 0], [-0.38, 0.07], [-0.15, 0.24], [0, 0.3], [0.14, 0.27], [0.32, 0.14], [0.5, 0.03], [0.62, 0]];   // m his hips are down
-const LEAN = 0.028, LEAN_FORE = 0.3, LEAN_BACK = 0.16;    // rad of lean for each m/s^2 he gains; at most, into it and back against it
 const LOW = { turn: 0.3, thru: 0.16 }, REACH = { turn: 0.74, thru: 0.62 }, TIP = { turn: 0.26, thru: 0.4 };      // m down, rad over, as the bat is run in
 const PUSH_OVER = 0.4;                                    // rad: his trunk ahead of him as he pushes off
 const OUT = 0.24;                                         // m the bat is out to his right
 const B = CONFIG.bat, PALM = 0.075, TOE = PALM + B.handleLength + B.bladeLength - B.gripFromHandleTop;      // m from his wrist to the bat's toe
 const G = new BatGeometry(B);
-const HEEL = 0.07;                                         // m the heel is behind the ankle
-const TREAD = 0.1;                                        // m: turning where he stands, a foot this far from where it belongs is picked up and put there
 
 const _s = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _fw = new THREE.Vector3();
-const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _ax = new THREE.Vector3(1, 0, 0);
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _ax = new THREE.Vector3(1, 0, 0);
 const _armL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.3, 0, 0.85)), _elbL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.15, 0, 0));
 const foot = () => ({ p: new THREE.Vector3(), q: new THREE.Quaternion(), at: new THREE.Vector3(), was: new THREE.Vector3(), w: 0, yaw: 0, step: false });
 // (what is kept from frame to frame: his lean, how far into a turn he is, how low, how far over; his feet; where the bat went down)
-const runState = () => ({ set: false, out: 0, lean: 0, T: 0, low: 0, over: 0, L: foot(), R: foot(), toeX: 0, down: false, lock: null });
+const runState = () => ({ set: false, out: 0, T: 0, low: 0, tip: 0, over: 0, L: foot(), R: foot(), toeX: 0, down: false });
 // Each of them goes there no faster than this a second, whatever happens to the run meanwhile (called as he straightens up, sent back).
-const RATE = { T: 7, low: 1.6, over: 7, plant: 16, lift: 8 };
+const RATE = { T: 7, low: 1.6, tip: 4, over: 7, plant: 16, lift: 8 };
 const toward = (x, to, most) => x + clamp(to - x, -most, most);
 const _g = { M: null, S: null, way: 1, w: 0 };           // (ground: this frame's)
 
-const strideOf = (a, v) => (clipsReady() ? strideAt(a.h, v) : strideFor(v));
 // The turn of x nearest to `near` (rad).
 const wrap = (x, near = 0) => x - TAU * Math.round((x - near) / TAU);
 // His stride: as far as he goes; before a turn, a little quicker or slower, for the left foot to land where it is wanted
 // (by the way round it was put right last frame); through it, by the turn's clock (what it was still out by goes in a few tenths).
 function stride(a, dt, M, S) {
-  const up = M.turning && M.up > 0;
+  const up = M.turning && M.up > 0, G = a.G;
+  G.len = 1; G.turns = M.turning;
   if (up || M.turning && M.c >= PLANT.L.on) {
     const ph = up ? Math.PI * (1 + M.up) : keys(PHASE, M.c);        // (up out of it: the left foot steps in first)
     if (!S.set) { S.set = true; S.out = wrap(a.phase - ph); }
     S.out = toward(S.out, 0, 11 * dt);
+    a.gait(dt);
     a.phase = (ph + S.out + TAU) % TAU;
     return;
   }
   S.set = false;
-  let rate = TAU * a.speed / strideOf(a, a.speed);
   const s = (M.turning ? -M.c : M.kind === 'turn' || M.kind === 'may' ? M.ts : 9) + PLANT.L.on;
   if (s > 0.01 && s < 1.4) {
-    let ph = 0;
-    for (let i = 0; i < 6; i++) { const v = M.speedIn(s * (i + 0.5) / 6); ph += TAU * v / strideOf(a, v) * s / 6; }
+    let ph = 0; const sc = a.h.root.scale.y;
+    for (let i = 0; i < 6; i++) { const v = M.speedIn(s * (i + 0.5) / 6) / sc; ph += TAU * v / strideOf(v, 1) * s / 6; }
     S.out = wrap(a.phase + ph, S.out);
-    if (ph > 0.05) rate *= clamp(1 - S.out / ph, 0.75, 1.3);
+    if (ph > 0.05) G.len = 1 / clamp(1 - S.out / ph, 0.75, 1.3);
   } else S.out = 0;
-  a.phase = (a.phase + rate * dt) % TAU;
+  a.gait(dt);
 }
 
 // One frame, posed. look: what he watches (the ball); joy: his side has just won (0..1).
@@ -77,19 +74,15 @@ export function poseRun(a, dt, t, M, look, joy) {
   a.mode = 'run';
   stride(a, dt, M, S);
   h.reset();
-  const go = turn || a.speed > (M.acc * M.dir > 1 ? 0 : 0.2);           // (setting off, he is running from the first)
-  if (go) a.locomote(t); else a.idle(t);
-  a.poseKey = go ? 'move' : 'stand';
   // how far into a turn he is, and how much the bat is on the turf
   const T = S.T = toward(S.T, !turn ? 0 : rise > 0 ? 1 - sstep(0.05, 0.9, rise) : sstep(-0.52, -0.2, c) * (1 - sstep(0.2, 0.55, c)), RATE.T * dt), way = turn ? M.u : M.dir, w = M.bat;
   const bend = w * (1 - T) * (M.kind === 'in' ? 1 - 0.75 * M.up : 1 - 0.55 * sstep(0, 0.7, -M.short));      // (running it in; up again behind it once it is in, and walking in all but upright over it)
-  // the whole of him leant into his start, or back against his stop, over feet flat on the turf
-  const lean = clamp(LEAN * M.acc * Math.cos(a.heading), -LEAN_BACK, LEAN_FORE) * (1 - T);
-  S.lean += (lean - S.lean) * (1 - Math.exp(-dt / 0.07));
-  if (Math.abs(S.lean) > 0.004) { h.addRot('hips', S.lean, 0, 0); h.addRot('ankleL', -S.lean, 0, 0); h.addRot('ankleR', -S.lean, 0, 0); if (clipsReady()) settle(h); }
+  // (on his feet: leant into his start and back against his stop, but upright from the hips through a turn)
+  a.G.leans = 1 - T;
+  a.onFeet(t);
+  a.poseKey = 'move';
   const side = T * (1 - Math.abs(Math.cos(a.heading)));                                       // (side on to it: bent forward too)
   if (side > 0) { h.addRot('spine', 0.24 * side, 0, 0); h.addRot('chest', 0.12 * side, 0, 0); }
-  a.apply();
   const low = S.low = toward(S.low, turn ? (rise > 0 ? LOW.turn * (1 - sstep(0, 0.85, rise)) : keys(SINK, c)) : LOW.thru * bend, RATE.low * dt);
   let set = low > 0.002;
   for (const sd of SIDES) {
@@ -104,7 +97,7 @@ export function poseRun(a, dt, t, M, look, joy) {
     if (F.w > 0) set = true;
   }
   // (his pelvis over with him: down in the turn, and as he stretches running through)
-  const tip = way * (TIP.turn * T * (turn && M.dir !== M.u ? 1 - sstep(0, 0.25, c) : 1) + TIP.thru * bend);
+  const tip = S.tip = toward(S.tip, way * (TIP.turn * T * (turn && M.dir !== M.u ? 1 - sstep(0, 0.25, c) : 1) + TIP.thru * bend), RATE.tip * dt);
   if (set || Math.abs(tip) > 0.003) legs(a, M, S, low, tip);
   // his trunk over toward the line as he reaches for it, and ahead of him as he drives off; that shoulder going with the arm
   const to = M.toe > a.pos.z ? 1 : -1, far = 0.35 + 0.65 * sstep(0.55, 1.25, to * (M.toe - a.pos.z));       // (as far as the bat is out ahead of him)
@@ -114,7 +107,7 @@ export function poseRun(a, dt, t, M, look, joy) {
   if (T > 0) { h.bones.shoulderL.quaternion.slerp(_armL, 0.85 * T); h.bones.elbowL.quaternion.slerp(_elbL, 0.85 * T); }       // (the other arm out behind him, for his balance)
   lookSteady(h, look, 0.8, dt, a._gs);
   a.smooth(dt);
-  tread(a, dt, M, S, turn);
+  a.feet(dt, turn || S.L.w > 0 || S.R.w > 0 ? FREE : GOING);
   if (joy > 0.001) poseArms(h, a.forward(_fw), 'arms', joy * (1 - w), t, a._gs);
   a.armBlend(dt);
   const on = M.trail > 0.001;
@@ -150,26 +143,37 @@ function legs(a, M, S, low, tip) {
       _t.lerp(F.at, w); _t.y += 0.06 * Math.sin(Math.PI * w);
       _q.slerp(_q2.setFromAxisAngle(_up, F.yaw), w);
     }
-    h.nudgeLeg(sd, _t, _f.set(Math.sin(F.yaw), 0.1, Math.cos(F.yaw)), w);       // (planted: his knee over the foot)
+    _f.set(Math.sin(F.yaw), 0.1, Math.cos(F.yaw));
+    h.nudgeLeg(sd, _t, _f, w);       // (planted: his knee over the foot)
+    if (w > 0 || room < 0.03) overToe(h, sd, w, sc);
     h.setWorldQuat(an, _q);
   }
   h.update();
+}
+
+// A foot on the turf (its ankle at _t, turned _q; its knee over it by w, toward _f): as his shin leans over it further than an ankle bends its heel
+// comes up, its toe where it is.
+function overToe(h, sd, w, sc) {
+  const kn = nm('knee', sd), A = -h.ankleHeight * sc, L = h.toeLength * sc;
+  let p = 0, p0 = 0, g0 = 0, want = 0;
+  _x.set(0, A, L).applyQuaternion(_q).add(_t); _q3.copy(_q);
+  for (let i = 0; i < 5; i++) {
+    h.worldPos(kn, _z).sub(_t).applyQuaternion(_q2.copy(_q).invert());
+    const has = Math.atan2(_z.z, _z.y);
+    if (i === 0) { want = leansOver(has); if (want === has) return; }
+    const g = has - want, sl = i === 0 ? 1.6 : (p - p0) / (g0 - g);
+    if (Math.abs(g) < 0.004) return;
+    p0 = p; g0 = g; p = clamp(p + g * (sl > 0.4 && sl < 5 ? sl : 1.6), 0, 1.1); if (p === p0) return;
+    _q.copy(_q3).multiply(_q2.setFromAxisAngle(_ax, p));
+    _t.copy(_x).sub(_y.set(0, A, L).applyQuaternion(_q));
+    h.nudgeLeg(sd, _t, _f, w);
+  }
 }
 
 // How far below its ankle a foot turned like this (q) reaches: the toe, or the heel (m, before the figure's scale).
 function under(h, q) {
   const down = h.ankleHeight * _y.set(0, 1, 0).applyQuaternion(q).y, tip = _z.set(0, 0, 1).applyQuaternion(q).y;
   return down + Math.max(-tip * h.toeLength, tip * HEEL);
-}
-
-// Slow, or turning where he stands: a foot that is down stays where it came down, and he steps round.
-function tread(a, dt, M, S, turn) {
-  const K = S.lock || (S.lock = a.newLock()), slow = !turn && a.speed < 1.6;
-  if (!slow && !K.any) return;
-  const spin = slow && M.speed < 0.35 && !M.diving;
-  const hold = (sd) => { const k = K[sd], o = K[sd === 'L' ? 'R' : 'L']; return slow && (!spin || (k.st < 0 && !(k.on && o.st < 0 && hyp(k.ox, k.oz) > TREAD && hyp(k.ox, k.oz) >= hyp(o.ox, o.oz)))); };
-  const L = hold('L'), R = hold('R');
-  a.lockFeet(dt, L, R, K);
 }
 
 // The bat along the turf: its toe where the run has it, out on his right, his arm as straight as that needs.

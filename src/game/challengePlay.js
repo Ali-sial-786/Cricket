@@ -1,6 +1,7 @@
 // A challenge while it is played: what you are told of each ball, a medal as it comes, and the page at the end. The rules
 // are challenges.js's; the sessions call these; modes.js puts a challenge together.
 import { MEDALS, CHALLENGES, GATE, nextChallenge, scoreText, written } from './challenges.js';
+import { STEP_SAID } from './lessons.js';
 
 const MEDAL_SECS = 2.8, CALL_SECS = 1.8;
 
@@ -30,7 +31,8 @@ export function called(g, c, r, { own = false } = {}) {
 export function mapGate(g, c) {
   const G = c.gate, M = g.ui.fieldMap;
   M.shot(null);
-  M.set({ label: G.name, men: [], gate: { ...GATE, off: G.off }, chip: c.double > 1 ? 'DOUBLE' : `${c.n + 1}/${c.def.balls}`, note: G.where, you: 'bat' });
+  const T = c.turn || { n: c.n + 1, of: c.def.balls };
+  M.set({ label: G.name, men: [], gate: { ...GATE, off: G.off, half: G.half || GATE.half }, chip: c.double > 1 ? 'DOUBLE' : `${T.n}/${T.of}`, note: G.where, you: 'bat' });
 }
 // ... and which way the ball went that has just been played.
 export function mapGone(g, c, r) {
@@ -47,6 +49,7 @@ export const callText = (c, r) => (!r.text ? '' : c.def.unit === 'm' || !r.pts ?
 // The big screen of one without an innings (the others have the scoreboard).
 export function boardOf(c) {
   const v = c.view();
+  if (v.lesson) return [v.name.toUpperCase(), v.step === 'own' ? v.text : STEP_SAID[v.step], v.step === 'watch' ? 'A batting lesson' : v.left ? `Ball ${v.turn.n} of ${v.turn.of}` : 'All done', v.step === 'own' && v.goal ? `${['One star', 'Two stars', 'Three stars'][v.stars]} at ${v.goal}` : v.step === 'own' ? 'Three stars!' : 'Then six on your own'];
   return [v.name.toUpperCase(), v.text, v.left ? `Ball ${v.n + 1} of ${v.balls}` : 'All done', v.goal ? `${v.goal.name}: ${v.goal.text}` : 'Gold!'];
 }
 

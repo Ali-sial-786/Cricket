@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Runs, planRuns } from '../src/game/running.js';
+import { Runs, planRuns, underThrow } from '../src/game/running.js';
 import { CONFIG } from '../src/config.js';
 
 const step = (r, sec) => { for (let i = 0; i < Math.round(sec * 100); i++) r.update(0.01); };
@@ -16,8 +16,39 @@ test('a called run completes and the batters then wait for another call', () => 
   step(r, 3);
   assert.equal(r.completed, 1, 'no automatic second run');
   assert.equal(r.call(), true);
-  step(r, CONFIG.field.runNext + 0.2);
+  step(r, CONFIG.field.runFirst + 0.1);
   assert.equal(r.completed, 2);
+});
+
+test('how long a run takes: from a standing start, turning for the next, and called back when they had run through', () => {
+  const F = CONFIG.field, time = (again, wait) => {
+    const r = new Runs(), took = []; r.begin(0);
+    for (let n = 0; n < 2; n++) {
+      r.again = again; assert.ok(r.call());
+      const left = r.timeLeft; let t = 0;
+      while (r.running) { r.update(0.005); t += 0.005; }
+      assert.ok(Math.abs(left - t) < 0.03, `it says ${left.toFixed(2)} s and takes ${t.toFixed(2)}`);
+      took.push(t); step(r, wait);
+    }
+    return took;
+  };
+  const near = (a, b) => Math.abs(a - b) < 0.03;
+  // (another one to come: he turns with the bat run in, and is off at once; both have come to a stop: it is the first run over again)
+  let [first, next] = time(2, 0); assert.ok(near(first, F.runFirst) && near(next, F.runNext), `${first} ${next}`);
+  [first, next] = time(1, 1); assert.ok(near(next, F.runFirst), `standing: ${next}`);
+  // (no other to come: he was past the line at full pace)
+  [first, next] = time(0, 0.2); assert.ok(next > F.runFirst + 0.2, `run through: ${next}`);
+  [first, next] = time(0, 1.5); assert.ok(near(next, F.runFirst), `long since stopped: ${next}`);
+});
+
+test('their batters and a throw: back while they can, a dive when it is touch and go', () => {
+  const at = (p, due, released = true) => { const r = new Runs(); r.begin(0); r.call(); while (r.p < p) r.update(0.005); return underThrow(r, 0, { tArrive: r.timeLeft + due, released }); };
+  assert.equal(at(0.2, -0.8, false), 'back', 'the ball is in his hand already');
+  assert.equal(at(0.2, 0.5), null);
+  assert.equal(at(0.6, -0.8), 'dive', 'too far down the pitch to go back');
+  assert.equal(at(0.7, 0), 'dive');
+  assert.equal(at(0.7, 0, false), null, 'he has not thrown it yet');
+  assert.equal(at(0.7, 0.4), null, 'in with time to spare: on his feet');
 });
 
 test('turning back returns to the crease without scoring', () => {

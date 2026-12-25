@@ -1,8 +1,19 @@
 # Progress
 
-_Last updated after round four of five: what your shot was, left-handed play, the ball on the body, challenges, charts, no long frames._
+_Last updated after round seven: dives and stops in the field, tight runs, a partner who calls._
 
-## Five rounds of overall improvement (in progress)
+## Two more rounds (six and seven, done)
+- **Round 6: bowlers who think, and somebody to teach you.** At medium and hard the other side goes by what it has seen of you,
+  sets you up over two or three balls, and tells you afterwards how; nets against any of seven kinds of bowler, or the attack you
+  meet next, and the same ball again as often as you like; eight batting lessons: watch the stroke, play it along with a
+  see-through bat, then six balls on your own, with stars to win. The contact assist waits for the middle of the bat, and a mouse
+  swing on time is no longer called early (DECISIONS.md, BM / NB / BC).
+- **Round 7: in the field.** Fielders go full length for a ball on its way past them, stop it, get a hand to it or miss it, and
+  are up again and throw; now and then one goes through somebody; a run takes what it takes, so there are tight ones, batters
+  who turn back or dive, and run-outs; your partner calls *YES!*, *NO!*, *WAIT…*, *GO BACK!*, *DIVE!* (a setting turns him off);
+  the crowd and the replays make something of a good stop. Runs and wickets per ball are where they were (DECISIONS.md, IF).
+
+## Five rounds of overall improvement (done)
 - **Round 1: something to play for.** Eight teams with their own players, kits, crests, supporters and strengths; 1 to 20
   overs a side; super overs; the Crease Cup (three group games, semi-final, final) with a trophy to pick up and lift;
   records and 24 milestones; any game left at any ball and carried on later; a result page about the whole match
@@ -22,7 +33,11 @@ _Last updated after round four of five: what your shot was, left-handed play, th
   And, asked for on the way: **no long frames** (the first of everything happens while the page loads, no frame does two big
   things, far less garbage), a guard for slow graphics chips on a monitor, 90 Hz between games where 72 is easy, and nothing
   that flickers or pops (P29 to P38).
-- Round 5: movement and polish (fielders' pick-up and throw, your delivery stride, offline install).
+- **Round 5: movement and polish.** Everybody on the ground walks, jogs, sprints, stops and turns with one stride made from his
+  speed, and a foot that is down stays where it came down; fielders take the ball in their stride, hand on it, and go on into the
+  throw; your own bowling figure runs in and strides through the delivery, headset and mouse; nobody is lifted off the turf by a
+  pad or a finger any more. The game is kept on your device: it starts at once, plays without the internet and installs like an
+  app (DECISIONS.md, GT / PU / BH5, BH6 / KD, P39).
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -364,17 +379,17 @@ Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the sc
   frame rate with the heavier close-up figures has not been measured on a Quest.
 - No free cricket-specific animation or model could be downloaded (paid marketplaces, or free packs behind a login);
   the clips used are general athletic motion.
-- The walk lifts the knees high at walk-in speed, the throw's follow-through bends deep, trousers are roomy at the
-  thigh, and trouser stripes and the shirt yoke disappear on distant figures.
+- Trousers are roomy at the thigh, a thin gap shows between shirt and trousers when a man bends far forward, and trouser
+  stripes and the shirt yoke disappear on distant figures.
 - Grip/stance pass: compared with the reference in headless renders only. A VR player who stands tall with the hands
   high will still show bent elbows.
 - Strokes from footage: the references were still frames (the videos themselves could not be played there), so the timing
   within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
-  bat is there too. The computer's batter does not play the reverse sweep.
-- The fielders' throw and pick-up were not reworked in this pass. A dive for the line is still the game's own, a slide
-  along the turf as before.
-- Only the pads have a collider (for LBW). The ball passes through the rest of a body.
-- Left-handed batting is not supported yet.
+  bat is there too.
+- A batter's dive for the line is still a slide along the turf, as before. Fielders do not dive to stop a ball along the ground.
+- Your own bowling figure's front foot lands about 30 cm behind the line, and with the run-up switched off it bowls standing.
+- Installing the game and starting it without the internet were tried in a desktop Chromium, not on a Quest.
+- You can bat left-handed; the computer's sides have no left-handed batters.
 - Desktop bowling with the mouse is awkward by nature. Use **B** (auto-bowl at the marker) for quick tests.
 - Headless test renders run at about 20 fps (software GL), so in-browser timings were checked with
   frame-synchronised scripts, not by feel.

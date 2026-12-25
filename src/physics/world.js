@@ -82,6 +82,32 @@ const _pa = new Vec3(), _l0 = new Vec3(), _l1 = new Vec3(), _lc = new Vec3(),
   _lin = new Vec3(), _ang = new Vec3(), _grip = new Vec3();
 const _pose0 = new Pose(), _pose1 = new Pose(), _poseC = new Pose();
 
+// Where along this step (_l0 to _l1, in the bat's own space) a ball in the help around your bat is played: 0 .. 1, or -1: not in it, or not
+// yet. One that comes into it well enough placed on the face is played there and then. Any other waits for the best place it gets to - a
+// bat swung across the line takes the ball from its edge to its middle in a few ms, and would have been given the edge - until it is no
+// longer getting nearer the middle, meets the bat itself, or is level with the face, beside it.
+const WELL = 0.4;                                        // of the sweet spot's own length along the blade (either way of its middle)
+export function helped(bat, l0, l1, R) {
+  const G = bat.geom, c = G.cfg, A = bat.assist, s0 = G.sweep(l0, l1, R + A.capture);
+  if (s0 < 0) { bat.waits = false; return -1; }
+  const dx = l1.x - l0.x, dy = l1.y - l0.y, dz = l1.z - l0.z, hx = G.bladeHalf.x, sig = c.sweetSpotSigma, k = 1 - A.magnet;
+  const x0 = l0.x + dx * s0, y0 = l0.y + dy * s0 - G.sweetY, z0 = l0.z + dz * s0, level = G.faceZ + R, way = z0 < 0 ? -1 : 1;
+  if (!bat.waits) {
+    if (Math.abs(x0) * k <= c.edgeStart * hx && Math.abs(y0) * k <= WELL * sig) return s0;
+    bat.waits = true;
+  }
+  if (z0 * way <= level) { bat.waits = false; return s0; }
+  const real = G.sweep(l0, l1, R);
+  let end = real < 0 ? 2 : real;
+  if (l1.z * way < level) end = Math.min(end, (way * level - l0.z) / dz);
+  // (how far from the middle, across by the blade's half width and along by the sweet spot's length: least at)
+  const vx = dx / hx, vy = dy / sig, vv = vx * vx + vy * vy, best = vv > 1e-12 ? -((l0.x / hx) * vx + ((l0.y - G.sweetY) / sig) * vy) / vv : 0;
+  const s = Math.min(Math.max(best, s0), end);
+  if (s > 1) return -1;
+  bat.waits = false;
+  return s;
+}
+
 export class PhysicsWorld {
   constructor(cfg = CONFIG, seed = 12345) {
     this.cfg = cfg;
@@ -109,7 +135,7 @@ export class PhysicsWorld {
     // contact), magnet (0..1: how far the contact is pulled toward the sweet
     // spot) } — the player's bat only.
     // swing: a SwingLoad fed with the bat's poses (your bat): the shot's power reads its load at contact.
-    const bat = { id, provider, geom, enabled: true, cooldownUntil: -Infinity, speedScale, mods: null, assist: null, swing: null };
+    const bat = { id, provider, geom, enabled: true, cooldownUntil: -Infinity, speedScale, mods: null, assist: null, swing: null, waits: false };
     this.bats.push(bat);
     return bat;
   }
@@ -130,7 +156,7 @@ export class PhysicsWorld {
     b.seamRandomScale = seamRandomScale;
     b.active = true;
     b.launchTime = this.time;
-    for (const bat of this.bats) bat.cooldownUntil = -Infinity;
+    for (const bat of this.bats) { bat.cooldownUntil = -Infinity; bat.waits = false; }
     this.emit({ type: 'launch', t: this.time, pos: b.pos.clone(), vel: b.vel.clone() });
   }
 
@@ -178,7 +204,7 @@ export class PhysicsWorld {
       _pose0.toLocal(_l0, _pa);
       _pose1.toLocal(_l1, b.pos);
       const A = bat.assist;
-      const s = bat.geom.sweep(_l0, _l1, A ? R + A.capture : R);
+      const s = A ? helped(bat, _l0, _l1, R) : bat.geom.sweep(_l0, _l1, R);
       if (s < 0) continue;
       const tc = t0 + s * h;
       _poseC.lerpPoses(_pose0, _pose1, s);

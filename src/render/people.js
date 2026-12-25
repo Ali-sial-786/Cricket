@@ -12,13 +12,14 @@ import { walkTask, stepWalk, fadeNearHead, bendAround, MERGE_BACK } from './crew
 import { FAST_CLEAR } from '../game/playerSpace.js';
 import { live, lastCrowd, lastBlow, flinch, joyAt } from './gestures.js';
 import { RunMotion } from './runMotion.js';
+import { pickedBall } from './pickPose.js';
+import { divedBall } from './divePose.js';
 
 // The runner in your kit is not drawn close to your head (you are looking out
 // through his eyes as he sets off / comes home): he fades in as he leaves you
 // and out as he comes back (crew.js FADE_NEAR / FADE_FAR), never in one frame.
 // An AI batter standing about keeps this far from your head.
 const STAND_CLEAR = 1.4;
-const FIRST_STRIDE = Math.PI * 11 / 6;       // (of a run: the stride's phase with the front foot down ahead of him, the back foot leaving the ground)
 const SHOT_OVER = 1.1;         // s after he has met it (or missed it): the shot is finished, he is coming up out of it
 const NO_OBS = [];
 
@@ -57,11 +58,10 @@ export class BatterView {
     a.keepHolds(null, null, 0, true);
   }
   // Out of his batting into something else: cross-faded over dur s from the pose he is in, bat and all.
-  // His first step (phase: of the stride) is the back foot coming through, the front one planted where it is.
-  leaveStance(dur = 0, phase = 0) {
+  leaveStance(dur = 0) {
     const a = this.actor;
     if (!this.wasBat) return false;
-    a.handover(); a.phase = phase; this.wasBat = false;
+    a.handover(); this.wasBat = false;
     if (dur) { a.slowNext = dur; a._batFrom.dur = dur; }
     return true;
   }
@@ -103,7 +103,7 @@ export class BatterView {
     }
     if (this.running) {
       // (from the shot into the run: cross-faded from the pose he was in, bat and all)
-      const from = this.leaveStance(0.35, FIRST_STRIDE), rx = a.h.root.position.x, rz = a.h.root.position.z, was0 = a.heading;
+      const from = this.leaveStance(0.35), rx = a.h.root.position.x, rz = a.h.root.position.z, was0 = a.heading;
       this.blend = null;
       // Your own runner leaves from you and comes back to you, but never through your head: his lane is
       // drawn bent round it (the run itself is the logic's), and pulled up at your end he walks on out to
@@ -356,8 +356,10 @@ export class FieldView {
   // Where a ball held in the right hand sits (in the palm / in the glove).
   ballHandPos(i, out) {
     const a = this.actors[i];
+    if (divedBall(a, out) || pickedBall(a, out)) return out;                    // (on its way into his fingers, or his glove)
+    if (!a.keeper) return a.h.gripBall(out, 'R');          // (in his fingers, or at his palm)
     a.handPos(out, 'R');
-    if (a.keeper) out.y -= 0.02;
+    out.y -= 0.02;
     return out;
   }
   handsApart(i) {
@@ -405,7 +407,6 @@ function runOn(v, a, dt, lat, back, fresh) {
   if (!M.on) {
     const own = fresh && r.first;
     M.begin(own ? r.x0 : a.pos.x, own ? r.z0 : a.pos.z, fresh ? 0 : Math.min(a.speed, 2) * Math.cos(a.heading), a.heading, r);
-    if (a.speed < 0.5) a.phase = FIRST_STRIDE;             // (from where he stands: off in step)
     B.on = false; B.yaw = 0;
   }
   M.step(dt, r);

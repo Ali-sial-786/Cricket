@@ -14,9 +14,13 @@ const CREASE_TO_CREASE = PITCH.length - 2 * PITCH.poppingOffset;     // 17.68 m
 const Z_BAT = -PITCH.poppingOffset + 0.35, Z_BOWL = PITCH.bowlingStumpsZ + PITCH.poppingOffset - 0.35;
 const F_GETUP = (r) => r.cfg.field.getUp;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// (The first run, getting going and all, takes F.runFirst: Runs.pace. This much quicker, all the way, than its ups and downs would make it.)
+const START = (() => { let s = 0; for (let i = 0; i < 1000; i++) s += 0.001 / (0.55 + 0.9 * ss(0, 0.35, (i + 0.5) / 1000)); return s; })();
 
 // Lanes either side of the pitch, and how wide of the player's head a runner passes.
 const LANE = 0.85;
+export const STILL = 0.6;           // s
+const ROUND = 0.3;           // s
 const LIE = 0.3;             // s a diver lies where he stopped before he starts to get up (then CONFIG.field.getUp - LIE to get up)
 const DIVE_PUSH = 20;        // m/s^2: the push into a dive, up to the dive's speed
 export const RUNNER_CLEAR = 1.4;
@@ -53,6 +57,9 @@ export class Runs {
     this.nStart = { x: -1.35, z: -18.75 };
     this.side = -1;
     this.calls = 0;          // times they have been told to go, or to go back (the drawing: a new way to go)
+    this.fresh = true;       // this run is from a standing start: the first of the ball, or one called when they had come to rest (STILL s after the last)
+    this.round = 0;          // s until they are off: they had run through, no other to come, and have to pull up and turn round first
+    this.idle = 0;           // s since the last run was done
     this.again = 0;          // will they run another when this one is done? 0 no, 1 they may (yours to call), 2 yes (set by the controller, for the drawing)
     this.due = Infinity;     // s until the throw that is coming in gets to the stumps (the same)
     this.closed = false;     // ball dead: no more calls
@@ -79,6 +86,9 @@ export class Runs {
   call() {
     if (!this.active || this.closed || this.running || this.down > 0.3) return false;   // still getting up
     this.target = this.completed + 1; this.calls++; this.pickSide();
+    const thru = this.completed > 0 && this.again === 0;
+    this.fresh = this.completed === 0 || thru || this.idle > STILL;
+    this.round = thru ? ROUND * Math.min(1, Math.max(0, (STILL + 0.3 - this.idle) / 0.4)) : 0;
     this.diving = false; this.diveWanted = false; this.down = 0;
     return true;
   }
@@ -152,8 +162,11 @@ export class Runs {
       // (lying where he landed while the third umpire looks at it; then up)
       if (!(this.stay && this.down >= F.getUp - LIE)) this.down = Math.max(0, this.down - dt);
     }
-    if (this.running) {
+    if (!this.running) this.idle += dt;
+    else {
+      this.idle = 0;
       let rate = this.pace(this.p);
+      if (this.round > 0) { this.round -= dt; rate = 0; }
       const left = this.remaining * CREASE_TO_CREASE;
       if (!this.diving && !this.closed && (this.diveHeld || this.diveWanted) && left <= F.diveFrom && left > 0.4) {
         this.diving = true; this.diveStarted = true; this.diveT = 0;
@@ -181,17 +194,17 @@ export class Runs {
 
   // Runs a second at p on the way they are going now (a dive apart).
   pace(p) {
-    const F = this.cfg.field, first = this.completed === 0 && !this.goingBack && p < 1;
-    let rate = 1 / (first ? F.runFirst : F.runNext);
-    if (first) rate *= 0.55 + 0.9 * ss(0, 0.35, p);            // getting going from a standing start
+    const F = this.cfg.field, q = p - (this.target - 1), fresh = this.fresh && !this.goingBack && q < 1;
+    let rate = 1 / (fresh ? F.runFirst : F.runNext);
+    if (fresh) rate *= START * (0.55 + 0.9 * ss(0, 0.35, q));            // getting going from a standing start (and F.runFirst s for the whole of it)
     if (this.closed && !this.safe) rate *= this.boundary ? 0.4 : 0.6;   // ball dead: easing up (walking, after a boundary)
     return rate;
   }
   // s until they are where they are going, at that pace (0: there).
   get timeLeft() {
     if (!this.running) return 0;
-    let p = this.p, t = 0;
-    if (this.completed === 0 && !this.goingBack) for (const to = Math.min(0.35, this.target); p < to - 1e-9;) { const d = Math.min(0.035, to - p); t += d / this.pace(p + d / 2); p += d; }
+    let p = this.p, t = Math.max(0, this.round);
+    if (this.fresh && !this.goingBack) for (const to = this.target - 0.65; p < to - 1e-9;) { const d = Math.min(0.035, to - p); t += d / this.pace(p + d / 2); p += d; }
     return t + Math.abs(this.target - p) / this.pace(p);
   }
 
@@ -281,11 +294,19 @@ export function pushOut(ko, lane, x, z, out) {
 // the safety margin (and adds misjudgement).
 export function planRuns(estReturn, boldness = 0.4, rng = Math.random, cfg = CONFIG) {
   const F = cfg.field;
-  const noise = (rng() - 0.5) * 0.9 * (0.4 + boldness);
+  const noise = (rng() + rng() - 1) * F.runMisjudge * (0.4 + boldness);
   const margin = F.runSafetyMargin + 0.55 * (1 - boldness) - 0.25 * boldness;
   let n = 0;
   while (n < 3 && 0.3 + F.runFirst + n * F.runNext + margin <= estReturn + noise) n++;
   return n;
+}
+
+// Their batters running, and somebody with the ball in his hand or on its way in (th: fielding.js's throw): 'back' while they still can, seeing that
+// they will not get there; 'dive' when it is touch and go (upright, bat out in front, he is in 0.14 s before he is over the line); else null.
+export function underThrow(runs, t, th) {
+  const late = t + runs.timeLeft - th.tArrive;
+  if (!runs.goingBack && runs.remaining > 0.62 && late > 0.2) return 'back';
+  return th.released && late > -0.05 ? 'dive' : null;
 }
 
 // More runs off a ball that has got away again (an overthrow): `est` s from
@@ -296,11 +317,11 @@ export function planMoreRuns(est, runs = null, boldness = 0.4, rng = Math.random
   const F = cfg.field;
   if (est === Infinity) return 2;
   if (!(est > 0)) return 0;
-  const noise = (rng() - 0.5) * 0.9 * (0.4 + boldness);
+  const noise = (rng() + rng() - 1) * F.runMisjudge * (0.4 + boldness);
   const margin = F.runSafetyMargin + 0.55 * (1 - boldness) - 0.25 * boldness;
   const running = runs && runs.running;
-  const finish = running ? runs.remaining * (runs.completed === 0 && !runs.goingBack ? F.runFirst : F.runNext) : 0;
-  const first = runs && (runs.completed > 0 || running) ? F.runNext : F.runFirst;
+  const finish = running ? runs.timeLeft : 0;
+  const first = running || (runs && runs.completed > 0 && runs.idle <= STILL) ? F.runNext : F.runFirst;
   let n = 0;
   while (n < 3 && finish + 0.25 + first + n * F.runNext + margin <= est + noise) n++;
   return n;

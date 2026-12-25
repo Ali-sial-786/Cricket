@@ -95,6 +95,21 @@ test('where on the bat', () => {
   assert.equal(spotOf(0.1, 0), 'middle'); assert.equal(spotOf(-0.9, 0), 'edge'); assert.equal(spotOf(0, 0.2), 'high'); assert.equal(spotOf(0, -0.2), 'low');
 });
 
+test('an edge on the card is an edge in the game, whatever the level: the bat that plays the ball is wider than the one you see at easy and medium', async () => {
+  const { BatGeometry, contactQuality } = await import('../src/physics/bat.js'), { CONFIG } = await import('../src/config.js');
+  const S = play({ met: 1 }); let differ = 0;
+  for (const level of ['easy', 'medium', 'hard']) {
+    const a = CONFIG.difficulty[level].batAssist, bat = new BatGeometry({ ...CONFIG.bat, bladeWidth: CONFIG.bat.bladeWidth * a });
+    for (let x = -0.09; x <= 0.09; x += 0.003) {
+      if (Math.abs(x) > bat.bladeHalf.x) continue;
+      const q = contactQuality(bat, { x, y: bat.sweetY, z: bat.faceZ }, { x: 0, y: 0, z: 1 }, 'blade'), r = S.met(1, { x, y: BLADE.sweetY, z: 0.05 }, bat.bladeHalf.x), old = S.met(1, { x, y: BLADE.sweetY, z: 0.05 });
+      assert.equal(r.spot === 'edge', q.isEdge, `${level}, ${(x * 100).toFixed(1)} cm off the middle: ${q.quality.toFixed(2)} good, and the card says ${r.spot}`);
+      if (q.quality > 0.85 && old.spot === 'edge') differ++;
+    }
+  }
+  assert.ok(differ > 4, 'measured on the bat you see, balls out of the middle would be called edges');
+});
+
 test('the words: what it was, and what to do about it, short enough for the board', () => {
   const late = play({ down: 1.08 }).missed(), w = words(late);
   assert.match(w.what, /^Late by 0\.0[78] s$/); assert.equal(w.fix, FIX.late);

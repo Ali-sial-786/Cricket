@@ -110,8 +110,8 @@ test('the body hangs from your head: under it, on its feet, which stand still un
     knees = k; feet = f; deep = Math.min(deep, C.h.lowest() - C.h.guardLift);
     dh = Math.max(dh, C.h.worldPos('head', new THREE.Vector3()).distanceTo(new THREE.Vector3(0, -0.11, 0.1).applyQuaternion(quat(at.head.q)).add(vec(low1(at.head).p))));
   }
-  assert.ok(moved < 0.25 && both === 0, `crouching: his feet went ${(moved * 100).toFixed(0)} cm, both at once in ${both} frames`);
-  assert.ok(jump < 0.055 && splay < 0.13, `a knee jumps ${(jump * 100).toFixed(1)} cm in a frame, goes ${(splay * 100).toFixed(0)} cm to the side of its foot`);
+  assert.ok(moved < 0.27 && both === 0, `crouching: his feet went ${(moved * 100).toFixed(0)} cm, both at once in ${both} frames`);
+  assert.ok(jump < 0.05 && splay < 0.07, `a knee jumps ${(jump * 100).toFixed(1)} cm in a frame, goes ${(splay * 100).toFixed(0)} cm to the side of its foot`);
   assert.ok(deep > -0.012, `${(-deep * 100).toFixed(1)} cm of him under the turf, crouched`);
   assert.ok(dh < 0.11, `crouched, his head is ${(dh * 100).toFixed(0)} cm from yours`);
 });

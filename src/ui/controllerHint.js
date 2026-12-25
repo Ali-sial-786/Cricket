@@ -154,6 +154,7 @@ export const HINTS = {
   stepOut:  { hand: 'R', button: 'trigger', label: 'STEP OUT', sub: 'hold trigger', key: 'Shift' },
   sweep:    { hand: 'R', button: 'grip', label: 'SWEEP', sub: 'hold grip', key: 'S' },
   next:     { hand: 'L', button: 'a', label: 'NEXT BALL', sub: 'press X', key: 'Space' },
+  again:    { hand: 'R', button: 'a', label: 'SAME AGAIN', sub: 'press A', key: 'Z' },
   run:      { hand: 'L', button: 'a', label: 'RUN', sub: 'press X', key: 'Space' },
   another:  { hand: 'L', button: 'a', label: 'ANOTHER', sub: 'X when home', key: 'Space' },
   back:     { hand: 'L', button: 'b', label: 'GO BACK', sub: 'press Y', key: 'G' },

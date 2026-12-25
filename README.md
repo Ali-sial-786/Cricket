@@ -13,8 +13,9 @@ tested without a headset.
   and throw; batters run, turn and dive; umpires signal.
 * **A live ground:** about 25,000 spectators who stand, bounce and do the Mexican wave, recorded crowd reactions
   (oohs, gasps, cheers, groans) and a terrace of clapping chants, drums and whistles.
-* **Smart opponents:** their captain changes his field to your score and your shots (with a powerplay in longer
-  games), their batters look for the gaps in the field you set, and every side has a left-arm bowler.
+* **Smart opponents:** their bowlers work out what troubles you and set you up for it, their captain changes his field to
+  your score and your shots (with a powerplay in longer games), their batters look for the gaps in the field you set, and
+  every side has a left-arm bowler.
 * **Five pitches:** a good one, a green one that seams, a hard one that is quick and climbs, a dry one that turns more
   and more, a slow one that holds the ball up. They wear as the game goes on, and look it.
 * **Day, evening and night:** a low golden sun, floodlights with four shadows a man, day-night matches and a cup final under
@@ -33,7 +34,8 @@ tested without a headset.
 
 | Mode | What you do |
 |---|---|
-| Nets: Batting | Bowling machine with pace (70–150 km/h), line, length, swing, seam, spin, over/around, variation, auto-feed. Red → amber → green lights and beeps cue each release. |
+| Nets: Batting | Bowling machine with pace (70–150 km/h), line, length, swing, seam, spin, over/around, variation, auto-feed. Red → amber → green lights and beeps cue each release. Or **a bowler**: any of seven kinds, or the attack of the side you meet next, his own mix or one ball every time, slower or quicker; **A** bowls you the same ball again. |
+| Lessons | Eight strokes, from the forward defence to over the top: watch it played, slowed down with a word at each moment that matters; play it along with a see-through bat; then six balls on your own, three points each, for up to three stars. In Nets: Batting. |
 | Nets: Bowling | Bowl to the AI batter from the bowler's end. Stats on dots, beaten balls and edges. |
 | Run Chase | Chase a target against a rotating attack of five AI bowlers, with fielders, a keeper and two umpires. 5 overs, 5 wickets by default. |
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |
@@ -86,6 +88,13 @@ ball swings more, and later in a chase dew makes it skid on and turn less.
    face toward the bowler. Press **A**. Fine-tune the angle with the left thumbstick, then press **A** to save.
 4. The menu has a **How to play** page with all of this in the headset.
 
+**It stays on your headset.** The first visit puts the whole game on the device (about 10 MB; the page says when it is
+done). From then on it starts from there, without the internet too, and a newer version is fetched when there is one: it is
+used the next time you open the game, never in the middle of one. The commentators' lines are kept as you hear them. Where
+the browser offers to install the game, the start page has an **Install the game on this device** button: it then has an icon
+among your apps, and all of the commentary (another 20 MB) is fetched bit by bit as well. The Quest Browser may also show an
+*Enter VR* button of its own next to the address: it does the same as the one on the page.
+
 Below, everything is told for a right-hander. Left-handed it is all mirrored: the bat or the ball is in your left hand,
 **A**/**B** and **X**/**Y** change places, and so do the sticks, triggers and grips. The hints in the headset, the *How to
 play* page and the monitor's words (off side, leg side) say it your way round.
@@ -100,7 +109,7 @@ play* page and the monitor's words (off side, leg side) say it your way round.
 | **Trigger + grip** | Come down the pitch and slog-sweep (lofted, in front of square). |
 | Get **down low yourself** | Crouch right down (your eyes at about two thirds of your standing height or lower) with the bat low across the line, or swing at the ball from down there, and it is a sweep, exactly as if you held the grip (no extra view drop). A batting crouch, a lunge, ducking under a bouncer with the bat out of the way, or crouching to ground the bat are not sweeps. |
 | **Left stick**, or really stepping | Move around in your crease: stick forward = the way your left controller points. |
-| **X** | Call a run. The batters stop after each run; press **X** again once they are home for another. |
+| **X** | Call a run. The batters stop after each run; press **X** again once they are home for another. Your partner tells you what he thinks: *YES!*, *NO!*, *WAIT…*, and *GO BACK!* or *DIVE!* with a buzz in your left hand when a throw is beating you. What you do is up to you (Settings → Batting → Partner's calls turns him off). |
 | **Y** | Turn back mid-run. |
 | Hold **left trigger** | Dive: as soon as the crease is within about 4 m your batter throws himself full length, bat stretched out along the ground, and slides in. He then needs a moment to get up before another run. (The trigger of your off hand, the one without the bat.) |
 | Look down | You see a faint body (no head): your pads and boots show where you are standing in the crease. A stumping or run-out is judged on those feet **and** on your bat: either one grounded behind the line and you are in (Settings → Own body). |
@@ -171,6 +180,9 @@ view also faces forward by itself before each ball, on recenter, catches and rep
 
 * **Catches:** when a catch comes your way, time slows and you become the fielder. Reach out and get a hand to
   the ball. No button.
+* **Dives and stops:** a fielder goes full length for a ball on its way past him, along the ground or in the air. How far
+  and how hard it is hit decides whether he has it, gets a hand to it or misses it. Now and then one goes through a man who
+  was right behind it: look up, there may be another run in it.
 * **Throws:** the fielders throw like fielders. As soon as the ball is hit the keeper runs to his stumps (from
   wherever he is) and the AI bowler to his (or whoever is free, when one of them has the ball), and a fielder backs
   up behind the end the ball is coming to. When you bowl, nobody comes to stand by your stumps: a throw to your end
@@ -308,16 +320,22 @@ IP does not, so use the GitHub Pages deploy (HTTPS) for headset testing. You can
 ## Deploy to GitHub Pages
 
 The workflow `.github/workflows/pages.yml` runs the unit tests on every push. If they pass and the push was to
-the repository's **default branch**, it publishes `index.html`, `src/` and `assets/`.
+the repository's **default branch**, it publishes `index.html`, `src/` and `assets/`, with what keeps the game on a visitor's
+device: `sw.js`, `manifest.webmanifest` and a list of every file with its hash (`tools/site/files.mjs`).
 
 1. In the repo on GitHub, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 2. Push to the default branch, or run the workflow from the **Actions** tab ("Test and deploy to GitHub Pages").
 3. The site goes live at `https://<user>.github.io/<repo>/`. Open that URL in the Quest Browser.
 
+`node tools/site/check.mjs` puts the site together the same way, visits it in Chromium, and checks that it is kept, starts with
+every server gone, takes in a newer version, waits with it in the middle of a game, and mends a copy that is broken.
+
 ## Project layout
 
 ```
 index.html            entry page, import map, desktop help overlay
+sw.js                 the game kept on the device: one whole version at a time, each file checked (src/keep.js is the page's
+                      side of it; manifest.webmanifest and assets/icons/ are for installing it)
 src/config.js         ALL tuning constants (physics, bat, haptics, bowling, fielding, AI, XR)
 src/physics/          pure JS, node-tested: math, ball (aero + bounce), bat (SDF sweep + response),
                       wicket, world (fixed step, bat providers), trajectory (prediction), bowlingMachine (solver)
@@ -329,13 +347,15 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
                       fields.js (places, fields, the captain), gaps.js (what a batter makes of a field), pitches.js,
                       timeOfDay.js (when a game is, and the night air), daylight.js (when the light changes),
+                      diving.js (who goes full length for it, and what comes of it), sprint.js (a fielder's run), partner.js
+                      (what your partner calls),
                       teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
                       matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
                       playerSpace.js (the player's space: how near a figure may come, walking or fast)
                       calibration.js, settings.js
 src/render/           env (stadium), lighting (the three lights), nightShow (after dark), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
-                      actors + people + anim, clips (authored animation clips), umpires, drsView (review board + ball tracking;
+                      actors + people + anim, clips (authored animation clips), divePose (a fielder at full length), umpires, drsView (review board + ball tracking;
                       snicko / hotspot draw its screen),
                       viewModes (helmet grille, your bowling body, hiding bodies inside your head)
                       headMesh (every figure's head: a signed-distance sculpt meshed at load; the hair, six cuts,
@@ -346,7 +366,8 @@ src/audio/            sfx.js (synthesised), samples.js (recorded effects), comme
                       crowd.js (crowd reactions and terrace)
 assets/               athlete model, animation clips (anim/), commentary clips, recorded effects (see assets/CREDITS.md)
 tools/                build_athlete.mjs (converts the Courtside athlete for this game),
-                      build_clips.mjs (retargets the animation clips onto the game's 17-bone rig)
+                      build_clips.mjs (retargets the animation clips onto the game's 17-bone rig),
+                      site/ (the list of the published files, and a check of the published site in a browser)
 tests/                node:test suites
 ```
 

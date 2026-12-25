@@ -30,17 +30,28 @@
 // Seeds 2 and 5 once more when the keeper standing up, and his slip, stopped getting to an edge 2 m away in the 0.15 s
 // it takes to react (fielding.js catchReach: as far as their hands get in the time). The same outcomes but for one edge
 // between the two of them (seed 2, ball 10), which slip now has, not the keeper; the takes come a few frames later.
+// All six once more when fielders began to pick the ball up on the run (fielding.js gather, pickup.js): easing up as he gets
+// to it he takes it in his stride and runs on into his throw, where he used to stop dead over it; and with it three things that
+// were wrong: a catch put down is on the turf before anybody has it (he used to have it again out of the air, 0.2 s later), a man
+// who has dived in vain gets up before he goes after it, and a keeper after a ball turns and runs, instead of going backwards.
+// 60 passages (840 balls), the old code against the new: 816 balls the same, 61 catches each, 1275 runs and 1282. In these six the
+// outcomes are the same up to an overthrow in the last one (ball 6), after which its luck is another.
+// All six once more when fielders began to go full length for a ball on its way past them, to let one through now and then, to run
+// flat out after one that is going a long way, and to be let run them out by a run that takes as long as it does (diving.js, sprint.js,
+// running.js). 60 passages (840 balls), the old code against the new: 1271 runs and 1280, 60 catches and 59, 163 fours and 163; 68 dives,
+// 25 of them stops, 12 misfields. (Run out once and 31 times: these batters run by the clock, whatever the throw is doing.)
+// Seed 3 with them: when you bowl, the keeper sets off for an edge as wide as you are given to catch (fielding.js planChase). Same outcomes and frame count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
-  [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, '9ab844f0', 11808],
-  [{ seed: 3, balls: 14, bowlerFields: false }, '6ebeb24c', 12050],
-  [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '02b23fef', 12486],
-  [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],
+  [{ seed: 1, balls: 14 }, 'eb29ab08', 12801],
+  [{ seed: 2, balls: 14, spinner: true }, 'd131d9c7', 11809],
+  [{ seed: 3, balls: 14, bowlerFields: false }, '086ca5aa', 12862],
+  [{ seed: 4, balls: 14, greedy: 2 }, '12c2f4e0', 12227],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'e815b749', 12263],
+  [{ seed: 6, balls: 14, greedy: 3 }, 'bcc64b0b', 12556],
 ];
 
 for (const [opts, digest, frames] of CASES) {

@@ -335,10 +335,12 @@ export class DesktopControls {
     this.short = null;             // a short ball on its way: where a pull and a cut will meet it, { pull: { x, y }, cut: { x, y } }, where it is along the pitch (z, m) and how fast it comes (v, m/s) (batting.js; cross)
     // his pull or cut at it: under way, 0..1 for the bat and for the rest of him, 0 a pull .. 1 a cut, rad round to leg, m further on that he meets it (early or late), across and up for the one and the other; which way round the bat goes into it; where that comes to, and which way the bat points there
     this.flat = { on: false, k: 0, hold: 0, cut: 0, turn: 0, off: 0, x: 0, y: 1, cx: 0, cy: 1, way: 1, at: { x: 0, y: 1, z: -1.5 }, toe: { x: 1, y: 0, z: 0 } };
+    this.guide = null;             // a lesson's pointer takes yours along while it is near: { x, y: where it is next, k: how firmly, 0..1 } (game/lessonPlay.js)
     this.walk = 0; this.wide = 0;  // m/s the game is taking him across to the off side (batting.js); m further that way he has the bat for it (clear)
     this.bowlShoulder = new Vec3(0.6, 1.55, -19.4);
     this.wheel = 0;
     this._q = new Quat(); this._qa = new Quat(); this._qb = new Quat();
+    if (!dom) return;              // (a pointer of nobody's: xr/ghostPointer.js)
     const el = dom;
     el.addEventListener('pointermove', (e) => {
       const r = el.getBoundingClientRect();
@@ -416,9 +418,11 @@ export class DesktopControls {
   batPose(R, t, sweep = false) {
     const dt = this._lastT != null ? Math.max(0, t - this._lastT) : 0;
     this._lastT = t;
-    const k = dt > 0 ? 1 - Math.exp(-dt / 0.015) : 1;
-    this.sx = this.sx == null ? this.across : this.sx + (this.across - this.sx) * k;
-    this.sy = this.sy == null ? this.ny : this.sy + (this.ny - this.sy) * k;
+    const k = dt > 0 ? 1 - Math.exp(-dt / 0.015) : 1, W = this.guide;
+    let ax = this.across, ay = this.ny;
+    if (W) { const x = W.x - ax, y = W.y - ay, near = W.k * (1 - smoothstep(LED[0], LED[1], Math.sqrt(x * x + y * y))); ax += x * near; ay += y * near; }
+    this.sx = this.sx == null ? ax : this.sx + (ax - this.sx) * k;
+    this.sy = this.sy == null ? ay : this.sy + (ay - this.sy) * k;
     let alpha = this.swung(clamp(-this.sy, -1, 1) * 2.15, dt);      // up = backlift, down = follow-through
     this.lifting = this.angV < 0.5;                       // (whatever else it does: not a swing at the ball, BattingSession.bodyState())
     // The sweep key's hold on the bat (SWEPT). Let go of, the sweep in it stays where it was as it fades (gap: rad ahead of the
@@ -561,6 +565,15 @@ export class DesktopControls {
     return this.ang = a;
   }
 
+  // m/s, how fast the pointer swings the middle of the bat (timing.js). Not taken from where the bat is seen: its way up and back is a
+  // batter's (ARC), and coming out of that behind his shoulder it is quicker for a moment than the pointer ever was -- timed by
+  // that, a ball met at the very middle of the pointer's stroke was an early one. Swept, pulled and cut it goes round level.
+  swingVel(out) {
+    const w = this.angV * ARM, level = this.sw > 0.5 || this.flat.k > 0.5, a = this.ang || 0;
+    out.x = 0; out.y = level ? 0 : Math.sin(a) * w; out.z = level ? -w : -Math.cos(a) * w;
+    return out;
+  }
+
   // Overarm bowling arc from the mouse: top of screen = arm back, bottom =
   // arm through. Facing +Z (bowling end).
   bowlPose(R) {
@@ -592,6 +605,8 @@ export const ARC = { from: 0.7, to: 2.05, rise: [[-1.3, 0], [-0.4, 1], [0.7, 1],
   thru: [[0, 0, 0, 0, 0, 0, 0, 0], [0.35, 0.03, 0.02, -0.02, -0.06, 0, -0.09, 0.06], [0.7, 0.06, 0.04, -0.03, -0.04, -0.1, -0.3, 0.15], [1.05, 0.07, 0.07, -0.05, 0.15, -0.37, -0.67, 0.26], [1.4, 0.05, 0.14, -0.04, 0.59, -0.68, -1.05, 0.3], [1.75, -0.02, 0.23, 0.02, 1.05, -0.87, -1.29, 0.16], [2.15, -0.14, 0.36, 0.16, 1.47, -0.94, -1.47, -0.14]] };
 const _arc = new Array(8).fill(0), _arc1 = new Array(8).fill(0), _qa = new Quat(), _qs = new Quat(), _qr = new Quat();
 const mix = (a, b, k) => a + (b - a) * k, reach = (alpha) => Math.sin(clamp(alpha, -1.2, 1.2)) * 0.18;       // (m the pendulum's hands go forward)
+const LED = [0.3, 0.8];           // (of the picture's half) this near a lesson's pointer yours is taken along, this far off not at all
+const ARM = 0.8;                  // m from what the pendulum turns about to the middle of the bat, his hands going with it
 // The bat (into q) with its face to the bowler, hanging straight down, turned: about its own length, swung on, leant over to leg, round to leg.
 function turned(q, swing, open, roll, turn) {
   q.set(0, 1, 0, 0).multiply(_qa.setFromAxisAngle(_Y, -open)).premultiply(_qa.setFromAxisAngle(_X, swing));

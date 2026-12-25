@@ -263,3 +263,33 @@ test('contact assist: a ball passing just under the toe or beside the blade is s
   assert.ok(shot(beside, { capture: 0.08, magnet: 0.3 }), 'played with assist');
   assert.equal(shot(new Vec3(0, toeY - 0.036 - 0.15, -12), { capture: 0.08, magnet: 0.3 }), undefined, 'a clear miss is still a miss');
 });
+
+test('contact assist never makes a hit worse: a cut that meets the ball in the middle is not given the edge it passes on the way there', async () => {
+  const { PhysicsWorld, InterpolatedBatProvider } = await import('../src/physics/world.js');
+  const { Pose, Quat } = await import('../src/physics/math.js');
+  const cfg = noGravity(), geom = new BatGeometry(cfg.bat), from = new Vec3(0, 1, -12), vel = new Vec3(0, 0, kmh(110)), Z = -1.1;
+  // (when the ball is level with the hands: it slows down on the way)
+  const free = new PhysicsWorld(cfg, 1); free.launch({ pos: from.clone(), vel: vel.clone() }); let tm = 0; while (free.ball.pos.z < Z) free.advanceTo(tm += 1 / 1440);
+  // The face turned `turn` round to the off side (0: at the bowler) and the bat going the way it looks at `v` m/s, so that the middle of
+  // it is on the ball as that comes by; `late` s too late.
+  const swing = (turn, v, late, assist) => {
+    const w = new PhysicsWorld(cfg, 1), prov = new InterpolatedBatProvider(), bat = w.addBat('player', prov, geom), n = new Vec3(Math.sin(turn), 0, -Math.cos(turn)), q = new Quat(0, Math.sin((Math.PI - turn) / 2), 0, Math.cos((Math.PI - turn) / 2));
+    const pose = (t) => new Pose(new Vec3(0, 1 - geom.sweetY, Z).addScaled(n, v * (t - tm - late) - geom.faceZ - cfg.ball.radius), q.clone());
+    bat.assist = assist; prov.snap(0, pose(0), pose(0).p); w.launch({ pos: from.clone(), vel: vel.clone() });
+    for (let t = 1 / 72; t < tm + 0.1; t += 1 / 72) { prov.push(t, pose(t), pose(t).p, n.clone().scale(v), new Vec3()); w.advanceTo(t); }
+    return w.drainEvents().find((e) => e.type === 'bat');
+  };
+  let met = 0, reached = 0;
+  for (const turn of [0, 0.5, 1.1, 1.5]) for (const v of [6, 10, 14, 18]) for (const late of [-0.004, -0.002, 0, 0.002, 0.004]) {
+    const bare = swing(turn, v, late, null);
+    for (const capture of [0.05, 0.08, 0.12]) {
+      const help = swing(turn, v, late, { capture, magnet: 0.3 }), what = `face ${(turn * 57.3).toFixed(0)} degrees round at ${v} m/s, ${late * 1000} ms late`;
+      reached += !!help;
+      if (!bare) continue;
+      met++; assert.ok(help, `${what}: the bat itself meets it, and with the help it is missed`);
+      assert.ok(help.quality >= bare.quality - 0.03, `${what}: ${help.quality.toFixed(2)} with ${capture} m of help, ${bare.quality.toFixed(2)} without`);
+    }
+    if (late === 0) { const help = swing(turn, v, 0, { capture: 0.08, magnet: 0.3 }); assert.ok(help && !help.isEdge && help.quality > 0.95, `${(turn * 57.3).toFixed(0)} degrees round at ${v} m/s, right in the middle: ${help ? help.quality.toFixed(2) : 'missed'}`); }
+  }
+  assert.ok(met > 100 && reached > met, `${met} the bat meets by itself, ${reached} with the help`);
+});

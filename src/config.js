@@ -132,6 +132,7 @@ export const CONFIG = {
     effortHandSpeed: [4.5, 14.0], // m/s of downswing -> the bottom / top of your bowler's pace range
     releaseBlend: 0.75,      // release height: this much the bowler's typical height, the rest your real hand
     seamFromAngleDeg: 1.6,   // an angled seam also nips off the pitch this much (x bowler's seam factor)
+    armSwing: 0.45,             // s: bowled for you from the crease (no run-up), the arm comes over for so long before the ball goes
     neutralElevationDeg: -8, // release elevation (at peak hand speed) that maps to a good length
     neutralLength: 6.5,      // m from batter's stumps at the neutral elevation
     lengthPerDeg: 0.15,      // m of length change per degree of elevation error
@@ -211,23 +212,28 @@ export const CONFIG = {
     boardsOffset: 3.2,       // the advertising boards stand this far beyond the rope (m)
     boardsHeight: 0.975,     // top of the boards (m)
     groundRadius: 80,
-    fielderSpeed: 6.5,       // m/s top speed
+    fielderSpeed: 6.5,       // m/s: up to this he is quickly (fielderAccel, m/s²) …
     fielderAccel: 7.5,
+    sprintSpeed: 7.6,        // … and running on he gets up to this, slowly (sprintGain, m/s²)
+    sprintGain: 1.3,
     fielderReaction: 0.40,   // s
+    softReaction: 0.42,      // s: … to a soft one that will stop in front of them all, …
+    softSpeed: 6.0,          // … and how fast (m/s) he comes in for it from up to softNear m away: under control, not flat out …
+    softNear: 12, softMore: 0.1,        // … and so much quicker for every metre more (a quick single is on)
     keeperReaction: 0.15,
     reach: 1.0,              // m: pick up radius
-    diveReach: 2.1,          // m: a catch or a stop at full stretch
     upReach: 0.65,           // the keeper standing up, and his slip: m from where he is that he catches one at once …
-    upGlove: 5,              // … and how fast that grows (m/s), up to diveReach
+    upGlove: 5,              // … and how fast that grows (m/s), up to full stretch (diving.js)
     catchHeightMax: 2.6,
     throwSpeed: 27,          // m/s
     pickupTime: 0.78,         // gather + wind-up before the throw leaves the hand
     stretchPickupExtra: 0.45,// s extra when the stop was a stretch/dive
-    runFirst: 3.4,           // s to complete the first run
+    runFirst: 3.1,           // s to complete the first run, from standing
     runNext: 2.9,            // s for each additional run
     setOff: 0.42,            // s after he has hit it before an AI striker is off: he finishes the shot first …
     setOffSoft: 0.3,         // … a block or a push is soon done
-    runSafetyMargin: 0.35,
+    runSafetyMargin: 0.12,   // s to spare an ordinary batter wants (planRuns: a timid one more, a bold one less)
+    runMisjudge: 1.3,        // s: how far out he can be about it, at the most (nearly always much less)
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…
     diveSlide: 7.0,          // …then slowing by this much a second along the ground (never below 2.5 m/s)
@@ -328,6 +334,7 @@ export const CONFIG = {
     takeLow: 0.5,            // m: the lowest take (a crouch)...
     lowTake: 0.25,           // m: ...or, when there is no take that high, the low one down by your boots (catching.js chooseCatch: low)
     takeHigh: 0.28,          // ...the highest of a close one: m above your eyes (a skier: reachUp)
+    stretch: 2.1,            // m: ...where the fielder whose place you take could have been by then, his hands this far out
     minGap: 3.0,             // m from the striker to where you stand at least (nearer, his body fills your view)...
     upGap: 1.5,              // ...for the keeper standing up, and his slip: he is that near
     // The outfield catch and the skier (game/catching.js): in the air this long or more before the take,

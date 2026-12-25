@@ -12,8 +12,8 @@ import { Humanoid, ANIM_LOD, poseEvery } from './humanoid.js';
 import { buildBatMesh } from './objects.js';
 import { battingGripAngle } from './gear.js';
 import { ArmGrip, PULL, HEAD_ROOM } from './arms.js';
-import { poseIdle, poseLocomotion, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, strideFor, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn, angDiff, fromList, toList } from './anim.js';
-import { clipsReady, applyClip, applyLocomotion, strideAt, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
+import { poseIdle, plantFeet, heelFor, poseReady, poseThrow, poseDive, posePickup, poseCelebrate, flow, keys, sstep, clamp, mix, nm, SIDES, SIDES_RL, SIDE_SG, hyp, sameSide, slerpOn, angDiff, fromList, toList } from './anim.js';
+import { clipsReady, applyClip, clipInfo, settle, MASK_ALL, MASK_LEGS } from './clips.js';
 import { shotFor, poseShot } from './shots.js';
 import { StrokeSolver, poseStroke, strokeGaze, offTurf, GUARD_WAYS } from './strokes.js';
 import { Pose } from '../physics/math.js';
@@ -23,6 +23,10 @@ import { FAST_CLEAR } from '../game/playerSpace.js';
 import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
+import { posePick } from './pickPose.js';
+import { poseDiving } from './divePose.js';
+import { heelUp, under as underAnkle } from './footfall.js';
+import { HEEL, poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
 import { poseRun } from './runPose.js';
 import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT, SORE } from './gestures.js';
 
@@ -32,9 +36,11 @@ const _q = new THREE.Quaternion();
 const _reach = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _left = new THREE.Vector3();
 const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.Vector3(), _lkT = new THREE.Vector3(), _lkQ = new THREE.Quaternion();
-const LOCK_RUN = 1.6;               // the feet held at a walk / setting off / pulling up, below this speed (m/s)
-const LOCK_STEP = 0.24;             // a held foot let go on the turf steps back to the pose's spot in this long (s)
-const LOCK_MAX = 0.35;               // a held foot no further than this from where the pose has it (m)
+// Standing (Actor.feet): m, rad a foot is out before he steps with it; no further out than this.
+// The way a foot points and its sole's pitch (toe down +), off its matrix; good past pointing straight down, too.
+const solePoints = (e) => Math.atan2(-e[2], e[0]), solePitch = (e, yaw) => Math.atan2(-e[9], e[8] * Math.sin(yaw) + e[10] * Math.cos(yaw));
+const STEP_AT = 0.09, TURN_AT = 0.5, FEET_MOST = 0.35, FEET_TURN = 1.15, BALL = 0.15;
+const _xAxis = new THREE.Vector3(1, 0, 0);
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
 // The fielders' states in which a far man may be posed less often (FielderActor.calm).
@@ -47,9 +53,6 @@ function copySnap(src, out = { q: [], hipsY: 0, hipsP: new THREE.Vector3() }) {
 }
 
 
-// A figure's feet as lockFeet keeps them.
-export const lockState = () => ({ L: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, R: { on: false, x: 0, z: 0, ox: 0, oz: 0, st: -1, sx: 0, sz: 0 }, any: false });
-
 export class Actor {
   constructor(scene, opts) {
     this.h = new Humanoid(opts);
@@ -58,15 +61,18 @@ export class Actor {
     this.heading = 0;
     this.speed = 0;
     this.phase = Math.random() * TAU;
+    this.G = gaitState();            // (his going: gait.js)
+    this._n = 0; this._fn = 0;                 // (poses shown, and the last of them that had his feet: gait)
     this.idleOff = Math.random() * 40;         // each figure's idle runs on its own clock
     this.foldArms = 0;                         // chance of standing with the arms folded (idle clip variant)
+    this._live = 0;                            // 0..1: the ball is in play (FielderActor.move): nobody stands with his arms folded
     this.poseKey = '';                         // which kind of pose: a change cross-fades (see smooth())
     this.seed = (opts && opts.seed) || Math.floor(this.idleOff * 1000);
     this._gs = gestureStore();                 // (gestures.js: arms under a gesture, the head's last turn)
     this.bowls = false;                        // (the man who bowls: BowlerActor)
     // (what the frame code sets later, declared now: one shape per kind of figure)
     this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; this._bt = 0; this._fd = 0; this.slowNext = 0; this._sides = [];
-    this._react = null; this._moodW = 0; this._mood = null; this._idleK = 1; this.folded = 0;
+    this._react = null; this._moodW = 0; this._mood = null; this._idleK = 0; this._idleN = -1; this.folded = 0;
     this.far = false; this.off = null; this._dlv = 0; this.ready = 0; this.kCrouch = null; this._hw = 0; this._hkind = null; this.task = undefined;
     // (pose LOD: the keyposes either side of this frame and their times, what he carries on his root at each;
     // the version of the last pose he was given, and its time)
@@ -78,21 +84,23 @@ export class Actor {
   // The figure was not being posed (hidden, or driven by something else): the
   // next pose stands on its own. Without this smooth() would cross-fade from
   // whatever he was doing when last seen (a dive, a throw) into the new pose.
-  cut() { this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; if (this._gs) this._gs.nOk = false; }
+  cut() { this._from = null; this._raw = null; this._shown = null; this._sameShown = false; this._key = undefined; if (this._gs) this._gs.nOk = false; this._fn = this._n; this.G.cut = true; }
   // Something else posed the figure up to now (a batting stance, another
   // figure it takes over from): the next smooth() cross-fades from this pose.
-  handover() { this._raw = this.h.snapshot(this._raw || undefined); this._shown = this.h.snapshot(this._shown || undefined); this._sameShown = false; this._key = '(handover)'; this._from = null; }
+  handover() { this._raw = this.h.snapshot(this._raw || undefined); this._shown = this.h.snapshot(this._shown || undefined); this._sameShown = false; this._key = '(handover)'; this._from = null; this._fn = -1; }
   // Take over from another figure of the same man (the AI bowler's own figure
   // and the fielder's figure that fields for him): same place, facing, size,
   // stride and pose, so that the swap cannot be seen; the next pose
   // cross-fades from it.
   takeOver(o, speed = o.speed) {
-    this.pos.copy(o.pos); this.heading = o.heading; this.speed = speed; this.phase = o.phase; this.idleOff = o.idleOff;
+    this.pos.copy(o.pos); this.heading = o.heading; this.speed = speed; this.phase = o.phase; this.idleOff = o.idleOff; copyGait(this.G, o.G);
+    if (o.inMirror) { mirrorGait(this.G); this.phase = (this.phase + Math.PI) % TAU; }
     this.h.root.scale.copy(o.h.root.scale);
     this.h.boneList.forEach((b, i) => b.quaternion.copy(o.h.boneList[i].quaternion));
     this.h.bones.hips.position.copy(o.h.bones.hips.position);
     this.h.root.position.copy(o.h.root.position); this.h.root.quaternion.copy(o.h.root.quaternion);
     this.handover();
+    this._fn = o._fn === o._n ? this._n : -1;
   }
   // The root has moved from (px, pz) to this.pos (heading unchanged) while a
   // cross-fade from the last pose is pending (a handover): re-express that
@@ -118,11 +126,12 @@ export class Actor {
     const d = angDiff(this.heading, target);
     this.heading += clamp(d, -rate * dt, rate * dt);
   }
-  // Stride phase from distance travelled: with the clips the stride is the
-  // one the blended walk / jog / sprint covers per cycle, so planted feet stay put.
+  // Stride phase from distance travelled: the stride is the one the gait covers a cycle, so planted feet stay put.
   gait(dt) {
-    const stride = clipsReady() ? strideAt(this.h, this.speed) : strideFor(this.speed);
-    this.phase = (this.phase + dt * TAU * this.speed / stride) % TAU;
+    const sc = this.h.root.scale.y, v = this.speed / sc;
+    if (this._fn !== this._n) { this.footing(); this._fn = this._n; }           // (some other pose had him last)
+    this.phase = moveGait(this.G, dt, v, this.heading, this.pos.x, this.pos.z, this.phase, sc);
+    if (this.G.jump && this._key !== undefined) this._key = '(turned)';         // (his stride does: cross-faded)
   }
   // Standing about: the idle clip on this figure's own clock, now and then
   // with the arms folded (procedural sway without the clips).
@@ -131,10 +140,10 @@ export class Actor {
     if (!clipsReady()) { poseIdle(h, t + this.idleOff, 1); return; }
     const T = t + this.idleOff, slot = Math.floor(T / 9), u = T / 9 - slot;
     const fold = (n) => this.foldArms > 0 && ((Math.sin(n * 91.7 + this.idleOff * 13.1) * 43758.5) % 1 + 1) % 1 < this.foldArms;
-    const a = fold(slot), b = fold(slot + 1);
-    applyClip(h, a ? 'idle_fold_arms' : 'idle', T);
-    if (a !== b && u > 0.88) applyClip(h, b ? 'idle_fold_arms' : 'idle', T, sstep(0.88, 1, u));
-    this.folded = a ? (b ? 1 : 1 - sstep(0.88, 1, u)) : b ? sstep(0.88, 1, u) : 0;     // (no other gesture over folded arms)
+    const a = fold(slot), b = fold(slot + 1), w = (a ? (b ? 1 : 1 - sstep(0.88, 1, u)) : b ? sstep(0.88, 1, u) : 0) * (1 - sstep(0, 1, this._live));     // (... but never with the ball in play)
+    applyClip(h, w > 0.999 ? 'idle_fold_arms' : 'idle', T);
+    if (w > 0.001 && w <= 0.999) applyClip(h, 'idle_fold_arms', T, w);
+    this.folded = w;                                                                    // (no other gesture over folded arms)
   }
   // Body language over the pose (gestures.js): how he reacts to what has just
   // happened (a wicket, a boundary, a play-and-miss, an appeal), or, standing
@@ -144,9 +153,11 @@ export class Actor {
   bodyLanguage(t, dt, idleOK, moving) {
     const h = this.h, md = moodAt(t);
     this.folded = this.folded || 0;
-    // (what he was doing with his hands gives way to a reaction, and comes back after it, over a few tenths)
-    this._idleK = clamp((this._idleK ?? 1) + (md ? -1 : 1) * dt / 0.4, 0, 1);
-    if (idleOK && this._idleK > 0.001) {
+    // (what he was doing with his hands gives way to a reaction, or to his going somewhere, and comes back after it, over a few tenths)
+    if (this._idleN !== this._n) this._idleK = 0;
+    this._idleN = this._n + 1;
+    this._idleK = clamp(this._idleK + (md || !idleOK ? -1 : 1) * dt / 0.4, 0, 1);
+    if (this._idleK > 0.001) {
       const T = t + this.idleOff * 1.7, slot = Math.floor(T / IDLE_SLOT), kind = idleGesture(this.seed, slot, this.keeper);
       const w = kind ? envelope(T - slot * IDLE_SLOT, IDLE_SLOT, 0.7, 0.7) * (1 - this.folded) * (1 - sstep(0, 0.4, this.ready || 0)) * this._idleK : 0;
       if (w > 0.001) poseArms(h, this.forward(_fwd), kind, w, T, this._gs);
@@ -171,20 +182,166 @@ export class Actor {
     lookSteady(this.h, ball && !celebrating ? ball : null, amt, dt, this._gs);
     if (mood === 'dejected' || mood === 'ooh') this.h.addRot('neck', (mood === 'dejected' ? 0.38 : 0.12) * this._moodW, 0, 0);
   }
-  // Walk / jog / sprint for the current speed and stride phase (lean: extra
-  // forward lean of the trunk). Falls back to the procedural cycle.
-  locomote(t, lean = 0) {
-    const h = this.h;
-    if (!clipsReady()) { poseLocomotion(h, this.phase, this.speed, lean); return; }
-    if (this.speed < 0.75) applyClip(h, 'idle', t + this.idleOff);     // the walk fades in over the idle
-    applyLocomotion(h, this.phase, this.speed);
-    // Counter the shoulder roll with the neck. Keep the legs and their
-    // distance-driven contact phase intact through turns and acceleration.
-    const run = sstep(1.4, 5.8, this.speed);
-    const sway = Math.sin(this.phase) * run;
-    h.addRot('spine', lean, 0, 0.035 * sway);
-    h.addRot('chest', 0, -0.055 * sway, 0);
-    h.addRot('neck', -0.55 * lean, 0.04 * sway, -0.035 * sway);
+  // ---- on his feet ----
+  // How he stands, when he does.
+  stance(t) { this.idle(t); }
+  // Standing, walking or running (gait.js), and from one into the other: setting off he pushes off one foot and steps out
+  // with the other, pulling up he brings the one in the air down beside it. Placed too (apply). lean: extra forward lean of
+  // the trunk. feet(dt, GOING) after whatever else is laid over it puts the feet where they belong.
+  onFeet(t, lean = 0) {
+    const h = this.h, G = this.G, w = sstep(0, 1, G.on), arms = sstep(0, 1, G.arms), O = this.off, r = h.root;
+    this.apply(O ? O.x : 0, O ? O.z : 0);
+    if (w < 1 || arms < 1) {
+      this.stance(t);
+      if (w > 0) {
+        this._gt = h.snapshot(this._gt);
+        if (w < 1 && !(G.go && G.feet[0].held && G.feet[1].held)) this.stanceFeet();        // (pulling up: where his stance will have them)
+      }
+    }
+    if (w > 0) {
+      poseGait(h, G, this.phase, r.position.x, r.position.z, this.heading, r.scale.y);
+      if (arms < 1) for (let i = 0; i < h.boneList.length; i++) if (inArms(h, i)) { const q = h.boneList[i].quaternion; _cq.copy(q); q.slerpQuaternions(this._gt.q[i], _cq, arms); }
+      if (lean) { h.addRot('spine', lean, 0, 0); h.addRot('neck', -0.55 * lean, 0, 0); }
+      if (w < 1) h.blendFrom(this._gt, w);
+    }
+  }
+  // Something else had him up to now (a batting stance, a delivery): his feet are where that left them, and he goes from there.
+  footing() {
+    const h = this.h, G = this.G, sc = h.root.scale.y;
+    h.update();
+    for (let n = 0; n < 2; n++) {
+      const F = G.feet[n], an = n ? 'ankleR' : 'ankleL', a = h.worldPos(an, _lkA), e = h.bones[an].matrixWorld.elements;
+      F.on = F.set = F.jump = false; F.st = -1; F.e = 1; F.ox = F.oz = F.ow = F.vx = F.vy = F.vz = F.vw = F.vp = 0;
+      F.hx = F.qx = a.x; F.qy = a.y; F.hz = F.qz = a.z; F.hw = F.qw = solePoints(e); F.qp = solePitch(e, F.qw); F.held = a.y < (h.ankleHeight + 0.05) * sc;
+    }
+    G.lean = G.bank = G.way = G.vx = G.vz = 0; G.dir = 1; G.v = this.speed / sc; G.head = this.heading; G.x = this.pos.x; G.z = this.pos.z; G.set = G.begin = true; G.cut = G.jump = false; G.mode = STAND;
+  }
+  // Where the pose has his feet (world), noted as his stance's.
+  stanceFeet() {
+    const h = this.h, G = this.G;
+    h.update();
+    for (let n = 0; n < 2; n++) { const F = G.feet[n], an = n ? 'ankleR' : 'ankleL', a = h.worldPos(an, _lkA), e = h.bones[an].matrixWorld.elements; F.tx = a.x + G.vx * G.ahead; F.ty = a.y; F.tz = a.z + G.vz * G.ahead; F.tw = solePoints(e); }
+  }
+  // The feet put where they belong, on the pose as it is shown (after smooth). mode:
+  //   GOING: his stride has them (onFeet);
+  //   STAND: each stays where it stands while he turns and sways over it; too far from where his stance has it, he steps there with it, one
+  //          foot at a time; standing still, the last few cm too, so that he comes to rest as his stance is;
+  //   HOLD:  held where they came down, up to a leg's reach (the authored throw, whose planted feet slide);
+  //   FREE:  as the pose has them (a dive, a leap);
+  //   LEAVING: the one down in his stride stays there, the other as the pose has it (off into a bowler's bound);
+  //   PUT:   where the pose has said they are to be (their p..: steps worked out ahead, pickPose.js; on: down).
+  // A foot the pose lifts off the turf is let go, and comes down where the pose brings it. Whatever moves the place for a foot from one
+  // frame to the next (he turns to go backwards; into a dive, out of a throw, in his stride), it goes over there from where it is (shown).
+  // put: into his stride's place even where the pose is his stride's own (it is laid over with something else).
+  feet(dt, mode, put = false) {
+    const h = this.h, G = this.G, sc = h.root.scale.y, floor = h.ankleHeight * sc, A = G.feet, was = G.mode, stride = mode === GOING && G.on > 0, going = stride && G.go, pull = stride && !going;       // (pulling up he is standing, as far as his feet go)
+    if (mode === GOING && !going) mode = STAND;
+    const jump = G.jump || was !== mode;
+    G.mode = mode; G.jump = false; this._fn = this._n;
+    if (G.cut) for (let n = 0; n < 2; n++) { const F = A[n]; F.held = F.jump = false; F.st = -1; F.ox = F.oz = F.ow = 0; }
+    if (going) {
+      const w = sstep(0, 1, G.on); if (w < 1 || this._from !== null) put = true;
+      for (let n = 0; n < 2; n++) {
+        const F = A[n]; let x = F.px, y = F.py, z = F.pz, q = F.to, p = F.pt;
+        if (w < 1) {
+          // (down: from flat on its print, as his weight comes onto or off it; in the air: out of, or down into, his stance)
+          p *= w;
+          if (F.on) { x = mix(F.x + Math.sin(F.yaw) * HEEL * sc, x, w); y = mix(floor, y, w); z = mix(F.z + Math.cos(F.yaw) * HEEL * sc, z, w); q = F.yaw; }
+          else { const H = F.held, q0 = H ? F.hw : F.tw; x = mix(H ? F.hx : F.tx, x, w); y = mix(H ? floor : F.ty, y, w); z = mix(H ? F.hz : F.tz, z, w); q = q0 + angDiff(q0, q) * w; if (H) y = Math.max(y, floor + Math.min(0.045 * sc, 0.7 * hyp(x - F.hx, z - F.hz)) * Math.min(1, 3 - 3 * w)); }
+        } else { F.held = false; F.st = -1; F.ox = F.oz = F.ow = 0; }
+        if (this.shown(F, dt, jump, x, y, z, q, p)) put = true;
+      }
+      G.cut = false;
+      if (put) for (let n = 0; n < 2; n++) this.foot(n, A[n]);
+      return;
+    }
+    if (mode === PUT) {
+      for (let n = 0; n < 2; n++) { const F = A[n]; F.held = false; F.st = -1; F.ox = F.oz = F.ow = 0; this.shown(F, dt, jump, F.px, F.py, F.pz, F.to, F.pt); this.foot(n, F); }
+      G.cut = false;
+      return;
+    }
+    // (stopped, or into another pose, in his stride: the foot that was down stays there)
+    if ((was === GOING || was === PUT) && mode !== LEAVING) for (let n = 0; n < 2; n++) { const F = A[n]; if (F.on && F.e >= 1 && !F.held) { F.held = true; F.hw = F.yaw; F.hx = F.x + Math.sin(F.yaw) * HEEL * sc; F.hz = F.z + Math.cos(F.yaw) * HEEL * sc; F.st = -1; } F.on = false; }
+    h.update();
+    for (let n = 0; n < 2; n++) {
+      const F = A[n], o = A[1 - n], an = n ? 'ankleR' : 'ankleL', a = h.worldPos(an, _lkA), e = h.bones[an].matrixWorld.elements, yaw = solePoints(e), pitch = solePitch(e, yaw), up = a.y - floor;
+      // (pulling up, his pose is on its way from his stride to his stance, his feet are to go where that will have them)
+      const X = pull ? F.tx - G.vx * G.ahead : a.x, Z = pull ? F.tz - G.vz * G.ahead : a.z, Y = pull ? F.tw : yaw;
+      let lift = 0, sole = pitch, y = a.y;
+      if (mode === LEAVING) {
+        F.st = -1; F.ox = F.oz = F.ow = 0;
+        if (was !== mode) F.held = F.on; else if (F.held && !F.on) { F.held = false; F.jump = true; }
+        if (F.held) { this.shown(F, dt, jump, F.px, F.py, F.pz, F.to, F.pt); this.foot(n, F); continue; }
+      } else if (mode === FREE) { F.held = false; F.st = -1; F.ox = F.oz = F.ow = 0; }
+      else if (F.held && up > 0.045 * sc && !pull) { F.held = false; F.jump = true; F.ox = F.oz = F.ow = 0; }                      // lifted: let go
+      else if (F.held) {
+        F.ox = F.hx - X; F.oz = F.hz - Z; F.ow = angDiff(Y, F.hw);
+        const d = hyp(F.ox, F.oz), rest = G.still > 0.5 && (d > 0.004 || Math.abs(F.ow) > 0.02);
+        if (mode === STAND && (pull ? o.held : o.st < 0) && (d > STEP_AT * sc || Math.abs(F.ow) > TURN_AT || rest) && !(o.held && hyp(o.ox, o.oz) + 0.17 * Math.abs(o.ow) > d + 0.17 * Math.abs(F.ow) + 0.01)) {      // (the one further out first)
+          const far = Math.min(1, Math.max(d / 0.16, Math.abs(F.ow) / 0.6));
+          F.held = false; F.st = 0; F.sx = F.ox; F.sz = F.oz; F.sw = F.ow; F.sy = 0; F.sp = pull ? F.qp : F.qp - pitch; F.dur = (0.2 + 0.08 * far) * (1 - 0.4 * sstep(1.5, 5, Math.abs(G.turn))); F.up = 0.014 + 0.045 * far;
+        } else {
+          if (d > FEET_MOST) { const k = FEET_MOST / d; F.ox *= k; F.oz *= k; F.hx = X + F.ox; F.hz = Z + F.oz; }     // (no further than a leg will go: beyond that it drags)
+          if (Math.abs(F.ow) > FEET_TURN) {                                                  // (nor further round: then he pivots on the ball of it)
+            const w = Y + Math.sign(F.ow) * FEET_TURN, b = BALL * sc; F.hx += b * (Math.sin(F.hw) - Math.sin(w)); F.hz += b * (Math.cos(F.hw) - Math.cos(w)); F.hw = w;
+            F.ox = F.hx - X; F.oz = F.hz - Z; F.ow = angDiff(Y, w);
+          }
+          if (d < 0.004 && Math.abs(F.ow) < 0.02) { F.hx = X; F.hz = Z; F.hw = Y; F.ox = F.oz = F.ow = 0; }          // (where it is)
+        }
+      } else if (F.st < 0 && pull) {                                                    // in the air as he pulls up: down beside the other
+        F.sx = F.qx - X; F.sz = F.qz - Z; F.sw = angDiff(Y, F.qw); F.sy = Math.max(0, F.qy - sc * underAnkle(h, F.qp)); F.sp = F.qp;
+        const far = Math.min(1, Math.max(hyp(F.sx, F.sz) / 0.4, Math.abs(F.sw) / 0.8)); F.st = 0; F.dur = 0.16 + 0.12 * far; F.up = 0.03 * far;
+      } else if (F.st < 0 && up < 0.03 * sc) { F.held = true; F.hx = a.x; F.hz = a.z; F.hw = yaw; }        // down where the pose has it
+      if (F.st >= 0) {
+        F.st += dt;
+        const q = Math.min(1, F.st / F.dur), k = 1 - q * q * (3 - 2 * q);
+        F.ox = F.sx * k; F.oz = F.sz * k; F.ow = F.sw * k; lift = F.up * sc * Math.sin(Math.PI * q) + F.sy * k; sole = F.sp * k + (pull ? 0 : pitch);
+        if (q >= 1) { F.st = -1; F.held = true; F.hx = X; F.hz = Z; F.hw = Y; F.ox = F.oz = F.ow = 0; }
+      }
+      // (the pose may have it in the turf or a little over it, or pulling up toes up: the one he stands on is down, and flat)
+      if (mode !== STAND) y += lift;
+      else {
+        // (down flat, as far as his ankle lets it: behind him, he may be low over it already)
+        if (F.held) { const d = pull ? 1 : hyp(F.ox, F.oz); if (pull) sole = F.qp * Math.max(0, 1 - 11 * dt); if (d > 0.04) sole = mix(sole, heelUp(h, n, X + F.ox, Z + F.oz, Y + F.ow, sole), sstep(0.04, 0.12, d)); }
+        const on = sc * underAnkle(h, sole);
+        y = pull ? on + lift : F.held ? Math.max(on, G.cut ? on : Math.min(y, F.qy - 0.35 * dt)) : Math.max(y + lift, on);
+      }
+      if (!this.shown(F, dt, jump, X + F.ox, y, Z + F.oz, Y + F.ow, sole) && !pull && Math.abs(F.ox) + Math.abs(F.oz) < 0.002 && Math.abs(F.ow) < 0.01 && Math.abs(y - a.y) < 0.002 && Math.abs(sole - pitch) < 0.01) continue;
+      h.bones[an].getWorldQuaternion(_lkQ).premultiply(_cq.setFromAxisAngle(_up, F.qw - yaw)).multiply(_cq.setFromAxisAngle(_xAxis, F.qp - pitch));
+      h.nudgeLeg(n ? 'R' : 'L', _lkT.set(F.qx, F.qy, F.qz));
+      h.setWorldQuat(an, _lkQ);
+    }
+    G.cut = false;
+  }
+  // A foot's place this frame (its ankle, the way it points, its sole's pitch: toe down +), noted in its q... Where that has jumped, it goes over
+  // there from where it would have been by now, in a tenth or two of a second, lifted clear of the turf. -> whether it is on its way there.
+  shown(F, dt, jump, x, y, z, q, p) {
+    const h = this.h, sc = h.root.scale.y;
+    if (this.G.cut) { F.qx = x; F.qy = y; F.qz = z; F.qw = q; F.qp = p; F.e = 1; F.vx = F.vy = F.vz = F.vw = F.vp = 0; return false; }
+    if (jump || F.jump) {
+      F.jump = false;
+      F.ex = F.qx + F.vx * dt - x; F.ey = F.qy + F.vy * dt - y; F.ez = F.qz + F.vz * dt - z; F.ew = angDiff(q, F.qw + F.vw * dt); F.ep = F.qp + F.vp * dt - p;
+      F.e = Math.abs(F.ex) + Math.abs(F.ez) + Math.abs(F.ey) > 0.004 || Math.abs(F.ew) + Math.abs(F.ep) > 0.03 ? 0 : 1;
+    }
+    const over = F.e < 1;
+    if (over) {
+      const far = hyp(F.ex, F.ez), low = Math.min(y, y + F.ey);
+      F.e = Math.min(1, F.e + dt / (0.13 + 0.09 * Math.min(1, Math.max(far / 0.4, Math.abs(F.ew) / 1.2))));
+      const k = 1 - sstep(0, 1, F.e), clear = y - sc * underAnkle(h, p);
+      x += F.ex * k; z += F.ez * k; q += F.ew * k; p += F.ep * k;
+      const need = sc * underAnkle(h, p) + Math.min(0, clear);          // (its toe no lower than where he is going has it)
+      y = Math.max(y + F.ey * k, need) + Math.min(0.07 * sc, 0.4 * far) * (1 - sstep(0.12, 0.25, low)) * Math.sin(Math.PI * F.e);
+    }
+    if (dt > 0) { const r = 1 / dt; F.vx = (x - F.qx) * r; F.vy = (y - F.qy) * r; F.vz = (z - F.qz) * r; F.vw = angDiff(F.qw, q) * r; F.vp = (p - F.qp) * r; }
+    F.qx = x; F.qy = y; F.qz = z; F.qw = q; F.qp = p;
+    return over;
+  }
+  // That foot where it is to be shown (its q..: the ankle, the way it points, its sole's pitch, toe down +).
+  foot(n, F) {
+    const h = this.h, G = this.G;
+    _lkQ.setFromAxisAngle(_up, F.qw).multiply(_cq.setFromAxisAngle(_xAxis, F.qp));
+    h.nudgeLeg(n ? 'R' : 'L', _lkT.set(F.qx - G.vx * G.ahead, F.qy, F.qz - G.vz * G.ahead));        // (posed a moment ahead, he stands where he is now)
+    h.setWorldQuat(n ? 'ankleR' : 'ankleL', _lkQ);
   }
   apply(offX = 0, offZ = 0) {
     this.h.root.position.set(this.pos.x + offX, 0, this.pos.z + offZ);
@@ -196,50 +353,15 @@ export class Actor {
     return out.set(this.h.root.position.x + lx * c + lz * s, 0, this.h.root.position.z - lx * s + lz * c);
   }
   forward(out) { return out.set(Math.sin(this.heading), 0, Math.cos(this.heading)); }
-  // Planted feet held where they came down: the authored throw keeps its root still while the weight goes
-  // through, so its planted feet slide (about 2 cm a frame), and the man may still be moving as he lets go.
-  // A foot on the turf stays on the spot it landed on, the leg solved to it; lifted, it is handed back to
-  // the clip in the air over a few frames. Not held (left, right): no new plants, and a held foot steps back
-  // to the pose's spot (then nothing more is done). K: what is kept of them (lockState).
-  lockFeet(dt, left, right, K) {
-    const h = this.h;
-    K.any = left || right;
-    h.update();
-    const floor = h.ankleHeight * h.root.scale.y, fall = Math.exp(-dt / 0.06);
-    for (const sd of SIDES) {
-      const k = K[sd], hold = sd === 'L' ? left : right, an = nm('ankle', sd), a = h.worldPos(an, _lkA);
-      let lift = 0;
-      if (k.on && a.y > floor + 0.045) k.on = false;                                  // lifted: let go (back to the pose's in the air)
-      else if (k.on && !hold) {                                                       // let go on the turf: a step to where the pose has it
-        k.on = false;
-        if (hyp(k.ox, k.oz) > 0.02) { k.st = 0; k.sx = k.ox; k.sz = k.oz; }
-      } else if (!k.on && hold && a.y < floor + 0.03) { k.on = true; k.st = -1; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // down where it is shown
-      if (k.on) {
-        k.ox = k.x - a.x; k.oz = k.z - a.z;
-        const d = hyp(k.ox, k.oz);
-        if (d > LOCK_MAX) { k.ox *= LOCK_MAX / d; k.oz *= LOCK_MAX / d; k.x = a.x + k.ox; k.z = a.z + k.oz; }   // (no further than a leg will go: beyond that it drags)
-      } else if (k.st >= 0) {
-        k.st += dt;
-        const p = Math.min(1, k.st / LOCK_STEP), e = 1 - p * p * (3 - 2 * p);
-        k.ox = k.sx * e; k.oz = k.sz * e;
-        lift = 0.05 * Math.sin(Math.PI * p) * Math.min(1, hyp(k.sx, k.sz) / 0.1);
-        if (p >= 1) k.st = -1;
-      } else { k.ox *= fall; k.oz *= fall; }
-      if (Math.abs(k.ox) + Math.abs(k.oz) < 0.002) continue;
-      K.any = true;
-      h.bones[an].getWorldQuaternion(_lkQ);
-      h.nudgeLeg(sd, _lkT.set(a.x + k.ox, a.y + lift, a.z + k.oz));
-      h.setWorldQuat(an, _lkQ);
-    }
-  }
   // No snapping between poses: if any joint jumped further this frame than a
   // body can move, blend over 0.18 s from where it was. Call after posing.
   // allow = false only records the pose (e.g. while a hand must hit an exact point).
   // A change of `poseKey` (e.g. clip -> procedural, run -> throw) always cross-fades.
   // jdt: the frame time the jump is judged on (a pose LOD keypose comes dt after the last, a few frames).
-  smooth(dt, dur = 0.18, allow = true, jdt = dt) {
+  smooth(dt, dur = 0.18, allow = true, jdt = dt, placed = false) {
     const h = this.h;
     const raw = this._raw;
+    this._n++;
     const switched = this._key !== undefined && this.poseKey !== this._key;
     this._key = this.poseKey;
     if (!allow) this._from = null;
@@ -255,8 +377,9 @@ export class Actor {
       this._bt += dt;
       const w = sstep(0, 1, this._bt / (this._fd || dur));       // (slowNext: a change of pose that takes its time, e.g. standing up out of a stance)
       // (A cross-fade between two grounded poses can put a foot under the
-      // turf half-way, e.g. legs straightening before the hips rise: re-land it.)
-      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h); h.update(); }
+      // turf half-way, e.g. legs straightening before the hips rise: re-land it.
+      // placed: his feet are put where they go after this, so they do not count.)
+      if (w >= 1) this._from = null; else { h.blendFrom(this._from, w, this._sides); h.update(); settle(h, placed ? h.offFeet : null); h.update(); }
     }
     // (what is shown: the raw pose unless a cross-fade is under way, then kept apart)
     if (this._from) { this._shown = h.snapshot(this._shown || undefined); this._sameShown = false; } else this._sameShown = true;
@@ -427,7 +550,6 @@ export class FielderActor extends Actor {
     this._cam = null;                  // (set by pose(), declared now: one shape for every fielder)
     this._rdv = 0;                     // (set by move())
     this._kl = null;                   // (the keeper's read of an edge coming to him: keeper gather pose)
-    this._lk = lockState();     // (lockFeet)
   }
   // s = logic state {x, z, face, speed, state, action, crouch, armsUp}; ctx = {t, ball, delivering}
   update(dt, s, ctx) {
@@ -441,13 +563,16 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, locked = false, xfade = false, up = 0;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, feet = STAND, up = 0, pk = false, dove = false;
+    this._s = s; this._ctx = ctx;
     h.reset();
     const act = s.action;
     const ta = act ? t - act.t0 : 0;
     const clips = clipsReady();
     this.poseKey = act ? act.type : s.state;
-    if (!(this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0) || (act && (act.type === 'keep' || act.type === 'kmiss' || act.type === 'catch'))))) this.kCrouch = null;
+    // (the keeper going across for a delivery, or for an edge: Fielding.keeperTrack, states)
+    const gloves = this.keeper && ((s.state === 'gather' && !!s.leap && !s.leap.done) || (s.state === 'chase' && s.under >= 0 && !act));
+    if (!(gloves || (this.keeper && act && (act.type === 'keep' || act.type === 'kmiss' || act.type === 'catch')))) this.kCrouch = null;
     // The keeper going for a ball that is high or wide: timed so that he is
     // at full stretch as it reaches him (whether or not he gets there).
     const lp = this.keeper && s.leap && s.leap.how !== 'take' ? s.leap : null;
@@ -466,6 +591,7 @@ export class FielderActor extends Actor {
       this.apply();
       h.root.position.y = clamp(lp.y - 2.0, 0.1, 0.65) * air;
       if (air < 0.3) { h.update(); h.bones.hips.position.y += settle(h) * (1 - air / 0.3); }    // take-off / landing: on his feet, not through the turf
+      feet = FREE;
       if (lu > -0.26 && lu < (lp.missed ? 0.3 : 0.16)) this.reachBoth(_e.set(lp.x, lp.y + (lp.missed ? -0.12 : 0), this.pos.z - 0.1), 1);
       else if (!lp.missed && lu >= 0.16) this.handsToChest();
     } else if (lp && lp.how === 'dive' && lu > -0.3 && lu < 0.8 && !(act && (act.type === 'break' || act.type === 'throw'))) {
@@ -473,33 +599,21 @@ export class FielderActor extends Actor {
       const sideLocal = lp.side * Math.cos(this.heading) >= 0 ? 1 : -1;      // which way that is for the figure
       poseDive(h, k, sideLocal);
       const lunge = Math.max(0.3, lp.reach || 0.8) * sstep(0, 0.3, k);
-      offX = lp.side * lunge; lunging = true;
+      offX = lp.side * lunge; lunging = true; feet = FREE;
       this.apply(offX, 0);
       h.update(); settle(h);                       // down on the turf, not through it
       this.lieDown(k);
       if (k < 0.5) this.reachBoth(_e.set(lp.x, Math.max(0.12, lp.y), this.pos.z - 0.1), 0.6);
       else if (!lp.missed) this.handsToChest();
-    } else if (act && act.type === 'catch' && act.dive && ta < 1.1) {
-      const k = ta / 0.95;
-      poseDive(h, k, act.side);
-      // Slide a little on landing, then brake with the forearm.
-      const lunge = act.lunge * (0.88 * sstep(0, 0.32, k) + 0.12 * sstep(0.19, 0.52, k));
-      offX = act.dir.x * lunge; offZ = act.dir.z * lunge; lunging = true;
-      this.apply(offX, offZ);
-      h.update(); settle(h);
-      this.lieDown(k);
-      if (act.target && k < 0.65) {
-        h.update();
-        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.24);
-        const tuck = act.success ? sstep(0.18, 0.52, k) : 0;
-        this.reachBoth(_e.lerpVectors(act.target, _e, tuck), 0.8 * (1 - sstep(0.48, 0.65, k)));
-      }
+    } else if (act && act.lead > 0 && (pk = poseDiving(this, dt, t, s, fdt)) !== false) {
+      feet = pk; pk = false; dove = true;            // (full length for a ball: divePose.js)
+    } else if ((!act || act.type === 'pickup' || act.type === 'throw' || act.type === 'misfield') && (pk = posePick(this, dt, t, s, fdt)) !== false) {
+      feet = pk;            // (down to a ball on the ground, up with it and the throw, on the run: pickPose.js)
     } else if (act && act.type === 'pickup' && ta < act.dur + 0.05) {
       poseIdle(h, t, 1);
       posePickup(h, ta / act.dur);
       this.apply();
       this.plant(0.16, true);
-      xfade = true;
       // The palm over the ball (the wrist a hand's length above it), not the wrist in it.
       if (act.ball && ta < act.dur * 0.6) { h.update(); h.ikArm('R', _f.copy(act.ball).setY(Math.max(act.ball.y, 0.036) + 0.07 * h.root.scale.y), h.worldPos('shoulderR', _a).add(_b.set(0, -0.2, 0)).add(this.forward(_c).multiplyScalar(-0.3))); }
     } else if (act && act.type === 'throw' && ta < (clips ? THROW_LEAD + this.throwTail() : 0.9) && (ta < THROW_LEAD + 0.15 || this.speed < 0.4)) {
@@ -514,26 +628,24 @@ export class FielderActor extends Actor {
         poseThrow(h, ta / 0.75);
       }
       this.apply();
-      locked = true;
+      feet = HOLD;
     } else if ((s.state === 'celebrate' && !(act && act.type === 'catch' && !act.dive && ta <= 0.45)) || (act && act.type === 'catch' && act.success && ta > 0.45)) {
       const k = sstep(0.3, 0.7, act ? ta : 1);
       if (clips) {
         // Both arms up and pumping, over whatever the legs are doing (so the
         // feet don't shuffle into the clip's stance). Hands on the ball first.
         this.poseKey = 'celebrate';
-        if (this.speed > 0.3) this.locomote(t); else applyClip(h, 'idle', t + this.idleOff);
+        feet = this.going(t, fdt);
         applyClip(h, 'cheer', t + this.idleOff, k, MASK_ALL & ~MASK_LEGS);
-        if (act && act.type === 'catch' && act.target && ta < 0.3 && !this.far) { this.apply(); this.reachBoth(act.target, 1); }
+        if (act && act.type === 'catch' && act.target && ta < 0.3 && !this.far) this.reachBoth(act.target, 1);
       } else {
-        if (this.speed > 0.3) poseLocomotion(h, this.phase, this.speed);
+        feet = this.going(t, fdt);
         poseCelebrate(h, t, k);
       }
-      this.apply();
     } else if (clips && act && act.type === 'catch' && !act.success && !act.dive && ta > 0.7 && ta < 3.2 && this.speed < 0.3) {
       // Put it down: head goes down.
-      applyClip(h, 'idle', t + this.idleOff);
+      feet = this.going(t, fdt);
       applyClip(h, 'sad', ta - 0.7, sstep(0.7, 1.1, ta) * (1 - sstep(2.7, 3.2, ta)), MASK_ALL & ~MASK_LEGS);
-      this.apply();
     } else if (act && act.type === 'catch' && ta < 0.6) {
       if (this.keeper) {
         // (the keeper's catch: up out of his crouch from as low as he was, as for a ball he gathers)
@@ -541,17 +653,14 @@ export class FielderActor extends Actor {
         poseReady(h, (this.kCrouch ?? 0.4) * (1 - sstep(0.15, 0.6, ta)), true);
         this.apply();
         this.plant(0.24, true);
-      } else {
-        if (this.speed > 0.3) this.locomote(t); else this.idle(t);
-        this.apply();
-      }
+      } else feet = this.going(t, fdt);
       if (act.target && act.success && !act.dive) {
         // (taken: the hands round it where it met them, then in toward the chest with it)
         h.update();
         this.palmsAt(this.bent(this.inFront(_e2v.copy(act.target), PALM_AHEAD), sstep(0, 0.1, ta)));
         h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
         this.reachBoth(_e.lerpVectors(_e2v, _e, (0.36 * sstep(0, 0.105, ta) + 0.64 * sstep(0.05, 0.36, ta))), 1);
-      } else if (act.target && !act.dive) this.reachBoth(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), 1);
+      } else if (act.target && !act.dive) { const w = 1 - sstep(0.12, 0.5, ta); if (w > 0.001) this.reachBlend(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), w); }      // (put down: his hands go down after it)
       else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
     } else if (act && act.type === 'break') {
@@ -572,7 +681,6 @@ export class FielderActor extends Actor {
       poseReady(h, this.keeper ? 0.35 : 0.2, this.keeper);
       this.apply();
       this.plant(0.22, true);
-      xfade = true;
       const b = act.breakAt;
       const sweep = b != null ? sstep(b - 0.14, b, t) * (1 - sstep(b + 0.2, b + 0.6, t)) : 0;
       if (sweep > 0.02) { _e.copy(act.stumps); _e.y += BAILS_SWEEP; this.reachBoth(_e, 1); }
@@ -608,7 +716,7 @@ export class FielderActor extends Actor {
         this.reachBoth(act.target, 1);
         if (rw < 1) ARMS6.forEach((n, i) => { _q.copy(B[n].quaternion); B[n].quaternion.copy(Q[i]).slerp(_q, rw); });
       } else { this.forward(_fwd); poseArms(h, _fwd, 'hips', sstep(0.6, 1.0, ta) * (1 - sstep(1.5, 1.9, ta)), t, this._gs); }
-    } else if (this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0 && !act))) {
+    } else if (gloves) {
       // Moving across with the line of the ball: low, on his toes, gloves
       // ready; as it arrives he comes up to its height (a ball at the chest is
       // not taken from a squat). (An edge he goes for as a catch: the same, to where it will reach him.)
@@ -637,81 +745,77 @@ export class FielderActor extends Actor {
         const ly = clamp(L.y, 0.15, 2.0), y = ctx.ball && lu < 0 ? clamp(ctx.ball.y, 0.15, Math.max(0.15, ly)) : ly;
         this.reachBlend(_e.set(L.x, mix(y, ly, sstep(-0.12, -0.02, lu)), this.pos.z - 0.25), gw);
       }
-    } else if (clips && !this.keeper && !act && s.under >= 0 && s.under < UNDER_SHOW && this.speed <= 0.25) {
-      // Under a catch he has judged, and still: weight even, knees soft, the upper back arched a little so
-      // his eyes stay on it up in the sky; the hands come up together to where it will come down.
-      this.poseKey = 'under';
-      applyClip(h, 'idle', t + this.idleOff);
-      const w = sstep(UNDER_SHOW, UNDER_HANDS, s.under);
-      applyClip(h, 'set', t + this.idleOff, 0.28 * w, MASK_LEGS);
-      if (ctx.ball) {
-        up = clamp((Math.atan2(ctx.ball.y - 1.6, hyp(ctx.ball.x - this.pos.x, ctx.ball.z - this.pos.z)) - 0.55) / 0.6, 0, 1) * sstep(0, 0.4, s.under);
-        h.addRot('spine', -0.06 * up, 0, 0); h.addRot('chest', -0.2 * up, 0, 0);
-      }
-      this.apply();
-      if (w > 0.001) this.handsUnder(s, w, ctx.ball);
-      locked = !this.far;
-    } else if (this.speed > 0.25) {
-      this.poseKey = 'move';
-      this.locomote(t, this.keeper ? 0.05 : 0);
+    } else {
+      // On his feet: standing at his mark (his stance: down into a low, wide set as the bowler runs in, under a catch), walking, running.
+      this.poseKey = 'feet';
+      const still = this.G.on < 0.5;
+      feet = this.going(t, fdt, this.keeper && !still ? 0.05 : 0);
       // (a ceremony's walk -- out to the toss, past you at the result: a stroll, not a fielder's
       // business-like walk: tall, head up, the arms swinging freely)
-      if ((s.ceremony || this.ceremonyWalk) && this.speed < 2.6) {
-        const sw = 0.2 * Math.sin(this.phase) * sstep(0.3, 1.0, this.speed);
+      if (!still && (s.ceremony || this.ceremonyWalk) && this.speed < 2.6) {
+        const sw = 0.12 * Math.cos(this.phase) * sstep(0.3, 1.0, this.speed);
         h.addRot('shoulderL', sw, 0, 0); h.addRot('shoulderR', -sw, 0, 0);
-        h.addRot('elbowL', -0.12, 0, 0); h.addRot('elbowR', -0.12, 0, 0);
         h.addRot('spine', -0.05, 0, 0); h.addRot('neck', -0.04, 0, 0);
       }
-      this.apply();
-      if (!act && !this.keeper && s.under >= 0 && s.under < UNDER_LATE) this.handsUnder(s, sstep(UNDER_LATE, 0.25, s.under), ctx.ball);      // (taking it on the move)
-      gest = !act && !s.ceremony;
-      // (setting off, pulling up, walking: the planted foot stays planted while the body goes over it; at a run
-      // the stride already matches the ground covered)
-      locked = this.speed < LOCK_RUN && !this.far;
-    } else if (clips && !this.keeper) {
-      // Standing at his mark; as the bowler runs in, down into a low, wide set.
-      this.poseKey = 'stand';
-      this.idle(t);
-      if (this.ready > 0.01) {
-        // (and to his own depth: some crouch lower than others)
-        const k = sstep(0, 1, this.ready) * (0.8 + 0.25 * hash01(this.seed, 7.7));
-        applyClip(h, 'set', t + this.idleOff, k, MASK_LEGS);
-        for (let i = 0; i < READY_TOP.length; i++) { const r = READY_TOP[i]; _e2.set(r[1], 0, r[2]); _q.setFromEuler(_e2); h.bones[r[0]].quaternion.slerp(_q, k); }
-        // (the split step: the feet go out into the set -- and back in after it -- in a little hop off the
-        // turf, as fast as the legs blend, not slid across it)
-        if (this.ready < 0.999 && this._rdv) h.bones.hips.position.y += Math.min(0.06, 0.012 * 6 * this.ready * (1 - this.ready) * Math.abs(this._rdv)) / h.root.scale.y;
-      }
-      this.apply();
-      gest = !act && !s.ceremony; idleOK = !act && !s.await && !s.ceremony;
-    } else {
-      this.poseKey = 'stand';
-      poseIdle(h, t + this.phase * 3, 1);
-      if (this.ready > 0.01) poseReady(h, this.ready, this.keeper);
-      this.apply();
-      this.plant(this.keeper ? 0.24 : 0.15, true);
-      if (this.keeper) this.glovesFront(sstep(0.1, 0.8, this.ready));
-      gest = !act && !s.ceremony; idleOK = !act && !s.await && !s.ceremony; this.folded = 0;
+      if (this.keeper) { if (still) this.glovesFront(sstep(0.1, 0.8, this.ready)); }
+      else if (!act && s.under >= 0) {
+        // (under a catch he has judged: the hands come up together to where it will come down; taking it on the move, later)
+        const w = still ? sstep(UNDER_SHOW, UNDER_HANDS, s.under) : s.under < UNDER_LATE ? sstep(UNDER_LATE, 0.25, s.under) : 0;
+        this._uw = clamp(w, (this._uw || 0) - 6 * dt, (this._uw || 0) + 6 * dt);
+        if (still && ctx.ball) up = this.skyward(s, ctx.ball);
+        if (this._uw > 0.001) this.handsUnder(s, this._uw, ctx.ball);
+      } else this._uw = 0;
+      gest = !act && !s.ceremony; idleOK = still && !act && !s.await && !s.ceremony && !(s.under >= 0);
+      if (this.keeper) this.folded = 0;
     }
     // Where the body is off its spot (a dive's or a stumping's lunge): it
     // gets there at a lunge's pace, never in one frame (the keeper's read of
     // the ball can change from a take to a dive, or its reach when the ball
     // arrives), and once the lunge is over what is left is walked off.
-    this.walkOff(fdt, lunging, offX, offZ);
+    if (feet !== GOING && pk === false && !dove) this.walkOff(fdt, lunging, offX, offZ);
     // Reacting to what has happened, or idling between balls; eyes on the ball while it is live.
     const mood = gest ? this.bodyLanguage(t, dt, idleOK && !s.huddle, this.speed > 0.25) : null;
     // The wicket huddle (Fielding.celebrateWicket): high fives in the ring, arms up in the middle, a clap from the deep.
     this._hw = clamp((this._hw || 0) + (s.huddle && gest && this.speed < 0.8 ? 1 : -1) * dt / 0.35, 0, 1);
     if (s.huddle) this._hkind = s.huddle === 4 ? (this.seed % 2 ? 'head' : 'hips') : s.huddle === 2 ? 'clap' : s.huddle === 3 || this.seed % 3 === 0 ? 'arms' : 'highfive';
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
-    this.watch(ctx.ball, dt, mood);
+    this.watch(pk !== false && this._pk.eyes ? this._pk.look : ctx.ball, dt, mood);
     if (up > 0.001) h.addRot('head', -0.3 * up, 0, 0);          // (under a skier: the head back, past what a glance gives, to keep it in sight)
-    this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
-    // (on the pose shown: a cross-fade into or out of the throw slides the feet as much as the throw does)
-    // (and through the cross-fade into a take over the stumps or a pick-up: a change of stance is stepped, not slid)
-    if (locked || this._lk.any || (xfade && this._from)) { const on = locked || !!this._from; this.lockFeet(dt, on, on, this._lk); }
+    this.smooth(dt, 0.18, true, fdt, feet === PUT || (feet === GOING && this.G.go && this.G.on > 0));  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
+    this.feet(dt, feet, pk !== false && this._pk.put);             // (on the pose shown: a cross-fade would slide them)
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);
   }
+  // On his feet (Actor.onFeet), what is left of a dive or a lunge walked off as he goes (fdt: this frame's time). -> GOING, for his feet
+  going(t, fdt, lean = 0) { this.offNow(fdt, false, 0, 0); this.onFeet(t, lean); return GOING; }
+  // How he stands. At his mark; as the bowler runs in, down into a low, wide set; under a catch he has judged.
+  stance(t) {
+    const h = this.h, s = this._s, ball = this._ctx && this._ctx.ball;
+    if (!clipsReady() || this.keeper) {
+      poseIdle(h, t + this.idleOff, 1);
+      if (this.ready > 0.01) poseReady(h, this.ready, this.keeper);
+      this.plant(this.keeper ? 0.24 : 0.15, true);
+      return;
+    }
+    this.idle(t);
+    if (this.ready > 0.01) {
+      // (and to his own depth: some crouch lower than others)
+      const k = sstep(0, 1, this.ready) * (0.8 + 0.25 * hash01(this.seed, 7.7));
+      applyClip(h, 'set', t + this.idleOff, k, MASK_LEGS);
+      for (let i = 0; i < READY_TOP.length; i++) { const r = READY_TOP[i]; _e2.set(r[1], 0, r[2]); _q.setFromEuler(_e2); h.bones[r[0]].quaternion.slerp(_q, k); }
+      // (the split step: the feet go out into the set -- and back in after it -- in a little hop off the
+      // turf, as fast as the legs blend, not slid across it)
+      if (this.ready < 0.999 && this._rdv) h.bones.hips.position.y += Math.min(0.06, 0.012 * 6 * this.ready * (1 - this.ready) * Math.abs(this._rdv)) / h.root.scale.y;
+    }
+    // (weight even, knees soft, the upper back arched a little so his eyes stay on it up in the sky)
+    const u = s && s.under >= 0 && !s.action ? sstep(UNDER_SHOW, UNDER_HANDS, s.under) : 0;
+    if (u > 0) {
+      applyClip(h, 'set', t + this.idleOff, 0.28 * u, MASK_LEGS);
+      if (ball) { const k = this.skyward(s, ball); h.addRot('spine', -0.06 * k, 0, 0); h.addRot('chest', -0.2 * k, 0, 0); }
+    }
+  }
+  // How far up he has to look for it, under a skier (0..1).
+  skyward(s, ball) { return clamp((Math.atan2(ball.y - 1.6, hyp(ball.x - this.pos.x, ball.z - this.pos.z)) - 0.55) / 0.6, 0, 1) * sstep(0, 0.4, s.under); }
   // Every frame, posed or not: where he is, his turn and stride, how far down into his set he is.
   move(dt, s, ctx) {
     this.pos.set(s.x, 0, s.z);
@@ -721,6 +825,7 @@ export class FielderActor extends Actor {
     // (set as the ball is bowled; over the stumps waiting for a throw, part way: gloves up, knees a little bent)
     // (each man gets down in his own time, a little before or after the next: the field never drops as one)
     this._dlv = ctx.delivering ? (this._dlv || 0) + dt : 0;
+    this._live = clamp(this._live + (ctx.ball && ctx.live ? dt / 0.3 : -dt / 1.2), 0, 1);
     const lag = this.keeper ? 0 : 0.35 * hash01(this.seed, 3.3);
     const wantReady = (s.state === 'set' || s.state === 'walkin' || s.state === 'ready') && ctx.delivering && this._dlv >= lag ? 1 : s.await && this.speed < 1.2 ? (this.keeper ? 0.32 : 0.45) : 0;
     const r0 = this.ready;
@@ -737,18 +842,22 @@ export class FielderActor extends Actor {
     this.lodBefore(t, dt);
     // (his stride and how far down into his set he is, as they will be then)
     const ph = this.phase, rd = this.ready, dl = this._dlv, ahead = tk - t;
-    if (ahead > 0) this.move(ahead, s, ctx);
+    if (ahead > 0) { this.move(ahead, s, ctx); this.G.ahead = ahead; }
     this.pos.set(s.x, 0, s.z); this.heading = this._hd;
     lctx.t = tk; lctx.ball = ctx.ball; lctx.delivering = ctx.delivering; lctx.cam = ctx.cam; lctx.others = ctx.others;
     this._keying = true;
     this.pose(Math.max(1e-4, tk - (this._poseT ?? t - dt)), s, lctx, dt);
     this._keying = false;
-    this.phase = ph; this.ready = rd; this._dlv = dl;
+    this.phase = ph; this.ready = rd; this._dlv = dl; this.G.ahead = 0;
     this.lodKey(tk, t);
   }
-  // Where the body is off its spot (dt: this frame's).
+  // Where the body is off its spot (dt: this frame's), and the figure put there (it stands (offX, offZ) off it as posed).
   walkOff(dt, lunging, offX, offZ) {
-    const O = this.off || (this.off = { x: 0, z: 0 }), r = this.h.root.position;
+    const O = this.offNow(dt, lunging, offX, offZ), r = this.h.root.position;
+    r.x += O.x - offX; r.z += O.z - offZ;
+  }
+  offNow(dt, lunging, offX, offZ) {
+    const O = this.off || (this.off = { x: 0, z: 0 });
     const tx = lunging ? offX : 0, tz = lunging ? offZ : 0;
     const ex = tx - O.x, ez = tz - O.z, d = Math.sqrt(ex * ex + ez * ez), st = (lunging ? LUNGE_RATE : 1.6) * dt;
     if (d <= st) { O.x = tx; O.z = tz; } else { O.x += ex / d * st; O.z += ez / d * st; }
@@ -763,11 +872,11 @@ export class FielderActor extends Actor {
         if (bo < 0 && disc > 0) { const k = (-bo - Math.sqrt(disc)) / (2 * a); if (k < 1) { O.x *= k; O.z *= k; } }
       }
     }
-    r.x += O.x - offX; r.z += O.z - offZ;
+    return O;
   }
   // Calm enough for the pose LOD: nothing to do with the ball, no reaction, standing or on his way at a jog.
   calm(s, ctx) {
-    return !s.action && !s.leap && !s.await && !s.huddle && !s.armsUp && !s.ceremony && CALM_STATES[s.state] === 1 && s.speed < ANIM_LOD.calmSpeed
+    return !s.action && !s.leap && !(s.meet >= 0) && !s.await && !s.huddle && !s.armsUp && !s.ceremony && CALM_STATES[s.state] === 1 && s.speed < ANIM_LOD.calmSpeed
       && !(this.keeper && (ctx.ball || ctx.delivering)) && this._moodW < 0.01 && this._hw < 0.001;
   }
   // Full length in a dive (k as poseDive): the trunk down on the turf, not
@@ -953,15 +1062,17 @@ const _e2 = new THREE.Euler();
 // lands), toe yaw]; the legs are IK'd to them so nothing slides.
 const BOWL = {
   pace: {
-    hipsY: [[-0.62, -0.04], [-0.5, 0.12], [-0.38, -0.03], [-0.14, -0.08], [0, -0.01], [0.16, -0.06], [0.32, -0.12], [0.55, -0.07], [0.9, -0.04]],
-    hipsYaw: [[-0.62, 0], [-0.45, -0.95], [-0.24, -1.05], [-0.03, -0.27], [0, -0.25], [0.3, 0.35], [0.9, 0.05]],
+    hipsY: [[-0.38, -0.035], [-0.31, -0.085], [-0.14, -0.08], [0, -0.01], [0.16, -0.06], [0.32, -0.12], [0.55, -0.07], [0.9, -0.04]],
+    hipsYaw: [[-0.66, 0], [-0.45, -0.95], [-0.24, -1.05], [-0.03, -0.27], [0, -0.25], [0.3, 0.35], [0.9, 0.05]],
     spine: [[-0.62, 0.1], [-0.38, -0.16], [-0.14, -0.04], [0, 0.22], [0.22, 0.8], [0.55, 0.45], [0.9, 0.14]],
     roll: [[-0.62, 0], [-0.3, 0.05], [-0.1, -0.12], [0, -0.3], [0.2, -0.1], [0.5, 0]],
     chest: [[-0.62, 0], [-0.45, -0.45], [-0.2, -0.4], [-0.1, -0.5], [0, 0.35], [0.3, 0.45], [0.9, 0.05]],
-    hipL: [[-0.62, -0.3], [-0.5, -0.95], [-0.38, -1.15], [-0.2, -0.6], [0, -0.35], [0.25, 0.1], [0.6, 0.3], [0.9, 0]],
-    kneeL: [[-0.62, 0.6], [-0.5, 1.25], [-0.38, 0.7], [-0.2, 0.06], [0.1, 0.1], [0.3, 0.35], [0.4, 0.85], [0.65, 0.9], [0.9, 0.3]],
-    hipR: [[-0.62, 0.45], [-0.5, -0.45], [-0.38, 0.12], [-0.2, 0.5], [0, 0.7], [0.2, 0.1], [0.37, -0.55], [0.9, 0]],
-    kneeR: [[-0.62, 0.9], [-0.5, 1.15], [-0.38, 0.35], [-0.2, 0.6], [0.1, 1.35], [0.3, 1.2], [0.37, 0.25], [0.9, 0.2]],
+    // (off his left leg, the right knee up and leading; the left comes through past it, up and out to the front foot's landing.
+    // After the ball the back leg folds up behind him, heel high, and drives through to land in front)
+    hipL: [[-0.66, 0.45], [-0.52, -0.75], [-0.4, -1.35], [-0.2, -0.6], [0, -0.35], [0.18, 0.36], [0.34, 0.3]],
+    kneeL: [[-0.66, 0.35], [-0.53, 1.45], [-0.4, 1.1], [-0.2, 0.06], [0.06, 0.1], [0.14, 0.45], [0.24, 0.95], [0.34, 1.2]],
+    hipR: [[-0.66, -0.55], [-0.54, -0.62], [-0.38, 0.05], [-0.2, 0.5], [-0.05, 0.6], [0.2, -0.88], [0.27, -0.8], [0.33, -0.45]],
+    kneeR: [[-0.66, 1.0], [-0.54, 0.95], [-0.38, 0.35], [-0.2, 0.6], [0.08, 1.7], [0.17, 1.45], [0.27, 0.5], [0.33, 0.3]],
     // (the front arm pulled down through the release and on past the hip, out from the body: the bowling
     // arm finishes across the front of him on its own -- folded in front of the waist, the two hands met there
     // through the whole follow-through and run-off, as if clasped)
@@ -978,19 +1089,20 @@ const BOWL = {
     // (the step after release lands under where the hips will be half-way through it, so his weight
     // goes over it and on, not past a foot left behind; he runs on through the follow-through,
     // carrying his speed off the pitch, and eases up over the run-off)
-    feet: [['R', -0.38, -0.13, -0.04, 0.02, -1.4, 0.16], ['L', -0.14, 0.33, -0.1, 0.42, -0.15], ['R', 0.32, 0.64, 0.0, 0.34, 0.15, 0.2]],
-    ft: 0.9, post: 0.32, gaitAt: 0.55, decel: 0.85,
+    feet: [['R', -0.38, -0.2, -0.04, 0.02, -1.4, 0.16], ['L', -0.14, 0.16, -0.1, 0.42, -0.15], ['R', 0.33, 0.6, 0.0, 0.24, 0.15, 0.1]],
+    // leap: his left foot leaves the turf; ft: all of him in the run-off; gaitAt: his legs are (the step after the ball is down)
+    leap: -0.66, ft: 0.9, gaitAt: 0.34, post: 0.32, decel: 0.85,
   },
   spin: {
-    hipsY: [[-0.62, -0.03], [-0.48, 0.07], [-0.36, -0.03], [-0.16, -0.06], [0, 0.0], [0.18, -0.05], [0.4, -0.08], [0.75, -0.03]],
+    hipsY: [[-0.36, -0.03], [-0.29, -0.065], [-0.16, -0.06], [0, 0.0], [0.18, -0.05], [0.4, -0.08], [0.75, -0.03]],
     hipsYaw: [[-0.62, 0], [-0.45, -0.75], [-0.2, -0.85], [0, -0.15], [0.25, 0.5], [0.5, 0.75], [0.75, 0.4]],
     spine: [[-0.62, 0.08], [-0.36, -0.05], [-0.15, 0.0], [0, 0.14], [0.22, 0.5], [0.5, 0.35], [0.75, 0.1]],
     roll: [[-0.62, 0], [-0.3, 0.04], [-0.1, -0.1], [0, -0.22], [0.25, -0.05], [0.5, 0]],
     chest: [[-0.62, 0], [-0.45, -0.35], [-0.2, -0.3], [0, 0.25], [0.3, 0.45], [0.75, 0.15]],
-    hipL: [[-0.62, -0.3], [-0.5, -0.75], [-0.36, -0.85], [-0.2, -0.45], [0, -0.3], [0.3, 0.1], [0.75, 0]],
-    kneeL: [[-0.62, 0.5], [-0.5, 0.95], [-0.36, 0.5], [-0.2, 0.12], [0.1, 0.12], [0.35, 0.35], [0.45, 0.8], [0.75, 0.3]],
-    hipR: [[-0.62, 0.35], [-0.5, -0.3], [-0.36, 0.1], [-0.2, 0.35], [0, 0.5], [0.18, 0.0], [0.38, -0.5], [0.75, 0]],
-    kneeR: [[-0.62, 0.8], [-0.5, 0.9], [-0.36, 0.3], [-0.2, 0.45], [0.1, 1.05], [0.28, 1.05], [0.4, 0.2], [0.75, 0.1]],
+    hipL: [[-0.57, 0.35], [-0.46, -0.4], [-0.36, -0.85], [-0.2, -0.45], [0, -0.3], [0.27, 0.3], [0.4, 0.25]],
+    kneeL: [[-0.57, 0.3], [-0.47, 1.35], [-0.36, 0.6], [-0.2, 0.12], [0.14, 0.14], [0.28, 0.45], [0.4, 0.9]],
+    hipR: [[-0.57, -0.4], [-0.47, -0.45], [-0.36, 0.05], [-0.2, 0.35], [-0.03, 0.45], [0.22, -0.62], [0.3, -0.62], [0.36, -0.4]],
+    kneeR: [[-0.57, 0.8], [-0.47, 0.75], [-0.36, 0.3], [-0.2, 0.45], [0.1, 1.5], [0.2, 1.35], [0.31, 0.5], [0.36, 0.3]],
     shL: [[-0.62, -0.55], [-0.45, -2.3], [-0.2, -2.65], [0, -1.0], [0.2, 0.2], [0.4, 0.4], [0.75, 0.1]],
     shLz: [[-0.62, -0.15], [-0.45, 0.1], [-0.2, 0.15], [0.05, 0.2], [0.3, 0.3], [0.75, 0.1]],
     elL: [[-0.62, -1.6], [-0.45, -0.4], [-0.15, -0.3], [0.05, -1.4], [0.3, -0.9], [0.75, -0.5]],
@@ -998,8 +1110,8 @@ const BOWL = {
     shRz: [[-0.62, 0.15], [-0.48, 0.0], [0.08, -0.05], [0.35, 0.65], [0.75, 0.1]],
     elR: [[-0.62, -1.7], [-0.48, -1.9], [-0.38, -1.0], [-0.3, -0.2], [0.3, -0.35], [0.75, -0.4]],
     arm: { u0: -0.36, u1: 0.18, psi0: -2.6, v0: 0.7, v1: 2, wd: 40, psiR: 0.12 },
-    feet: [['R', -0.36, -0.15, -0.03, 0.02, -1.05, 0.14], ['L', -0.16, 0.4, -0.08, 0.32, -0.25, 0.12], ['R', 0.4, 0.75, 0.05, 0.1, 0.3, 0.2]],
-    ft: 0.75, post: 0.6, gaitAt: 0.5, decel: 1.2,
+    feet: [['R', -0.36, -0.17, -0.03, 0.02, -1.05, 0.14], ['L', -0.16, 0.28, -0.08, 0.32, -0.25, 0.12], ['R', 0.36, 0.7, 0.05, 0.12, 0.3, 0.1]],
+    leap: -0.57, ft: 0.75, gaitAt: 0.37, post: 0.6, decel: 1.2,
     // the finger-spinner's wrist: cocked back, then the flick through the release (handR about x)
     wrist: [[-0.62, 0], [-0.25, -0.35], [0, 0.35], [0.2, 0.45], [0.75, 0.1]],
   },
@@ -1012,13 +1124,15 @@ const BOWL = {
 //            wrist cocked right back and flicked through hard.
 BOWL.medium = {
   ...BOWL.pace,
-  hipsY: [[-0.62, -0.04], [-0.5, 0.07], [-0.38, -0.04], [-0.14, -0.07], [0, -0.01], [0.16, -0.05], [0.32, -0.1], [0.55, -0.06], [0.9, -0.04]],
-  hipL: [[-0.62, -0.3], [-0.5, -0.8], [-0.38, -0.95], [-0.2, -0.55], [0, -0.35], [0.25, 0.1], [0.6, 0.3], [0.9, 0]],
-  kneeL: [[-0.62, 0.6], [-0.5, 1.05], [-0.38, 0.6], [-0.2, 0.06], [0.1, 0.1], [0.3, 0.35], [0.4, 0.8], [0.65, 0.85], [0.9, 0.3]],
+  hipsY: [[-0.38, -0.035], [-0.31, -0.075], [-0.14, -0.07], [0, -0.01], [0.16, -0.05], [0.32, -0.1], [0.55, -0.06], [0.9, -0.04]],
+  hipL: [[-0.62, 0.42], [-0.5, -0.6], [-0.39, -1.1], [-0.2, -0.55], [0, -0.35], [0.18, 0.34], [0.34, 0.3]],
+  kneeL: [[-0.62, 0.35], [-0.5, 1.25], [-0.39, 0.9], [-0.2, 0.06], [0.06, 0.1], [0.14, 0.42], [0.24, 0.9], [0.34, 1.1]],
+  hipR: [[-0.62, -0.5], [-0.51, -0.55], [-0.38, 0.05], [-0.2, 0.5], [-0.05, 0.55], [0.2, -0.82], [0.27, -0.75], [0.33, -0.45]],
+  kneeR: [[-0.62, 0.95], [-0.51, 0.9], [-0.38, 0.35], [-0.2, 0.55], [0.08, 1.6], [0.17, 1.4], [0.27, 0.48], [0.33, 0.3]],
   shL: [[-0.62, -0.3], [-0.45, -2.35], [-0.2, -2.7], [0, -0.8], [0.15, 0.25], [0.32, 0.5], [0.6, 0.3], [0.9, 0.1]],
   spine: [[-0.62, 0.1], [-0.38, -0.1], [-0.14, -0.02], [0, 0.2], [0.22, 0.66], [0.55, 0.38], [0.9, 0.12]],
   roll: [[-0.62, 0], [-0.3, 0.04], [-0.1, -0.08], [0, -0.2], [0.2, -0.06], [0.5, 0]],
-  post: 0.5, decel: 1.3,
+  leap: -0.62, post: 0.5, decel: 1.3,
 };
 BOWL.leg = {
   ...BOWL.spin,
@@ -1030,9 +1144,17 @@ BOWL.leg = {
   wrist: [[-0.62, 0], [-0.3, -0.75], [-0.08, -0.85], [0.04, 0.55], [0.2, 0.8], [0.75, 0.15]],
   wristY: [[-0.62, 0], [-0.25, 0.5], [0, -0.6], [0.3, -0.4], [0.75, 0]],
 };
+// Its two arms alone, the left u s from the ball's going and the right v, mixed in by l and r (viewModes.js: yours, on a monitor).
+const ACTION = { fast: BOWL.pace, medium: BOWL.medium, offspin: BOWL.spin, legspin: BOWL.leg };
+export function actionArms(h, kind, u, v, l, r) {
+  const B = ACTION[kind] || BOWL.pace, b = h.bones;
+  if (l > 0) { turnTo(b.shoulderL, flow(B.shL, u), 0, flow(B.shLz, u), l); turnTo(b.elbowL, flow(B.elL, u), 0, 0, l); }
+  if (r > 0) { turnTo(b.shoulderR, flow(B.shR, v), 0, flow(B.shRz, v), r); turnTo(b.elbowR, flow(B.elR, v), 0, 0, r); turnTo(b.handR, B.wrist ? flow(B.wrist, v) : 0, B.wristY ? flow(B.wristY, v) : 0, 0, r); }
+}
+function turnTo(b, x, y, z, w) { b.quaternion.slerp(_q2.setFromEuler(_eu.set(x, y, z)), w); }
 const BALL_OFF = 0.06;                  // ball centre beyond the wrist joint (model units; see Actor.handPos)
 const _gaze = new THREE.Vector3(0, 0.7, 0);
-const _T = new THREE.Vector3(), _W = new THREE.Vector3(), _pl = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const _T = new THREE.Vector3(), _W = new THREE.Vector3(), _pl = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _eu = new THREE.Euler();
 
 export class BowlerActor extends Actor {
   constructor(scene, opts) {
@@ -1046,6 +1168,7 @@ export class BowlerActor extends Actor {
     this.hand = 'R';                   // the one he bowls with
     this.bowls = true;
     this.state = 'idle';
+    this._knees = { L: null, R: null };
     // (what the frame code sets later, declared now as it was -- unset -- so every bowler has one shape)
     this.next = undefined; this.hurry = undefined; this._fkLeg = undefined; this._fkA = undefined; this._ikA = undefined;
     this._footIdx = undefined; this._fkArm = undefined; this._wb = undefined; this.obstacles = undefined;
@@ -1062,7 +1185,6 @@ export class BowlerActor extends Actor {
     const keep = { snap: h.snapshot(), pos: this.pos.clone(), heading: this.heading, scale: h.root.scale.x, run: this.run, style: this.style, side: this.side,
       rp: h.root.position.clone(), rq: h.root.quaternion.clone() };
     const st = this.style = kind === 'leg' ? BOWL.leg : kind === 'short' ? BOWL.spin : kind === 'medium' ? BOWL.medium : BOWL.pace;
-    const dur = { long: 2.7, medium: 2.3, short: 1.7, leg: 1.6 }[kind] || 2.7;
     const vTop = { long: 6.4, medium: 5.2, short: 3.3, leg: 3.0 }[kind] || 6.4;
     const psiR = st.arm.psiR;
     // Measure the shoulder at the release pose with the root at the origin.
@@ -1087,28 +1209,31 @@ export class BowlerActor extends Actor {
     const rootX = relX - S.x * scale;
     const rootZ = releasePos.z - (S.z * scale + reach * Math.sin(psiR));
     // Speed profile → position table.
-    const N = 240, prof = [];
     // (the approach: still gathering speed all the way to the crease -- quick at first, easing as he nears
     // his top speed, which he reaches as he leaps into the bound -- not a jog held from half-way: the
     // power p keeps the distance covered, so the mark and the release are where they were)
-    const T = dur - 0.62, pAcc = 2 * T / Math.min(1.3, dur * 0.5) - 1;
-    const vAt = (u) => {                       // u = time relative to release
-      if (u < -0.62) { const x = clamp((u + dur) / T, 0, 1); return vTop * (1 - (1 - x) ** pAcc) + 0.6; }
-      if (u < 0) return mix(vTop, vTop * 0.53, sstep(-0.62, 0, u));
-      return vTop * 0.53 * (1 - st.post * sstep(0, st.ft, u));
+    // He has measured it out, as bowlers do: that much longer or shorter (a step at the most) that he sets off on the foot, from the way he
+    // stands on his mark, that brings his left one down to leave the turf as he leaps, in the strides he has at that speed.
+    const sc = h.baseScale * scale, lay = (dur) => {
+      const N = 240, prof = new Array(N + 1), cycles = new Float64Array(N + 1), T = dur - 0.62, pAcc = 2 * T / Math.min(1.3, dur * 0.5) - 1, du = (dur + 1.2) / N;
+      const vAt = (u) => {                       // u = time relative to release
+        if (u < -0.62) { const x = clamp((u + dur) / T, 0, 1); return vTop * (1 - (1 - x) ** pAcc) + 0.6; }
+        if (u < 0) return mix(vTop, vTop * 0.53, sstep(-0.62, 0, u));
+        return vTop * 0.53 * (1 - st.post * sstep(0, st.ft, u));
+      };
+      for (let i = 0, z = 0; i <= N; i++) { const u = i * du - dur; prof[i] = { u, z }; z += vAt(u + du / 2) * du; }
+      // (strides from each of those moments to his leap)
+      for (let i = N - 1; i >= 0; i--) { const u = prof[i].u; if (u < st.leap) { const v = vAt(u + du / 2) / sc; cycles[i] = cycles[i + 1] + Math.min(du, st.leap - u) * v / strideOf(v, 1); } }
+      // dv/dt of the approach (m/s^2), for the lean that goes with it
+      return { dur, prof, cycles, vAt, aAt: (u) => (u < -0.62 ? vTop * pAcc * (1 - clamp((u + dur) / T, 0, 1)) ** (pAcc - 1) / T : 0) };
     };
-    let z = 0;
-    for (let i = 0; i <= N; i++) {
-      const u = -dur + (i / N) * (dur + 1.2);
-      prof.push({ u, z });
-      z += vAt(u) * ((dur + 1.2) / N);
-    }
-    // dv/dt of the approach (m/s^2), for the lean that goes with it
-    const aAt = (u) => (u < -0.62 ? vTop * pAcc * (1 - clamp((u + dur) / T, 0, 1)) ** (pAcc - 1) / T : 0);
-    const run = this.run = { t0: 0, tr: dur, dur, prof, rootX, reach, lift: lift / (h.baseScale * scale), released: false, vAt, aAt, gait: false, style: st, scale: h.baseScale * scale,
+    const least = { long: 2.7, medium: 2.3, short: 1.7, leg: 1.6 }[kind] || 2.7, down = strideDown(vTop / sc);
+    let way = lay(least);
+    for (let n = 0; n < 2; n++) { const over = this.strides(way, down, sc, left ? MARK_R : MARK_L, left ? MARK_L : MARK_R).over; way = lay(way.dur - over * (way.dur + st.leap) / way.cycles[0]); }
+    const run = this.run = { t0: 0, tr: way.dur, ...way, rootX, reach, lift: lift / sc, released: false, gait: false, style: st, scale: sc, down,
       kind, left, m, rel: { x: releasePos.x, y: releasePos.y, z: releasePos.z } };
     const z0 = this.zAt(0);
-    for (const p of prof) p.z += rootZ - z0;
+    for (const p of run.prof) p.z += rootZ - z0;
     this.side = run.side = relX < 0 ? -1 : 1;
     run.wide = 0; run.wide2 = 0;
     run.wide = this.stumpClearance(-0.62, -0.1, wideAt, 0.4);
@@ -1123,6 +1248,27 @@ export class BowlerActor extends Actor {
     return run;
   }
 
+  // His left foot is the one that leaves the turf as he leaps: which one he sets off on for that (aL, aR: how far ahead of him they stand), and how
+  // much of a stride too long (+) or too short his way there is then.
+  strides(way, down, sc, aL, aR) {
+    const v = way.vAt(-way.dur) / sc, over = (left) => { const k = way.cycles[0] - down + offPhase(left, left ? aR : aL, v) / TAU; return k - Math.round(k); };
+    const l = over(true), r = over(false), left = Math.abs(l) < Math.abs(r);
+    return { left, over: left ? l : r };
+  }
+  // (what is still over, he takes in drawing his strides out or shortening them a little, all the way in: G.len)
+  toLeap(u) {
+    const r = this.run, G = this.G, C = r.cycles, f = clamp((u + r.dur) / (r.dur + 1.2), 0, 1) * (C.length - 1), i = Math.min(Math.floor(f), C.length - 2);
+    const left = C[i] + (C[i + 1] - C[i]) * (f - i);
+    if (G.on <= 0 || left < 0.3) return;
+    let part = r.down - this.phase / TAU; part -= Math.floor(part);
+    const n = part + Math.max(0, Math.round(left / G.len - part));
+    if (n > 0.2) G.len = clamp(left / n, 0.84, 1.2);
+  }
+  // That joint k of the way to these turns.
+  easeRot(name, x, y, z, k) { const b = this.h.bones[name]; _e2.set(x, y, z); _q.setFromEuler(_e2); b.quaternion.slerp(_q, k); }
+  // (a left-armer's run-up is made in a mirror: his stance turned round there, for him to stand as he does)
+  stance(t) { super.stance(t); if (this.inMirror) this.h.mirrorPose(); }
+
   // The next ball will be bowled from this run-up: he walks to the top of it
   // (his mark) and turns to face the batter. The session starts the run-up
   // once he is there (atMark()).
@@ -1132,7 +1278,8 @@ export class BowlerActor extends Actor {
     if (this.state === 'idle') this.state = 'walkback';
   }
   atMark() {
-    return this.state === 'idle' && hyp(this.home.x - this.pos.x, this.home.z - this.pos.z) < 0.4 && Math.abs(angDiff(this.heading, 0)) < 0.12;
+    const G = this.G;                          // (there, facing the batter, and standing: both feet down)
+    return this.state === 'idle' && hyp(this.home.x - this.pos.x, this.home.z - this.pos.z) < 0.4 && Math.abs(angDiff(this.heading, 0)) < 0.12 && G.on <= 0 && G.feet[0].held && G.feet[1].held;
   }
 
   // Start the run-up: the ball in the bowling hand passes through `releasePos`
@@ -1149,11 +1296,17 @@ export class BowlerActor extends Actor {
     this.side = run.m * run.side; this.hand = left ? 'L' : 'R';
     h.root.scale.setScalar(run.scale);
     const onMark = hyp(x - this.pos.x, run.prof[0].z - this.pos.z) < 0.45;
-    this.pos.set(x, 0, run.prof[0].z);
+    if (!onMark) this.pos.set(x, 0, run.prof[0].z);
+    run.offX = run.m * this.pos.x - run.rootX; run.offZ = this.pos.z - run.prof[0].z;       // (a little off his mark: onto his line as he goes)
     this.home.set(x, 0, run.prof[0].z);
     this.heading = 0;
     this.state = 'runup';
     this.hurry = false;
+    this.G.len = 1;
+    if (left) { mirrorGait(this.G); this.phase = (this.phase + Math.PI) % TAU; }
+    const G = this.G, [A, B] = G.feet;
+    G.way = 0; G.dir = 1;                      // (straight ahead, however he came to stand here)
+    G.first = A.held && B.held ? (this.strides(run, run.down, run.scale, ahead(G, A, run.scale), ahead(G, B, run.scale)).left ? 1 : -1) : 0;
     if (!onMark) {
       // (Until the first update he stands at his mark.)
       this.cut();
@@ -1190,8 +1343,9 @@ export class BowlerActor extends Actor {
     }
     return out * Math.min(cap, A);
   }
-  // A left-armer: he has just been posed as his mirror image (planRunup); turned round, he and where he is.
+  // A left-armer: he has just been posed as his mirror image (planRunup); turned round, he and where he is. (His going, G, stays over there: inMirror.)
   mirrored() { const p = this.h.root.position; this.h.mirrorPose(); p.x = -p.x; this.pos.x = -this.pos.x; }
+  get inMirror() { return this.state === 'runup' && this.run.left; }
   // (the ball in the hand he bowls with)
   handPos(out, side = this.hand) { return super.handPos(out, side); }
   wideOff(u) { const r = this.run; return (r.wide || 0) * wideAt(u) + (r.wide2 || 0) * wide2At(u); }
@@ -1207,29 +1361,24 @@ export class BowlerActor extends Actor {
   poseDelivery(u) {
     const h = this.h, B = this.style;
     h.reset();
-    h.bones.hips.position.y = h.hipsRest.y + keys(B.hipsY, u) + (this.run ? this.run.lift * keys(LIFT, u) : 0);
-    h.rot('hips', 0, keys(B.hipsYaw, u), 0);
-    h.rot('spine', keys(B.spine, u), 0, keys(B.roll, u));
-    h.rot('chest', 0, keys(B.chest, u), 0);
-    h.rot('hipL', keys(B.hipL, u), 0, 0.05);
-    h.rot('kneeL', keys(B.kneeL, u), 0, 0);
-    h.rot('ankleL', keys([[-0.62, -0.2], [-0.38, 0.3], [-0.2, 0.45], [0.2, 0.4], [0.9, 0]], u), 0, 0);
-    h.rot('hipR', keys(B.hipR, u), 0, -0.05);
-    h.rot('kneeR', keys(B.kneeR, u), 0, 0);
-    h.rot('ankleR', keys([[-0.62, -0.2], [-0.38, 0.0], [0.1, -0.6], [0.9, 0]], u), 0, 0);
-    h.rot('shoulderL', keys(B.shL, u), 0, keys(B.shLz, u));
-    h.rot('elbowL', keys(B.elL, u), 0, 0);
+    // (off the ground from the leap to the back foot's landing: up and down as a body goes that is in the air for that long)
+    const land = B.hipsY[0][0], T = land - B.leap, x = Math.max(0, (u - B.leap) / T), y = u < land ? mix(TAKE_OFF_Y, B.hipsY[0][1], x) + G_8 * 4 * T * T * x * (1 - x) : flow(B.hipsY, u);
+    h.bones.hips.position.y = h.hipsRest.y + y + (this.run ? this.run.lift * keys(LIFT, u) : 0);
+    h.rot('hips', 0, flow(B.hipsYaw, u), 0);
+    h.rot('spine', flow(B.spine, u), 0, flow(B.roll, u));
+    h.rot('chest', 0, flow(B.chest, u), 0);
+    h.rot('hipL', flow(B.hipL, u), 0, 0.05);
+    h.rot('kneeL', flow(B.kneeL, u), 0, 0);
+    h.rot('ankleL', flow(ANKLE_L, u), 0, 0);
+    h.rot('hipR', flow(B.hipR, u), 0, -0.05 - 0.2 * sstep(-0.42, -0.22, u) * (1 - sstep(-0.08, 0.12, u)));       // (the back leg comes through a little round the side)
+    h.rot('kneeR', flow(B.kneeR, u), 0, 0);
+    h.rot('ankleR', flow(ANKLE_R, u), 0, 0);
+    h.rot('shoulderL', flow(B.shL, u), 0, flow(B.shLz, u));
+    h.rot('elbowL', flow(B.elL, u), 0, 0);
     // Bowling arm (FK outside the IK window).
-    h.rot('shoulderR', keys(B.shR, u), 0, keys(B.shRz, u));
-    h.rot('elbowR', keys(B.elR, u), 0, 0);
-    if (B.wrist) h.rot('handR', keys(B.wrist, u), B.wristY ? keys(B.wristY, u) : 0, 0);
-  }
-
-  // How firmly some foot is planted at u (0 = none: between steps).
-  plantWeight(u) {
-    let m = 0;
-    for (const [, land, lift, , , , bin] of this.style.feet) m = Math.max(m, sstep(land - (bin || 0.06), land, u) * (1 - sstep(lift, lift + 0.08, u)));
-    return m;
+    h.rot('shoulderR', flow(B.shR, u), 0, flow(B.shRz, u));
+    h.rot('elbowR', flow(B.elR, u), 0, 0);
+    if (B.wrist) h.rot('handR', flow(B.wrist, u), B.wristY ? flow(B.wristY, u) : 0, 0);
   }
 
   // Feet planted where they land (leg IK), blended in and out of the FK legs.
@@ -1347,66 +1496,67 @@ export class BowlerActor extends Actor {
       // takes that lag up over a few frames, not in one -- the arm is at its fastest there and would hitch)
       else if (r.released && u > 0) u -= r.lag * (1 - sstep(0, 0.15, u));
       if (u <= st.ft) {
-        this.poseKey = 'runup';
-        this.pos.set(r.rootX, 0, this.zAt(u));
+        const into = sstep(st.leap - 0.05, st.leap + 0.12, u), off = u >= st.gaitAt;
+        let feet = FREE;
+        const on = 1 - sstep(0, 0.45 * r.dur, u + r.dur);
+        this.pos.set(r.rootX + this.wideOff(u) + r.offX * on, 0, this.zAt(u) + r.offZ * on);
         this.speed = r.vAt(u);
         this.heading = 0;
-        if (u < -0.56) {
+        if (into < 1) {
+          this.toLeap(u - dt);
           this.gait(dt);
           h.reset();
           // (Taller through the trunk than a sprinter: a bowler's approach is upright.)
           // (and leaning into his acceleration: well forward driving off his mark, coming up as he nears top speed)
-          this.locomote(t, 0.08 * (1 - sstep(-1.2, -0.7, u)) - (clipsReady() ? 0.16 : 0) - ACC_LEAN * Math.min(8, r.aAt ? r.aAt(u) : 0));
+          this.onFeet(t, -0.08);
           // each kind sets off his own way: the quick rocks back before he goes, the seamer a smaller rock, the spinners lean in and walk into it
-          const s0 = t - r.t0;
+          const s0 = t - r.t0, k = sstep(0, 0.35, s0), sway = Math.cos(this.phase);
           if (s0 < START_T) { const k = Math.sin(Math.PI * s0 / START_T); h.addRot('spine', (START_LEAN[r.kind] ?? 0) * k, 0, 0); h.addRot('neck', -0.6 * (START_LEAN[r.kind] ?? 0) * k, 0, 0); }
           if (st === BOWL.spin || st === BOWL.leg) {  // ball cupped in both hands at the chest
-            h.rot('shoulderR', -0.55 + 0.12 * Math.sin(this.phase), 0, 0.12); h.rot('elbowR', -1.75, 0, 0);
-            h.rot('shoulderL', -0.5 - 0.12 * Math.sin(this.phase), 0, -0.12); h.rot('elbowL', -1.65, 0, 0);
+            this.easeRot('shoulderR', -0.55 - 0.1 * sway, 0, 0.12, k); this.easeRot('elbowR', -1.75, 0, 0, k);
+            this.easeRot('shoulderL', -0.5 + 0.1 * sway, 0, -0.12, k); this.easeRot('elbowL', -1.65, 0, 0, k);
           } else {                                   // ball carried by the chest, the other arm pumping
-            h.rot('elbowR', -1.6, 0, 0);
-            h.rot('shoulderR', -0.5 + 0.3 * Math.sin(this.phase), 0, -0.15);
+            this.easeRot('elbowR', -1.6, 0, 0, k);
+            this.easeRot('shoulderR', -0.5 - 0.22 * sway, 0, -0.15, k);
           }
-          if (u > -0.68) {
-            this.snap = h.snapshot(this.snap || undefined);
-            this.poseDelivery(u);
-            h.blendFrom(this.snap, sstep(-0.68, -0.56, u));
-          }
-          this.apply();
-          if (r.wide) this.apply(this.wideOff(u), 0);
-          if (u > -0.7) { this.liftFoot('L'); this.liftFoot('R'); }      // stride into the bound
-        } else {
+          feet = GOING;
+        }
+        if (into > 0) {
+          if (into < 1) this.snap = h.snapshot(this.snap || undefined);
           this.poseDelivery(u);
-          if (u >= st.gaitAt) {                      // the run-off strides take over
-            if (!r.gait) { r.gait = true; this.phase = 0; }
+          if (into < 1) { h.blendFrom(this.snap, into); feet = LEAVING; } else if (u < -0.3) { feet = LEAVING; this.G.feet[0].on = this.G.feet[1].on = false; }
+          if (off) {                                 // the run-off strides take over
+            if (!r.gait) { r.gait = true; this.G.len = 1; this.apply(); this.plantSteps(u); this.footing(); this._fn = this._n; this.poseDelivery(u); }     // (from where his feet are now)
+            this.speed = Math.max(this.speed, 1.2);
             this.gait(dt);
+            this._key = this.poseKey;                // (his stride comes in by itself, below: no cross-fade)
             this.snap = h.snapshot(this.snap || undefined);
             h.reset();
-            const v = this.speed;
-            this.speed = Math.max(v, 1.2);
-            this.locomote(t);
-            this.speed = v;
+            this.onFeet(t);
+            this.speed = r.vAt(u);
             h.blendFrom(this.snap, sstep(st.gaitAt, st.ft, u));
+            feet = GOING;
           }
-          this.apply(this.wideOff(u), 0);
-          // Between planted steps (the swing-through after release, the run-off
-          // hand-over) the FK legs set the height: land the lower foot on the turf.
-          const free = 1 - this.plantWeight(u);
-          if (free > 0.002) { h.update(); h.bones.hips.position.y += settle(h) * free; }
-          this.plantSteps(u);
-          this.liftFoot('L'); this.liftFoot('R');      // the landing / trailing / swinging leg
+          this.apply();
+          if (!off) { this.plantSteps(u); this.liftFoot('L'); this.liftFoot('R'); }      // the landing / trailing / swinging leg
           this.bowlingArmIK(u);
         }
+        if (feet !== FREE) this.feet(dt, feet, off);
+        // (his knees swing round from the delivery's way to the run-off's, not in one frame)
+        if (u > 0.2) steadyKnees(h, this._knees, dt, 12, 0, 0); else this._knees.L = this._knees.R = null;
         if (r.left) this.mirrored();
         // eyes on the target through the delivery, then on the ball he has let go
         lookSteady(h, u > 0.2 && live.ball ? live.ball : _gaze, u < 0.3 ? 0.9 : 0.75, dt, this._gs);
-        this.smooth(dt, 0.18, u < -0.75 || u > 0.3);
+        // (his approach is the going he had, or the walk: no change of pose. From the leap to the ball's release the body goes as the delivery has it)
+        if (into > 0) this.poseKey = 'runup';
+        this.smooth(dt, 0.18, into === 0 || u > 0.3);
+        if (feet !== FREE) this._fn = this._n;
         h.syncShadow();
         return released;
       }
       this.state = 'runoff';
       this.speed = r.vAt(st.ft);
-      if (r.left) this.phase = (this.phase + Math.PI) % TAU;       // (the other foot is the one in front)
+      if (r.left) { mirrorGait(this.G); this.phase = (this.phase + Math.PI) % TAU; }       // (the other foot is the one in front)
     }
     // Run off the pitch, ease up, turn and walk back to the mark (moving along
     // the way he faces, so the turn is a curve, not a spin on the spot).
@@ -1437,7 +1587,6 @@ export class BowlerActor extends Actor {
       const sc = h.root.scale.x, d = this.next.scale - sc;
       if (Math.abs(d) > 1e-5) h.root.scale.setScalar(sc + clamp(d, -0.04 * dt, 0.04 * dt));
     }
-    let stepTurn = false;
     if (this.state === 'runoff' || this.state === 'walkback') {
       this.pos.x += Math.sin(this.heading) * this.speed * dt;
       this.pos.z += Math.cos(this.heading) * this.speed * dt;
@@ -1450,11 +1599,9 @@ export class BowlerActor extends Actor {
       // At his mark: he turns to face the batter, stepping round (not spun on the spot).
       this.state = 'idle';
       this.speed = Math.max(0, this.speed - dt * 4);
-      const e = angDiff(this.heading, 0);
       this.turnToward(0, dt, 2.8);
-      if (dist > 0.02 && dist < 0.6) { const k = Math.min(1, 2.5 * dt); this.pos.x += dx * k; this.pos.z += dz * k; }
-      stepTurn = Math.abs(e) > 0.1;
-      if (stepTurn) { const v = this.speed; this.speed = 0.8; this.gait(dt); this.speed = v; }
+      if (dist > 0.02 && dist < 0.6) { const k = Math.min(1, 2.5 * dt); this.pos.x += dx * k; this.pos.z += dz * k; if (dt > 0) this.speed = Math.max(this.speed, dist * k / dt); }
+      this.gait(dt);
     }
     this._wb = this.state === 'walkback' ? (this._wb || 0) + dt : 0;
     // Pose LOD (humanoid.js ANIM_LOD): far from your eyes and calm -- walking back or
@@ -1465,29 +1612,22 @@ export class BowlerActor extends Actor {
     if (div > 1 && tk === null) { this.apply(); this.lodShow(t); return false; }
     if (div > 1) {
       this.lodBefore(t, dt);
-      const ph = this.phase, v = this.speed;
-      if (tk > t) { if (stepTurn) this.speed = 0.8; this.gait(tk - t); this.speed = v; }
-      this.walkPose(Math.max(1e-4, tk - (this._poseT ?? t - dt)), tk, stepTurn);
-      this.phase = ph;
+      const ph = this.phase;
+      if (tk > t) { this.gait(tk - t); this.G.ahead = tk - t; }
+      this.walkPose(Math.max(1e-4, tk - (this._poseT ?? t - dt)), tk);
+      this.phase = ph; this.G.ahead = 0;
       this.lodKey(tk, t);
       return false;
     }
-    this.walkPose(this._lod.was ? Math.max(1e-4, t - (this._poseT ?? t - dt)) : dt, t, stepTurn);
+    this.walkPose(this._lod.was ? Math.max(1e-4, t - (this._poseT ?? t - dt)) : dt, t);
     return false;
   }
   // The pose walking back / standing at his mark (for time t; dt: since the last pose was made).
-  walkPose(dt, t, stepTurn) {
+  walkPose(dt, t) {
     const h = this.h;
     h.reset();
-    if (this.state === 'runoff' || this.state === 'walkback') this.locomote(t);
-    else if (stepTurn) { const v = this.speed; this.speed = 0.8; this.locomote(t); this.speed = v; }
-    else this.idle(t);
-    this.poseKey = this.state === 'idle' ? 'idle' : 'move';
-    this.apply();
-    if (this.state === 'idle' && !clipsReady()) {
-      this.footWorld(_a, 0.13, 0.03); this.footWorld(_b, -0.13, 0);
-      plantFeet(h, _a, _b, this.forward(_c).multiplyScalar(0.6));
-    }
+    this.onFeet(t);
+    this.poseKey = 'move';
     // After the ball: a wicket, a play-and-miss, a boundary, an appeal (gestures.js).
     const mood = this.bodyLanguage(t, dt, false, this.speed > 0.25);
     // Walking back with the ball: shining it on his trousers, then a look round the field he has set.
@@ -1505,6 +1645,7 @@ export class BowlerActor extends Actor {
     }
     this.watch(live.ball || fieldLook || (this.state === 'runoff' ? _gaze : null), dt, mood, 0.75);
     this.smooth(dt);
+    this.feet(dt, GOING);
     h.syncShadow();
     this.posed(t);
   }
@@ -1524,12 +1665,17 @@ export class BowlerActor extends Actor {
   takeOver(o, speed) { super.takeOver(o, speed); this.state = 'walkback'; }
 }
 const LIFT = [[-0.3, 0], [0, 1], [0.2, 0]];
+const MARK_L = 0.158, MARK_R = -0.255;         // his feet on his mark, as he stands there (m ahead of him: the idle clip's)
+const ANKLE_L = [[-0.62, -0.2], [-0.38, 0.3], [-0.2, 0.45], [0.16, 0.4], [0.3, 0]], ANKLE_R = [[-0.62, -0.2], [-0.38, 0], [0.1, -0.5], [0.24, -0.4], [0.33, 0.1]];
+const TAKE_OFF_Y = -0.02, G_8 = 9.81 / 8;       // his hips from where they are standing as he leaps (m); in the air for T s he rises G_8 * T * T
 // The first steps of the run-up (s, and the lean of the trunk at their middle: back = negative).
 const START_T = 0.6, START_LEAN = { long: -0.16, medium: -0.08, short: 0.08, leg: 0.12 };
-const ACC_LEAN = 0.022;      // rad of forward lean per m/s^2 the run-up is gaining speed
 const _fl = new THREE.Vector3();
 const LEG_J = { L: ['hipL', 'kneeL', 'ankleL'], R: ['hipR', 'kneeR', 'ankleR'] };
 const ARM_J = ['shoulderR', 'elbowR', 'handR'];
+// (is bone i one of his arms': every figure has the same bones in the same order)
+const ARM_I = [];
+const inArms = (h, i) => (ARM_I.length ? ARM_I : (ARM_I.push(...h.boneList.map((b) => /^(shoulder|elbow|hand)[LR]$/.test(b.name))), ARM_I))[i];
 // Swinging wide of the stumps in the bound (see stumpClearance): in by the
 // bound, back on the run-up line before the arm IK takes the ball to the release point.
 const wideAt = (u) => sstep(-0.85, -0.55, u) * (1 - sstep(-0.3, -0.14, u));
@@ -1674,7 +1820,7 @@ export class BatterActor extends Actor {
     const ahead = clamp(_y.dot(_fwd), -1, 1), lift = B.hung * sstep(0, 0.1, B.t) * (1 - sstep(0.6, 1, B.w));
     if (ahead < 0.7) q.premultiply(_qt.setFromAxisAngle(_x.crossVectors(_y, _fwd).normalize(), lift * (0.775 - Math.asin(ahead))));
     p.copy(off).applyQuaternion(q).add(at);
-    this.batClearOfLegs(); this.toeUp(dt); this.swingOn(dt);
+    this.batClearOfLegs(at, off); this.toeUp(dt); this.swingOn(dt);
     p.copy(off).applyQuaternion(q).add(at);
     h.setWorldQuat('handR', _q.copy(q).multiply(lay));
   }
@@ -2282,6 +2428,12 @@ export class BatterActor extends Actor {
     }
   }
 
+  // In pads, a bat in his hand: his arms hang wider as he goes.
+  onFeet(t, lean = 0) {
+    super.onFeet(t, lean);
+    const k = sstep(0, 1, this.G.on) * sstep(0, 1, this.G.arms);
+    if (k > 0) { this.h.addRot('shoulderR', 0, 0, -0.13 * k); this.h.addRot('shoulderL', 0, 0, 0.07 * k); }
+  }
   // Generic locomotion (running between the wickets / walking), carrying the bat.
   updateMoving(dt, t, look = null, diving = false, sad = false, joy = 0) {
     this.restArms();
@@ -2289,15 +2441,9 @@ export class BatterActor extends Actor {
     this.mode = 'run';
     this.gait(dt);
     h.reset();
-    if (this.speed > 0.2) this.locomote(t);
-    else this.idle(t);
-    this.poseKey = diving ? 'dive' : this.speed > 0.2 ? 'move' : 'stand';
-    this.apply();
+    this.onFeet(t);
+    this.poseKey = diving ? 'dive' : 'move';
     if (sad) { const k = +sad; h.addRot('spine', 0.12 * k, 0, 0); h.addRot('neck', 0.34 * k, 0, 0); h.addRot('head', 0.16 * k, 0, 0); }     // out: walking off, head down (sad: 0..1)
-    if (this.speed <= 0.2 && !clipsReady()) {
-      this.footWorld(_a, 0.14, 0.04); this.footWorld(_b, -0.14, 0);
-      plantFeet(h, _a, _b, this.forward(_c).multiplyScalar(0.6));
-    }
     if (diving) {                                  // full-length dive for the crease, bat stretched out
       h.bones.hips.position.y = h.hipsRest.y * 0.42;
       h.rot('spine', 1.15, 0, 0); h.rot('chest', 0.2, 0, 0); h.rot('neck', -0.7, 0, 0);
@@ -2307,29 +2453,43 @@ export class BatterActor extends Actor {
     }
     lookSteady(h, !diving ? look : null, 0.8, dt, this._gs);      // (at a neck's pace: the ball appearing, or a turn at the crease)
     this.smooth(dt);
+    this.feet(dt, diving ? FREE : GOING);
     // (the batting side has won: both arms up, the bat raised in the right hand -- the carried bat follows the forearm)
     if (joy > 0.001) { this.forward(_fwd); poseArms(h, _fwd, 'arms', joy, t, this._gs); }
     this.armBlend(dt);
     this.carryOn(dt);
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the hand round the handle)
-    h.syncShadow();
+    this.settle();
+  }
+  // On the turf, and lifted out of it if any of him is in it: the bat with him.
+  settle() { const h = this.h; h.syncShadow(); if (h.guardLift > 0) this.bat.position.y += h.guardLift; }
+  // His right hand, the handle in it, kept off his thigh as that comes through there.
+  handOut() {
+    const h = this.h, most = (THIGH_R + 0.035) * h.root.scale.y;
+    h.update(); h.worldPos('handR', _a); h.worldPos('hipR', _b); h.worldPos('kneeR', _e).sub(_b);
+    _v1.subVectors(_a, _b); _v1.addScaledVector(_e, -clamp(_v1.dot(_e) / _e.lengthSq(), 0, 1));       // (from the middle of the thigh out to the hand)
+    const off = most * most - _v1.lengthSq();
+    if (off <= 0) return;
+    this.forward(_fwd); _v2.copy(_v1).normalize(); _v2.x -= 0.7 * _fwd.z; _v2.z += 0.7 * _fwd.x; _v2.normalize();      // (away from it, and to his right)
+    const out = _v1.dot(_v2);
+    h.nudgeArm('R', _a.addScaledVector(_v2, Math.sqrt(out * out + off) - out), _f.copy(_v2), 0);
   }
   // The bat carried in his right hand, on its way there or there already; ground: run in along the turf (runPose.js).
   carryOn(dt, ground = null) {
+    this.handOut();
     if (this._batFrom ? this._batFrom.hold : this._batKey !== this.poseKey && this._held && this._held.on) {
       const B = this.batClock(dt, 0.28);
       if (B) this.carryOver(B, dt); else { this.placeCarriedBat(); this.toeUp(dt); this.swingOn(dt); this.gripHandle(); }
       this.noteBat();
     } else { this.placeCarriedBat(); if (ground) { this.toeUp(); ground(this); } this.toeUp(dt); this.swingOn(dt); if (ground) this.toeOut(); this.batSmooth(dt); this.gripHandle(); }
   }
-  newLock() { return lockState(); }
   // Running between the wickets (M: render/runMotion.js).
   updateRunning(dt, t, M, look = null, joy = 0) {
     poseRun(this, dt, t, M, look, joy);
     this.noteArm();
     this._shown = this.h.snapshot(this._shown || undefined); this._sameShown = false;
-    this.h.syncShadow();
+    this.settle();
   }
 
   // Full-length dive for the crease. dv = { t: s since the launch, down: s
@@ -2436,7 +2596,7 @@ export class BatterActor extends Actor {
     this.bat.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
     if (this.batBack) this.bat.quaternion.multiply(HALF_ROLL);
     this.bat.position.copy(_a).addScaledVector(_f, PALM);
-    this.batClearOfLegs();
+    this.batClearOfLegs(_a, OFF_WRIST);
   }
   // The toe of the bat he carries never in the turf: the bat turned up about his hand. dt: from the way it pointed last
   // frame it goes round at a bat's pace too (BAT_TURN), rather than flick across as it passes straight down.
@@ -2516,7 +2676,8 @@ export class BatterActor extends Actor {
   // Turn the bat about the grip (the hand) until its blade is clear of the
   // legs and pads (a carried bat swinging past the thigh / shin on the run, a
   // bat hanging by the knee). Iterated on the worst point of the blade.
-  batClearOfLegs() {
+  // Carried it turns about his wrist instead (world; off: from there to the bat's origin, seen from the bat).
+  batClearOfLegs(wrist = null, off = null) {
     const h = this.h, bat = this.bat, sc = h.root.scale.y, G = BAT_GEO;
     h.update();
     const segs = _legSegs;
@@ -2544,12 +2705,13 @@ export class BatterActor extends Actor {
       }
       if (worst < 0.003) break;
       // turn the bat about the grip so that blade point moves out of the leg
-      _gy.subVectors(_gx, bat.position);
+      _gy.subVectors(_gx, wrist || bat.position);
       const L = _gy.length();
       _gz.crossVectors(_gy, _xr);
       if (L < 1e-3 || _gz.lengthSq() < 1e-8) break;
       _qt.setFromAxisAngle(_gz.normalize(), Math.min(0.5, (worst + 0.01) / L));
       bat.quaternion.premultiply(_qt);
+      if (wrist) bat.position.copy(off).applyQuaternion(bat.quaternion).add(wrist);
     }
   }
 
@@ -2589,17 +2751,14 @@ export class BatterActor extends Actor {
     this.restArms();
     const h = this.h;
     this.mode = 'idle';
-    this.poseKey = 'lean';
+    this.gait(dt);
     h.reset();
-    this.idle(t);
-    this.apply();
-    if (!clipsReady()) {
-      this.footWorld(_a, 0.13, 0.03); this.footWorld(_b, -0.13, -0.02);
-      plantFeet(h, _a, _b, this.forward(_c).multiplyScalar(0.6));
-    }
+    this.onFeet(t);
+    this.poseKey = 'lean';
     lookSteady(h, look, 0.8, dt, this._gs);
-    // (the body cross-fades first; then the hand goes onto the bat, wherever the bat is)
+    // (the body cross-fades first, his feet where they stand; then the hand goes onto the bat, wherever the bat is)
     this.smooth(dt);
+    this.feet(dt, GOING);
     // (the ball has hit him: bent to the place, his free hand on it: below)
     const hurt = opt && opt.soreW > 0.001 ? SORE[opt.sore] : null;
     if (hurt) { h.addRot('spine', hurt[1] * opt.soreW, 0, 0); h.addRot('chest', 0.3 * hurt[1] * opt.soreW, 0, hurt[2] * opt.soreW); h.addRot('neck', -0.4 * hurt[1] * opt.soreW, 0, 0); h.update(); }
@@ -2636,6 +2795,7 @@ export class BatterActor extends Actor {
     // (a shorter one put the toe in the turf and the bat beside his hand, not in it)
     this.bat.position.copy(toe).addScaledVector(dir, -BAT_GEO.toeY);
     this.batSmooth(dt);
+    if (this._batFrom) { this.batClearOfLegs(); this.noteBat(); }                    // (on its way over there: round his legs)
     // the wrist a palm up the handle from the grip point (as when he carries it)
     h.update();
     _y.set(0, 1, 0).applyQuaternion(this.bat.quaternion);
@@ -2689,6 +2849,7 @@ const THIGH_R = 0.12, PAD_R = 0.17;   // thigh (and the pad's flap), padded shin
 const BAT_GEO = new BatGeometry(CONFIG.bat);
 const LEG_CLEAR = 0.19;          // (legsClearOfBat) leg axis to the blade's centre line: the pad (to ~0.15 at the front) + a little
 const LEG_PAIRS = [[0, 1], [1, 2], [3, 4], [4, 5]];
+const OFF_WRIST = new THREE.Vector3(0, -PALM, 0);
 const _legSegs = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
 // How near a leg (hip, knee, ankle) comes to the middle line of a blade (the grip at `at`, `up` up the handle).
 function legToBat(hip, knee, ank, at, up) {

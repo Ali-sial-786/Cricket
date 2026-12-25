@@ -1,6 +1,6 @@
 {
   "name": "cricket-vr",
-  "version": "0.1.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Original WebXR cricket game for Meta Quest 3/3S. Static site, no build step.",
   "type": "module",

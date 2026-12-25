@@ -148,7 +148,7 @@ test('classify: wickets, boundaries, close calls and every moment a viewer would
   }
 });
 
-test('replayTakes: the whole replay for wickets, sixes, drops, run-out decisions, the last ball and the first four of an over; take 1 for later fours and one close call an over', () => {
+test('replayTakes: the whole replay for wickets, sixes, drops, run-out decisions, stops at full stretch, the last ball and the first four of an over; take 1 for later fours and one close call an over', () => {
   const run = (mode, balls) => { const over = {}; return balls.map(([story, tier, review]) => replayTakes(mode, story, tier, !!review, over)); };
   // a bowling over like the reviewer's: the AI hit six boundaries, two appeals, an edge, a dot
   const over = [['four', 'boundary'], ['routine', 'routine'], ['four', 'boundary'], ['six', 'boundary'], ['appeal', 'close'], ['four', 'boundary'],
@@ -156,7 +156,7 @@ test('replayTakes: the whole replay for wickets, sixes, drops, run-out decisions
   assert.deepEqual(run('highlights', over), [2, 0, 1, 2, 1, 1, 0, 1, 2, 2]);
   assert.deepEqual(run('every', over), [2, 1, 1, 2, 1, 1, 1, 1, 2, 2]);
   assert.deepEqual(run('off', over), over.map(() => 0));
-  assert.deepEqual(run('highlights', [['dropped', 'close'], ['runout', 'close'], ['stumped', 'close'], ['last', 'close'], ['caught', 'wicket']]), [2, 2, 2, 2, 2]);
+  assert.deepEqual(run('highlights', [['dropped', 'close'], ['runout', 'close'], ['stumped', 'close'], ['dive', 'close'], ['last', 'close'], ['caught', 'wicket']]), [2, 2, 2, 2, 2, 2]);
   // (with DIRECTOR's numbers: the first four in full, one close call an over)
   assert.equal(DIRECTOR.freq.foursFull, 1); assert.equal(DIRECTOR.freq.closePerOver, 1);
   // what that over costs: every take as planned for a ball of its kind

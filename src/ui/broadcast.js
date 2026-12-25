@@ -8,7 +8,9 @@ import { wagonShots } from '../game/scoring.js';
 import { inPowerplay } from '../game/fields.js';
 import { SQUADS } from '../game/squad.js';
 import { CHALLENGES } from '../game/challenges.js';
+import { LESSONS } from '../game/lessons.js';
 import { challengeBar, ballRow } from './challengePage.js';
+import { lessonBar, LESSON_RULE } from './lessonsPage.js';
 
 const oversOf = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
@@ -180,10 +182,11 @@ export function drawScoreBug(g, W, H, d, st) {
   };
   if (ch) {
     // A challenge: which medal is next, and how near it is; at the start how it counts, then its balls (challengePage.js).
-    y += challengeBar(g, M, y, W - 2 * M, ch, F, !!st) + 12;
+    // (a batting lesson: which step, the stars: lessonsPage.js)
+    y += (ch.lesson ? lessonBar(g, M, y, W - 2 * M, ch, F) : challengeBar(g, M, y, W - 2 * M, ch, F, !!st)) + 12;
     if (st && st.freeHit) { chip(g, 'FREE HIT', M, y, 44, { bg: C.warn, fg: '#1a1205', px: F }); y += 54; }
     if (!st && ch.n) { ballRow(g, M, y + 28, W - 2 * M, ch); y += 66; }
-    else if (!st) { const r = fitText(g, CHALLENGES[ch.id].rule, { maxW: W - 2 * M, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 }); if (!r.fits) reportOverflow(N, CHALLENGES[ch.id].rule, r.width, W - 2 * M); g.fillStyle = C.text2; g.textAlign = 'left'; r.lines.slice(0, 2).forEach((ln, i) => g.fillText(ln, M, y + F / 2 + i * r.lh)); y += F + r.lh * (Math.min(2, r.lines.length) - 1) + 14; }
+    else if (!st) { const rule = ch.lesson ? (ch.step === 'own' ? LESSON_RULE : LESSONS[ch.id].tell) : CHALLENGES[ch.id].rule, r = fitText(g, rule, { maxW: W - 2 * M, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 }); if (!r.fits) reportOverflow(N, rule, r.width, W - 2 * M); g.fillStyle = C.text2; g.textAlign = 'left'; r.lines.slice(0, 2).forEach((ln, i) => g.fillText(ln, M, y + F / 2 + i * r.lh)); y += F + r.lh * (Math.min(2, r.lines.length) - 1) + 14; }
   } else if (st && st.target != null) {
     bar(50, C.accent);
     let rx = W - M - 14;
@@ -298,11 +301,13 @@ export function drawPromptCard(g, W, H, text, color, kind) {
     g.fillStyle = color; g.fillRect(6, 8, 10, H - 16);
     g.restore();
     rr(g, 6, 8, W - 12, H - 16, 22); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 2; g.stroke();
-    const r = fitText(g, text, { maxW: W - 80, maxH: H - 44, size: 44, min: 22, weight: 800, wrap: true });
+    // (kind 'call': your partner's yes or no, larger -- there is no time to read it -- and whose it is over it)
+    const call = kind === 'call', r = fitText(g, text, { maxW: W - 80, maxH: H - (call ? 76 : 44), size: call ? 68 : 44, min: 22, weight: call ? 900 : 800, wrap: !call });
     if (!r.fits) reportOverflow(N, text, r.width, W - 80);
+    if (call) caps(g, 'YOUR PARTNER', W / 2 + 6, 36, 24, 'rgba(255,255,255,0.78)', { align: 'center', maxW: W - 80, track: 0.1 });
     g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const h = r.size + (r.lines.length - 1) * r.lh;
-    r.lines.forEach((ln, i) => g.fillText(ln, W / 2 + 6, H / 2 - h / 2 + r.size / 2 + i * r.lh + 1));
+    const h = r.size + (r.lines.length - 1) * r.lh, y = H / 2 - h / 2 + r.size / 2 + (call ? 17 : 1);
+    r.lines.forEach((ln, i) => g.fillText(ln, W / 2 + 6, y + i * r.lh));
     return;
   }
   const k = H * 0.2;

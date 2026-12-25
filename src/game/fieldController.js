@@ -7,7 +7,8 @@
 //     the end a fielder throws to
 import * as THREE from 'three';
 import { Fielding, STUMP_CLEAR } from './fielding.js';
-import { planRuns, planMoreRuns } from './running.js';
+import { planRuns, planMoreRuns, underThrow } from './running.js';
+import { Partner, SAYS } from './partner.js';
 import { EYE_CLEAR, FIELD_CLEAR, FAST_CLEAR } from './playerSpace.js';
 import { overthrowRuns } from './throwing.js';
 import { Vec3, clamp, smoothstep as sstep, hypot2, hypot3 } from '../physics/math.js';
@@ -19,6 +20,7 @@ import { FieldRead } from './gaps.js';
 import { SQUADS } from './squad.js';
 import { other } from './hands.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
+import { ballOnItsWay } from './pickup.js';
 import { shapeNow, inHisWay } from './struck.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
@@ -92,6 +94,8 @@ const KEEPER_BREAK_REACH = 1.6;  // m from the stumps: the keeper can lunge in a
 const DEAD_BALL_REACH = 4.0;    // m in front of the stumps: an unhit ball that dies this close is the keeper's to pick up
 const PAST_HIM = 0.03;          // s: a ball that passes close to the batter is taken to have missed him this much later
 const DEAD_BALL_SPEED = 0.8;    // m/s: ...once it is barely rolling
+const CALLED = { kind: 'call' };
+const LOOK = 0.4;               // s your partner takes to see what a misfield, a dropped catch or an overthrow is worth
 
 export class FieldController {
   constructor(game, { spinner = false, bowlerFields = true, playerBatting = true } = {}) {
@@ -109,6 +113,7 @@ export class FieldController {
     this.outcome = null;
     this.catch = null;
     this.aiRunsLeft = 0; this.goAt = 0;        // (runs he means to take; not before goAt)
+    this.partner = new Partner();              // (you bat: he calls)
     this.pred = null;
     this.restoreViewAt = 0;
   }
@@ -208,6 +213,7 @@ export class FieldController {
     this.outcome = null;
     this.catch = null;
     this.aiRunsLeft = 0; this.goAt = 0;
+    this.partner.reset();
     this.ropeWatch = false;
     this.pred = null;
     this.throwPrompted = false;
@@ -488,24 +494,44 @@ export class FieldController {
     L.throwArrived = { end: e.end, t: e.t, direct: true, rolled: true };
   }
 
-  // A throw has hit the stumps, got past everyone (overthrows) or been put down.
-  onThrowEvent(e, t) {
-    const g = this.game, L = this.logic, r = this.runs;
+  // What has happened out there: a throw has hit the stumps, got past everyone (overthrows) or been put down; a man has stopped a
+  // ball at full length, got only a hand to it or none; or it has gone through his hands.
+  onFieldEvent(e, t) {
+    const g = this.game, L = this.logic, r = this.runs, yours = this.playerBatting;
     if (e.type === 'stumps') { this.breakNow(e.end, t); return; }
     if (this.outcome || L.dead) return;
-    if (e.type === 'overthrow' || e.type === 'loose') {
+    this.partner.look(t, e.type === 'misfield' || e.type === 'overthrow' ? LOOK : 0);
+    if (e.type === 'stop') { g.say('good_fielding'); g.crowdReact('stop', yours ? 0.75 : 1.1); return; }
+    if (e.type === 'beaten') { g.crowdReact('beaten', 0.7); return; }
+    if (e.type === 'misfield') {
+      g.say('misfield');
+      g.ui.prompt(yours ? 'MISFIELD!' : 'Misfield!', 1.4, yours ? '#7dff8a' : '#ffb347');
+      g.crowdReact(yours ? 'miss' : 'dropped', yours ? 1 : 0.5);
+    }
+    if (e.type === 'overthrow' || e.type === 'loose' || e.type === 'misfield') {
       if (e.type === 'overthrow' && L.hitT != null) {       // (the keeper's missed shy: the session calls that one)
-        g.ui.prompt(this.playerBatting ? 'OVERTHROW!  Run?' : 'Overthrow!', 1.6, this.playerBatting ? '#7dff8a' : '#ffb347');
+        g.ui.prompt(yours ? (g.settings.partnerCalls === false ? 'OVERTHROW!  Run?' : 'OVERTHROW!') : 'Overthrow!', 1.6, yours ? '#7dff8a' : '#ffb347');
         g.crowdReact('close');
       }
       // The AI batters: more runs if the ball is well away and nobody is backing up.
-      if (!this.playerBatting && r.active && !r.closed) {
+      if (!yours && r.active && !r.closed) {
         const bold = 0.25 + 0.5 * (g.aiBatter.aggression || 0.4);
         this.ropeWatch = false;
         this.turnedBack = false;
         this.aiRunsLeft = planMoreRuns(L.estimateBack(t), r, bold, g.rng);
       }
     }
+  }
+
+  // Your partner's call (partner.js): is there a run in it? Told to go back, or to dive, when a throw is beating you home.
+  partnerCalls(t) {
+    const g = this.game;
+    if (g.settings.partnerCalls === false) return;
+    const c = this.partner.hear(t, this.logic, this.runs);
+    if (c === '') return;
+    const S = SAYS[c];
+    g.ui.prompt(S[0], S[2], S[1], CALLED);
+    if (S[3] && g.input.left) g.input.left.pulse(S[3], 60);
   }
 
   // ------------------------------------------------------------- per frame
@@ -654,8 +680,8 @@ export class FieldController {
       if (L.shy.hit) this.breakNow('batting', t);
       else L.shyMissed(w, t);
     }
-    // What the throws did this frame: the stumps hit, a throw got away (overthrows).
-    if (L.events.length) { const ev = L.events; L.events = []; for (const e of ev) this.onThrowEvent(e, t); }
+    // What happened out there this frame: the stumps hit, a throw that got away (overthrows), a stop, a misfield.
+    if (L.events.length) { const ev = L.events; L.events = []; for (const e of ev) this.onFieldEvent(e, t); }
 
     // ---- running ----
     if (r.active && !this.outcome) {
@@ -669,12 +695,11 @@ export class FieldController {
         if (this.aiRunsLeft > 0 && t >= this.goAt && !r.running && r.call()) this.aiRunsLeft--;
         const th = L.throw;
         if (th && r.running) {
-          // Will they make it? If clearly not (and still early in the run), turn back; near the line, dive.
-          const F = CONFIG.field;
-          const need = r.remaining * F.runNext;
-          if (!r.goingBack && r.remaining > 0.62 && t + need > th.tArrive + 0.1 && !this.turnedBack && g.rng() < 0.75) { r.turnBack(); this.turnedBack = true; this.aiRunsLeft = 0; }
-          // Touch and go at the end the throw is coming to: dive for it.
-          if (th.released && t + r.remaining * F.runNext > th.tArrive - 0.3) { r.diveEnd = th.end; r.dive(t); }
+          // Will they make it? If clearly not (and still early in the run), they turn back, or one time in four go through with it; touch and go at
+          // the end the throw is coming to: he dives.
+          const see = underThrow(r, t, th);
+          if (see === 'back' && !this.turnedBack) { this.turnedBack = true; if (g.rng() < 0.75) { r.turnBack(); this.aiRunsLeft = 0; } }
+          if (see === 'dive') { r.diveEnd = th.end; r.dive(t); }
         }
       }
     }
@@ -716,7 +741,13 @@ export class FieldController {
 
     // ---- outcomes ----
     if (!this.outcome) {
-      if (L.dropped && !this.droppedTold) { this.droppedTold = true; g.crowdReact(this.playerBatting ? 'close' : 'dropped'); }
+      if (L.dropped && !this.droppedTold) {
+        this.droppedTold = true; this.partner.look(t, LOOK);
+        g.crowdReact(this.playerBatting ? 'close' : 'dropped');
+        // (yours has been told: finishCatch)
+        if (!this.catch || this.catch.state !== 'done') { g.say('drop'); g.ui.prompt(this.playerBatting ? 'DROPPED!' : 'Dropped…', 1.4, this.playerBatting ? '#7dff8a' : '#ff9f43'); }
+      }
+      if (this.playerBatting && r.active) this.partnerCalls(t);
       if (L.outcome) {                                   // boundary or catch
         this.takeLogicOutcome();
       } else if (L.throwArrived) {
@@ -770,8 +801,8 @@ export class FieldController {
     if (hp) others.push(hp);                             // (nor into you)
     // (ready and crouched while the ball is on its way: not once the keeper has taken it or it has beaten him)
     const ready = this.delivering && !L.keeperHold && !L.keeperMissed;
-    const vc = this._viewCtx || (this._viewCtx = { t: 0, ball: null, delivering: false, cam: null, others: null });
-    vc.t = t; vc.ball = ballPos; vc.delivering = ready; vc.cam = g.input.headPose.p; vc.others = others;
+    const vc = this._viewCtx || (this._viewCtx = { t: 0, ball: null, live: false, delivering: false, cam: null, others: null });
+    vc.t = t; vc.ball = ballPos; vc.live = !L.dead && L.hitT != null; vc.delivering = ready; vc.cam = g.input.headPose.p; vc.others = others;
     g.fieldView.update(dt, states, vc);
     g.particles.pollDives(states, t);                    // (grass flecks where a fielder dives)
 
@@ -791,13 +822,13 @@ export class FieldController {
         const a = L.fielders[o.holder].action;
         // (between both hands only while they are together round it: half-way between two
         // hands still on their way in would be in the chest)
-        const both = a && (a.type === 'keep' || a.type === 'take' || a.type === 'catch') && t - a.t0 < 0.3 && g.fieldView.handsApart(o.holder) < 0.22;
+        const both = a && (a.type === 'keep' || a.type === 'take' || (a.type === 'catch' && !(a.lead > 0))) && t - a.t0 < 0.3 && g.fieldView.handsApart(o.holder) < 0.22;
         if (both) g.fieldView.glovesPos(o.holder, _w); else g.fieldView.ballHandPos(o.holder, _w);
       } else if (L.throw && t < L.throw.tStart) {
         const i = L.fielders.indexOf(L.throw.f);
         const a = L.throw.f.action;
-        const picked = !a || a.type !== 'pickup' || t - a.t0 > a.dur * 0.5;
-        if (picked) g.fieldView.handPos(i, _w); else _w.copy(o.pos).setY(0.04);
+        // (on its way until his hand is on it: pickup.js)
+        if (!a || a.type !== 'pickup' || t >= a.t0 + a.lag) g.fieldView.ballHandPos(i, _w); else ballOnItsWay(a, t - a.t0, _w);
       } else if (L.lob && L.lob.released && L.lobFrom) {
         // The ball tossed back: from his hand, the difference fading out along the lob.
         const lb = L.lob, i = L.fielders.indexOf(L.lobFrom);
@@ -814,7 +845,7 @@ export class FieldController {
         // ago), not from the logic's point in his chest: the difference fades out along the flight.
         const th = L.throw;
         if (th && th.released && t < th.tArrive) {
-          if (!th.handFrom) { th.handFrom = new THREE.Vector3(); g.fieldView.handPos(L.fielders.indexOf(th.f), th.handFrom); }
+          if (!th.handFrom) { th.handFrom = new THREE.Vector3(); g.fieldView.ballHandPos(L.fielders.indexOf(th.f), th.handFrom); }
           const k = 1 - clamp((t - th.tStart) / Math.max(1e-3, th.tArrive - th.tStart), 0, 1);
           _w.x += (th.handFrom.x - th.from.x) * k; _w.y += (th.handFrom.y - th.from.y) * k; _w.z += (th.handFrom.z - th.from.z) * k;
           // ... and arrives in the receiver's gloves wherever he has got to (not at a

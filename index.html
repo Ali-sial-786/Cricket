@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#0b1220">
   <title>Crease VR — cricket for Quest</title>
   <meta name="description" content="Original WebXR cricket game for Meta Quest: nets, bowling, run chases and matches.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
   <style>
     /* The same colour system as the in-game panels (src/ui/theme.js). System fonts only. */
     :root {
@@ -72,6 +75,10 @@
     #help p { margin: 0 0 6px; }
     body.help-hidden #help { display: none; }
     footer { margin-top: auto; font-size: 11.5px; color: var(--text3); }
+    /* Kept on the device, a newer version waiting; the Install button (src/keep.js). */
+    [hidden] { display: none !important; }
+    #kept { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -8px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--text3); }
+    #kept button { flex: none; }
     body.in-xr #overlay { display: none; }
     @media (max-width: 380px) { .controls { grid-template-columns: 1fr; } }
     @media (prefers-reduced-motion: reduce) { .progress i { animation: none; width: 100%; } .progress.determinate i { width: var(--p, 0%); } .progress.determinate i::after { animation: none; } }
@@ -105,8 +112,10 @@
       <button id="enter-vr" class="primary" disabled>Checking VR…</button>
       <button id="enter-mr" class="secondary" disabled>Checking MR…</button>
     </div>
+    <button id="install" class="ghost" type="button" hidden>Install the game on this device</button>
     <div class="progress" aria-hidden="true"><i></i></div>
     <div class="status"><span class="dot"></span><span id="status" role="status" aria-live="polite">Loading the stadium and players…</span></div>
+    <p id="kept" hidden><span></span><button id="renew" class="ghost" type="button" hidden>Load it now</button></p>
     <p class="note no-xr-note">No headset here. Open this page in the Meta Quest Browser to play in VR, or try the desktop debug mode below.</p>
     <h2>In the headset</h2>
     <ul class="controls">
@@ -147,6 +156,7 @@
       sync();
     })();
   </script>
+  <script type="module" src="./src/keep.js"></script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

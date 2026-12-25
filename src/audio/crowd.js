@@ -59,6 +59,7 @@ const REACT = {
   close: [['crowd_gasp_voiced', 0.65, 0, 'round'], ['crowd_gasp', 0.32, 0.08, 'L']],
   dropped: [['crowd_aww', 0.75, 0, 'ball'], ['crowd_groan', 0.4, 0.4, 'L']],
   skied: [['crowd_inhale', 0.5, 0, 'round'], ['crowd_whoa', 0.55, 0.25, 'ball']],
+  stop: [['crowd_applause', 0.4, 0.15, 'ball'], ['crowd_applause_short', 0.3, 0.45, 'R']],
   dot: [['crowd_applause_short', 0.22, 0, 'round', 0.35]],
   single: [['crowd_applause_short', 0.3, 0, 'round', 0.5]],
   milestone: [['crowd_ovation', 0.75, 0, 'round'], ['crowd_cheer', 0.45, 0.2, 'L'], ['applause_warm', 0.35, 0.5, 'wide']],

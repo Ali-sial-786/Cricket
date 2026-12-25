@@ -98,7 +98,7 @@ async function delivery(kind, x, y, left, f) {
   B.setMark(rel, kind, left); A.placeAtMark();
   let t = 100;
   for (let i = 0; i < 10; i++) { t += dt; B.update(dt, t); }
-  B.startRunup(t, rel, kind, left);
+  B.startRunup(t + dt * (1 - (A.next.dur / dt) % 1), rel, kind, left);       // (the release right on a frame, however long he has measured his run-up)
   while (t < A.run.tr + 4) { t += dt; const go = B.update(dt, t); A.h.update(); f(t - A.run.tr, B, go, rel); }
   return B;
 }
@@ -108,13 +108,14 @@ test('his delivery is the right-armer\'s in a mirror, joint for joint, with the 
   for (const [kind, x, y] of KINDS) {
     const what = `${kind} ${x > 0 ? 'over' : 'round'}`, R = [], v = new THREE.Vector3();
     const pose = (B) => { const p = {}; for (const n of rig.bones) p[n] = B.actor.h.worldPos(n, new THREE.Vector3()); if (B.holdingBall()) p.ball = B.handPos(new THREE.Vector3()); return p; };
-    await delivery(kind, x, y, false, (u, B) => R.push(pose(B)));
-    let i = 0, off = 0, ball = 0, gone = null, held = 0, side = 1, low = 0;
+    await delivery(kind, x, y, false, (u, B) => { R[Math.round(u * 72) + 999] = pose(B); });
+    let off = 0, ball = 0, gone = null, held = 0, side = 1, low = 0;
     await delivery(kind, x, y, true, (u, B, go, rel) => {
-      const p = pose(B), r = R[i++], A = B.actor;
-      // (from when the standing still at his mark has been faded out of him, till he turns to walk back)
-      if (u > -1.15 && u < 0.6) for (const n of rig.bones) off = Math.max(off, flip(v.copy(r[twin(n)])).distanceTo(p[n]));
-      if (p.ball && u > -1.15) { ball = Math.max(ball, flip(v.copy(r.ball)).distanceTo(p.ball)); if (B.grip === 1) held++; assert.equal(A.h.u.uGrip.value, -B.grip, 'the left hand is the one round it'); }
+      const p = pose(B), r = R[Math.round(u * 72) + 999], A = B.actor;
+      // (from the bound till his strides after the ball: the way in he goes from how he stands, left foot forward like anybody, so not on the same feet)
+      if (u > -0.42 && u < 0.33) for (const n of rig.bones) off = Math.max(off, flip(v.copy(r[twin(n)])).distanceTo(p[n]));
+      if (p.ball && u > -0.42) { ball = Math.max(ball, flip(v.copy(r.ball)).distanceTo(p.ball)); assert.equal(A.h.u.uGrip.value, -B.grip, 'the left hand is the one round it'); }
+      if (p.ball && u > -1.15 && B.grip === 1) held++;
       if (go) gone = Math.max(A.handPos(v).distanceTo(rel), p.handL.distanceTo(rel) - 0.12);
       side = Math.min(side, A.h.mesh.matrixWorld.determinant()); low = Math.min(low, A.h.lowest());
     });

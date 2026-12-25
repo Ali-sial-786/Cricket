@@ -3,6 +3,9 @@
 // (tests/bowlingHand.test.js) and the headless harness. Pure JS (no three.js).
 //
 // World frame: the bowler faces +Z (down the pitch to the batter), +Y up, +X to their left.
+import { RunUp } from '../src/game/runup.js';
+import { CONFIG } from '../src/config.js';
+
 const BETA = 62 * Math.PI / 180;                 // a rod's angle across a palm (gear.js GRIP_BETA)
 export const UPPER = 0.30, FORE = 0.265;         // m: shoulder to elbow, elbow to wrist
 const FIST = [0.075, 0.025];                     // m: the middle of a closed fist from the wrist, along the hand and out of the palm
@@ -97,4 +100,26 @@ export function bowlTrack({ hz = 72, run = 9, x = 0.3, z = -19.6, eye = 1.64, si
     out.push({ t: 100 + t, dt: 1 / hz, at: t, head: { p: obj(e), q: { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp } }, right: R.grip, left: F.grip, held: t < 0, truth: { R, L: F } });
   }
   return out;
+}
+// The same, run in as the game moves you (src/game/runup.js): with that kind's run-up, the button held all the way, the ball let
+// go `rel` s after you have come to a stop at the crease. Entries as above, and run: the run-up as it is then; at: s from
+// letting go; u: s from the stop. The hands are read before the run-up's step, as the game reads them (dz: that step).
+export function runTrack({ hz = 72, kind = 'fast', rel = 0, x = 0.75, z = -19.6, eye = 1.64, size = 1, stand = 0.8, to = 1.4, hold = () => true, walk = null } = {}) {
+  const R = new RunUp(CONFIG.bowling.runUp[kind]), S = [], copy = () => Object.assign(Object.create(RunUp.prototype), R);
+  let t = -stand, stop = null;
+  for (; stop === null || t < stop + Math.max(rel, 0) + to; t += 1 / hz) {
+    const was = R.dist;
+    if (stop !== null && t >= stop + rel || (stop === null && rel < 0 && R.state === 'committed' && R.timeTo && R.timeTo(0) <= -rel)) R.released();
+    if (t >= 0) R.update(1 / hz, hold(R));
+    if (R.state === 'crease' && stop === null) stop = t;
+    if (t > 12) break;
+    S.push({ t, run: copy(), was });
+  }
+  return S.map(({ t, run, was }) => {
+    const at0 = t - stop - rel, H = at(HEAD, at0, 'p'), L = at(HEAD, at0, 'look'), W = walk ? walk(t - stop) : 0;
+    const e = [x + H[0], eye + H[1], z + H[2] + W - run.dist], cy = Math.cos((L[0] + Math.PI) / 2), sy = Math.sin((L[0] + Math.PI) / 2), cp = Math.cos(L[1] / 2), sp = Math.sin(L[1] / 2);
+    const chest = add(e, [0, -0.25, -0.09]), A = arm('R', at0, chest, RIGHT, size), F = arm('L', at0, chest, LEFT, size);
+    run.bowled = at0 >= 0;
+    return { t: 100 + t, dt: 1 / hz, at: at0, u: t - stop, head: { p: obj(e), q: { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp } }, right: A.grip, left: F.grip, held: at0 < 0, run, dz: was - run.dist, truth: { R: A, L: F } };
+  });
 }

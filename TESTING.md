@@ -110,7 +110,13 @@ Use **Run Chase** on *Easy* first.
 
 ## 6. Running, run-outs, umpires (5 min)
 - [ ] Hit into a gap and press **X**. The floating prompt shows RUN / the runs so far. The batters stop after each run.
-      Press **X** again for a second. Try **left trigger** to turn back and **Y** to dive.
+      Press **X** again for a second. Try **Y** to turn back and hold the **left trigger** to dive.
+- [ ] Your partner calls: YES, NO or WAIT as soon as you have hit it, GO BACK or DIVE when a throw is beating you. Do as he
+      says for a few balls, then take on a run he does not fancy.
+  - **Report:** whether his call comes in time to be of use, and whether he is right often enough to be trusted.
+- [ ] Hit a few hard along the ground a metre or two to the side of a fielder. He should go full length for it: some he stops,
+      some he gets a hand to, some go past him.
+  - **Report:** whether the dive looks right from where you stand, and whether you see in time what has come of it.
   - **Report:** whether the prompts make it clear what to press, whether you can judge a run from where the
     fielders are, and whether run-outs feel fair (`field.pickupTime`, `field.throwSpeed`).
 - [ ] Watch the umpire at the bowler's end after a four, a six, a wide and a wicket.
@@ -270,6 +276,24 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
       whether a gold looks possible, and whether bronze is too easy.
 - [ ] On a computer, with the mouse: hold the button as the bat comes down for a shot in the air; a high backlift to a short ball
       for a pull, with the pointer to the off side for a cut; **S** for a sweep. Catch a skier. **Report:** what did not do as you meant.
+
+## 17. Feet, hands and the game on your device (10 min)
+- [ ] Field a few balls' worth of a match from the bowler's end and watch the men nearest you walk in, stop, turn and run. **Report:**
+      any foot that slides, any man who floats or jumps.
+- [ ] Watch a pick-up and a throw close to you (hit one softly to cover or mid-off). **Report:** whether his hand is on the ball.
+- [ ] Bowl an over and look down as you run in and let go; look at the replay of it too. **Report:** whether the legs feel like yours,
+      and whether they are ever in the way of your view.
+- [ ] Open the page once, wait for *Kept on this device*, switch the headset's wifi off and open it again. **Report:** whether it starts
+      and how long that takes. Then *Install*, if the button is there, and start it from its own tile.
+
+## 18. Bowlers who think, nets with a bowler, lessons (15 min)
+- [ ] Bat ten overs or more on medium or hard and keep missing one kind of ball (a leg-break, a bouncer). **Report:** whether you
+      get more of it, and whether *They think ... troubles you* on the new over's card is true.
+- [ ] Nets, *A bowler*: a leg-spinner, his googly every time. After a ball press **A** for the same one again. **Report:** whether you
+      can read it from the hand, and whether the ball again is the same.
+- [ ] Nets, *Lessons*: the straight drive, the cut and the sweep. **Report:** in *With the bat*, whether you could keep your bat on the
+      see-through one and whether the ball went where the lane is; your points on your own; whether three stars look possible.
+- [ ] While you watch the stroke played: whether you stand well there, and whether the words stay up long enough.
 
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.

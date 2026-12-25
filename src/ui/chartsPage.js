@@ -8,6 +8,7 @@ import { wagonShots } from '../game/scoring.js';
 import { TEAMS } from '../game/teams.js';
 import { TIMING, SPOT } from '../game/timing.js';
 import { progress, lots, ticks, PARTS, areas, LENGTHS, pitched, FULL, timing, adviceOf, STEP, HALF } from '../game/matchCharts.js';
+import { lookBack } from '../game/bowlerMind.js';
 
 const TAU = Math.PI * 2;
 // Yours and theirs, whatever the kits are: told apart by any eye on this ground (checked: contrast, and the common colour blindnesses).
@@ -162,12 +163,13 @@ function shotsTab({ S, body, custom, area, at, foot }) {
 const where = (i) => ({ straight: 'straight past the bowler', behind: 'fine behind the batter', 'third man': 'to third man', 'fine leg': 'to fine leg' }[PARTS[i]] || `through ${PARTS[i]}`);
 const title = (c, b, d, t, right) => {
   c.fillStyle = d.col; rr(c, b.x + 18, b.y + 16, 8, 26, 4); c.fill();
-  say(c, t, b.x + 38, b.y + 30, 27, '#ffffff', { weight: 800, maxW: b.w * 0.55 }); if (right) say(c, right, b.x + b.w - 18, b.y + 31, 23, C.text2, { align: 'right', maxW: b.w * 0.42 });
+  say(c, t, b.x + 38, b.y + 30, 27, '#ffffff', { weight: 800, maxW: b.w * 0.55 }); if (right) say(c, right, b.x + b.w - 18, b.y + 31, 23, C.text2, { align: 'right', maxW: b.w * (b.w > 600 ? 0.62 : 0.42) });
 };
-// What the colours are, in a row in the middle of r ({ x, w }): [colour (null: a ring), its words].
+// What the colours are, in a row in the middle of r ({ x, w }; w 0: from x on): [colour (null: a ring), its words]. Returns how long it is.
 function key(c, r, y, L) {
-  c.font = font(600, 22); const ws = L.map(([, t]) => c.measureText(t).width + 26), all = ws.reduce((n, w) => n + w, 0) + (L.length - 1) * 24; let x = r.x + (r.w - all) / 2;
+  c.font = font(600, 22); const ws = L.map(([, t]) => c.measureText(t).width + 26), all = ws.reduce((n, w) => n + w, 0) + (L.length - 1) * 24; let x = r.x + (r.w ? (r.w - all) / 2 : 0);
   L.forEach(([col, t], i) => { if (col) dot(c, x + 8, y, 7.5, col, null); else { c.beginPath(); c.arc(x + 8, y, 6, 0, TAU); c.strokeStyle = C.text3; c.lineWidth = 3; c.stroke(); } say(c, t, x + 24, y + 1, 22, C.text2); x += ws[i] + 24; });
+  return all;
 }
 
 // ---------------------------------------------------------------- where the balls pitched
@@ -175,6 +177,9 @@ function key(c, r, y, L) {
 const ACROSS = 72;                            // px a metre
 function pitchTab({ S, body, custom, area, at, foot }) {
   const boxes = halves(S, body), one = S.length < 2, D = S.map((s) => ({ ...s, p: pitched(s.inn.log) }));
+  // (what their bowlers made of you: bowlerMind.js)
+  const you = D.find((d) => d.you), B = you ? lookBack(you.inn.log) : null;
+  const planned = B && B.plans ? `Set up ${B.plans === 1 ? 'once' : `${B.plans} times`}, ${!B.won ? 'never beaten' : B.won === B.plans && B.won > 1 ? 'beaten each time' : `beaten ${B.won === 1 ? 'once' : `${B.won} times`}`}` : '';
   D.forEach((d, k) => {
     const b = boxes[k], up = d.you ? -1 : 1, sx = (d.you ? 1 : -1) * (d.left ? -1 : 1), k2 = one ? 1.35 : 1;
     const top = b.y + 56, bot = b.y + b.h - 12, along = (bot - top) / 14.7, y0 = d.you ? bot - 1.15 * along : top + 1.15 * along, half = 1.525 * ACROSS * k2, cx = b.x + 16 + half;
@@ -184,7 +189,7 @@ function pitchTab({ S, body, custom, area, at, foot }) {
     LENGTHS.forEach((_, i) => { if (d.p.by[i].balls) { const r = band(i); area(`ln-${k}-${i}`, { x: b.x + 10, y: r.y, w: b.w - 20, h: r.h }); } });
     custom((c) => {
       box(c, b);
-      title(c, b, d, d.you ? (one ? 'They bowled to you' : 'They bowled') : 'You bowled', d.p.fastest ? `fastest ${d.p.fastest} km/h` : '');
+      title(c, b, d, d.you ? (one ? 'They bowled to you' : 'They bowled') : 'You bowled', [one && planned, d.p.fastest && `fastest ${d.p.fastest} km/h`].filter(Boolean).join('   ·   '));
       const id = at(), lit = id.startsWith(`ln-${k}-`) ? Number(id.split('-')[2]) : -1;
       // the pitch: its lengths, the creases, the line of the stumps
       c.save(); rr(c, cx - half, top, 2 * half, bot - top, 8); c.clip();
@@ -221,7 +226,15 @@ function pitchTab({ S, body, custom, area, at, foot }) {
     }
     return null;
   });
-  custom((c) => { if (!at()) key(c, body, body.y + body.h + 27, [[OF.wicket, 'wicket'], [OF.four, 'four'], [OF.six, 'six'], [OF.runs, '1-3 runs'], [null, 'none']]); });
+  // What the colours are; and what gave you the most trouble, if anything did.
+  const word = B && B.weak ? `Struggled with ${B.weak}` : one ? '' : planned;
+  custom((c) => {
+    if (at()) return;
+    const L = [[OF.wicket, 'wicket'], [OF.four, 'four'], [OF.six, 'six'], [OF.runs, '1-3 runs'], [null, 'none']], y = body.y + body.h + 27;
+    if (!word) { key(c, body, y, L); return; }
+    const w = key(c, { x: body.x + 6, w: 0 }, y, L);
+    say(c, word, body.x + body.w - 6, y + 1, 22, C.text, { align: 'right', maxW: body.w - w - 30 });
+  });
 }
 
 // ---------------------------------------------------------------- how you timed them

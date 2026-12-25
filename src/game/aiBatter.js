@@ -439,6 +439,20 @@ export class AIBatter {
     return plan;
   }
 
+  // A lesson (lessons.js): this stroke and no other, played as it is taught -- the ball read right, the bat put on it, no dice.
+  // shot: { type, ang, loft, pow }. The plan, or null when that stroke cannot reach this ball.
+  show(state, t0, shot) {
+    if (this.tReady == null || this.tReady > t0 - 0.1) this.tReady = t0 - 0.1;
+    const info = this._true = analyzeDelivery(state, 1, this.cfg), T = templateOf(shot), c = crossingAtZ(info.pred, T.zc);
+    if (!c || !canReach(c.x, c.y, shot.type, 0)) return null;
+    const plan = { shot: { ...shot }, info, t0, tCommit: t0 + this.cfg.ai.reactionTime, adv: 0, tBack: Infinity, tPass: t0 + (info.tb || 0.5), pre: null, away: 0, seen: null, ex: { kind: null, dx: 0, dy: 0, dt: 0 } };
+    const C = new Vec3(c.x, c.y, c.z);
+    this.buildSwing(plan, T, plan.shot, C, t0 + c.t, C.clone());
+    this.plan = plan;
+    this.seen(info.pred, t0);
+    return plan;
+  }
+
   // How hard a ball is to play (about 0.5 for a slow half-volley .. 1.5 for a quick yorker or one
   // that moves late): its pace, the movement he did not pick (m at the stumps), the length (a
   // good length is hardest to get forward or back to; a yorker hardest of all) and the line

@@ -328,7 +328,7 @@ export function prewarm() {
 
 // How many takes the ball just finished gets (0: no replay), Settings -> Replays and what this over has had
 // already (`over`: { fours, close }, a fresh object each over; updated here). Highlights: a wicket, a six, a
-// dropped catch, a run-out / stumping / direct-hit decision, a blow on the body, the last ball: the whole replay; a four: the
+// dropped catch, a run-out / stumping / direct-hit decision, a blow on the body, a stop at full stretch, the last ball: the whole replay; a four: the
 // whole replay for the first DIRECTOR.freq.foursFull of the over, take 1 for the rest; any other close call
 // (an appeal turned down, an edge, a beaten bat, a bouncer, a stop, a lofted shot down safe, a misfield):
 // take 1, DIRECTOR.freq.closePerOver of them an over. An appeal that went up for a decision (the umpire's
@@ -339,7 +339,7 @@ export function replayTakes(mode, story, tier, review, over) {
   if (mode === 'off') return 0;
   const F = DIRECTOR.freq, every = mode === 'every';
   if (tier === 'routine') return every ? 1 : 0;
-  if (tier === 'wicket' || story === 'six' || story === 'dropped' || story === 'runout' || story === 'stumped' || story === 'direct' || story === 'struck' || story === 'last') return 2;
+  if (tier === 'wicket' || story === 'six' || story === 'dropped' || story === 'runout' || story === 'stumped' || story === 'direct' || story === 'struck' || story === 'dive' || story === 'last') return 2;
   if (story === 'four') { over.fours = (over.fours || 0) + 1; return over.fours <= F.foursFull ? 2 : 1; }
   if (review) return 2;
   over.close = (over.close || 0) + 1;

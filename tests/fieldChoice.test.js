@@ -4,9 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bowlAt } from './aiBalance.js';
 
-const N = 3000;
+// (two seeds: on one the men up are worth anywhere from 0.99 to 1.15 times the runs of the standard field)
+const SEEDS = [23, 24], N = 3000 * SEEDS.length;
 function off(key) {
-  const c = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed: 23, aggression: 0.62, set: { key, powerplay: false } });
+  const c = {}; for (const seed of SEEDS) { const x = bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N / SEEDS.length, seed, aggression: 0.62, set: { key, powerplay: false } }); for (const k in x) if (typeof x[k] === 'number') c[k] = (c[k] || 0) + x[k]; }
   const runs = c.r1 + 2 * c.r2 + 3 * c.r3 + 4 * c.r4 + 6 * c.r6, out = c.bowled + c.lbw + c.caught + c.stumped;
   return { over: 6 * runs / N, every: N / out, fours: c.r4 / N };
 }

@@ -57,8 +57,9 @@ export class SwingRecord {
   }
 
   // t: the game's clock (the ball's); rt: the real one (your hands'); pose { p, q }: the bat; ball { x, y, z } or null once it
-  // is hit or dead; head { x, z }: what your bat's speed is measured against (walking down the pitch is no swing).
-  add(t, rt, pose, ball, head = null) {
+  // is hit or dead; head { x, z }: what your bat's speed is measured against (walking down the pitch is no swing); vel { x, y, z }
+  // m/s: how fast the middle of it is swung, where that is known better than from where it is seen (a monitor: input.js swingVel).
+  add(t, rt, pose, ball, head = null, vel = null) {
     let i = this.n;
     const last = i ? this.s[i - 1] : null;
     if (last && (t < last.t || rt <= last.rt)) return;
@@ -74,7 +75,7 @@ export class SwingRecord {
     e.v = e.into = 0;
     if (i > 0) {
       const a = this.s[i - 1], dt = Math.max(1e-4, rt - a.rt);
-      _v.x = (e.mx - a.mx) / dt; _v.y = (e.my - a.my) / dt; _v.z = (e.mz - a.mz) / dt;
+      if (vel) { _v.x = vel.x; _v.y = vel.y; _v.z = vel.z; } else { _v.x = (e.mx - a.mx) / dt; _v.y = (e.my - a.my) / dt; _v.z = (e.mz - a.mz) / dt; }
       e.v = hypot3(_v.x, _v.y, _v.z); e.into = intoSpeed(_v);
     }
   }
@@ -106,10 +107,11 @@ export class SwingRecord {
     return { i0, i1, top, v: S[top].into };
   }
 
-  // The ball was met at game time t; local: where on the bat (its own frame).
-  met(t, local) {
+  // The ball was met at game time t; local: where on the bat (its own frame); half: half the width of the bat that hit it (wider
+  // than the one you see at easy and medium: what flew out of the middle of that one is no edge).
+  met(t, local, half = this.blade.half) {
     const rc = this.real(t), W = this.swing(rc), B = this.blade;
-    const across = clamp(local.x / B.half, -1.2, 1.2), along = local.y - B.sweetY;
+    const across = clamp(local.x / half, -1.2, 1.2), along = local.y - B.sweetY;
     const r = { hit: true, across, along, spot: spotOf(across, along), when: 'push', late: 0, share: 1, v: W ? W.v : 0 };
     if (!W) return r;
     // (the speed at the ball: between two frames)

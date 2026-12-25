@@ -10,6 +10,7 @@ import { PITCH } from '../physics/pitch.js';
 import { buildEnvironment } from '../render/env.js';
 import { buildBatMesh, addBatMark, BallView, StumpsView, MachineView, PitchMark, buildRingMarker } from '../render/objects.js';
 import { ChallengeMarks } from '../render/challengeMarks.js';
+import { GhostBat } from '../render/ghostBat.js';
 import { toV3, toQ } from '../render/util.js';
 import { InputManager } from '../xr/input.js';
 import { UI } from '../ui/ui.js';
@@ -17,9 +18,10 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
+import { ballsOf, ballOf, NET_PACE, FROM } from './netBowler.js';
 import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
-import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
+import { buildHelmetGrille, PlayerBowlerActor, NearCull, MOUSE, SELF } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
 import { Replay, tailFor } from './replay.js';
 import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
@@ -76,7 +78,7 @@ export class Game {
     this.dom = dom;
     this.rng = makeRng((Date.now() & 0xffff) + 1);
     this.rehearsing = false;               // played out of sight while the page loads (dressRehearsal.js)
-    this.version = '0.1.0';
+    this.version = '1.7.0';
     this.xrManager = null;
 
     this.settings = loadSettings();
@@ -114,6 +116,7 @@ export class Game {
     this.aimMarker.visible = false;
     scene.add(this.aimMarker);
     this.marks = new ChallengeMarks(scene);              // a challenge's gate out in the field, or its mat on the pitch
+    this.ghostBat = new GhostBat(scene);                 // the bat that shows you the way in a batting lesson (lessonPlay.js)
     this.batterView = new BatterView(scene, this.aiBatter);
     this.figures = { bowler: new BowlerView(scene) };
     this.fieldView = new FieldView(scene, FIELD);
@@ -204,6 +207,7 @@ export class Game {
     this.session = null;
     this.lastMode = 'nets';
     this.challengePick = null;       // the challenge played last (challenges.js)
+    this.lessonPick = null;          // the batting lesson taken last: { id, again } (lessons.js)
     this.paused = false;
     this.state = 'menu';             // 'menu' | 'safety' | 'calibrate' | 'play' | 'mrplace'
     this.end = 'batting';
@@ -703,7 +707,7 @@ export class Game {
     const views = this.end === 'bowling'
       ? [BOWL_EYES, [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
       : [[[0.7, 3.3, 7.2], [0.0, 0.9, -12]], [[-0.42, 1.62, -0.85], [0.25, 1.35, -19]], [[6.5, 1.6, -1.6], [-0.2, 0.9, -1.4]], [[0.4, 2.6, -24], [0, 0.8, -2]], [[0, 55, -10], [0, 0, -10.01]]];
-    const i = this.desktopView % views.length, v = views[i];
+    const i = this.desktopView % views.length, v = i === 0 && this.end === 'batting' && this.session && this.session.closer ? CLOSER : views[i];
     // Bowling: your eyes (0) and behind you (3) come with you on the run-up. Batting: your eyes (1), deskEyes.
     const oz = this.end === 'bowling' && (i === 0 || i === 3) ? this.rigOffset.z : 0;
     c.position.set(v[0][0], v[0][1], v[0][2] + oz);
@@ -1107,7 +1111,7 @@ export class Game {
       this.updateViews(sdt, paused);
       this.ballView.faceTrail(this.eye.p, paused ? 0 : sdt);
       this.umpires.update(paused ? 0 : realDt, this.clock);
-      if (this.session && this.state === 'play' && !paused) this.recordForReplay();
+      if (this.session && this.state === 'play' && !paused && !this.session.watching) this.recordForReplay();
       this.replay.placeOverlays(this.eye, realDt);
     }
     this.ceremony.update(realDt);            // (after the eye: its cards and the coin; the beats on real time)
@@ -1120,7 +1124,7 @@ export class Game {
     try { this.audio.update(realDt); } catch (err) { console.warn('audio', err); }   // the listener in your head, the crowd, what has no event of its own
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
-    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || (this.session.kind === 'catching' && !this.session.challenge)));
+    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'lesson' || (this.session.kind === 'catching' && !this.session.challenge)));
     this.env.crowd.userData.dress?.();                             // (two new sides: their supporters' colours, a sector a frame)
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
     if (this.env.night) this.nightCrowd(nets);
@@ -1168,7 +1172,7 @@ export class Game {
       if (b.active && (b.batted || ses.byes)) {
         ball = this.ballView.mesh.position;
         const first = ses.hit && ses.hit.pred && ses.hit.pred.bounces && ses.hit.pred.bounces[0];
-        if (first && b.bouncesSinceBat === 0 && !b.crossedBoundary) landing = first.pos;
+        if (first && first.t > IN_THE_AIR && b.bouncesSinceBat === 0 && !b.crossedBoundary) landing = first.pos;      // (not of one hit into the ground)
       } else if (this.ballOverride && ses.state === 'live') ball = this.ballView.mesh.position;   // in a fielder's hand / being thrown
     }
     this.ballFinder.update(dt, this.eye, ball, landing);
@@ -1198,7 +1202,7 @@ export class Game {
     // The ball's replay, if what happened earns one (Settings -> Replays), after the result (and any review's verdict) is up.
     // (thought about in the frame after it: the result has enough to do in its own)
     this.settledN = st === 'settle' ? (this.settledN || 0) + 1 : 0;
-    if (this.settledN === 2) R.schedule(t);
+    if (this.settledN === 2 && ses.kind !== 'lesson') R.schedule(t);       // (a lesson goes straight on)
   }
 
   afterXRSettled() {
@@ -1252,7 +1256,7 @@ export class Game {
     const batting = this.session ? !this.session.isBowling : this.state === 'calibrate' || this.state === 'menu';
     const show = batting && R.connected && !(this.state === 'calibrate' && this.calib.step === 'capture' && this.input.xr && !this.calibration);
     this.batMesh.visible = show && !this.viewOverride && !(this.ui.menuOpen && this.input.xr && this.state !== 'calibrate' && !this.session);
-    this.playerBat.enabled = batting && !!this.session && !paused && R.connected && R.tracked;
+    this.playerBat.enabled = batting && !!this.session && !paused && R.connected && R.tracked && !this.session.watching;      // (watching: a lesson's batter has the ball)
     if (!R.connected || !R.tracked) { this.snapBat = true; return; }
     this.poseBatMesh();
     if (paused) return;
@@ -1407,8 +1411,9 @@ export class Game {
     // drawn when you are not looking out through its eyes.
     const behind = this.viewMode() === 'behind';
     const replaying = !!(this.replay && this.replay.active);
-    const batting = !!(this.session && !this.session.isBowling && this.end === 'batting');
-    const deskThird = !this.input.xr && (this.desktopView % 5) !== 1 && !(this.session && this.session.isBowling) && this.end === 'batting';
+    const watching = !!(this.session && this.session.watching);       // (somebody else is at the crease: a lesson's batter)
+    const batting = !!(this.session && !this.session.isBowling && this.end === 'batting') && !watching;
+    const deskThird = !this.input.xr && (this.desktopView % 5) !== 1 && !(this.session && this.session.isBowling) && this.end === 'batting' && !watching;
     // A runner in your kit has taken over: your (solid) figure fades out as he fades in beside it.
     const cover = this.batterView.runnerOnly && this.batterView.shown ? (this.batterView.actor.h.fade ?? 1) : 0;
     const runnerOut = cover > 0.5;
@@ -1452,7 +1457,10 @@ export class Game {
       const bowling = !!(this.session && this.session.isBowling);
       if (bowling) {
         const R = this.input.right, L = this.input.left;
-        this.playerBowler.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected && R.seen ? R.gripPose : null, L.connected && L.seen && this.input.xr ? L.gripPose : null, lookBall, this.input.xr, this.session.handShift || 0);
+        const B = this.playerBowler, S = this.session, K = S.bowler;       // (K: none in catching practice)
+        B.run = K ? S.run : null; B.kind = K ? K.key : 'fast'; B.has = S.holding ? MOUSE : S.autoRun ? SELF : null;
+        B.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected && R.seen ? R.gripPose : null, L.connected && L.seen && this.input.xr ? L.gripPose : null, lookBall, this.input.xr, S.handShift || 0);
+        if (!this.input.xr) B.carry(this.ballView.mesh);
       }
       // Bowling through your own eyes: the same body, so you can see your feet against the crease
       // as you land, and your hand round the ball (that arm alone, with your own body switched off).
@@ -1583,7 +1591,9 @@ const _off = new Quat(), _tilt = new Quat(), _xAxis = new Vec3(1, 0, 0);
 const _batPose = new Pose();
 const _swRef = { x: 0, y: 0, z: 0 }, _lin = new Vec3();
 const BAT_ABOVE_TURF = 0.01;       // m: the lowest corner of your bat's toe is kept this far up while the view is dropped
+const IN_THE_AIR = 0.45;           // s a hit ball has to stay up for a ring where it comes down
 const DESK_FOV = 70;               // the monitor's camera (main.js)
+const CLOSER = [[0.62, 2.3, 3.1], [0.08, 0.72, -12]];      // from behind, in a batting lesson: near enough to see the bat that shows the way (lessonPlay.js)
 const BOWL_EYES = [[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]];      // ... bowling, camera 0: over your own shoulder, down the pitch
 const DESK_DROP = [0.42, 2];       // the monitor's own-eyes camera while the sweep key is held: m lower, m lower where it looks (18 m off)
 const HANDS_IN = 0.4;              // s the view comes back in over when the hand you play with changes
@@ -1626,6 +1636,7 @@ function makeActions(game) {
     again: () => { g.sfx.init(); g.startSession(g.lastMode, { intro: true }); },                      // (the same two sides)
     resume: (slot = 'game') => { g.sfx.init(); if (!g.resumeGame(slot)) g.ui.refresh(); },            // (a game left half-way)
     challenge: (id) => { g.sfx.init(); if (g.session) g.leaveGame(); g.challengePick = id; g.pickSides('challenge'); g.startSession('challenge', { intro: true }); },     // (challenges.js)
+    lesson: (id, again = false) => { g.sfx.init(); if (g.session) g.leaveGame(); g.lessonPick = { id, again }; g.startSession('lesson', { intro: true }); },      // (a batting lesson; again: you have watched it: lessons.js)
     page: (name) => { g.actions.quit(); g.ui.go(name); },                                              // (out of the game, to a page of the menu)
     // The teams page: your side, the one you meet ('next': each of the others in turn).
     team: (id) => { const s = g.settings; s.team = id; if (s.rival === id) s.rival = 'next'; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },
@@ -1683,6 +1694,12 @@ function makeActions(game) {
       persist();
     },
     machineRelease: () => { const m = g.settings.machine; m.release = m.release === 'over' ? 'around' : 'over'; g.machine.setRelease(m.release); persist(); },
+    // The nets' own bowler (netBowler.js): who, what he bowls, how quick, from which side; and in, with him or the machine.
+    netsWho: (by) => { g.settings.nets.by = by; persist(); },
+    netsBall: (by, dir) => { const n = g.settings.nets, list = ballsOf(by), i = list.indexOf(ballOf({ ...n, by })); n.by = by; n.ball = list[(i + dir + list.length) % list.length]; persist(); },
+    netsPace: (d) => { const n = g.settings.nets; n.pace = clamp(Math.round((n.pace + d) * 100) / 100, NET_PACE.least, NET_PACE.most); persist(); },
+    netsFrom: (dir) => { const n = g.settings.nets; n.from = FROM[(FROM.indexOf(n.from) + dir + FROM.length) % FROM.length]; persist(); },
+    nets: (by) => { g.settings.nets.by = by; g.saveSettings(); g.actions.play('nets'); },
     soundCycle: () => {
       const s = g.settings;
       if (s.sound && s.commentary) s.commentary = false;

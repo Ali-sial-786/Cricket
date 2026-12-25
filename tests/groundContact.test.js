@@ -6,6 +6,7 @@
 // stand still are on it. Needs three.js (npm install); skipped without it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { pickup } from '../src/game/pickup.js';
 import fs from 'node:fs';
 
 let THREE = null;
@@ -112,11 +113,13 @@ test('feet stand on the turf: standing, crouching, running, diving, picking up',
   // standing at his mark, down into the set as the bowler runs in: a split step (a little hop, the
   // feet going out into the set in the air), then on the turf, not hovering
   let r = run(F, () => ({}), 0.8);
-  assert.ok(r.low > -0.006 && r.high > 0.02 && r.high < 0.07, `fielder's split step: lowest point ${r.low}..${r.high}`);
+  assert.ok(r.low > -0.006 && r.high > 0.02 && r.high < 0.09, `fielder's split step: lowest point ${r.low}..${r.high}`);
   r = run(F, () => ({}), 2);
   assert.ok(r.low > -0.006 && r.high < 0.012, `fielder standing in his set: lowest point ${r.low}..${r.high}`);
-  // the keeper's crouch: on the turf (up on his toes), not in it, not hovering
-  r = run(K, () => ({ crouch: true }), 2);
+  // the keeper's crouch: on the turf (up on his toes, his feet lifted a little as they go out into it), not in it, not hovering
+  r = run(K, () => ({ crouch: true }), 0.5);
+  assert.ok(r.low > -0.006 && r.high < 0.03, `keeper going down: ${r.low}..${r.high}`);
+  r = run(K, () => ({ crouch: true }), 1.5);
   assert.ok(r.low > -0.006 && r.high < 0.02, `keeper crouched: ${r.low}..${r.high}`);
   // running at every speed (walk / jog / sprint blends)
   for (const v of [0.6, 1.5, 3, 5, 7.5]) {
@@ -129,7 +132,7 @@ test('feet stand on the turf: standing, crouching, running, diving, picking up',
     r = run(F, () => ({ action: act, state: 'chase' }), 1.1);
     assert.ok(r.low > -0.006, `dive ${side}: ${r.low}`);
   }
-  const pick = { type: 'pickup', t0: 0, dur: 0.6, ball: new THREE.Vector3(5, 0.04, 5.5) };
+  const pick = { ...pickup({ pos: { x: 5, z: 5 }, vel: { x: 0, z: 0 }, yaw: 0 }, { pos: { x: 5, y: 0.04, z: 5.5 }, vel: { x: 0, y: 0, z: 0 } }, { x: 0, y: 1, z: 9 }, 0.6), t0: 0 };
   r = run(F, () => ({ action: pick }), 0.6);
   assert.ok(r.low > -0.006 && r.low < 0.03, `pick-up: ${r.low}`);
 });

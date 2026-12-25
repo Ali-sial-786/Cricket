@@ -230,10 +230,10 @@ function refineWalk(h, cyc, w) {
 // Move the hips so that a pose's contact point (its lowest point, if it is
 // near the ground; see floorCorrection) is on the turf. Root-relative: the
 // root may still carry last frame's position.
-export function settle(h) {
+export function settle(h, only = null) {
   if (!h.lowest) return 0;
   const sc = h.root.scale.y;
-  const d = floorCorrection((h.lowest() - h.root.position.y) / sc);
+  const d = floorCorrection((h.lowest(only) - h.root.position.y) / sc);
   h.bones.hips.position.y += d;
   return d;
 }

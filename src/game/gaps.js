@@ -12,12 +12,13 @@
 import { CONFIG } from '../config.js';
 import { PITCH, groundDistance } from '../physics/pitch.js';
 import { isOut } from './fields.js';
+import { sprintTime } from './sprint.js';
 
 const FROM = { x: 0.05, z: -1.8 };       // where he meets it
 const STEP = 4 * Math.PI / 180, N = 90;  // the directions kept
 const DT = 0.12;
-// A ball along the turf, its first bounces and all: it slows by this much a second (m/s2), the quicker the more.
-const slowing = (v) => 3.6 + 0.125 * Math.max(0, v - 9);
+// A ball along the turf: this much of its pace gone with its first bounces, then slowing by this much a second (m/s2), the quicker the more.
+const BITE = 0.04, slowing = (v) => Math.max(3.6, 0.3 * v);
 const PULL_UP = 0.55, LET_GO = 0.3;      // s more to pick up a ball that has stopped, and to get the throw away
 const YOURS = { z: -12.5, x: 4 };        // a ball that dies past here and this near the middle is the bowler's (Fielding.update)
 
@@ -51,18 +52,19 @@ export class FieldRead {
 
   // (s for a man to be at a ball `d` m away)
   reachTime(m, d) {
-    const F = this.cfg.field, s = Math.max(0, d - F.reach), v = F.fielderSpeed, a = F.fielderAccel, up = v * v / (2 * a);
-    return (m.near ? F.keeperReaction : F.fielderReaction) + (s < up ? Math.sqrt(2 * s / a) : v / a + (s - up) / v);
+    const F = this.cfg.field;
+    return (m.near ? F.keeperReaction : F.fielderReaction) + sprintTime(Math.max(0, d - F.reach), F);
   }
   work(dir, v) {
-    const F = this.cfg.field, sx = Math.sin(dir), cz = -Math.cos(dir), a = slowing(v), T = v / a;
-    let t = 0, x = FROM.x, z = FROM.z, met = null;
+    const F = this.cfg.field, sx = Math.sin(dir), cz = -Math.cos(dir);
+    let t = 0, s = 0, u = v * (1 - BITE), x = FROM.x, z = FROM.z, met = null;
     // while it rolls: the first man who can be there as it comes by
-    for (t = DT; t <= T && !met; t += DT) {
-      const s = v * t - a * t * t / 2;
+    while (u > 0.01) {
+      const a = slowing(u), h = Math.min(DT, u / a);
+      t += h; s += (u - a * h / 2) * h; u -= a * h;
       x = FROM.x + sx * s; z = FROM.z + cz * s;
       if (groundDistance(x, z) > F.boundaryRadius) return 4;
-      if (z < YOURS.z && Math.abs(x) < YOURS.x && v - a * t < 2.5) return 0;
+      if (z < YOURS.z && Math.abs(x) < YOURS.x && u < 2.5) return 0;
       for (const m of this.men) {
         if (m.stumps && this.up && z < -1.5) continue;        // (up at the stumps: what is pushed out in front is not theirs)
         if (this.reachTime(m, Math.hypot(x - m.x, z - m.z)) <= t) { met = m; break; }
@@ -77,7 +79,7 @@ export class FieldRead {
       there += PULL_UP + LET_GO;
     }
     const back = there + F.pickupTime + Math.min(Math.hypot(x, z), Math.hypot(x, z - PITCH.bowlingStumpsZ)) / F.throwSpeed;
-    const run = (n) => Math.min(1, Math.max(0, (back - (3.75 + F.runFirst - 3.4 + n * F.runNext)) / 0.7));
+    const run = (n) => Math.min(1, Math.max(0, (back - (0.35 + F.runFirst + n * F.runNext)) / 0.7));
     return run(0) + run(1);
   }
 

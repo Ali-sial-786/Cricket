@@ -139,7 +139,7 @@ export class Replay {
     if (L.overthrow && m.overthrow == null) m.overthrow = t;
     if (m.diveT == null && m.hit != null) {
       const F = L.fielders;
-      for (let i = 0; i < F.length; i++) { const a = F[i].action; if (a && a.dive && a.success && a.t0 > m.hit) { m.diveT = a.t0; break; } }
+      for (let i = 0; i < F.length; i++) { const a = F[i].action; if (a && a.dive && a.held && a.t0 > m.hit) { m.diveT = a.t0 + a.lead; break; } }
     }
   }
 

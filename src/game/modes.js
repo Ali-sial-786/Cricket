@@ -11,6 +11,7 @@ import { SQUADS } from './squad.js';
 import { packGame } from './matchSave.js';
 import { TEAMS } from './teams.js';
 import { AIBowler, BOWLER_TYPES, spinName } from './aiBowler.js';
+import { NetBowler, netsOf } from './netBowler.js';
 import { FieldController } from './fieldController.js';
 import { ceremonyMode, holdSession, playerOfMatch } from './ceremony.js';
 import { CatchPractice } from './catchPractice.js';
@@ -19,6 +20,8 @@ import { pitchOf, timeOf } from './cup.js';
 import { GAME_TIMES, timeFor, lightAt, timeLine, airLine, batFirst } from './timeOfDay.js';
 import { CHALLENGES, MEDALS, Challenge, bestOf } from './challenges.js';
 import { finished } from './challengePlay.js';
+import { LESSONS, LESSON_ORDER, STARS, Lesson, lessonBest } from './lessons.js';
+import { LessonSession, lessonOver } from './lessonPlay.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
 const PART_TIMER = 3;                 // the place in the eleven of a batter who bowls a bit (theirAttack)
@@ -27,7 +30,7 @@ const homeCard = () => new Scorecard(HOME.batters, { team: HOME.name });
 const awayCard = () => new Scorecard(AWAY.batters, { team: AWAY.name });
 const fieldForBowling = (game) => new FieldController(game, { bowlerFields: false, playerBatting: false });
 // The sessions' classes (a test plays the flow with stand-ins).
-export const SESSIONS = { Batting: BattingSession, Bowling: BowlingSession };
+export const SESSIONS = { Batting: BattingSession, Bowling: BowlingSession, Lesson: LessonSession };
 const bat = (game, o) => holdSession(game, new SESSIONS.Batting(game, o));
 const bowl = (game, o) => holdSession(game, new SESSIONS.Bowling(game, o));
 
@@ -115,13 +118,22 @@ export function createSession(game, kind) {
     case 'challenge':       // a set task with a medal (challenges.js): the one picked on its page
       return challengeSession(game, game.challengePick);
 
+    case 'lesson':          // a batting lesson (lessons.js): the one picked on its page
+      return lessonSession(game, game.lessonPick);
+
     case 'catching':        // Catching practice (catchPractice.js): the drill picked on its menu page
       return new CatchPractice(game, { drill: game.catchDrill || 'mixed' });
 
     case 'nets':
     default:
-      return on(netsPitch(game), bat(game, { kind: 'nets', title: 'Nets · Batting' }), netsTime(game));
+      return on(netsPitch(game), bat(game, { kind: 'nets', title: 'Nets · Batting', ...netsBowler(game) }), netsTime(game));
   }
+}
+
+// Who bowls in the nets: the machine, or the bowler picked on their page (netBowler.js).
+function netsBowler(game) {
+  const s = game.settings, n = netsOf(s.nets);
+  return n.by === 'machine' ? {} : { bowler: 'ai', aiBowler: new NetBowler(n, { difficulty: s.difficulty, rng: game.rng, rival: AWAY.team, own: HOME.team }) };
 }
 
 // A run chase. saved: one left half-way (matchSave.js unpackGame).
@@ -132,7 +144,7 @@ function chaseSession(game, saved = null) {
   const inn = saved ? saved.inn : new Innings({ balls: overs * 6, wickets: wicketsForOvers(overs), target, batting: 'player', card: homeCard() });
   return on(strip(pitch, 0.5, 0.5), restore(bat(game, {
     kind: 'chase', title: `Run Chase · ${target} off ${overs * 6}`, innings: inn,
-    bowler: 'ai', aiBowler: new AIBowler(diff, game.rng, AWAY.team), fielders: new FieldController(game),
+    bowler: 'ai', aiBowler: new AIBowler(diff, game.rng, AWAY.team).think(), fielders: new FieldController(game),
     onDone: (i) => {
       const r = i.chaseResult;
       const info = {
@@ -167,7 +179,14 @@ function challengeSession(game, id) {
 }
 // Its title card: what it is about, and what the medals take.
 const introOf = (c) => ({ tag: `CHALLENGE · ${c.level.toUpperCase()}`, title: c.def.name.toUpperCase(), sub: c.def.task, color: MEDALS[3].color, chips: [1, 2, 3].map((m) => [MEDALS[m].name, c.def.goals[m - 1]]) });
-// Whom you face in one: 'quick' their fast bowlers, 'spin' their spinners, 'death' the one who bowls the last over.
+// A batting lesson, at the machine on a good pitch. pick: { id, again: you have watched it already: twice with the bat, then your own six }.
+function lessonSession(game, pick) {
+  const level = game.settings.difficulty, id = pick && LESSONS[pick.id] ? pick.id : LESSON_ORDER[0], again = !!(pick && pick.again);
+  const l = new Lesson(id, { level, best: game.season ? lessonBest(game.season.lessons, id, level) : null, ...(again ? { from: 'ghost', withBat: 2 } : {}) });
+  return on(strip('balanced'), holdSession(game, new SESSIONS.Lesson(game, { lesson: l, title: `Lesson · ${l.def.name}`, onDone: () => lessonOver(game, l) })), netsTime(game));
+}
+const lessonIntro = (l) => ({ tag: `BATTING LESSON · ${l.level.toUpperCase()}`, title: l.def.name.toUpperCase(), sub: l.def.task, color: MEDALS[3].color, chips: ['One star', 'Two stars', 'Three stars'].map((w, i) => [w, STARS[i]]) });
+// Whom you face in a challenge: 'quick' their fast bowlers, 'spin' their spinners, 'death' the one who bowls the last over.
 function theirAttack(game, who) {
   const ai = new AIBowler(game.settings.difficulty, game.rng, AWAY.team);
   if (who === 'death') { ai.plan = [superBowler(ai.attack, { bowlers: [] })]; ai.planFor = 1; return ai; }
@@ -222,10 +241,18 @@ export function startWithIntro(game, kind) {
     C.play('challenge', { ...introOf(session.challenge), begin: () => game.startSessionObj(session) });
     return;
   }
+  if (kind === 'lesson') {
+    const session = createSession(game, kind);
+    dawn(game, lightOf(session));
+    C.play('challenge', { ...lessonIntro(session.lesson), begin: () => game.startSessionObj(session) });
+    return;
+  }
   if (kind === 'nets' || kind === 'bowlnets') {
-    game.startSessionObj(createSession(game, kind));
+    const session = createSession(game, kind), B = session.aiBowler;
+    if (B && beats(game)) B.told = true;              // (the title card says who he is)
+    game.startSessionObj(session);
     const m = game.settings.machine;
-    const sub = kind === 'nets' ? `Bowling machine ${Math.round(m.paceKmh)} km/h${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''} · no fielders, no score` : 'Bowl at the batter · no fielders, no score';
+    const sub = B ? B.line : kind === 'nets' ? `Bowling machine ${Math.round(m.paceKmh)} km/h${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''} · no fielders, no score` : 'Bowl at the batter · no fielders, no score';
     C.play('nets', { title: kind === 'nets' ? 'BATTING' : 'BOWLING', sub });
     return;
   }
@@ -322,7 +349,7 @@ function matchInnings(game, youBat, first, saved = null) {
     });
   };
   if (youBat) {
-    const ai = new AIBowler(s.difficulty, game.rng, AWAY.team);
+    const ai = new AIBowler(s.difficulty, game.rng, AWAY.team).think();
     if (so && !saved) { M.soBowler = superBowler(ai.attack, M.main.home.card, M.soBowler); ai.plan = [M.soBowler]; ai.planFor = 1; }
     return on(half, restore(bat(game, { kind: 'match', title: first ? `${what} · chase ${target}` : so ? `${what} · you bat first` : `${what} · 1st innings (you bat)`, innings: inn, bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), onDone }), saved), M.time, !!first || so);
   }

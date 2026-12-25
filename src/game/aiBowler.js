@@ -1,12 +1,14 @@
 // AI bowling attack (pure JS). Seven bowler types, two of them left-armers, each
 // with its own pace band and repertoire of named deliveries; one bowler per over,
 // rotating. next() returns machine-style settings (+ name / bowler info) for the
-// solver; releaseX() is where across the pitch the ball is let go.
+// solver; releaseX() is where across the pitch the ball is let go. think(): from medium
+// on they watch you bat and set you up (bowlerMind.js).
 import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
 import { TEAMS } from './teams.js';
 import { lengthOn, lineOn, swingOn } from './pitches.js';
 import { MIRROR } from './hands.js';
+import { BowlerMind, MIND, wayOf } from './bowlerMind.js';
 
 // length: metres from the batter's stumps; line: x at the stumps (+ = off side).
 const D = (name, weight, o) => ({ name, weight, ...o });
@@ -69,7 +71,7 @@ export const BOWLER_TYPES = {
   leftfast: {
     label: 'Left-arm fast', pace: [134, 147], runup: 'long', arm: 'left',
     deliveries: [
-      D('angled across', 5, { length: 6.4, line: 0.24 }),
+      D('angled across', 5, { length: 6.4, line: 0.24, way: 1 }),
       D('inswinger', 4, { length: 5.2, line: 0.12, swing: -0.8 }),
       D('back of a length', 2, { length: 8.6, line: 0.18 }),
       D('inswinging yorker', 2, { length: 1.0, line: 0.02, swing: -0.9 }),
@@ -111,7 +113,7 @@ const TO_LEFT_HANDER = {
   leftfast: { arm: 'right', deliveries: BOWLER_TYPES.fast.deliveries },
   leftspin: { arm: 'right', from: null, deliveries: renamed('offspin', { 'off-break': 'turning in', 'flighted off-break': 'flighted, turning in' }, 'doosra') },
 };
-const toYou = (b) => (MIRROR.on ? { ...b, ...TO_LEFT_HANDER[b.type] } : b);
+export const toYou = (b) => (MIRROR.on ? { ...b, ...TO_LEFT_HANDER[b.type] } : b);
 // The machine's spin as you know it: what turns in to a right-hander is an off-break, to a left-hander a leg-break.
 export const spinName = (type) => (MIRROR.on ? (type === 'off' ? 'leg' : type === 'leg' ? 'off' : type) : type);
 
@@ -187,12 +189,9 @@ const SPIN_LOOSE = [
 export class AIBowler {
   // team: whose attack it is (teams.js: the names, what each bowls, how accurate and how quick they are)
   constructor(difficulty = 'medium', rng = Math.random, team = TEAMS.SS) {
-    const q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
-    this.q = team.acc ? { ...q, accuracy: clamp(q.accuracy + team.acc, 0.4, 0.95) } : q;
-    this.L = LEVEL[difficulty] || LEVEL.medium;
+    this.q = this.L = null; this.paceScale = 0.5; this.difficulty = '';
+    this.atLevel(difficulty, team);
     this.lastLength = null;
-    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale * (1 + (team.pace || 0));
-    this.difficulty = difficulty;
     this.rng = rng;
     this.over = -1;
     this.offset = Math.floor(rng() * team.bowlers.length);
@@ -201,7 +200,21 @@ export class AIBowler {
     this.current = this.attack[0];
     this.lastName = '';
     this.bouncers = { over: -1, n: 0 };   // bouncers bowled this over (one allowed: ICC T20I 41.6)
+    this.mind = null;
+    this.only = null;                     // (in the nets: nothing but this ball of his, by its name)
   }
+
+  // How well and how quick they bowl.
+  atLevel(difficulty, team) {
+    const q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+    this.q = team.acc ? { ...q, accuracy: clamp(q.accuracy + team.acc, 0.4, 0.95) } : q;
+    this.L = LEVEL[difficulty] || LEVEL.medium;
+    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale * (1 + (team.pace || 0));
+    this.difficulty = difficulty;
+  }
+
+  // They go by what they have seen of you (not at easy: then every ball is as it always was).
+  think() { this.mind = MIND[this.difficulty] ? new BowlerMind(this.difficulty) : null; return this; }
 
   pick(list) {
     let x = this.rng() * list.reduce((a, d) => a + d.weight, 0);
@@ -232,6 +245,8 @@ export class AIBowler {
     const b = toYou(this.current);
     const death = innings && innings.ballsLeft <= 6 && !b.spinner, L = this.L;
     let list = b.deliveries.map((d, i) => ({ ...d, weight: d.weight * (i < 2 ? L.stock : L.vary) }));
+    const only = this.only && list.find((d) => d.name === this.only);
+    if (only) list = [only];
     if (death) list = list.map((d) => ({ ...d, weight: d.weight * (d.name.includes('yorker') ? L.death : d.name.includes('slower') ? (1 + L.death) / 2 : 1) }));
     // Hit for four or six last ball: he changes his length (if he thinks: L.adapt), well away from that one.
     const last = innings && innings.log && innings.log[innings.log.length - 1];
@@ -243,10 +258,14 @@ export class AIBowler {
     const over = Math.floor(legal / 6);
     if (this.bouncers.over !== over) this.bouncers = { over, n: 0 };
     if (this.bouncers.n >= CONFIG.match.bouncersPerOver) list = list.filter((d) => d.name !== 'bouncer');
-    let d = this.pick(list);
-    if (d.name === this.lastName && this.rng() < 0.6) d = this.pick(list);   // avoid obvious repeats
+    // What they have seen of you: the kinds that trouble you are likelier; or this ball is part of a set-up (not at the death: he goes for his yorkers).
+    const M = innings && this.mind, log = M ? innings.log : null;
+    if (M) list = M.weigh(list, log);
+    const plan = M && !death ? M.step({ who: this.current, b, list, log, left: 6 - legal % 6, rng: this.rng }) : null;
+    let d = plan ? plan.d : this.pick(list), sting = plan ? plan.sting : null;
+    if (!plan && d.name === this.lastName && this.rng() < 0.6) d = this.pick(list);   // avoid obvious repeats
     // (now and then a bad ball, more often the easier the level: not at the death)
-    if (!death && this.rng() < L.loose) d = this.pick(b.spinner ? SPIN_LOOSE : LOOSE);
+    if (!death && !only && this.rng() < L.loose) { d = this.pick(b.spinner ? SPIN_LOOSE : LOOSE); if (M) { M.off(); sting = null; } }
     if (d.name === 'bouncer') this.bouncers.n++;
     this.lastName = d.name; this.lastLength = d.length;
     const acc = this.q.accuracy;
@@ -257,7 +276,7 @@ export class AIBowler {
     return {
       paceKmh,
       // (as this pitch wants it: pitches.js)
-      line: clamp(lineOn(d.line, d.spinType, d.spinAmount) + noise(0.16), -0.5, 0.75),
+      line: clamp(lineOn(d.line, d.spinType, d.spinAmount) + (M ? M.shift(log) : 0) + noise(0.16), -0.5, 0.75),
       length: clamp(lengthOn(d.length) + noise(d.length < 2 ? 0.7 : 1.2), 0.3, 13),
       swing: swingOn((d.swing || 0) * (0.5 + 0.5 * this.q.variation + 0.3 * this.rng())),
       seam: clamp((d.seam || 0) * (0.5 + 0.5 * this.q.variation), -1, 1),
@@ -268,6 +287,8 @@ export class AIBowler {
       variation: 0,
       // info for the HUD / commentary / figure
       name: d.name, bowler: b.name, bowlerType: b.type, bowlerLabel: b.label, runup: b.runup, spinner: !!b.spinner, newBowler,
+      // (what kind of ball it is; the last one of a set-up; at a new over, what they have seen of you)
+      way: wayOf(d), slow: (d.pace || 1) < 0.86, sting, seen: M && newBowler ? M.word(log) : '',
     };
   }
 

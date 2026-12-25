@@ -14,6 +14,8 @@
 import { toLocal, bestSpot } from './playArea.js';
 import { CONFIG } from '../config.js';
 
+const wants = (kind) => ({ requiredFeatures: ['local-floor'], optionalFeatures: kind === 'ar' ? ['hit-test', 'bounded-floor'] : ['bounded-floor'] });
+
 export class XRSessionManager {
   constructor(renderer, { onStart, onEnd, onStatus, onReset, onVisibility } = {}) {
     this.renderer = renderer;
@@ -24,6 +26,7 @@ export class XRSessionManager {
     this.onVisibility = onVisibility;
     this.session = null;
     this.mode = null;
+    this.offered = null; this.switching = false;   // (the browser's own way in: offer)
     this.frameRate = null;
     this.rates = [];
     this.slowSeconds = 0;
@@ -47,16 +50,19 @@ export class XRSessionManager {
     return out;
   }
 
-  async start(kind) {
+  // The browser's own button for it, where it has one (in its address bar; an installed game may be taken straight in as it is
+  // opened): enter(session) once it is pressed, to go in as with the page's own.
+  offer(enter = this.offered) {
+    this.offered = enter; if (!enter || this.session || this.switching) return;
+    try { if (navigator.xr && navigator.xr.offerSession) navigator.xr.offerSession('immersive-vr', wants('vr')).then(enter).catch(() => { /* (gone in by the page's button, or offered again) */ }); } catch { /* not here */ }
+  }
+
+  // given: a session the browser has started already (offer).
+  async start(kind, given = null) {
     if (this.session) return;
-    const mode = kind === 'ar' ? 'immersive-ar' : 'immersive-vr';
-    const init = {
-      requiredFeatures: ['local-floor'],
-      optionalFeatures: kind === 'ar' ? ['hit-test', 'bounded-floor'] : ['bounded-floor'],
-    };
-    let session = null;
+    let session = given;
     try {
-      session = await navigator.xr.requestSession(mode, init);
+      if (!session) session = await navigator.xr.requestSession(kind === 'ar' ? 'immersive-ar' : 'immersive-vr', wants(kind));
       this.session = session;
       this.mode = kind;
       const r = this.renderer;
@@ -204,9 +210,13 @@ export class XRSessionManager {
   async switchTo(kind) {
     const s = this.session;
     if (!s) return this.start(kind);
-    try { await s.end(); } catch { /* already ending */ }
-    for (let i = 0; i < 40 && this.session; i++) await new Promise((r) => setTimeout(r, 25));
-    return this.start(kind);
+    this.switching = true;
+    try {
+      try { await s.end(); } catch { /* already ending */ }
+      for (let i = 0; i < 40 && this.session; i++) await new Promise((r) => setTimeout(r, 25));
+      await this.start(kind);
+    } finally { this.switching = false; }
+    if (!this.session) this.offer();
   }
 
   _ended() {

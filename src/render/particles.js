@@ -12,7 +12,7 @@ import { SUN_BLOCKERS } from './stadium.js';
 import { PITCH } from '../physics/pitch.js';
 import { hypot2 } from '../physics/math.js';
 
-const N = 512;
+const N = 512, STILL = { x: 0, z: 0 };
 const PUFF = 0, FLECK = 1, RING = 2, SPARK = 3;
 // The pitch's dust and soil (sRGB, written straight to the framebuffer).
 const PITCH_DUST = [0xefe3c4, 0xe4d3ab, 0xf6eedb], PITCH_GRIT = [0x7d6544, 0x5e4a30, 0x9c8158];
@@ -263,10 +263,10 @@ export class Particles {
       const s = states[i];
       const a = s.action;
       if (!a || a.type !== 'catch' || !a.dive || s.hidden || this._dived.has(a)) continue;
-      const ta = t - a.t0;
-      if (ta < 0.32 || ta > 1) continue;
+      const ta = t - a.t0, on = a.lead > 0 ? a.lead + a.fall : 0.32;        // (diving.js: as he is down on it, wherever he is by then)
+      if (ta < on || ta > on + 0.68) continue;
       this._dived.add(a);
-      const d = a.dir || { x: 0, z: 0 }, l = (a.lunge || 0.5) * 0.8;
+      const d = a.dir || STILL, l = a.lead > 0 ? 0.45 : (a.lunge || 0.5) * 0.8;
       const x = s.x + d.x * l, z = s.z + d.z * l;
       if (Math.abs(x) < 1.5 && z < 1.5 && z > -21.6) this.toeRing({ x, z }, 3);     // on the pitch: dust
       else this.flecks({ x, z }, d.x, d.z);
