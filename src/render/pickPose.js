@@ -39,7 +39,7 @@ const K = new Float64Array(NK), _r = { x: 0.5, z: 0.5, v: 0.5 };
 const { sin, cos, abs, min, max, sqrt } = Math;
 
 export const pickState = () => ({ on: false, t: 0.5, pick: 0.5, lead: 1, lr: 0.5, sq: 0.5, from: 0.36, still: false, put: false, planned: false, x: 0.5, y: 0.5, z: 0.5, way: 0.5, ox: 0.5, oz: 0.5, tr: 0.5, slow: 5.5, to: 0.5, turn: 0.5, side: 0.5, far: 20.5,
-  T: new Float64Array(8), m: 0, k: 0, w: 1e-9, wa: 1e-9, grip: 1e-9, got: false, palm: false, rx: 0.5, rz: 0.5, has: false, feet: [foot(), foot()], snap: null, was: null, look: new THREE.Vector3(), eyes: false });
+  T: new Float64Array(8), m: 0, k: 0, w: 1e-9, wa: 1e-9, grip: 1e-9, got: false, palm: false, rx: 0.5, rz: 0.5, gone: -0.5, has: false, feet: [foot(), foot()], snap: null, was: null, look: new THREE.Vector3(), eyes: false });
 
 // t: the pose's time; s: the fielder as the game has him; fdt: this frame's. False: not his (or what his feet are to do: Actor.feet). The root is placed too.
 export function posePick(a, dt, t, s, fdt) {
@@ -47,11 +47,11 @@ export function posePick(a, dt, t, s, fdt) {
   const up = act && act.type === 'pickup' ? act : null, th = act && act.type === 'throw' ? act : null, ta = th ? t - th.t0 : -1;
   const coming = !act && s.meet >= 0 && s.meet < BEFORE, lost = P.on && !P.got && act && act.type === 'misfield' ? t - act.t0 : -1;
   if (!clipsReady() || !(up || coming || (lost >= 0 && lost < FUMBLE) || (th && ta < LEAD + OUT[1]))) return drop(a, P);
-  if (P.on && (t < P.t - 1e-4 || t > P.t + 0.3)) P.on = false;
+  if (P.on && (t < P.t - 1e-4 || t > P.t + 0.3 || (P.gone >= 0 && lost < 0))) P.on = false;          // (up from a fumble: going down to it again is another one)
   a.offNow(fdt, false, 0, 0);
   if (!P.on) begin(a, P, t, s, up, th);
   P.t = t;
-  if (lost >= 0) return fumbled(a, P, dt, t, lost);
+  if (lost >= 0) return fumbled(a, P, dt, t, act.t0);
   // where and when his hand is on it (a little nearer to what is known now, each frame), and which way he goes
   if (up || coming) {
     const pick = up ? up.t0 + up.lag : t + s.meet, x = up ? up.at.x : s.mx, y = up ? up.at.y : s.my, z = up ? up.at.z : s.mz, m = 5 * dt;
@@ -90,7 +90,7 @@ function aim(a, P, to) {
 function begin(a, P, t, s, up, th) {
   const G = a.G, sc = a.h.root.scale.y, v = a.speed;
   P.on = true; P.planned = P.got = false; P.w = P.wa = 1e-9; P.from = 0.36; for (let n = 0; n < 2; n++) { const F = P.feet[n]; F.on = false; F.ex = F.ez = F.ew = 0; }
-  P.grip = 0; P.palm = !!th; P.has = !th; P.still = true; P.turn = 0.5; P.slow = 5.5; P.tr = 1.1;
+  P.grip = 0; P.palm = !!th; P.has = !th; P.gone = -0.5; P.still = true; P.turn = 0.5; P.slow = 5.5; P.tr = 1.1;
   P.way = v > 0.5 ? Math.atan2(G.vx || sin(a.heading), G.vz || cos(a.heading)) : a.heading; P.to = a.heading; P.side = SIDE_ON; P.far = 20;
   if (th) { P.pick = t - 1; P.x = a.pos.x; P.y = 1; P.z = a.pos.z; return; }
   P.pick = up ? up.t0 + up.lag : t + s.meet; P.x = up ? up.at.x : s.mx; P.y = up ? up.at.y : s.my; P.z = up ? up.at.z : s.mz;
@@ -116,10 +116,13 @@ function needs(a, to, go) {
   return n;
 }
 
-// It was at his hand and is gone again, `lost` s ago: he is down over the place still, going on his way, and up out of it after the ball.
-function fumbled(a, P, dt, t, lost) {
-  const v = a.speed;
-  P.x += sin(P.way) * v * dt; P.z += cos(P.way) * v * dt; if (v > 0.7) P.way += clamp(angDiff(P.way, a.heading), -4 * dt, 4 * dt);
+// It was at his hand and is gone again, since t0: he is down over the place still, going on his way, and up out of it after the ball.
+function fumbled(a, P, dt, t, t0) {
+  const lost = t - t0; let fx = sin(P.way), fz = cos(P.way);
+  // (where his hand was as it went, from him: that goes along with him, and round as he turns)
+  if (P.gone !== t0) { const x = P.x - a.pos.x, z = P.z - a.pos.z; P.gone = t0; P.rx = x * fx + z * fz; P.rz = x * fz - z * fx; }
+  if (a.speed > 0.7) { P.way += clamp(angDiff(P.way, a.heading), -4 * dt, 4 * dt); fx = sin(P.way); fz = cos(P.way); }
+  P.x = a.pos.x + fx * P.rx + fz * P.rz; P.z = a.pos.z + fz * P.rx - fx * P.rz; P.y += dt * sstep(0.05, 0.3, lost);
   P.pick = t; P.eyes = false; P.has = true; a.G.len = 1.0001;
   a.poseKey = 'feet';
   return goingIn(a, P, dt, t, ON - 0.01, 1 - sstep(0.1, FUMBLE, lost));

@@ -1967,6 +1967,7 @@ export class Fielding {
       s.state = f.state; s.action = f.action; s.leap = f.leap;
       s.crouch = f.state === 'set' && (f.keeper || f.close);
       // (going for a ball on the ground that is about to be his: s until it is at his hand (-1: not), and where; pickup.js)
+      const had = s.meet >= 0;
       s.meet = -1;
       const lb = this.ballNow;
       // (a catch he has put down is over by then)
@@ -1977,6 +1978,8 @@ export class Fielding {
         const m = meeting(f, lb, _meet);
         if (m.t >= 0 && m.t < PICK.watch && m.y < 1.3) { s.meet = m.t; s.mx = m.x; s.my = m.y; s.mz = m.z; s.chasing = chasing(f, 0, STUMPS_Z[this.nearerEnd(f.pos.x, f.pos.z)]); if (over) s.action = null; }
       }
+      // (at his hand, and about to be out of it again: he is on his way down to it till then -- fumbles)
+      if (s.meet < 0 && had && this.slip !== null && this.slip.f === f) s.meet = Math.max(0, this.slip.at - this.nowT);
       // over the stumps, waiting for the throw: gloves up, a little crouched
       s.await = f.state === 'stumps' && !!f.target && distLT(f.pos.x - f.target.x, f.pos.z - f.target.z, 0.5) && !this.dead;
       s.armsUp = f.state === 'celebrate';

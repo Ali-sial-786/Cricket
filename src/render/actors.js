@@ -606,7 +606,7 @@ export class FielderActor extends Actor {
       else if (!lp.missed) this.handsToChest();
     } else if (act && act.lead > 0 && (pk = poseDiving(this, dt, t, s, fdt)) !== false) {
       feet = pk; pk = false; dove = true;            // (full length for a ball: divePose.js)
-    } else if ((!act || act.type === 'pickup' || act.type === 'throw') && (pk = posePick(this, dt, t, s, fdt)) !== false) {
+    } else if ((!act || act.type === 'pickup' || act.type === 'throw' || act.type === 'misfield') && (pk = posePick(this, dt, t, s, fdt)) !== false) {
       feet = pk;            // (down to a ball on the ground, up with it and the throw, on the run: pickPose.js)
     } else if (act && act.type === 'pickup' && ta < act.dur + 0.05) {
       poseIdle(h, t, 1);
