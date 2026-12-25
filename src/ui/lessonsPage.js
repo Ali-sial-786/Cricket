@@ -3,7 +3,6 @@
 import { C, font, rr, surface, caps, chip, drawIcon, vgrad, hgrad } from './theme.js';
 import { fillFit } from './panel.js';
 import { netsHead } from './netsPage.js';
-import { ballRow } from './challengePage.js';
 import { MIRROR } from '../game/hands.js';
 import { LESSONS, LESSON_ORDER, OWN_BALLS, STEP_SAID, lessonBest, lessonToTake, starsFor, starCount } from '../game/lessons.js';
 
@@ -121,4 +120,3 @@ export function drawLessonBody(c, rect, v) {
   drawIcon(c, 'bat', x + 32, fy + footH / 2, 30, C.accent);
   text(c, v.advice, x + 62, fy + footH / 2 + 1, 27, C.text, { weight: 700, maxW: w - 84 });
 }
-export { ballRow };

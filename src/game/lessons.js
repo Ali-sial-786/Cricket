@@ -52,7 +52,7 @@ export const LESSONS = {
     tell: 'Bat up early, then swing level in front of your chest',
   },
   sweep: {
-    name: 'Sweep', task: 'A full ball from a spinner: round to square leg', where: 'to square leg', way: { off: -70, half: 34 },
+    name: 'Sweep', task: 'A full ball from a spinner: round to square leg', where: 'to square leg', way: { off: -62, half: 34 },
     ball: { length: 4.2, line: 0.04, pace: 80, spin: 'off', turn: 0.3 }, shot: { type: 'sweep', ang: -0.94, loft: -0.1, pow: 1 }, from: [2.9, -4.4],
     see: [[-0.15, 'Front foot out to the ball,\nthe back knee down on the turf'], [0, 'The bat comes round level, out\nin front of the pad'], [0.3, 'Roll the wrists over it:\nalong the ground, round to leg']],
     tell: 'Bat level, out in front of your pad', hold: { xr: 'Hold the right grip: down on one knee', desk: 'Hold S: down on one knee' },
@@ -74,7 +74,7 @@ export const STARS = [6, 10, 14];                    // points out of 18 for one
 const OWN = [[0, 0], [0.25, 0.02], [-0.2, -0.03], [0.1, 0.04], [-0.3, 0], [0.2, -0.02]];       // (m fuller or shorter, m across: your own six)
 const HALF = { easy: 1.3, medium: 1, hard: 0.8 };    // (how wide the lane is at a level)
 const DEAD = { exit: 11, launch: 9 };                // a block: off the bat no faster (m/s) and no higher (degrees) than this
-const UP = { launch: 13, carry: 32 };                // over the top: at least this high (degrees) and this far (m)
+const UP = { launch: 13, carry: 32, soon: 0.065 };   // over the top: at least this high (degrees) and this far (m); met this soon (s) after the bat's fastest at most
 const GOOD = '#7dff8a', FAIR = '#ffd34d', POOR = '#ff9f43', BAD = '#ff8080';
 
 export const starsFor = (points) => (points == null ? 0 : STARS.filter((n) => points >= n).length);
@@ -132,7 +132,8 @@ export class Lesson {
     const d = wrap((this.passed ? this.passed.off : f.off || 0) - D.way.off), off = Math.abs(d) <= this.half;
     const down = f.launch <= DEAD.launch, dead = f.exit <= DEAD.exit, up = f.launch >= UP.launch, far = f.carry >= UP.carry || this.step !== 'own';        // (with the bat, in slow motion, nobody hits it far)
     out.way = +(D.soft ? down && dead : D.loft ? off && up && far : off);
-    out.time = +(!!R && (D.soft ? R.when !== 'late' : R.when === 'time'));        // (a block: the bat only has to be there)
+    // (a block: the bat only has to be there; a loft is met on the way up, when the bat has just been at its fastest at the ball)
+    out.time = +(!!R && (D.soft ? R.when !== 'late' : R.when === 'time' || (!!D.loft && R.when === 'early' && R.late > -UP.soon)));
     out.middle = +(!!R && !f.edge && R.spot === 'middle');
     // The one word that helps most: the edge, then the timing, then the way, then where on the bat.
     out.text = f.edge ? 'Off the edge' : !out.time && R ? WHEN[R.when] || '' : !out.way ? (D.soft ? (dead ? 'In the air: face down over it' : 'Too hard: softer hands') : D.loft && off ? (up ? 'Up, but not far enough' : 'Get under it') : astray(D.way.off, d))

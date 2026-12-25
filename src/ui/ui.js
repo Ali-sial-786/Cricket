@@ -684,9 +684,9 @@ export class UI {
         ['Games', 'trophy', [
           { icon: 'shirt', title: 'YOUR SIDE', text: 'Teams: who you play for and whom you meet. Eight sides, each good at something else.' },
           { icon: 'trophy', title: 'CREASE CUP', text: 'Three group games, a semi-final, the final. Win it and lift the trophy.' },
-          { icon: 'play', title: 'CARRY ON', text: 'Stop whenever you like: the green button takes you back to the same ball.' },
+          { icon: 'bat', title: 'LESSONS', text: 'Eight strokes: watch it, play it with a see-through bat, then six balls on your own.' },
           { icon: 'medal', title: 'CHALLENGES', text: 'Twelve short tasks with bat, ball and hands: bronze, silver and gold, at each level.' },
-          { icon: 'ball', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. Level at the end? A super over settles it.' },
+          { icon: 'play', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. Stop when you like: the green button carries on.' },
           { icon: 'stumps', title: 'RECORDS', text: 'Your bests and 24 milestones, kept in this browser.' },
         ]],
       ];

@@ -49,7 +49,7 @@ export const callText = (c, r) => (!r.text ? '' : c.def.unit === 'm' || !r.pts ?
 // The big screen of one without an innings (the others have the scoreboard).
 export function boardOf(c) {
   const v = c.view();
-  if (v.lesson) return [v.name.toUpperCase(), v.step === 'own' ? v.text : STEP_SAID[v.step], v.step === 'watch' ? 'A batting lesson' : v.left ? `Ball ${v.turn.n} of ${v.turn.of}` : 'All done', v.step === 'own' && v.goal ? `${'★'.repeat(v.stars + 1)} at ${v.goal}` : v.step === 'own' ? 'Three stars!' : 'Then six on your own'];
+  if (v.lesson) return [v.name.toUpperCase(), v.step === 'own' ? v.text : STEP_SAID[v.step], v.step === 'watch' ? 'A batting lesson' : v.left ? `Ball ${v.turn.n} of ${v.turn.of}` : 'All done', v.step === 'own' && v.goal ? `${['One star', 'Two stars', 'Three stars'][v.stars]} at ${v.goal}` : v.step === 'own' ? 'Three stars!' : 'Then six on your own'];
   return [v.name.toUpperCase(), v.text, v.left ? `Ball ${v.n + 1} of ${v.balls}` : 'All done', v.goal ? `${v.goal.name}: ${v.goal.text}` : 'Gold!'];
 }
 

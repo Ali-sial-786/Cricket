@@ -39,20 +39,22 @@ export class LessonSession extends BattingSession {
     super(game, { kind: 'lesson', title, challenge: lesson, onDone });
     this.lesson = lesson;
     this.watch = null;                                   // (while you watch: how far it is)
-    this.ghost = game.input.xr ? new GhostStroke() : new GhostPointer();
+    this.ghosts = {}; this.laidXr = null;                // (the headset's and the mouse's; which of them is laid)
     this.way = null; this.laid = false;                  // (the next ball's way from the hand; the ghost worked out for it)
     this.shownAt = null; this.runs = 1;                  // (it shows the stroke by itself: since when, how often)
     this.on = 0.5; this.withN = this.withOn = 0;         // (your bat on it now, 0 .. 1; looks at it this ball, and how many of them it was on)
     this.pend = null; this.pendFor = 0;
   }
   get watching() { return !!this.watch; }
+  // (the headset may go on or come off half-way through)
+  get ghost() { const G = this.ghosts; return this.game.input.xr ? G.head || (G.head = new GhostStroke()) : G.hand || (G.hand = new GhostPointer()); }
   get closer() { return true; }                          // (a monitor's camera: game.js placeDesktopCamera)
   // (its balls are all alike: no seam of their own)
   get sure() { return this.lesson.step !== 'own'; }
 
   enter() {
     const g = this.game, L = this.lesson;
-    g.coachSeen.add('bat');                              // (what the buttons do is not today's lesson)
+    g.coachSeen.add('bat'); g.coachSeen.add('short');    // (what the buttons do, and what a mouse does with a short ball, is not today's lesson)
     super.enter();
     this.timer = 0.6;
     if (L.step === 'watch') this.startWatch(opened(g, L));
@@ -184,12 +186,12 @@ export class LessonSession extends BattingSession {
   // The ghost for the next ball, a part of it a frame: the ball's way from the hand, the stroke that meets it, the road it runs on.
   // Again as the machine starts to count: you have moved a little since.
   workOut() {
-    const g = this.game, P = this.planned ? this.planned.delivery : this.state === 'cue' ? this.delivery : null;
-    if (!P || this.laid) return;
+    const g = this.game, xr = !!g.input.xr, P = this.planned ? this.planned.delivery : this.state === 'cue' ? this.delivery : null;
+    if (!P || (this.laid && this.laidXr === xr)) return;
     if (!this.way) { this.way = releasePath(P); g.eventFrame = true; return; }
-    const D = this.lesson.def, xr = !!g.input.xr, h = g.input.headPose.p;
+    const D = this.lesson.def, h = g.input.headPose.p;
     const you = xr ? { x: clamp(h.x, ...EYE.x), z: clamp(h.z, ...EYE.z), eye: clamp(h.y, ...EYE.y) } : { x: g.settings.guardX };
-    this.laid = true; g.eventFrame = true;
+    this.laid = true; this.laidXr = xr; g.eventFrame = true;
     const S = this.ghost.plan(this.lesson.id, this.way.pred, you, { off: D.way.off, up: D.loft ? LOFT_UP : D.soft ? SOFT_UP : FLAT_UP }, PACE);
     this.met = S ? S.tc : null;
     if (S) g.ghostBat.lay(S, xr ? null : g.camera);
@@ -199,7 +201,7 @@ export class LessonSession extends BattingSession {
   // Drawn, once a frame: where it is in the stroke, and how near yours is to it.
   updateViews(dt, paused) {
     const g = this.game, V = g.ghostBat, S = this.ghost, t = g.simTime, D = g.input.xr ? null : g.input.desktop;
-    if (this.watch || this.lesson.step !== 'ghost' || this.met == null || !this.laid || g.viewOverride) { this.hideGhost(); return; }
+    if (this.watch || this.lesson.step !== 'ghost' || this.met == null || !this.laid || this.laidXr !== !!g.input.xr || g.viewOverride) { this.hideGhost(); return; }
     let s, a = 1;
     if (this.state === 'cue') s = t - (this.cueStart + CONFIG.machine.countdownSec + this.met);
     else if (this.state === 'live' || (this.state === 'settle' && this.launchT != null)) s = t - (this.launchT + this.met);
@@ -242,7 +244,7 @@ export class LessonSession extends BattingSession {
     this.announced = true;
     if (L.gate) mapGate(g, L);
     let text = '', secs = 0;
-    if (ghost && !this.told) { this.told = true; this.runs = 2; text = g.input.xr ? 'Look down: a bat shows you the way\nPut yours on it, and go through with it' : 'Now with the bat that shows the way\nKeep the pointer in its ring'; secs = 2 * this.showFor(); }
+    if (ghost && !this.told) { this.told = true; this.runs = 2; text = g.input.xr ? 'Look down: a bat shows you the way\nPut yours on it, and go through with it' : 'A bat shows you the way\nKeep the pointer in its ring'; secs = 2 * this.showFor(); }
     else if (ghost) { this.runs = 1; text = keep || D.tell; secs = this.showFor(); }
     else if (!L.n) { text = `Now on your own: six balls\n${D.tell}`; secs = 2.8; }
     if (!text) return false;
