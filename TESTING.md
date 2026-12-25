@@ -271,6 +271,15 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
 - [ ] On a computer, with the mouse: hold the button as the bat comes down for a shot in the air; a high backlift to a short ball
       for a pull, with the pointer to the off side for a cut; **S** for a sweep. Catch a skier. **Report:** what did not do as you meant.
 
+## 17. Feet, hands and the game on your device (10 min)
+- [ ] Field a few balls' worth of a match from the bowler's end and watch the men nearest you walk in, stop, turn and run. **Report:**
+      any foot that slides, any man who floats or jumps.
+- [ ] Watch a pick-up and a throw close to you (hit one softly to cover or mid-off). **Report:** whether his hand is on the ball.
+- [ ] Bowl an over and look down as you run in and let go; look at the replay of it too. **Report:** whether the legs feel like yours,
+      and whether they are ever in the way of your view.
+- [ ] Open the page once, wait for *Kept on this device*, switch the headset's wifi off and open it again. **Report:** whether it starts
+      and how long that takes. Then *Install*, if the button is there, and start it from its own tile.
+
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.
 2. A "too much / too little" list for: bat power, bounce, swing, seam, spin, bowling pace, AI difficulty, fielders.
