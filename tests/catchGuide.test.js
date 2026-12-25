@@ -46,10 +46,14 @@ test('a left-hander\'s: the words read the right way in the mirror', () => {
 test('the edges of your view: clear standing still, dark (never black) flat out, there and gone in a moment; its middle is not drawn over at all', () => {
   const T = new Tunnel(new THREE.Scene()), go = (secs, v) => { for (let t = 0; t < secs; t += DT) T.update(eye, DT, v); };
   go(1, 0.5); assert.equal(T.mesh.visible, false);
-  go(0.6, 7); assert.ok(T.mesh.visible && T.mesh.material.opacity > TUNNEL.most * 0.9 && T.mesh.material.opacity <= TUNNEL.most && TUNNEL.most < 0.75);
+  go(0.6, 7); assert.ok(T.mesh.visible && T.dark.value > TUNNEL.most * 0.9 && T.dark.value <= TUNNEL.most && TUNNEL.most < 0.75);
   go(1.2, 0); assert.equal(T.mesh.visible, false);
   let inner = Infinity;
-  const P = T.mesh.geometry.attributes.position;
-  for (let i = 0; i < P.count; i++) inner = Math.min(inner, Math.atan2(Math.hypot(P.getX(i), P.getY(i)), -P.getZ(i)));
+  const P = T.mesh.geometry.attributes.position, K = T.mesh.geometry.attributes.shade;
+  for (let i = 0; i < P.count; i++) {
+    const a = Math.atan2(Math.hypot(P.getX(i), P.getY(i)), -P.getZ(i));
+    inner = Math.min(inner, a);
+    if (a < TUNNEL.from + 1e-6) assert.equal(K.getX(i), 0, 'it comes in out of nothing: no edge to see'); else if (a > TUNNEL.full - 1e-6) assert.equal(K.getX(i), 1);
+  }
   assert.ok(inner > 28 * Math.PI / 180, `clear out to ${(inner * 180 / Math.PI).toFixed(0)} degrees`);
 });
