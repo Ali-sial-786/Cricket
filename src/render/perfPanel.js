@@ -4,6 +4,7 @@
 // back), so you can glance down at it while you play. Redrawn twice a
 // second (a 512 x 192 canvas: a small upload), never every frame.
 import * as THREE from 'three';
+import { flipPlane } from './mirror.js';
 
 const W = 512, H = 192;
 const _f = new THREE.Vector3(), _t = new THREE.Vector3();
@@ -17,7 +18,7 @@ export class PerfPanel {
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter;
     const mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5 * H / W), mat);
+    this.mesh = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(0.5, 0.5 * H / W)), mat);
     this.mesh.name = 'perfPanel';
     this.mesh.renderOrder = 999;
     this.mesh.frustumCulled = false;

@@ -7,16 +7,17 @@
 const overs = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
 export class Scorecard {
-  constructor(names = [], { team = '' } = {}) {
+  // order: the places in `names` of those who bat, in the order they go in (a super over's three); else everyone.
+  constructor(names = [], { team = '', order = null } = {}) {
     this.team = team;
-    this.batters = names.map((name, i) => ({ name, position: i, runs: 0, balls: 0, fours: 0, sixes: 0, out: null, batted: i < 2 }));
+    this.batters = (order || names.map((_, i) => i)).map((p, i) => ({ name: names[p], position: p, runs: 0, balls: 0, fours: 0, sixes: 0, out: null, batted: i < 2 }));
     this.striker = 0;
     this.nonStriker = this.batters.length > 1 ? 1 : -1;
     this.nextIn = 2;
     this.bowlers = [];
     this.bowler = null;
     this.fow = [];
-    this.extras = { wides: 0, noBalls: 0, byes: 0 };
+    this.extras = { wides: 0, noBalls: 0, byes: 0, legByes: 0 };
     this.partnership = 0;
   }
 
@@ -31,7 +32,7 @@ export class Scorecard {
   get offStrike() { return this.batters[this.nonStriker] || null; }
   swap() { if (this.nonStriker >= 0) { const s = this.striker; this.striker = this.nonStriker; this.nonStriker = s; } }
 
-  // outcome: { runs, wide, noBall, wicket, boundary, who: 'striker' | 'nonStriker', fielder }
+  // outcome: { runs, wide, noBall, wicket, boundary, who: 'striker' | 'nonStriker', fielder, man (the catcher's or keeper's own name) }
   // info: { overDone, score ("23/1"), overs ("2.3"), final (the innings ends on this ball) }
   // Returns { dismissed, newBatter, milestones: [{ type: 'fifty' | 'twentyfive', name }] }.
   record(o, info = {}) {
@@ -47,7 +48,7 @@ export class Scorecard {
       else if (bw) bw.balls++;
       s.balls++;
       const before = s.runs;
-      if (o.byes) this.extras.byes += o.runs || 0; else s.runs += o.runs || 0;
+      if (o.byes) this.extras[o.legBye ? 'legByes' : 'byes'] += o.runs || 0; else s.runs += o.runs || 0;
       if (o.boundary === 4) s.fours++;
       if (o.boundary === 6) s.sixes++;
       for (const [mark, type] of [[25, 'twentyfive'], [50, 'fifty'], [100, 'hundred']]) if (before < mark && s.runs >= mark) out.milestones.push({ type, name: s.name, runs: s.runs });
@@ -61,9 +62,9 @@ export class Scorecard {
       const b = this.batters[idx];
       const by = bw ? bw.name : '';
       b.out = o.wicket === 'bowled' ? `b ${by}`
-        : o.wicket === 'caught' ? `c ${o.fielder && o.fielder !== 'you' ? o.fielder : by === 'You' || o.fielder === 'you' ? 'You' : 'fielder'} b ${by}`
+        : o.wicket === 'caught' ? (o.man && o.man === by ? `c & b ${by}` : `c ${o.man || (o.fielder && o.fielder !== 'you' ? o.fielder : by === 'You' || o.fielder === 'you' ? 'You' : 'fielder')} b ${by}`)
         : o.wicket === 'lbw' ? `lbw b ${by}`
-        : o.wicket === 'stumped' ? `st Keeper b ${by}`
+        : o.wicket === 'stumped' ? `st ${o.man || 'Keeper'} b ${by}`
         : 'run out';
       if (bw && o.wicket !== 'run out') bw.wickets++;
       this.fow.push({ wicket: this.fow.length + 1, score: info.score || '', name: b.name, overs: info.overs || '' });
@@ -89,14 +90,15 @@ export class Scorecard {
   topBowlers(n = 2) {
     return this.bowlers.filter((b) => b.balls > 0).sort((a, b) => b.wickets - a.wickets || a.runs / Math.max(1, a.balls) - b.runs / Math.max(1, b.balls)).slice(0, n).map((b) => `${b.name} ${b.wickets}/${b.runs} (${overs(b.balls)})`);
   }
-  extrasText() { const e = this.extras; return e.wides + e.noBalls + e.byes ? `Extras ${e.wides + e.noBalls + e.byes} (b ${e.byes}, w ${e.wides}, nb ${e.noBalls})` : ''; }
+  extrasText() { const n = this.extrasTotal(); return n ? `Extras ${n} (${this.extrasList()})` : ''; }
+  extrasList() { const e = this.extras; return `b ${e.byes}, lb ${e.legByes}, w ${e.wides}, nb ${e.noBalls}`; }
   // Everyone who went in, in batting order: the dismissed, and the two at
   // the crease (even before they have faced a ball).
   battedList() {
     const atCrease = (b) => b === this.onStrike || b === this.offStrike;
     return this.batters.filter((b) => b.batted && (b.balls > 0 || b.out || atCrease(b)));
   }
-  extrasTotal() { const e = this.extras; return e.wides + e.noBalls + e.byes; }
+  extrasTotal() { const e = this.extras; return e.wides + e.noBalls + e.byes + e.legByes; }
   // Runs off the bat + extras: the innings total.
   total() { return this.batters.reduce((t, b) => t + b.runs, 0) + this.extrasTotal(); }
   // Full card lines (for a result page): every batter who batted with runs

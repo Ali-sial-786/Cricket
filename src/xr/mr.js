@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Vec3 } from '../physics/math.js';
 import { computeRig, headForward } from '../game/calibration.js';
 import { buildRingMarker } from '../render/objects.js';
+import { MIRROR, said } from '../game/hands.js';
 
 export class MRPlacer {
   constructor(game) {
@@ -36,7 +37,7 @@ export class MRPlacer {
     g.ui.hud.mesh.position.set(h.p.x + f.x * 1.6, Math.max(1.2, h.p.y - 0.1), h.p.z + f.z * 1.6);
     g.ui.hud.mesh.lookAt(h.p.x, Math.max(1.2, h.p.y - 0.1), h.p.z);
     g.ui.hud.mesh.scale.setScalar(1);
-    g.ui.setHud({ title: 'Mixed reality nets', score: '', sub: 'Point the LEFT controller at your floor', big: 'Place stumps', bigColor: '#5cf2a6', last: 'Pull the trigger where the stumps should go.', detail: 'The pitch will run the way you are facing.', footer: 'Make sure 2 m around you is clear.' });
+    g.ui.setHud({ title: 'Mixed reality nets', score: '', sub: said('Point the LEFT controller at your floor'), big: 'Place stumps', bigColor: '#5cf2a6', last: 'Pull the trigger where the stumps should go.', detail: 'The pitch will run the way you are facing.', footer: 'Make sure 2 m around you is clear.' });
   }
 
   requestHitSource(session, inputSource) {
@@ -61,7 +62,7 @@ export class MRPlacer {
           const pose = res[0].getPose(g.renderer.xr.getReferenceSpace());
           if (pose) {
             const t = pose.transform.position;
-            if (Math.abs(t.y) < 0.4) p = new Vec3(t.x, t.y, t.z); // floor-ish only
+            if (Math.abs(t.y) < 0.4) p = new Vec3(MIRROR.on ? -t.x : t.x, t.y, t.z); // floor-ish only (in a left-hander's game its place in the mirror)
           }
         }
       } catch { /* hit test not available this frame */ }

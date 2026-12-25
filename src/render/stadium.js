@@ -2,11 +2,12 @@
 // atlas for every static piece (tiers, seat rows, roof, pavilion, towers,
 // screen frame, props), merged into eight sector meshes so the ones behind
 // you are culled; the advertising boards and tier ribbons are one more mesh.
-// Sun and sky visibility are baked per vertex (the roof's shadow, the dark
-// under the roof and the upper tier, the back of the box level) and the
-// shader scales the direct and the ambient light by them: shade without
-// shadow maps. The same bake lights the crowd, which takes its seats from
-// here (seatSpots).
+// The light is worked out per vertex, for any time of day (bake: again when it
+// changes): sun and sky visibility (the roof's shadow, the dark
+// under the roof and the upper tier, the back of the box level), and by night
+// the spill of the floodlights and the stands' own lights: shade without
+// shadow maps. The same tests light the crowd, which takes its seats from
+// here (spots).
 //
 //   ground plan (degrees round the ground from +z, the batting end, toward +x):
 //     0 South End (behind the batter, sightscreen wedge ±10)   20-50 grass bank
@@ -18,6 +19,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildFoliage } from './trees.js';
 import { CONFIG } from '../config.js';
 import { KIND } from './crowd.js';
+import { houseLight, spillLight, lightOf } from './lighting.js';
+import { onMirror } from '../game/hands.js';
+import { flipAreas } from './mirror.js';
 
 const D = Math.PI / 180;
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -196,6 +200,7 @@ function stadiumAtlas() {
   };
   px(g);
   const t = new THREE.CanvasTexture(cc);
+  flipAreas(t, Array.from({ length: 8 }, (_, k) => [k * 128, BAND.BANNER[0] - 4, 128, BAND.BANNER[1] - BAND.BANNER[0] + 4]));      // (each banner reads in a left-hander's game too: mirror.js)
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
   t.anisotropy = 4;
@@ -339,12 +344,13 @@ const halve = (src) => {
 };
 
 // ------------------------------------------------------------------ builder
-// Quads into per-sector arrays: position, normal, uv, tint, shade (sun, sky, emit).
+// Quads into per-sector arrays: position, normal, uv, tint, what of the sky it sees, its own light (emit), whether the
+// sun is worked out there (fx: 2) or given.
 class Builder {
-  constructor(sectors, shadeAt) { this.n = sectors; this.shadeAt = shadeAt; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sh: [], th: [], idx: [] })); this.col = new THREE.Color(); }
+  constructor(sectors) { this.n = sectors; this.s = Array.from({ length: sectors }, () => ({ p: [], nr: [], uv: [], c: [], sk: [], em: [], fx: [], th: [], idx: [] })); this.col = new THREE.Color(); }
   sector(x, z) { return Math.floor((angOf(x, z) / 360) * this.n) % this.n; }
   tint(hex) { this.col.set(hex); return [this.col.r, this.col.g, this.col.b]; }
-  // pts: 4 corners [x,y,z]; nrm: one [x,y,z] or 4; uvs: 4 [u,v]; o: { tint, tints (one a corner), emit, sky, sun, sector }
+  // pts: 4 corners [x,y,z]; nrm: one [x,y,z] or 4; uvs: 4 [u,v]; o: { tint, tints (one a corner), emit, sky, fixed ([sun, sky] given), sector }
   quad(pts, nrm, uvs, o = {}) {
     const ns = Array.isArray(nrm[0]) ? nrm : [nrm, nrm, nrm, nrm];
     // Wind so the face points along the intended normal.
@@ -359,9 +365,8 @@ class Builder {
       const p = pts[i], n = ns[i];
       const tc = o.tints ? o.tints[i] : tint;
       S.p.push(p[0], p[1], p[2]); S.nr.push(n[0], n[1], n[2]); S.uv.push(uvs[i][0], uvs[i][1]); S.c.push(tc[0], tc[1], tc[2]);
-      const sh = o.fixed ? o.fixed : this.shadeAt(p[0], p[1], p[2], n[0], n[1], n[2]);
-      S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.skyv ? o.skyv[i] : o.sky ?? 1), o.emit ?? 0);
-      S.th.push(o.thin ?? 0);
+      S.sk.push((o.fixed ? o.fixed[1] : skyVis(p[0], p[1] + 0.03, p[2])) * (o.skyv ? o.skyv[i] : o.sky ?? 1)); S.fx.push(o.fixed ? o.fixed[0] : 2);
+      S.em.push(o.emit ?? 0); S.th.push(o.thin ?? 0);
     }
     if (flip) S.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     else S.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -383,9 +388,8 @@ class Builder {
         if (o.raw) S.uv.push(UV.getX(j), UV.getY(j));
         else S.uv.push(UV ? u0 + UV.getX(j) * (u1 - u0) : (u0 + u1) / 2, UV ? v0 + UV.getY(j) * (v1 - v0) : (v0 + v1) / 2);
         if (o.tintFn) { const tc = o.tintFn(x, y, z, nx, ny, nz); S.c.push(tc[0], tc[1], tc[2]); } else S.c.push(tint[0], tint[1], tint[2]);
-        const sh = o.fixed ? o.fixed : this.shadeAt(x, y, z, nx, ny, nz);
-        S.sh.push(sh[0] * (o.sun ?? 1), sh[1] * (o.sky ?? 1), o.emit ?? 0);
-        S.th.push(0);
+        S.sk.push((o.fixed ? o.fixed[1] : skyVis(x, y + 0.03, z)) * (o.sky ?? 1)); S.fx.push(o.fixed ? o.fixed[0] : 2);
+        S.em.push(o.emit ?? 0); S.th.push(0);
       }
       S.idx.push(base, base + 1, base + 2);
     }
@@ -412,52 +416,59 @@ class Builder {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(...center), o.quat ?? new THREE.Quaternion().setFromEuler(new THREE.Euler(...(o.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1));
     this.geom(new THREE.BoxGeometry(...size), m, o);
   }
-  // lit(nx, ny, nz, shade, out): the light a vertex receives (stadiumLighting), baked into its colour.
-  meshes(material, lit) {
-    return this.s.filter((S) => S.idx.length).map((S) => {
-      const geo = new THREE.BufferGeometry();
+  // A mesh a sector, lit by L. The lists they are made of are let go: 22 MB of numbers the browser would look through and
+  // move about at every clean-up of its memory, in play.
+  meshes(material, L) {
+    const sectors = this.s; this.s = null;
+    return sectors.filter((S) => S.idx.length).map((S) => {
+      const geo = new THREE.BufferGeometry(), n = S.th.length;
       geo.setAttribute('position', new THREE.Float32BufferAttribute(S.p, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(S.uv, 2));
-      const n = S.c.length / 3, col = new Float32Array(n * 3), L = [0, 0, 0], far = new Float32Array(n * 4), FT = this.tint(THIN_FADE);
-      for (let i = 0; i < n; i++) {
-        lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
-        col[i * 3] = S.c[i * 3] * L[0]; col[i * 3 + 1] = S.c[i * 3 + 1] * L[1]; col[i * 3 + 2] = S.c[i * 3 + 2] * L[2];
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      for (let i = 0; i < n; i++) {
-        if (!S.th[i]) continue;
-        lit(S.nr[i * 3], S.nr[i * 3 + 1], S.nr[i * 3 + 2], S.sh[i * 3], S.sh[i * 3 + 1], S.sh[i * 3 + 2], L);
-        far[i * 4] = FT[0] * L[0]; far[i * 4 + 1] = FT[1] * L[1]; far[i * 4 + 2] = FT[2] * L[2]; far[i * 4 + 3] = S.th[i];
-      }
-      geo.setAttribute('aFar', new THREE.BufferAttribute(far, 4));
-      geo.setIndex(S.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(S.idx, 1) : new THREE.Uint16BufferAttribute(S.idx, 1));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      geo.setAttribute('aFar', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
+      geo.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(S.idx, 1) : new THREE.Uint16BufferAttribute(S.idx, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, material);
       mesh.name = 'stadium-sector';
+      mesh.userData.bowl = { nr: Float32Array.from(S.nr), c: Float32Array.from(S.c), sk: Float32Array.from(S.sk), em: Float32Array.from(S.em), fx: Uint8Array.from(S.fx), th: Float32Array.from(S.th) };
+      for (const _ of bake(mesh, L));
       return mesh;
     });
   }
 }
 
-// The stands' light, per vertex at load instead of per pixel every frame: the same sum the Lambert
-// shader did (three's hemisphere + directional lights over pi, the baked sun and sky visibility, the
-// field's bounce, the lamps' glow), so the picture is the same and the shader is a texture fetch
-// times a colour. (Everything in the bowl is static and the lights never move.)
-function stadiumLighting(lights) {
-  const hemi = lights.hemi, sky = hemi.color.clone().multiplyScalar(hemi.intensity), gnd = hemi.groundColor.clone().multiplyScalar(hemi.intensity);
-  const dirs = lights.dirs;
-  return (nx, ny, nz, sun, skyv, emit, out) => {
+// A sector's light, per vertex when the light changes instead of per pixel every frame: the same sum
+// the Lambert shader did (three's hemisphere + directional lights over pi, the sun and sky visibility,
+// the field's bounce, the lamps' glow), so the picture is the same and the shader is a texture fetch
+// times a colour. A generator, a few hundred vertices a step: the light can change while a game goes on (env.js),
+// the graphics chip drawing the sector as it was until its arrays are sent again.
+function* bake(mesh, L) {
+  const B = mesh.userData.bowl, { nr, c, sk, em, fx, th } = B, G = mesh.geometry.attributes, p = G.position.array, col = G.color.array, far = G.aFar.array;
+  const lit = stadiumLighting(L), sunAt = sunVisibility(L), S = L.sunDir, FT = new THREE.Color(THIN_FADE), O = [0, 0, 0];
+  for (let i = 0, n = th.length; i < n; i++) {
+    if ((i & 255) === 255) yield;
+    const k = i * 3, x = p[k], y = p[k + 1], z = p[k + 2], nx = nr[k], ny = nr[k + 1], nz = nr[k + 2];
+    const sun = fx[i] < 2 ? fx[i] : nx * S.x + ny * S.y + nz * S.z > 0 ? sunAt(x, y + 0.03, z) : 1;
+    lit(x, y, z, nx, ny, nz, sun, sk[i], em[i], O);
+    col[k] = c[k] * O[0]; col[k + 1] = c[k + 1] * O[1]; col[k + 2] = c[k + 2] * O[2];
+    if (th[i]) { const j = i * 4; far[j] = FT.r * O[0]; far[j + 1] = FT.g * O[1]; far[j + 2] = FT.b * O[2]; far[j + 3] = th[i]; }
+  }
+}
+function stadiumLighting(L) {
+  const T = L.T, sky = L.sky, gnd = L.ground, B = T.bounce, ip = 1 / Math.PI, a = L.sunDir, b = L.fillDir, A = L.sun, F = L.fill;
+  return (x, y, z, nx, ny, nz, sun, skyv, emit, out) => {
     const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
-    const w = 0.5 * ny + 0.5;
-    let dr = 0, dg = 0, db = 0;
-    for (let k = 0; k < dirs.length; k++) {
-      const d = dirs[k], c = Math.max(0, nx * d.dir.x + ny * d.dir.y + nz * d.dir.z);
-      dr += d.color.r * c; dg += d.color.g * c; db += d.color.b * c;
+    if (L.lamps) { out[0] = out[1] = out[2] = 0.01; spillLight(x, z, nx, ny, nz, skyv, L, out); }
+    else {
+      const w = 0.5 * ny + 0.5, ca = Math.max(0, nx * a.x + ny * a.y + nz * a.z), cb = Math.max(0, nx * b.x + ny * b.y + nz * b.z);
+      out[0] = (A.r * ca + F.r * cb) * ip * sun + (gnd.r + (sky.r - gnd.r) * w) * ip * skyv + B[0] * skyv;
+      out[1] = (A.g * ca + F.g * cb) * ip * sun + (gnd.g + (sky.g - gnd.g) * w) * ip * skyv + B[1] * skyv;
+      out[2] = (A.b * ca + F.b * cb) * ip * sun + (gnd.b + (sky.b - gnd.b) * w) * ip * skyv + B[2] * skyv;
     }
-    const ip = 1 / Math.PI;
-    out[0] = dr * ip * sun + (gnd.r + (sky.r - gnd.r) * w) * ip * skyv + 0.15 * skyv + emit;
-    out[1] = dg * ip * sun + (gnd.g + (sky.g - gnd.g) * w) * ip * skyv + 0.145 * skyv + emit;
-    out[2] = db * ip * sun + (gnd.b + (sky.b - gnd.b) * w) * ip * skyv + 0.135 * skyv + emit;
+    houseLight(x, y, z, ny, L, out);
+    // Its own light: the rooms behind the glass and the concourses the brighter, and warmer, the darker it is outside.
+    const e = emit > 0.19 && emit < 1 ? emit * T.rooms : emit, q = T.rooms > 1 && emit < 1 ? 1 : 0;
+    out[0] += e; out[1] += e * (1 - 0.14 * q); out[2] += e * (1 - 0.36 * q);
     return out;
   };
 }
@@ -499,9 +510,10 @@ function profileTop(type, r) {
 }
 const TYPES = Array.from({ length: 720 }, (_, i) => { const a = i / 2 + 0.25; return inArc(a, BANK[0], BANK[1]) ? 'bank' : inArc(a, PAV[0], PAV[1]) ? 'pav' : 'stand'; });
 const typeAt = (a) => TYPES[Math.floor(a * 2) % 720];
-function makeShade(sunDir) {
-  const S = sunDir;
-  const sunVis = (x, y, z) => {
+export function sunVisibility(L) {
+  const S = L.sunDir, tEnd = 15.288 / S.y, low = L.key !== 'day';         // (the ray followed until it is 15 m higher: over everything)
+  if (L.lamps) return () => 1;
+  return (x, y, z) => {
     if (y < ROOF.yB - 0.2 && S.y > 0.05) {
       const t = (ROOF.yB + 1 - y) / S.y, qx = x + S.x * t, qz = z + S.z * t, qr = Math.hypot(qx, qz);
       if (qr > ROOF.rF && qr < ROOF.rB && roofed(angOf(qx, qz))) return 0;
@@ -510,29 +522,24 @@ function makeShade(sunDir) {
     // upper tier over the box level: march only where it can matter.
     const r0 = Math.hypot(x, z) || 1;
     if ((S.x * x + S.z * z) / r0 < -0.05 && !(r0 > lowEndR - 0.3 && r0 < BOWL.concourseR + 0.3 && y < BOWL.boxTop + 0.2)) return 1;
-    for (let t = 0.5; t < 26; t += 1.5) {
+    for (let t = 0.5; t < tEnd; t += 1.5) {
       const qx = x + S.x * t, qy = y + S.y * t, qz = z + S.z * t;
-      if (qy > 26) break;
+      if (qy > 27) break;
       const r = Math.hypot(qx, qz);
       if (r < 83 || r > 112) continue;
-      const type = typeAt(angOf(qx, qz)), top = profileTop(type, r);
+      const a = angOf(qx, qz), type = typeAt(a), top = profileTop(type, r);
       if (qy < top && !(type === 'stand' && r >= BOWL.fasciaR && r < BOWL.concourseR && qy > lowEndY && qy < BOWL.boxTop)) return 0;
+      if (low && r > BOWL.backR && r < BOWL.outerR && qy < ROOF.yB && roofed(a)) return 0;       // (the cladding between the top row and the roof)
     }
     return 1;
   };
-  const skyVis = (x, y, z) => {
-    const r = Math.hypot(x, z), a = angOf(x, z);
-    let k = 1;
-    if (r > ROOF.rF - 0.5 && y < ROOF.yB && roofed(a)) { const el = Math.atan2(roofY(ROOF.rF) - y, Math.max(0.1, r - ROOF.rF)); k = 0.3 + 0.7 * Math.pow(Math.sin(clamp(el, 0, Math.PI / 2)), 2.2); }      // (the field's bounce still reaches in, but the back rows only see the roof)
-    if (typeAt(a) === 'stand' && r > lowEndR - 0.1 && r < BOWL.concourseR + 0.1 && y > lowEndY - 0.1 && y < BOWL.boxTop + 0.05) k *= 0.8;
-    return k;
-  };
-  const out = [1, 1];
-  return (x, y, z, nx, ny, nz) => {
-    out[0] = nx * S.x + ny * S.y + nz * S.z > 0 ? sunVis(x, y + 0.03, z) : 1;
-    out[1] = skyVis(x, y + 0.03, z);
-    return out;
-  };
+}
+function skyVis(x, y, z) {
+  const r = Math.hypot(x, z), a = angOf(x, z);
+  let k = 1;
+  if (r > ROOF.rF - 0.5 && y < ROOF.yB && roofed(a)) { const el = Math.atan2(roofY(ROOF.rF) - y, Math.max(0.1, r - ROOF.rF)); k = 0.3 + 0.7 * Math.pow(Math.sin(clamp(el, 0, Math.PI / 2)), 2.2); }      // (the field's bounce still reaches in, but the back rows only see the roof)
+  if (typeAt(a) === 'stand' && r > lowEndR - 0.1 && r < BOWL.concourseR + 0.1 && y > lowEndY - 0.1 && y < BOWL.boxTop + 0.05) k *= 0.8;
+  return k;
 }
 
 // ------------------------------------------------------------------ for the turf
@@ -559,13 +566,11 @@ export const SUN_BLOCKERS = {
 
 // ------------------------------------------------------------------ build
 // root: the group to add to (positioned at the pitch centre).
-// lights: { hemi, dirs: [{ dir: Vector3 toward the light, color }] }
-export function buildStadium(root, lights) {
+// L: the light (lighting.js lightOf)
+export function buildStadium(root, L0) {
   const rand = mulberry(2024);
-  const sunDir = lights.dirs[0] ? lights.dirs[0].dir.clone().normalize() : new THREE.Vector3(-0.45, 0.79, 0.34);
-  const shadeAt = makeShade(sunDir);
-  const B = new Builder(8, shadeAt);
-  const spots = [], blocks = new Map(), treeSpecs = [];
+  const B = new Builder(8);
+  const spots = [], blocks = new Map(), treeSpecs = [], panes = [];         // (panes: the windows lit after dark, buildLed)
   const lampHousing = new THREE.CylinderGeometry(0.66, 0.74, 0.6, 10, 1, true), lampFace = new THREE.CircleGeometry(0.62, 12), lampBack = new THREE.CircleGeometry(0.74, 10);
   const LAMP_AXIS = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)), ONE = new THREE.Vector3(1, 1, 1);
   const LAMP_FLIP = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)), glowAt = [];
@@ -684,7 +689,7 @@ export function buildStadium(root, lights) {
         if (i > 0) sweep(a0, a1, r, yb, r, yt, band, TREAD, 1, { sky: 0.85, ...ct });
         sweep(a0, a1, r, yt, r + L.depth, yt, band, TREAD, 0, ct);
         if (kind !== 'aisle' && !gw) {
-          const rs = r + L.depth - 0.14;
+          const rs = r + L.depth - 0.17;
           sweep(a0, a1, rs, yt + 0.36, rs + 0.07, yt + 0.8, 'SEATS', 1, 0, { tint: seatTintLow });
           if (!covered && !(type === 'pav' && i > 11)) addSeats(a0, a1, r + L.depth - 0.36, yt, i, blockOf(bay, 0), type === 'pav' ? 'members' : 'seat', 0.5);
         }
@@ -711,7 +716,7 @@ export function buildStadium(root, lights) {
         if (j > 0) sweep(a0, a1, r, yb, r, yt, band, TREAD, 1, { sky: 0.85, ...ct });
         sweep(a0, a1, r, yt, r + U.depth, yt, band, TREAD, 0, ct);
         if (kind !== 'aisle' && !gw) {
-          const rs = r + U.depth - 0.14;
+          const rs = r + U.depth - 0.17;
           sweep(a0, a1, rs, yt + 0.36, rs + 0.07, yt + 0.8, 'SEATS', 1, 0, { tint: seatTintUp });
           if (!covered) addSeats(a0, a1, r + U.depth - 0.36, yt, j, blockOf(bay, 1), 'seat', 0.5, j < 4);
         }
@@ -733,12 +738,11 @@ export function buildStadium(root, lights) {
     const n = Math.floor(((a1 - a0) * D * r) / pitch);
     const da = (a1 - a0) / n;
     for (let k = 0; k < n; k++) {
-      const a = (a0 + (k + 0.5) * da + (rand() - 0.5) * da * 0.18) * D, rr = r + (rand() - 0.5) * 0.06;
+      const a = (a0 + (k + 0.5) * da + (rand() - 0.5) * da * 0.18) * D, rr = r + (k % 3 - 1) * 0.06 + (rand() - 0.5) * 0.01;     // (three depths in turn: shoulders and raised arms in one plane flicker into each other)
       if (nearTV && TV.some((t) => Math.abs(a / D - t) < 1.4)) continue;
       const x = Math.sin(a) * rr, z = Math.cos(a) * rr;
-      const sh = shadeAt(x, y + 1.0, z, -Math.sin(a) * 0.6, 0.8, -Math.cos(a) * 0.6);
       const mix = blendMix(block, a / D, row, rr);
-      spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block, row, i: Math.round(a / D * 20 + k), type, home: mix[0], away: mix[1], end: mix[2],
+      spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), up: 1.0, sky: skyVis(x, y + 1.03, z), block, row, i: Math.round(a / D * 20 + k), type, home: mix[0], away: mix[1], end: mix[2],
         open: openFront(row, block % 3) });
     }
   }
@@ -777,15 +781,14 @@ export function buildStadium(root, lights) {
     if (rand() > 0.3) return;
     const i = 1 + Math.floor(rand() * (T.rows - 2)), a = (a0 + (a1 - a0) * (0.3 + rand() * 0.4)) * D, r = rowR(i) + T.depth * 0.5;
     const x = Math.sin(a) * r, z = Math.cos(a) * r, y = rowY(i);
-    const sh = shadeAt(x, y + 1.3, z, -Math.sin(a) * 0.6, 0.8, -Math.cos(a) * 0.6);
-    spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block: -1, row: i, i: 0, type: 'stand', team: tier ? 0 : undefined });
+    spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), up: 1.3, sky: skyVis(x, y + 1.33, z), block: -1, row: i, i: 0, type: 'stand', team: tier ? 0 : undefined });
   }
   function concourseStanders(a0, a1, block) {
     const r = lowEndR + 0.45, n = Math.floor(((a1 - a0) * D * r) / 0.7);
     for (let k = 0; k < n; k++) {
       const a = (a0 + (k + rand()) * ((a1 - a0) / n)) * D, x = Math.sin(a) * r, z = Math.cos(a) * r;
-      const sh = shadeAt(x, lowEndY + 1.3, z, -Math.sin(a) * 0.6, 0.8, -Math.cos(a) * 0.6);
-      spots.push({ x, y: lowEndY, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block, row: 20, i: k, type: 'stand' });
+      const b = 1 + (k % 3 - 1) * 0.0007;
+      spots.push({ x: x * b, y: lowEndY, z: z * b, nx: -Math.sin(a), nz: -Math.cos(a), up: 1.3, sky: skyVis(x, lowEndY + 1.33, z), block, row: 20, i: k, type: 'stand' });
     }
   }
   // A tier-front railing: a top rail on posts (one post per piece, ~3.5 m).
@@ -874,7 +877,7 @@ export function buildStadium(root, lights) {
       const ga = a0 + 0.6 + rand() * (a1 - a0 - 1.2), gr = 86 + rand() * 13.5, size = 1 + Math.floor(rand() * 5);
       if (size > 2 && rand() < 0.35) {               // a picnic rug under them
         const rugC = [0x8e3a33, 0x3a5a86, 0xb8a46a, 0x4a6a4e, 0xcfc8b8][Math.floor(rand() * 5)], hw = (size * 0.32 + 0.3) / gr / D, hr = 0.7;
-        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.03, Math.cos(a * D) * r];
+        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.1, Math.cos(a * D) * r];
         B.quad([P(ga - hw, gr - hr), P(ga + hw, gr - hr), P(ga + hw, gr + hr), P(ga - hw, gr + hr)], [-Math.sin(ga * D) * 0.38, 0.92, -Math.cos(ga * D) * 0.38], [[0.3, vOf('PLAIN', 0.8)], [0.4, vOf('PLAIN', 0.8)], [0.4, vOf('PLAIN', 0.2)], [0.3, vOf('PLAIN', 0.2)]], { tint: T(rugC) });
       }
       if (size > 3 && rand() < 0.5) {               // and a sunshade
@@ -885,8 +888,7 @@ export function buildStadium(root, lights) {
       for (let p = 0; p < size; p++) {
         const a = (ga + (p - size / 2) * 0.42 + (rand() - 0.5) * 0.2) * D, r = gr + (rand() - 0.5) * 0.8;
         const x = Math.sin(a) * r, z = Math.cos(a) * r, y = profileTop('bank', r) - 0.4;
-        const sh = shadeAt(x, y + 1, z, -Math.sin(a) * 0.6, 0.8, -Math.cos(a) * 0.6);
-        spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), sun: sh[0], sky: sh[1], block: blockOf(bay, 0), row: 0, i: gI, type: 'grass' });
+        spots.push({ x, y, z, nx: -Math.sin(a), nz: -Math.cos(a), up: 1, sky: skyVis(x, y + 1.03, z), block: blockOf(bay, 0), row: 0, i: gI, type: 'grass' });
       }
     }
     // Trees along the top, mixed kinds and sizes, not in a row.
@@ -908,7 +910,7 @@ export function buildStadium(root, lights) {
       for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push([a0 + 2 + (a1 - a0 - 5) * t, 85.2 + 15.6 * t]); }
       for (let k = 0; k < 10; k++) {
         const [aa, ra] = pts[k], [ab, rb] = pts[k + 1], w = 0.85 / ((ra + rb) / 2) / D;
-        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.04, Math.cos(a * D) * r];
+        const P = (a, r) => [Math.sin(a * D) * r, profileTop('bank', r) + 0.06, Math.cos(a * D) * r];
         B.quad([P(aa - w, ra), P(aa + w, ra), P(ab + w, rb), P(ab - w, rb)], [-Math.sin(aa * D) * 0.38, 0.92, -Math.cos(aa * D) * 0.38], [[0.1, vOf('GRASS', 0.9)], [0.2, vOf('GRASS', 0.9)], [0.2, vOf('GRASS', 0.1)], [0.1, vOf('GRASS', 0.1)]], { tint: T(0xc9b893) });
       }
     }
@@ -983,14 +985,14 @@ export function buildStadium(root, lights) {
       prev = r;
     }
     B.beam(P(ROOF.rB - 0.5, ROOF.yB - 0.25), P(ROOF.rF + 0.6, ROOF.yF - 0.25), 0.35, { tint: T(0xb4bcc6), h: 0.5, sky: 3.0 });
-    B.beam(P(ROOF.rB + 0.3, 0), P(ROOF.rB + 0.3, ROOF.yB + t), 0.7, { tint: C.steel });
+    B.beam(P(ROOF.rB + 0.5, 0), P(ROOF.rB + 0.5, ROOF.yB + t), 0.7, { tint: C.steel });       // (outside the cladding)
   }
   function flagpole(aDeg, r, y, h) {
     const A = aDeg * D, x = Math.sin(A) * r, z = Math.cos(A) * r;
     B.beam([x, y, z], [x, y + h, z], 0.09, { tint: C.white });
     const designs = [[0x1f4fa8, 0xffffff, 0xf2c12e, 0], [0xb3221c, 0xffffff, 0xf4f4f4, 0], [0x2d8a57, 0xffffff, 0xf2c12e, 1], [0x14285a, 0xffffff, 0xf2c12e, 1]];
-    const d = designs[Math.floor(rand() * designs.length)];
-    spots.push({ x, y: y + h - 0.15, z, nx: -Math.sin(A), nz: -Math.cos(A), sun: 1, sky: 1, kind: KIND.POLEFLAG, design: d[3], cols: [0x333333, d[0], d[1], d[2]], scale: 1.3 });
+    const di = Math.floor(rand() * designs.length), d = designs[di];
+    spots.push({ x, y: y + h - 0.15, z, nx: -Math.sin(A), nz: -Math.cos(A), sky: 1, kind: KIND.POLEFLAG, side: di < 2 ? di + 1 : 0, design: d[3], cols: [0x333333, d[0], d[1], d[2]], scale: 1.3 });
   }
 
   // ---------------------------------------------------------- pavilion
@@ -1009,14 +1011,27 @@ export function buildStadium(root, lights) {
     };
     const storeys = [[lowEndY, 11.4], [11.4, 15.6], [15.6, 19.8]];
     for (const [y0, y1] of storeys) face(fx, -zf, fx, zf, y0, y1, 'PAV', { tint: C.cream, n: [-1, 0, 0] });
+    // Its windows after dark: most rooms lit, their panes between the glazing bars (where the atlas's windows are: PAV above).
+    const rw = mulberry(412);
+    const windows = (x0, z0, x1, z1, y0, h, nx, nz) => {
+      const len = Math.hypot(x1 - x0, z1 - z0), ux = (x1 - x0) / len, uz = (z1 - z0) / len, yt = y0 + h * (1 - 18 / 128), yb = y0 + h * (1 - 106 / 128), ym = (yt + yb) / 2;
+      for (let s = 0.75; s + 1.5 < len; s += 3) {
+        const v = rw() < 0.2 ? 0 : 0.35 + 0.65 * rw();
+        if (v) for (const [a, b] of [[0.02, 0.7], [0.8, 1.48]]) for (const [lo, hi] of [[yb, ym - 0.05], [ym + 0.05, yt]]) {
+          const P = (t, y) => [x0 + ux * (s + t) + nx * 0.12, y, z0 + uz * (s + t) + nz * 0.12];
+          panes.push([[P(a, lo), P(b, lo), P(b, hi), P(a, hi)], v]);
+        }
+      }
+    };
+    for (const [y0, y1] of storeys) windows(fx, -zf, fx, zf, y0, y1 - y0, -1, 0);
     face(fx, -zf, fx, zf, 19.8, 20.7, 'PLAIN', { tint: C.white, n: [-1, 0, 0] });
     face(fx, zf, bx, zb, lowEndY, 20.7, 'PAV', { tint: C.cream, uScale: 24 });
     face(bx, -zb, fx, -zf, lowEndY, 20.7, 'PAV', { tint: C.cream, uScale: 24 });
     // Balconies (slab, parapet, its top, the pillars under).
     for (const y of [11.4, 15.6]) {
-      B.box([fx - 0.85, y - 0.12, 0], [1.7, 0.24, zf * 2 - 0.2], { tint: C.white });
-      B.box([fx - 1.68, y + 0.5, 0], [0.12, 1.0, zf * 2 - 0.2], { tint: C.white });
-      for (let z = -zf + 1; z <= zf - 1; z += 4.2) B.box([fx - 1.6, y - 2.2, z], [0.22, 4.1, 0.22], { tint: C.white });
+      B.box([fx - 0.82, y - 0.12, 0], [1.64, 0.24, zf * 2 - 0.3], { tint: C.white });
+      B.box([fx - 1.68, y + 0.38, 0], [0.12, 1.24, zf * 2 - 0.2], { tint: C.white });       // (down over the slab's edge)
+      for (let z = -zf + 1; z <= zf - 1; z += 4.2) B.box([fx - 1.42, y - 2.2, z], [0.22, 4.1, 0.22], { tint: C.white });
       addBalcony(fx - 1.05, y, zf - 1);
     }
     // Roof: front and back slopes, gable ends; pediment, clock, cupola, flags.
@@ -1043,13 +1058,13 @@ export function buildStadium(root, lights) {
     B.box([fx - 0.95, 22.1, 0.28], [0.05, 0.08, 0.6], { tint: C.dark });
     // Cupola on the ridge.
     B.geom(new THREE.CylinderGeometry(1.6, 1.8, 3.4, 8), m.makeTranslation(rx, ridge + 1.4, 0), { tint: C.white });
-    B.geom(new THREE.CylinderGeometry(1.62, 1.62, 1.2, 8, 1, true), m.makeTranslation(rx, ridge + 1.8, 0), { tint: C.dark, sky: 0.6 });
+    B.geom(new THREE.CylinderGeometry(1.76, 1.83, 1.2, 8, 1, true), m.makeTranslation(rx, ridge + 1.8, 0), { tint: C.dark, sky: 0.6 });
     B.geom(new THREE.SphereGeometry(1.9, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), m.makeTranslation(rx, ridge + 3.1, 0), { tint: C.green });
     pavFlag(rx, ridge + 4.9, 0, 6);
     for (const sz of [-1, 1]) pavFlag(fx - 0.3, eave + 0.2, sz * (zf - 0.6), 4.5);
     function pavFlag(x, y, z, h) {
       B.beam([x, y, z], [x, y + h, z], 0.1, { tint: C.white });
-      spots.push({ x, y: y + h - 0.15, z, nx: -1, nz: 0, sun: 1, sky: 1, kind: KIND.POLEFLAG, design: 1, cols: [0x333333, 0x2d5a3c, 0xffffff, 0xf2c12e], scale: 1.5 });
+      spots.push({ x, y: y + h - 0.15, z, nx: -1, nz: 0, sky: 1, kind: KIND.POLEFLAG, design: 1, cols: [0x333333, 0x2d5a3c, 0xffffff, 0xf2c12e], scale: 1.5 });
     }
     // Players' benches and umbrellas in front of the pavilion.
     for (const sz of [-1, 1]) {
@@ -1061,8 +1076,7 @@ export function buildStadium(root, lights) {
   function addBalcony(x, y, zh) {
     for (let z = -zh; z <= zh; z += 0.75) {
       if (rand() > 0.55) continue;
-      const sh = shadeAt(x, y + 1, z, -0.6, 0.8, 0);
-      spots.push({ x, y, z, nx: -1, nz: 0, sun: sh[0], sky: sh[1] * 0.85, block: -1, row: 0, i: 0, type: rand() < 0.5 ? 'stand' : 'members', team: 0 });
+      spots.push({ x, y, z, nx: -1, nz: 0, up: 1, sky: skyVis(x, y + 1.03, z) * 0.85, block: -1, row: 0, i: 0, type: rand() < 0.5 ? 'stand' : 'members', team: 0 });
     }
   }
 
@@ -1128,8 +1142,9 @@ export function buildStadium(root, lights) {
     fr.updateMatrixWorld(true);
     const at = (lx, ly, lz) => new THREE.Vector3(lx, ly, lz).applyMatrix4(fr.matrixWorld).toArray();
     B.box(at(0, 0, 0), [26.8, 11.8, 1.2], { quat: fr.quaternion, tint: T(0x1b1f26) });
-    for (const [x, y, w, h] of [[0, 5.75, 26.6, 0.18], [0, -5.75, 26.6, 0.18], [13.25, 0, 0.18, 11.5], [-13.25, 0, 0.18, 11.5]])
-      B.box(at(x, y, 0.62), [w, h, 0.06], { quat: fr.quaternion, tint: T(0xd6e4ff), emit: 1.4, fixed: [1, 1] });
+    // (the lit rim: wide and soft enough to cover a pixel and a half from the middle -- thinner and brighter, it crawls)
+    for (const [x, y, w, h] of [[0, 5.75, 26.8, 0.3], [0, -5.75, 26.8, 0.3], [13.25, 0, 0.3, 11.2], [-13.25, 0, 0.3, 11.2]])
+      B.box(at(x, y, 0.63), [w, h, 0.08], { quat: fr.quaternion, tint: T(0x7f96c8), emit: 0.9, fixed: [1, 1] });
     B.box(at(0, 6.3, -0.3), [27.4, 0.8, 1.9], { quat: fr.quaternion, tint: T(0x2b3038) });
     B.box(at(0, -6.3, -0.3), [27.4, 0.8, 1.9], { quat: fr.quaternion, tint: T(0x2b3038) });
     const rb = BOWL.outerR + 1.6, sa = Math.sin(a), ca = Math.cos(a), t = new THREE.Vector3(ca, 0, -sa);
@@ -1139,6 +1154,19 @@ export function buildStadium(root, lights) {
       B.beam(top, at(sx, 5.9, -0.7), 0.5, { tint: C.tower });
       B.beam([col[0], BOWL.top + 1, col[2]], at(sx, -5.9, -0.7), 0.45, { tint: C.tower });
       B.beam([col[0], screenPos.y + 0.5, col[2]], at(sx * 0.4, 0, -0.7), 0.35, { tint: C.tower });
+    }
+  }
+
+  // The boxes' rooms after dark, behind the glass between the tiers: suites of a few windows, one lit like the next, some dark.
+  {
+    const rb = mulberry(77), r = BOWL.concourseR - 0.12, yb = lowEndY + 0.35, yt = BOWL.boxTop - 0.45, n = Math.floor((2 * Math.PI * BOWL.concourseR) / 1.5);
+    let left = 0, v = 0;
+    for (let k = 0; k < n; k++) {
+      if (left-- <= 0) { left = 3 + Math.floor(rb() * 5); v = rb() < 0.22 ? 0 : 0.4 + 0.6 * rb(); }
+      const A0 = (k * 1.5 + 0.09) / BOWL.concourseR, A1 = (k * 1.5 + 1.47) / BOWL.concourseR, a = (A0 + A1) / 2 / D;
+      if (!v || typeAt(A0 / D) !== 'stand' || typeAt(A1 / D) !== 'stand' || wedge(a - 1) || wedge(a + 1)) continue;
+      const P = (q, y) => [Math.sin(q) * r, y, Math.cos(q) * r];
+      panes.push([[P(A1, yb), P(A0, yb), P(A0, yt), P(A1, yt)], v * (0.85 + 0.15 * rb())]);
     }
   }
 
@@ -1183,22 +1211,21 @@ export function buildStadium(root, lights) {
       B.box([x, yP - 0.12, z], [3.4, 0.24, 2.7], { rot: [0, A, 0], tint: T(0x3a4048) });
       B.box([x, yP + 0.45, z], [0.7, 0.55, 1.1], { rot: [0, A, 0], tint: T(0x1d2024) });
       B.box([x - Math.sin(A) * 0.75, yP + 0.5, z - Math.cos(A) * 0.75], [0.35, 0.35, 0.7], { rot: [0, A, 0], tint: T(0x111316) });
-      const sh = shadeAt(x, yP + 1, z, -Math.sin(A), 0.6, -Math.cos(A));
-      spots.push({ x: x + Math.sin(A) * 0.7, y: yP, z: z + Math.cos(A) * 0.7, nx: -Math.sin(A), nz: -Math.cos(A), sun: sh[0], sky: sh[1], block: -1, row: 0, i: 0, type: 'stand', team: 0 });
+      spots.push({ x: x + Math.sin(A) * 0.7, y: yP, z: z + Math.cos(A) * 0.7, nx: -Math.sin(A), nz: -Math.cos(A), up: 1, sky: skyVis(x, yP + 1.03, z), block: -1, row: 0, i: 0, type: 'stand', team: 0 });
     }
     // Photographers by the boards at fine leg / third man, stewards at the front wall facing the crowd.
     for (const ad of [32, 38, 44, 136, 141, 146, 214, 219, 224, 318, 323, 328]) {
       const [x, z, A] = place(ad + (rand() - 0.5), ledR + 1.6 + rand() * 0.8);
-      spots.push({ x, y: 0, z, nx: -Math.sin(A), nz: -Math.cos(A), sun: 1, sky: 1, kind: KIND.PHOTO });
+      spots.push({ x, y: 0, z, nx: -Math.sin(A), nz: -Math.cos(A), up: 1, sky: 1, kind: KIND.PHOTO });
     }
     for (let ad = 3; ad < 360; ad += 9) {
       if (wedge(ad) || inArc(ad, PAV[0] - 3, PAV[1] + 3)) continue;
       const [x, z, A] = place(ad + (rand() - 0.5) * 3, BOWL.wallR - 0.8);
-      spots.push({ x, y: 0, z, nx: Math.sin(A), nz: Math.cos(A), sun: 1, sky: 1, kind: KIND.STEWARD });
+      spots.push({ x, y: 0, z, nx: Math.sin(A), nz: Math.cos(A), up: 1, sky: 1, kind: KIND.STEWARD });
     }
     // Banners on the lower tier front in a few bays.
     for (const ad of [124, 151, 157, 205, 232, 287, 296, 334, 62]) {
-      const w = 4.5, A0 = ad * D, A1 = (ad + (w / BOWL.wallR) / D) * D, r = BOWL.wallR - 0.03, k = Math.floor(rand() * 8);
+      const w = 4.5, A0 = ad * D, A1 = (ad + (w / BOWL.wallR) / D) * D, r = BOWL.wallR - 0.12, k = Math.floor(rand() * 8);      // (clear of the wall: nearer, the two flicker from across the ground)
       const P = (a, y) => [Math.sin(a) * r, y, Math.cos(a) * r], N = (a) => [-Math.sin(a), 0, -Math.cos(a)];
       B.quad([P(A0, 0.95), P(A1, 0.95), P(A1, 2.05), P(A0, 2.05)], [N(A0), N(A1), N(A1), N(A0)], [[(k + 1) / 8 - 0.004, vOf('BANNER', 0.95)], [k / 8 + 0.004, vOf('BANNER', 0.95)], [k / 8 + 0.004, vOf('BANNER', 0.05)], [(k + 1) / 8 - 0.004, vOf('BANNER', 0.05)]], {});
     }
@@ -1207,16 +1234,22 @@ export function buildStadium(root, lights) {
   const mat = stadiumMaterial(stadiumAtlas());
   const group = new THREE.Group();
   group.name = 'bowl';
-  for (const mesh of B.meshes(mat, stadiumLighting(lights))) group.add(mesh);
+  const sectors = B.meshes(mat, L0);
+  for (const mesh of sectors) group.add(mesh);
 
   // ---------------------------------------------------------- LED boards + ribbons
   // (dark across the whole sightscreen's width and a little more, both ends: from the crease the
   // bowler's legs and hips are seen against them; ground.js SIGHTSCREEN: 26 m wide)
   const behindArm = (a) => Math.abs(Math.cos(a * D)) > 0.9 && Math.abs(Math.sin(a * D)) * ledR < 13 + 1.5;
-  const led = buildLed(ledR, ledH, (a) => wedge(a) || behindArm(a) ? 0 : 1, (a) => typeAt(a) === 'stand' && !wedge(a));
+  const led = buildLed(ledR, ledH, (a) => wedge(a) || behindArm(a) ? 0 : 1, (a) => typeAt(a) === 'stand' && !wedge(a), panes);
   group.add(led.mesh);
-  group.add(buildGlow(glowAt));
-  if (treeSpecs.length) group.add(buildFoliage(treeSpecs, sunDir));
+  const glow = buildGlow(glowAt), trees = buildFoliage(treeSpecs, lightOf('day').sunDir);
+  group.add(glow, trees);
+  const show = (L) => {
+    const T = L.T;
+    led.light(T.boards, T.rooms - 1); glow.material.uniforms.uGlow.value.set(T.glow, T.glowSize, T.rooms > 1 ? 1 : 0); trees.material.color.setHex(T.trees);
+  };
+  show(L0);
 
   root.add(group);
 
@@ -1224,36 +1257,79 @@ export function buildStadium(root, lights) {
     group, spots, blocks, screenPos, screenLook, ledTex: led.tex, adoptScreen: led.adoptScreen,
     standTop: BOWL.top, standBack: BOWL.outerR,
     update(t) { led.update(t); },
+    message: led.message, house(k) { sectors[0].material.color.setScalar(k); },
+    // Another light (env.js): worked out a few hundred vertices at a time, out of sight; then shown.
+    * prepare(L) { for (const m of sectors) { yield* bake(m, L); yield; } },
+    show(L) { for (const m of sectors) { m.geometry.attributes.color.needsUpdate = true; m.geometry.attributes.aFar.needsUpdate = true; } show(L); },
   };
+}
+
+// What the boards say when something has happened (ink in red on black, one word to a cell; as many cells round the ground as fit).
+export const MESSAGES = ['SIX', 'FOUR', 'WICKET', 'WINNERS'], MSG_N = 104;
+function messageAtlas() {
+  const W = 512, h = 128, H = h * MESSAGES.length, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#f00';
+  MESSAGES.forEach((t, k) => {
+    // (drawn narrow: a cell is four metres by under one)
+    g.save(); g.translate(W / 2, k * h + h / 2 + 5); g.scale(0.92, 1);
+    g.font = '900 italic 104px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = Math.min(400, g.measureText(t).width || 0); g.fillText(t, 0, 0, 400); g.restore();
+    // slanted bars either side of it, as far as the cell goes
+    for (let x = W / 2 + w * 0.46 + 26; x < W - 14; x += 34) for (const s of [0, 1]) {
+      const q = s ? W - x - 16 : x;
+      g.beginPath(); g.moveTo(q + 12, k * h + 30); g.lineTo(q + 28, k * h + 30); g.lineTo(q + 10, k * h + 98); g.lineTo(q - 6, k * h + 98); g.closePath(); g.fill();
+    }
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4;
+  return t;
 }
 
 // The LED face of the boards (and the ribbon along the upper tier front): its
 // own little shader so the ads can change every half minute with a short
 // slide (one uniform), while the panels in front of the sightscreens stay dark.
-function buildLed(ledR, ledH, liveAt, ribbonAt) {
+// panes: the windows lit after dark, [4 corners from the lower left, how bright], in the same draw (by day folded away).
+function buildLed(ledR, ledH, liveAt, ribbonAt, panes) {
   const tex = ledAtlas();
   // uDark: the boards in front of the sightscreens, plain and as dark as the screens' face (the bowler's
   // legs and hips are seen against them from the crease: one calm dark tone, as at a real ground).
   const dark = new THREE.Color(BEHIND_ARM), rim = new THREE.Color(FASCIA).multiplyScalar(0.9);     // (the fascia round the ribbon, as lit)
-  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uFlip: { value: new THREE.Vector2() }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
+  const uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uMsgMap: { value: messageAtlas() }, uMsg: { value: new THREE.Vector3(0, 0, 0) }, uMsgA: { value: new THREE.Color(0xffffff) }, uMsgB: { value: new THREE.Color(0x000000) }, uFlip: { value: new THREE.Vector2() }, uSide: { value: 1 }, uScreen: { value: null }, uDark: { value: new THREE.Vector3(dark.r, dark.g, dark.b) }, uBright: { value: 1 }, uPane: { value: 0 }, uRim: { value: new THREE.Vector3(rim.r, rim.g, rim.b) } };
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, toneMapped: false,
     vertexShader: `#include <common>
       #include <fog_pars_vertex>
-      uniform vec2 uFlip; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
+      uniform vec2 uFlip; uniform float uPane; uniform float uSide; attribute vec2 aLed; attribute float aScr; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
       void main() {
+        vAng = atan(position.x * uSide, position.z);       // (uSide: -1 in a left-hander's game, where the ground is seen the other way round: mirror.js)
         vUv = uv + vec2(aLed.x > 1.5 ? uFlip.y : aLed.x > 0.5 ? uFlip.x : 0.0, 0.0);
         vB = aLed.y; vScr = aScr; vRib = step(1.5, aLed.x);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
+        if (aScr > 1.5) { vB *= uPane; if (uPane <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }
         #include <fog_vertex>
       }`,
     fragmentShader: `#include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib;
+      uniform sampler2D map; uniform sampler2D uScreen; uniform vec3 uDark; uniform vec3 uRim; uniform float uBright; varying vec2 vUv; varying float vB; varying float vScr; varying float vRib; varying float vAng;
+      uniform sampler2D uMsgMap; uniform vec3 uMsg; uniform vec3 uMsgA; uniform vec3 uMsgB;     // (uMsg: which message, how far it has run round, how far it has rolled up over the ads)
       void main() {
+        // The near design's last mip and the far design's first (ledAtlas) blend over a whole doubling of the distance, one
+        // ad's words through the other's: over from the one to the other within a fifth of it instead (lod: as the filter
+        // picks it, four samples along the longer way).
+        vec2 tx = dFdx(vUv) * vec2(2048.0, 1024.0), ty = dFdy(vUv) * vec2(2048.0, 1024.0);
+        float lx = dot(tx, tx), ly = dot(ty, ty), lod = 0.5 * log2(max(max(min(lx, ly), max(lx, ly) / 16.0), 1e-6));
+        lod = lod > 1.0 && lod < 2.0 ? 1.0 + smoothstep(0.4, 0.6, lod - 1.0) - lod : 0.0;
         // (vScr: the stadium screen's face, drawn here as its own opaque basic material drew it)
-        vec3 c = vB < 0.0 ? uDark : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv).rgb * vB;
+        // (vScr 2: a lit window: warm, its lamps up by the ceiling, the room and the people in it darker below)
+        vec3 c = vB < 0.0 ? uDark : vScr > 1.5 ? mix(vec3(0.16, 0.075, 0.026), vec3(1.0, 0.62, 0.27), vUv.y * vUv.y) * min(vB, 1.0) : vScr > 0.5 ? texture2D(uScreen, vUv).rgb : texture2D(map, vUv, lod).rgb * (vB * uBright);
+        if (uMsg.z > 0.0 && vScr < 0.5 && vB > 0.0) {
+          float up = fract(vUv.y * 8.0), a = uMsg.y - vAng * ${(MSG_N / (2 * Math.PI)).toFixed(4)}, odd = mod(floor(a), 2.0);
+          float ink = texture2D(uMsgMap, vec2(a, 1.0 - (uMsg.x + 1.0 - up) / ${MESSAGES.length}.0)).r;
+          c = mix(c, mix(mix(uMsgA, uMsgB, odd), mix(uMsgB, uMsgA, odd), ink) * (vB * uBright), step(up, uMsg.z));
+        }
         // The ribbon's long top and bottom edges: the face meets the dark fascia over a pixel and a half
         // inside the panel (its row's v, in pixels), not at the polygon's edge. A bright face cut off at
         // a nearly level polygon edge is a staircase, and from the crease (110 m) the steps ran along
@@ -1265,7 +1341,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
         #include <fog_fragment>
       }`,
   });
-  const pos = [], uv = [], led = [], idx = [];
+  const pos = [], uv = [], led = [], idx = [], turned = [];        // (turned: each corner's u in a left-hander's game: every ad turned about its own middle)
   // A panel shows exactly one ad (u over a quarter of the texture), in a few
   // flat strips for the curve; the slide moves u on by a quarter, inside its row.
   const panel = (r, y0, y1, a0, a1, row, ad, which, bright) => {
@@ -1275,6 +1351,7 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
       pos.push(Math.sin(A0) * r, y0, Math.cos(A0) * r, Math.sin(A1) * r, y0, Math.cos(A1) * r, Math.sin(A1) * r, y1, Math.cos(A1) * r, Math.sin(A0) * r, y1, Math.cos(A0) * r);
       const u0 = (ad + 1 - k / n) / 4, u1 = (ad + 1 - (k + 1) / n) / 4;       // decreasing with angle: reads left to right from inside
       uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      for (const u of [u0, u1, u1, u0]) turned.push((2 * ad + 1) / 4 - u);
       for (let j = 0; j < 4; j++) led.push(which, bright);
       idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     }
@@ -1290,15 +1367,28 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
   };
   ring(ledR, 5, 0.03, ledH - 0.02, 0, (a) => !!liveAt(a), 1, 1);
   ring(BOWL.fasciaR - 0.1, 6, BOWL.boxTop + 0.35, BOWL.fasciaTop - 0.3, 4, (a, e0, e1) => (ribbonAt(a) && ribbonAt(e0) && ribbonAt(e1) ? true : null), 2, 0.9);
+  const boards = pos.length / 3;
+  for (const [q, v] of panes) {
+    const b = pos.length / 3;
+    q.forEach((p, k) => { const u = k === 1 || k === 2 ? 1 : 0; pos.push(...p); uv.push(u, k > 1 ? 1 : 0); turned.push(u); led.push(0, v); });
+    // (seen from the field: wound so that it faces the middle)
+    const nx = (q[1][1] - q[0][1]) * (q[2][2] - q[0][2]) - (q[1][2] - q[0][2]) * (q[2][1] - q[0][1]), nz = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+    if (nx * q[0][0] + nz * q[0][2] < 0) idx.push(b, b + 1, b + 2, b, b + 2, b + 3); else idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('aLed', new THREE.Float32BufferAttribute(led, 2));
-  geo.setAttribute('aScr', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
+  geo.setAttribute('aScr', new THREE.Float32BufferAttribute(Float32Array.from({ length: pos.length / 3 }, (_, i) => (i < boards ? 0 : 2)), 1));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'led';
+  onMirror((on) => {
+    const a = mesh.geometry.attributes.uv;                      // (after the boards' corners the big screen's, once it is with them)
+    for (let i = 0; i < a.count; i++) { const u = a.getX(i); if (i < turned.length) { a.setX(i, turned[i]); turned[i] = u; } else a.setX(i, 1 - u); }
+    a.needsUpdate = true; uniforms.uSide.value = on ? -1 : 1;
+  });
   // Every 30 s the ads slide on by one (0.8 s); the ribbon a quarter-cycle later.
   const step = (t, off) => { const c = (t + off) / 30, k = Math.floor(c), f = (c - k) * 30; return (k + smooth(29.2, 30, f)) / 4; };
   // The stadium screen (ui.js, a canvas panel) joins this draw: its quad in the boards' frame, its
@@ -1316,7 +1406,22 @@ function buildLed(ledR, ledH, liveAt, ribbonAt) {
     uniforms.uScreen.value = panel.tex;
     panel.mesh.layers.set(31);
   };
-  return { mesh, tex, adoptScreen, update(t) { uniforms.uFlip.value.set(step(t, 0) % 1, step(t, 7.5) % 1); } };
+  // A message all the way round in place of the ads, for secs: it rolls up into the panels, runs round the ground, and rolls down again.
+  // a, b: a side's two colours (sRGB hex); every other word has them the other way round. what: null: the ads again, at once.
+  let left = 0, last = 0;
+  const message = (what, a, b, secs = 5) => {
+    const k = MESSAGES.indexOf(what);
+    if (what === null) left = uniforms.uMsg.value.z = 0;
+    if (k < 0) return;
+    left = secs; uniforms.uMsg.value.x = k; uniforms.uMsgA.value.setHex(a); uniforms.uMsgB.value.setHex(b);
+  };
+  const update = (t) => {
+    uniforms.uFlip.value.set(step(t, 0) % 1, step(t, 7.5) % 1);
+    const dt = Math.min(0.1, Math.max(0, t - last)), M = uniforms.uMsg.value; last = t;
+    if (left <= 0 && M.z <= 0) return;
+    left -= dt; M.z = Math.max(0, Math.min(1, M.z + (left > 0 ? dt / 0.35 : -dt / 0.35))); M.y = (M.y + dt * 0.55) % 2;
+  };
+  return { mesh, tex, adoptScreen, message, light(boards, rooms) { uniforms.uBright.value = boards; uniforms.uPane.value = rooms; }, update };
 }
 
 // The lamp heads' glow without post-processing: one camera-facing card per
@@ -1336,24 +1441,31 @@ function buildGlow(list) {
   geo.setIndex(idx);
   geo.computeBoundingSphere(); geo.boundingSphere.radius += 12;
   const mat = new THREE.ShaderMaterial({
+    uniforms: { uGlow: { value: new THREE.Vector3(1, 1, 0) } },                 // (how strong, how large: lighting.js TIMES; the lamps on)
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false,
-    vertexShader: `attribute vec2 aCorner; attribute vec3 aDir; varying vec2 vC; varying float vK;
+    vertexShader: `uniform vec3 uGlow; attribute vec2 aCorner; attribute vec3 aDir; varying vec2 vC; varying float vK;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vec3 toEye = normalize(cameraPosition - wp.xyz);
         vK = smoothstep(-0.1, 0.8, dot(toEye, normalize(mat3(modelMatrix) * aDir)));
         vC = aCorner;
         vec4 mv = viewMatrix * wp;
-        mv.xy += aCorner * vec2(9.5, 6.5) * (0.7 + 0.3 * vK);
+        mv.xy += aCorner * vec2(9.5, 6.5) * ((0.7 + 0.3 * vK) * uGlow.y);
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: `varying vec2 vC; varying float vK;
+    fragmentShader: `uniform vec3 uGlow; varying vec2 vC; varying float vK;
       void main() {
         vec2 q = vC * vec2(1.0, 1.0);
         float d2 = dot(q, q);
         float a = (exp(-d2 * 5.0) * 0.55 + exp(-d2 * 18.0) * 0.45) * (1.0 - smoothstep(0.7, 1.0, d2));
         gl_FragColor = vec4(vec3(1.0, 0.95, 0.84) * a * (0.12 + 0.3 * vK), 1.0);
         #include <colorspace_fragment>
+        // The lamps on: a hot middle and a wide glow round it that dies away to nothing (worked out as it is seen, not in linear
+        // light: against a dark sky the faintest rim of a linear glow is a disc with an edge).
+        if (uGlow.z > 0.5) {
+          float e = max(0.0, 1.0 - sqrt(d2));
+          gl_FragColor.rgb = (vec3(1.0, 0.98, 0.93) * (0.62 * exp(-d2 * 16.0)) + vec3(0.72, 0.86, 1.0) * (0.34 * e * e * e)) * ((0.3 + 0.7 * vK) * uGlow.x);
+        }
       }`,
   });
   const mesh = new THREE.Mesh(geo, mat);

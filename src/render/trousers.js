@@ -35,6 +35,18 @@ const LEG = [[Y_CROTCH, 0.096, 0.1275, 0.1275, 0.03], [0.78, 0.09, 0.108, 0.106,
   [0.52, 0.068, 0.074, 0.064, 0.004], [0.44, 0.065, 0.068, 0.068, 0.003], [0.32, 0.063, 0.066, 0.066, 0.001], [0.2, 0.063, 0.071, 0.064, -0.004], [0.14, 0.065, 0.086, 0.066, -0.008]];
 const HEM_BACK = 0.085, HEM_FRONT = 0.14;
 
+// The seat's seam: where the two tubes meet on the midline their normals look neither left nor right. (The shader pushes the cloth
+// out along them by the man's build: with a sideways part the two sides came apart by a hair and the turf showed through.)
+export function closeSeat(g) {
+  const P = g.attributes.position, N = g.attributes.normal;
+  for (let v = 0; v < P.count; v++) {
+    if (P.getX(v) !== 0 || P.getY(v) < Y_CROTCH) continue;
+    const y = N.getY(v), z = N.getZ(v), l = Math.sqrt(y * y + z * z);
+    if (l > 0.05) N.setXYZ(v, 0, y / l, z / l);
+  }
+  return g;
+}
+
 export function buildTrousers(J, bones, lod) {
   const bi = (n) => bones.indexOf(n);
   const rows = lod ? [1.1, 1.0, 0.92, 0.855, 0.8, 0.7, 0.6, 0.52, 0.44, 0.32, 0.2, -1]
@@ -86,7 +98,7 @@ export function buildTrousers(J, bones, lod) {
         // weights
         const t = sstep(hip.y + 0.06, yC - 0.03, y), mid = sstep(0, 0.06, s * x);
         let own = t * (0.5 + 0.5 * mid), other = t * 0.5 * (1 - mid);
-        const keepOther = sstep(yC - 0.05, yC + 0.01, y);
+        const keepOther = sstep(yC - 0.05, yC, y);              // (all of it on every ring that lies on the midline)
         own += other * (1 - keepOther); other *= keepOther;
         const hipsW = 1 - t, kn = sstep(knee.y + 0.07, knee.y - 0.08, y), ft = 0.25 * sstep(0.2, 0.1, y) * kn;
         const W = [[bi('hips'), hipsW], [bi('hip' + S), own * (1 - kn)], [bi('hip' + O), other], [bi('knee' + S), own * kn - ft], [bi('ankle' + S), ft]]

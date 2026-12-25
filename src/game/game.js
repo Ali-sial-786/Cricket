@@ -9,6 +9,7 @@ import { SwingLoad } from '../physics/swingLoad.js';
 import { PITCH } from '../physics/pitch.js';
 import { buildEnvironment } from '../render/env.js';
 import { buildBatMesh, addBatMark, BallView, StumpsView, MachineView, PitchMark, buildRingMarker } from '../render/objects.js';
+import { ChallengeMarks } from '../render/challengeMarks.js';
 import { toV3, toQ } from '../render/util.js';
 import { InputManager } from '../xr/input.js';
 import { UI } from '../ui/ui.js';
@@ -16,7 +17,7 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { createSession, startMatch, startWithIntro } from './modes.js';
+import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
@@ -24,19 +25,28 @@ import { Replay, tailFor } from './replay.js';
 import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
 import { CrowdAudio } from '../audio/crowd.js';
 import { MRPlacer } from '../xr/mr.js';
-import { edgeDistance } from '../xr/playArea.js';
+import { edgeDistance, inMirror } from '../xr/playArea.js';
 import { VisionCorrector } from '../render/visionCorrect.js';
 import { eyeError } from './vision.js';
 import { AIBatter } from './aiBatter.js';
 import { BatterView, BowlerView, FieldView, NonStrikerView, PlayerBodyView } from '../render/people.js';
 import { BatterCrew } from '../render/crew.js';
 import { FIELD } from './fielding.js';
+import { SQUADS, setFixture } from './squad.js';
+import { Season } from './season.js';
+import { layFor, pitchLook, pitchNow } from './pitches.js';
+import { Daylight } from './daylight.js';
+import { TeamSheet } from './teamSheet.js';
+import { dressSides } from '../render/playerLook.js';
 import { Particles } from '../render/particles.js';
 import { Samples } from '../audio/samples.js';
 import { Commentary } from '../audio/commentary.js';
 import { AudioDirector } from '../audio/director.js';
 import { DRSView } from '../render/drsView.js';
 import { ContactLog } from './edgeTrack.js';
+import { BodyShape } from './bodyHit.js';
+import { shapeOf } from '../render/bodyShape.js';
+import { picturesToTurn } from '../render/mirror.js';
 import { UmpireView } from '../render/umpires.js';
 import { BatGeometry, aiBatConfig } from '../physics/bat.js';
 import { Runs } from './running.js';
@@ -45,7 +55,9 @@ import { warmFigures, variants, ownKinds } from '../render/warmup.js';
 import { CatchHands } from '../render/catchHands.js';
 import { FrameLog } from './frameLog.js';
 import { QuickSkip } from './quickSkip.js';
-import { noteCrowd } from '../render/gestures.js';
+import { MIRROR, setMirror, mirroredAt, said } from './hands.js';
+import { CatchLook } from './catchLook.js';
+import { noteCrowd, noteBlow } from '../render/gestures.js';
 import { PerfControl } from '../render/perf.js';
 
 export const BAT_HEAD = { z: -1.05, legOffset: -0.35 };      // head relative to guard (hand) x
@@ -63,10 +75,14 @@ export class Game {
     this.rig = rig;
     this.dom = dom;
     this.rng = makeRng((Date.now() & 0xffff) + 1);
+    this.rehearsing = false;               // played out of sight while the page loads (dressRehearsal.js)
     this.version = '0.1.0';
     this.xrManager = null;
 
     this.settings = loadSettings();
+    this.season = new Season();                                    // your records, the cup, a game left half-way (season.js)
+    this.match = null;                                             // (the match being played: modes.js newMatch)
+    this.gameOver = true;                                          // (nothing to carry on: no game, or its result is in the book)
     this.applySettingsToConfig();
     const cal = loadCalibration();
     this.calibration = cal ? new Quat(cal.offset.x, cal.offset.y, cal.offset.z, cal.offset.w).normalize() : null;
@@ -97,6 +113,7 @@ export class Game {
     this.aimMarker = buildRingMarker(0x1e8bff, 0.38, 0xffffff, 0.5);   // (0.5 m: its top stays below the batter's feet as seen from the crease)   // blue, so it stands out on the pitch and the grass
     this.aimMarker.visible = false;
     scene.add(this.aimMarker);
+    this.marks = new ChallengeMarks(scene);              // a challenge's gate out in the field, or its mat on the pitch
     this.batterView = new BatterView(scene, this.aiBatter);
     this.figures = { bowler: new BowlerView(scene) };
     this.fieldView = new FieldView(scene, FIELD);
@@ -113,7 +130,9 @@ export class Game {
     this.playerBody = new PlayerBodyView(scene);
     this.playerBowler = new PlayerBowlerActor(scene);   // your body when you bowl (your own arms and legs, third person, replays)
     this.playerBowler.h.copyLook(this.playerBody.actor.h);   // (the same you)
+    this.sheet = new TeamSheet(this);                        // who is who: the names and numbers on the shirts
     this.particles = new Particles(scene);
+    if (this.env.night) this.env.night.sound = (p, kind, bursts) => { if (this.settings.sound) this.sfx.firework(p, bursts, kind === 3); };      // (render/nightShow.js)
     // The headset camera hangs off its own rig so it can sit behind your
     // player while the controllers (and the game) stay at the crease.
     this.camRig = new THREE.Group();
@@ -140,12 +159,13 @@ export class Game {
     this.commentary.setEnabled(this.settings.commentary && this.settings.sound);
     this.audio = new AudioDirector(this);     // where every sound comes from (director.js)
     this.ui = new UI(this);
+    this.daylight = new Daylight(this);   // the time of day: when the light on the ground changes, where nobody sees it (daylight.js)
     this.ceremony = new Ceremony(this);   // the beats between pieces of play: intro, toss, wickets, the result (ceremony.js)
     this.timeScale = 1;              // current game-time scale (slow motion)
     this.timeScaleTarget = 1;
-    // The hand with the bat and the ball. The game reads both from the right controller
-    // (there is no left-handed setting yet); the other one is your off hand (its trigger
-    // skips to the next ball once the ball is dead, quickSkip.js, and dives while running).
+    // The hand with the bat and the ball. The game reads both from the right controller (a left-hander's
+    // game is this one in a mirror, where the left one is it: hands.js); the other one is your off hand
+    // (its trigger skips to the next ball once the ball is dead, quickSkip.js, and dives while running).
     this.mainHand = 'right';
     this.rigOffset = { x: 0, z: 0 }; // stick movement / coming down the pitch / the bowling run-up
     // Right stick: look around without turning your body. The rig turns by
@@ -158,6 +178,7 @@ export class Game {
     this.runMarks = buildRunMarks();
     scene.add(this.runMarks);
     this.viewOverride = null;        // temporary rig (catching)
+    this.catchLook = new CatchLook(); this.deskReach = 0.55;      // (a monitor's: deskCatch)
     this.catchSky = null;            // the skier you are under (catching.js CatchRun), for the ball finder
     this.clock = 0;                  // real seconds since start
     // (a close catch's mark: a thin dashed ring on the turf under the catch point, depth-tested; catching.js pulses it)
@@ -182,6 +203,7 @@ export class Game {
     this.lastNow = null;
     this.session = null;
     this.lastMode = 'nets';
+    this.challengePick = null;       // the challenge played last (challenges.js)
     this.paused = false;
     this.state = 'menu';             // 'menu' | 'safety' | 'calibrate' | 'play' | 'mrplace'
     this.end = 'batting';
@@ -190,13 +212,16 @@ export class Game {
     this.xrMode = null;              // null | 'vr' | 'ar'
     this.mr = false;
     this.xrSupported = { vr: false, ar: false };
-    this.desktopView = 0;
+    this.desktopView = 0; this.desktopViews = {};       // (the camera on a monitor; what each end's was: setEnd)
     this.resultInfo = null;
     this.stats = { frames: 0, fpsAccum: 0, fps: 0 };
     this.actions = makeActions(this);
     this.mrPlacer = null;
 
     this.setEnd('batting');
+    this.pickSides(); this.dressTeams();
+    // (the headset taken off for good, the page closed: the last ball is written down first)
+    if (globalThis.addEventListener) globalThis.addEventListener('pagehide', () => this.season.write());
     this.ui.setHud({ title: 'Crease VR', sub: 'Choose a mode from the menu', footer: this.footerText() });
     this.ui.setBoard(['CREASE VR', 'Welcome', 'Nets · Run Chase · Bowl an Over · Match']);
     this.ui.openMenu('main');
@@ -295,6 +320,7 @@ export class Game {
     this.input && (this.input.right.hapticsScale = this.input.left.hapticsScale = this.settings.hapticsScale);
   }
   saveSettings() {
+    if (this.rehearsing) return;               // (dressRehearsal.js: nothing of it is kept)
     saveSettings(this.settings); this.applySettingsToConfig();
     if (this.commentary) this.commentary.setEnabled(this.settings.commentary && this.settings.sound);
     if (this.audio) this.audio.applySettings(this.settings);
@@ -342,6 +368,9 @@ export class Game {
     return this.playerBat.geom.sdf(_bd);
   }
 
+  // Where the batter is, for the ball: his figure's capsules as it was last posed, yours or the computer's (struck.js).
+  batterShape(yours) { return shapeOf((yours ? this.playerBody : this.batterView).actor.h, this._shape || (this._shape = new BodyShape())); }
+
   // Unit vector out of the right palm (world), from the calibrated bat face.
   palmDir(out) {
     const base = this.input.xr ? (this.calibration || _defaultOff) : _identity;
@@ -363,8 +392,23 @@ export class Game {
     try { this.audio.cue(kind, ctx || {}); } catch { /* optional: the crowd's mood follows the match */ }
   }
   sample(name, opts) { try { return this.audio.sample(name, opts); } catch { return false; } }
+  // A big moment for a side ('home' yours, 'away'; else nobody's): the boards round the ground say so, and after dark there is
+  // something in the sky (env.js moment). Not on a training day in the nets.
+  moment(kind, side, at = null) {
+    if (!this.particles.celebrations) return;
+    const S = SQUADS[side];
+    try { this.env.moment?.(kind, S ? S.team.fans : null, at); } catch { /* optional */ }
+  }
+  // The ball has hit the batter, on the thigh, in the ribs, on the arm or the helmet (struck.js).
+  blow(part) {
+    noteBlow(part, this.simTime);               // (what he does about it)
+    if (part !== 'thigh') this.crowdReact('blow');
+  }
   crowdReact(kind, strength) {
     noteCrowd(kind, this.simTime);              // (the players' body language: src/render/gestures.js)
+    if (kind === 'blow') kind = 'close';        // (the stands gasp)
+    if (kind === 'wicketFor' || kind === 'wicketAgainst') this.moment('wicket', kind === 'wicketFor' ? 'home' : 'away');
+    else if (kind === 'milestone') this.moment('milestone', 'home');
     try { this.env.crowdReact?.(kind, strength, this.world.ball.pos); } catch { /* optional: the stands react even with the sound off */ }
     try { if (this.settings.sound) this.audio.react(kind, strength, this.world.ball.pos); } catch { /* optional */ }
   }
@@ -404,8 +448,9 @@ export class Game {
     } else {
       if (this.camRig.position.lengthSq() > 0) this.camRig.position.set(0, 0, 0);
       if (this.settings.view !== this._lastView) {
-        // On a monitor the setting picks the matching camera (C still cycles).
-        this.desktopView = this.settings.view === 'behind' ? (this.end === 'bowling' ? 3 : 0) : this.end === 'bowling' ? 0 : 1;
+        // On a monitor the setting picks each end's camera (C still cycles the one you are at).
+        this.desktopViews = {};
+        this.desktopView = this.deskViewFor(this.end);
         this.placeDesktopCamera();
       }
     }
@@ -435,12 +480,17 @@ export class Game {
   }
 
   footerText() {
-    if (this.input && this.input.xr) return 'Left trigger: select · X: next ball · Y: menu';
+    if (this.input && this.input.xr) return said('Left trigger: select · X: next ball · Y: menu');
     return 'Mouse: bat · Space: next ball · Esc: menu · C: camera · B: auto-bowl';
   }
 
   // ------------------------------------------------------------- rig / ends
+  deskViewFor(end) { return this.settings.view === 'behind' ? (end === 'bowling' ? 3 : 0) : end === 'bowling' ? 0 : 1; }
+
   setEnd(end) {
+    this.changeHands(end);
+    // (a monitor's camera is each end's own: the other end's number is another view)
+    if (end !== this.end) { const V = this.desktopViews; V[this.end] = this.desktopView; this.desktopView = V[end] ?? this.deskViewFor(end); }
     this.end = end;
     this.ui.setHudPose(this.mr && end !== 'bowling' ? 'mr' : end);
     if (this.mr) {
@@ -452,6 +502,26 @@ export class Game {
     }
     if (this.input.xr) this.recenter();
     else this.placeDesktopCamera();
+  }
+
+  // Batting left-handed or bowling with the left arm, the whole game is the right-hander's seen in a mirror (hands.js): over
+  // to that, or back, for this end. What is remembered of your room changes sides with you; the caller puts you in your place.
+  changeHands(end) {
+    if (!setMirror(mirroredAt(this.settings, end))) return;
+    if (this.input.xr && this.replay && this.replay.fade) this.replay.fade.cut(HANDS_IN, picturesToTurn() + 1);       // (everything you see changes sides: in from dark, once the lettering is turned)
+    this.input.changeHands();
+    for (const o of [this.homeRef, this.roomForward]) if (o) o.x = -o.x;
+    const P = this.mrPlacer;
+    if (P) { if (P.point) P.point.x = -P.point.x; if (P.placedRig) { P.placedRig.x = -P.placedRig.x; P.placedRig.yaw = -P.placedRig.yaw; } }
+  }
+  // The hand you play with changed in the settings: at once -- or, with a replay, a catch or a scene on, as soon as you are
+  // back in your place.
+  updateHands() {
+    if (mirroredAt(this.settings, this.end) === MIRROR.on || this.viewOverride || (this.replay && (this.replay.active || this.replay.pending)) || (this.ceremony && this.ceremony.active)) return;
+    this.setEnd(this.end);
+    if (this.session && this.session.innings) this.session.innings.left = MIRROR.on;
+    this.ui.refresh();
+    if (this.session && this.session.onSettingsChanged) this.session.onSettingsChanged();
   }
 
   // Re-anchor the world around where you stand. The pitch keeps the
@@ -481,6 +551,7 @@ export class Game {
   updatePlayArea(xrFrame) {
     const on = this.input.xr && !this.mr && this.xrManager && this.xrManager.playArea;
     let A = on ? this.xrManager.playArea(xrFrame) : null;
+    if (MIRROR.on) A = inMirror(A);
     const p = this.input.headRef.p;
     if (A && edgeDistance(A.poly, p.x, p.z) < -0.5) A = null;       // (you are well outside it: not an area to trust)
     this.playArea = A;
@@ -526,14 +597,48 @@ export class Game {
       this.input.refreshHeadWorld();
       this.input.right.resetMotion(); this.input.left.resetMotion();
     } else {
+      const l = 6 / (hypot2(dirX, dirZ) || 1);
       this.camera.position.set(x, 1.62 + y, z);
-      this.camera.lookAt(x + dirX * 6, 1.45 + y - (y > 0 ? 0.6 : 0), z + dirZ * 6);
+      this.camera.lookAt(x + dirX * l, 1.45 + y - (y > 0 ? 0.6 : 0), z + dirZ * l);
       this.camera.updateMatrixWorld(true);
+      this.catchLook.on = false;                          // (deskCatch: from here, and to the ball at once if it is in the air)
     }
+  }
+  // On a monitor the camera watches the ball you are to catch and comes down with it to where you take it (catchLook.js) -- in
+  // the headset your own head does. Caught and bowled, through your own eyes: a step on from where they look over your shoulder, and back.
+  // The mouse's hand is out as far as the take (from another camera: where the take is in its picture).
+  deskCatch(dt) {
+    const L = this.catchLook, c = this.camera, O = this.viewOverride, ov = O && !O.scene, run = this.input.xr ? null : this.catchRun();
+    const on = run && run.state !== 'done', s = run && run.spec, b = this.world.ball, up = on && b.active && b.batted;
+    const own = !O && !this.input.xr && this.end === 'bowling' && this.desktopView % 4 === 0;
+    const far = on && (ov || run.state === 'live') ? Math.max(0.4, _lk.set(s.x, s.y, s.z).distanceTo(c.position)) : run && run.held ? this.deskReach : 0.55;
+    const cut = ov && up && !L.on;
+    this.deskReach += (far - this.deskReach) * (cut ? 1 : Math.min(1, dt * 9));
+    if (!(ov ? run : own && (on || L.on))) { if (L.on) { L.on = false; this.deskFov(1); if (!O && !this.input.xr) this.placeDesktopCamera(); } return; }
+    if (!L.on) { c.getWorldDirection(_lk); L.set(_lk.x, _lk.y, _lk.z); this.lookStep = 0; }
+    const half = this._half || (this._half = [1, 1]); half[1] = Math.tan(DESK_FOV * Math.PI / 360); half[0] = half[1] * c.aspect;
+    if (!ov) {
+      const E = BOWL_EYES[0], A = BOWL_EYES[1], oz = this.rigOffset.z, h = this.bowlerHead().p, G = L.goal;
+      const k = this.lookStep += ((on && run.state === 'live' ? 1 : 0) - this.lookStep) * Math.min(1, dt * 7);
+      c.position.set(E[0] + (h.x - E[0]) * k, E[1], E[2] + oz + (h.z - E[2] - oz) * k);
+      if (!on) {
+        _lk.set(A[0] - E[0], A[1] - E[1], A[2] - E[2]).normalize(); G[0] = _lk.x; G[1] = _lk.y; G[2] = _lk.z;
+        if (k < 0.004 && G[0] * L.f[0] + G[1] * L.f[1] + G[2] * L.f[2] > 0.99999) { L.on = false; this.deskFov(1); this.placeDesktopCamera(); return; }
+      }
+    }
+    L.update(cut ? 0 : dt, c.position, up ? b.pos : null, s, run ? run.tArrive - this.simTime : 0, half);
+    this.deskFov(L.zoom);
+    const f = L.f; c.lookAt(_lk.set(c.position.x + f[0], c.position.y + f[1], c.position.z + f[2])); c.updateMatrixWorld(true);
+  }
+  // The monitor's camera k times as wide as it is.
+  deskFov(k) {
+    const c = this.camera, fov = k === 1 ? DESK_FOV : Math.atan(Math.tan(DESK_FOV * Math.PI / 360) * k) * 360 / Math.PI;
+    if (Math.abs(c.fov - fov) > 1e-3) { c.fov = fov; c.updateProjectionMatrix(); }
   }
   endViewOverride() {
     if (!this.viewOverride) return;
     this.viewOverride = null;
+    if (this.catchLook.on) { this.catchLook.on = false; this.deskFov(1); }
     this.catchHands.hide();
     if (this.input.xr) this.setRig(this.rigState); else this.placeDesktopCamera();
     if (this.input.xr && this.replay && !this.replay.active) this.replay.fade.cut();   // back from the catch: in from dark, not a jump
@@ -557,7 +662,7 @@ export class Game {
       if (this.input.right.connected) out.push(this._hands[1].copy(this.input.right.gripPose.p));
     } else {
       this.input.desktop.mouseRay(_ro, _rd);
-      out.push(this._hands[0].set(_ro.x + _rd.x * 0.55, _ro.y + _rd.y * 0.55, _ro.z + _rd.z * 0.55));
+      const r = this.deskReach; out.push(this._hands[0].set(_ro.x + _rd.x * r, _ro.y + _rd.y * r, _ro.z + _rd.z * r));
     }
     return out;
   }
@@ -596,7 +701,7 @@ export class Game {
     this.rig.rotation.set(0, 0, 0);
     const c = this.camera;
     const views = this.end === 'bowling'
-      ? [[[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]], [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
+      ? [BOWL_EYES, [[9, 3.5, -14], [0, 0.8, -6]], [[0.4, 2.6, 6.0], [0, 0.8, -12]], [[1.1, 2.5, -23.6], [0.0, 0.8, -2.0]]]
       : [[[0.7, 3.3, 7.2], [0.0, 0.9, -12]], [[-0.42, 1.62, -0.85], [0.25, 1.35, -19]], [[6.5, 1.6, -1.6], [-0.2, 0.9, -1.4]], [[0.4, 2.6, -24], [0, 0.8, -2]], [[0, 55, -10], [0, 0, -10.01]]];
     const i = this.desktopView % views.length, v = views[i];
     // Bowling: your eyes (0) and behind you (3) come with you on the run-up. Batting: your eyes (1), deskEyes.
@@ -605,6 +710,8 @@ export class Game {
     c.lookAt(_lk.set(v[1][0], v[1][1], v[1][2] + oz));
     if (this.end === 'batting' && i === 1) this.deskEyes();
     c.updateMatrixWorld(true);
+    const eyes = this.end === 'bowling' ? i === 0 : i === 1;       // (the board and the field map: beside the pitch for your own eyes, else in the picture's corners)
+    if (eyes) this.ui.setHudPose(this.end, this.end === 'bowling' ? this.rigOffset.z : 0); else this.ui.deskPlace(c, this.end, this.rigOffset.z);
     if (this.input) {
       this.input.desktop.batHand.set(this.settings.guardX + 0.04, 1.02, -1.25);
       this.input.desktop.bowlShoulder.set(0.6 + this.rigOffset.x, 1.55, -19.4 + (this.end === 'bowling' ? this.rigOffset.z : 0));
@@ -617,7 +724,7 @@ export class Game {
   deskEyes(dt = 0) {
     const ses = this.session, on = this.settings.sweepDrop !== false && ses && !ses.isBowling && ses.sweepDrop && this.state === 'play' && !this.ui.menuOpen && !(this.playerBody.st.walk > 0.3) && ses.sweepDrop();
     const u = this.deskDrop = clamp((this.deskDrop || 0) + (on ? dt / DROP_IN : -dt / DROP_OUT), 0, 1), k = u * u * u * (u * (u * 6 - 15) + 10);
-    const x = this.rigOffset.x, z = this.rigOffset.z, y = 1.62 - DESK_DROP[0] * k;
+    const W = ses && !ses.isBowling && ses.away, x = this.rigOffset.x + (W ? W.k * W.side : 0), z = this.rigOffset.z, y = 1.62 - DESK_DROP[0] * k - (W ? W.k * W.down : 0);      // (and out of a short ball's way: batting.js stepAway)
     this.camera.position.set(-0.42 + x, y, -0.85 + z);
     this.camera.lookAt(_lk.set(0.25 + x, y - 0.27 - DESK_DROP[1] * k, -19 + z));
   }
@@ -740,6 +847,7 @@ export class Game {
     this.roomForward = null;              // taken from where you look at the first recenter
     this.sfx.init();
     this.mr = mode === 'ar';
+    this.daylight.force(this.mr ? 'day' : null);      // (your own room is as light as it is)
     this.env.stadium.visible = !this.mr;
     this.ui.board.mesh.visible = !this.mr;
     if (this.session) this.endSession();
@@ -777,10 +885,11 @@ export class Game {
     this.xrMode = null;
     if (this.perf) this.perf.onXREnd();
     this.mr = false;
+    this.daylight.force(null);
     this.input.mode = 'desktop';
     this.pendingRecenter = null;
     // three copied the XR projection onto the user camera: restore it.
-    this.camera.fov = 70;
+    this.camera.fov = DESK_FOV;
     this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera.updateProjectionMatrix();
     this.env.stadium.visible = true;
@@ -815,13 +924,70 @@ export class Game {
   // ------------------------------------------------------------- sessions
   // intro: started from the menu (the intro and the toss when Ceremonies are on); a direct start has none.
   startSession(kind, { intro = false } = {}) {
-    if (this.session) this.endSession();
+    if (this.session) this.leaveGame();
     this.ceremony.stop();
     this.lastMode = kind;
     this.coachSeen.clear();                 // a new game: show each control hint again
+    this.gameOver = false; this.season.fresh = [];
     if (intro && ceremonyMode(this) !== 'off') { this.state = 'play'; this.ui.closeMenu(); startWithIntro(this, kind); return; }
-    if (kind === 'match') { this.state = 'menu'; this.setEnd('batting'); startMatch(this); return; }
+    if (kind === 'match' || kind === 'cup') { this.state = 'menu'; this.setEnd('batting'); startMatch(this, { cup: kind === 'cup' }); return; }
     this.startSessionObj(createSession(this, kind));
+  }
+
+  // The sides of the game about to start from the menu: yours, and the one you meet (the teams page; the cup's draw).
+  // They change into their kit in the dark, as the game begins (dressTeams).
+  pickSides(kind = '') {
+    const S = this.season, c = kind === 'cup' ? S.cupGame() : null, home = c ? S.cup.team : this.settings.team;
+    setFixture(home, c ? c.against : S.rival(home, this.settings.rival));
+  }
+  // A game left half-way, carried on (slot: season.js saved).
+  resumeGame(slot = 'game') {
+    const saved = this.season.resume(slot);
+    if (!saved) return false;
+    if (this.session) this.leaveGame();
+    this.ceremony.stop();
+    this.lastMode = slot === 'cupGame' ? 'cup' : saved.kind;
+    this.coachSeen.clear(); this.gameOver = false; this.season.fresh = [];
+    setFixture(saved.home, saved.away);
+    if (ceremonyMode(this) !== 'off') { this.state = 'play'; this.ui.closeMenu(); }
+    resumeGame(this, saved);
+    return true;
+  }
+  // The session is left (the menu, another game): if there is a game in it to come back to, it is written down.
+  leaveGame() {
+    const s = this.session, inn = s && s.innings, M = this.match;
+    if (inn && !this.gameOver && (inn.log.length || (s.kind === 'match' && M && (M.first || M.n)))) this.season.keep(slotOf(this), () => gameNow(this));
+    else this.season.write();
+    this.endSession();
+  }
+  // A ball of a game is dead and scored: into the records, and the game written down (season.js; a moment later).
+  // (A challenge has a book of its own: season.js challengeOver.)
+  ballScored(session, x) {
+    const L = session.innings && session.innings.log;
+    this.layPitch(session);                 // (a ball older)
+    if (L && L.length && !session.challenge) this.season.ball(session, L[L.length - 1], x, () => gameNow(this), slotOf(this));
+  }
+  // The pitch of a game, as worn as it is by now: how it plays (pitches.js), and how it looks (render/ground.js).
+  layPitch(session) { const p = layFor(session); this.pitchSeen = null; if (this.env) this.env.setPitch(pitchLook(p.key, p.wear)); }
+  // In the menu the ground is got ready for the game to come: its pitch is there to be seen, its light is worked out (daylight.js).
+  lookAhead() {
+    this.daylight.ahead(this.mr ? null : nextLight(this));
+    const key = this.ui.page === 'result' || this.ui.page === 'charts' ? this.pitchSeen : nextPitch(this);
+    if (key !== this.pitchSeen) { this.env.setPitch(pitchLook(key), this.pitchSeen === undefined); this.pitchSeen = key; }
+  }
+  // What is new in the book is told between balls, when nothing else is up.
+  tellNews() {
+    const S = this.season, s = this.session, u = this.ui, wet = pitchNow().dew > 0.5 && s && !s.dewTold;
+    if (!(S.news.length || wet) || !s || !s.innings || u.menuOpen || u.promptShown || u.quiet || (this.replay && this.replay.active) || this.ceremony.cardUp) return;
+    if (s.state === 'live' || s.state === 'review' || (this.crew && this.crew.pending)) return;
+    if (wet) {                             // (at night, some way into a chase: timeOfDay.js; a game that starts so late says nothing of it)
+      s.dewTold = true;
+      if (s.innings.log.length > 1) u.prompt('Dew on the grass\nThe ball skids on and turns less', 2.8, '#9fd8ff', { kind: 'milestone' });
+      return;
+    }
+    const n = S.tell(), big = n.kind === 'milestone';
+    u.prompt(`${n.title}\n${n.text}`, big ? 3.2 : 2.6, '#ffd34d', { kind: 'milestone' });
+    if (big) this.sample('chime', { gain: 0.6 });
   }
 
   startSessionObj(session) {
@@ -830,8 +996,12 @@ export class Game {
     this.ballOverride = null;
     this.session = session;
     this.state = 'play';
-    this.ui.setHud({ big: '', last: '', detail: '', players: '' });   // a new game: nothing left over from the last one
+    this.layPitch(session);
+    this.daylight.set(lightOf(session));    // (and the light; the second innings of a day-night match will be at night)
+    this.daylight.ahead(session.time === 'daynight' && !session.late ? 'night' : null);
+    this.ui.setHud({ big: '', last: '', detail: '', players: '', shot: null, challenge: null });   // a new game: nothing left over from the last one
     this.ui.closeMenu();
+    this.eventFrame = true;
     this.session.enter();
     if (!this.ui.menuOpen) this.input.desktop.mode = this.session.isBowling ? 'bowl' : 'bat';   // (enter() may open a page: the bowler)
   }
@@ -844,7 +1014,7 @@ export class Game {
     this.world.removeBall();
     this.ballView.setVisible(false);
     this.ballOverride = null;
-    this.particles.clear();             // (a six's confetti, dust, sparkle: nothing of this game left in the air)
+    this.particles.clear(); this.env.night?.clear();       // (a six's confetti, dust, sparkle, fireworks: nothing of this game left in the air)
     this.pitchMark.clear();
     this.stumps.batting.reset(); this.stumps.bowling.reset(); this.world.resetWickets();   // (no stumps left lying where a wicket fell)
     try { this.commentary.stop(); } catch { /* optional */ }   // (no call of this game's last ball over the menu)
@@ -852,7 +1022,7 @@ export class Game {
   }
 
   showResult(info) {
-    this.resultInfo = info;
+    this.resultInfo = info; this.ui.resView = 0;
     this.ui.openMenu('result');
   }
 
@@ -861,7 +1031,7 @@ export class Game {
     const now = timeMs / 1000;
     let dt = this.lastNow == null ? 1 / 72 : now - this.lastNow;
     this.lastNow = now;
-    this.eventFrame = false;                 // (a physics event this frame: the UI does no canvas work in it)
+    this.eventFrame = false;                 // (a physics event this frame, or something else that takes a while: the UI does no canvas work in it)
     dt = clamp(dt, 0, CONFIG.physics.maxFrameDt);
     this.stats.fpsAccum += dt; this.stats.frames++;
     if (this.stats.fpsAccum > 1) {
@@ -885,6 +1055,7 @@ export class Game {
     this.realNow = now;
     this.input.update(now, xrFrame);
 
+    this.updateHands();
     this.updatePlayArea(xrFrame);
     if (this.pendingRecenter != null && this.input.xr) {
       if (--this.pendingRecenter <= 0) { this.pendingRecenter = null; this.recenter(); this.afterXRSettled(); }
@@ -892,6 +1063,7 @@ export class Game {
 
     this.ceremony.input();                   // (a beat's skip press first, then the skip to the next ball: each uses its press up)
     this.quickSkip.update(realDt);           // (first: a press it uses is gone before anything else reads it)
+    if (!this.session || this.session.state !== 'live') { this.season.update(realDt); this.tellNews(); }     // (the book: written, and read out, between balls)
     this.handleGlobalInput(dt);
     this.updateRigDrop(realDt);
     if (!this.input.xr && (this.desktopView % 5) === 1 && this.end === 'batting' && !this.viewOverride && !(this.replay && this.replay.active) && (this.deskDrop > 0 || (this.session && this.session.sweepK > 0))) this.deskEyes(realDt);
@@ -930,6 +1102,7 @@ export class Game {
         for (const e of this.world.drainEvents()) { this.eventFrame = true; this.onPhysicsEvent(e); }
       }
       this.applyView();
+      if (!paused) this.deskCatch(realDt);
       this.updateEye();
       this.updateViews(sdt, paused);
       this.ballView.faceTrail(this.eye.p, paused ? 0 : sdt);
@@ -938,6 +1111,8 @@ export class Game {
       this.replay.placeOverlays(this.eye, realDt);
     }
     this.ceremony.update(realDt);            // (after the eye: its cards and the coin; the beats on real time)
+    if (this.ui.menuOpen && (!this.session || this.session.done)) this.lookAhead();
+    this.daylight.update(realDt);
     this.ui.updatePointer(this.input);
     this.ui.update();
     this.env.update(dt, now);
@@ -945,8 +1120,10 @@ export class Game {
     try { this.audio.update(realDt); } catch (err) { console.warn('audio', err); }   // the listener in your head, the crowd, what has no event of its own
     const cu = this.env.crowd.userData.uniforms;
     // The nets are a training day: a few people scattered round the stands, no cannons, no wave.
-    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || this.session.kind === 'catching'));
+    const nets = !!(this.session && (this.session.kind === 'nets' || this.session.kind === 'bowlnets' || (this.session.kind === 'catching' && !this.session.challenge)));
+    this.env.crowd.userData.dress?.();                             // (two new sides: their supporters' colours, a sector a frame)
     this.env.crowd.userData.setOccupancy?.(nets ? 0.1 : 1); this.particles.celebrations = !nets;
+    if (this.env.night) this.nightCrowd(nets);
     cu.uTime.value = now;
     cu.uCheer.value = Math.max(0, cu.uCheer.value - dt * 0.35);
     // Now and then a Mexican wave goes round the ground.
@@ -963,10 +1140,18 @@ export class Game {
     this.input.desktop.endFrame();
   }
 
+  // At night: phone lights in the stands, many more of them in the last over of a chase; none on a training day (render/nightShow.js).
+  nightCrowd(nets) {
+    const N = this.env.night, i = this.session && this.session.innings;
+    N.on = !nets; N.floor = i && i.target != null && i.ballsLeft <= 6 && !this.session.done ? 0.25 : 0.045;
+  }
+
   // After a hit: an arrow to the ball when it's out of view, a halo when it's
   // far away, and where it will land while it's in the air.
   updateBallFinder(dt) {
     const ses = this.session, b = this.world.ball;
+    if (this.input.xr) this.ballFinder.frame = null;
+    else { const F = this.ballFinder.frame || (this.ballFinder.frame = [1, 1]); F[1] = Math.tan(this.camera.fov * Math.PI / 360) * 0.98; F[0] = F[1] * this.camera.aspect; }
     // A skier you are under (catching.js): the ball against the sky and a ring where it comes down,
     // shrinking as it does (Settings -> Ball finder; faded sooner on the harder levels).
     const sky = this.catchSky;
@@ -1011,8 +1196,9 @@ export class Game {
     // its first moments are recorded, so the ball is still there afterwards.
     if (!(st === 'review' && m.dead != null && t > m.dead + tailFor(m) + 0.2)) R.record(t);
     // The ball's replay, if what happened earns one (Settings -> Replays), after the result (and any review's verdict) is up.
-    if (st === 'settle' && this._prevSessState !== 'settle') R.schedule(t);
-    this._prevSessState = st;
+    // (thought about in the frame after it: the result has enough to do in its own)
+    this.settledN = st === 'settle' ? (this.settledN || 0) + 1 : 0;
+    if (this.settledN === 2) R.schedule(t);
   }
 
   afterXRSettled() {
@@ -1055,7 +1241,7 @@ export class Game {
     // Bowler page: keys 1-4 pick on a monitor too.
     if (!this.input.xr && this.ui.menuOpen && this.ui.page === 'bowler') PLAYER_BOWLER_ORDER.forEach((k, i) => { if (D.took('Digit' + (i + 1))) this.actions.pickBowler(k); });
     if (!this.input.xr) {
-      if (D.took('KeyC')) { this.desktopView++; this.placeDesktopCamera(); }
+      if (D.took('KeyC')) { this.desktopView++; this.placeDesktopCamera(); this.ui.anchorYaw = null; }
       if (D.took('KeyT')) { this.settings.trail = !this.settings.trail; this.saveSettings(); }
     }
     if (this.session && this.state === 'play' && !this.ui.menuOpen && !(this.replay && this.replay.active) && !this.ceremony.holding) this.session.handleInput(this.input);
@@ -1143,6 +1329,7 @@ export class Game {
       this.particles.splinters({ x: 0, z: e.end === 'batting' ? 0 : -20.12 });
     } else if (e.type === 'boundary' && e.batted) {
       this.particles.celebrate(e.pos, !!e.onFull);         // (roof cannons: five for a six, two for a four)
+      this.moment(e.onFull ? 'six' : 'four', this.session && this.session.isBowling ? 'away' : 'home', e.pos);
     }
     if (this.session) this.session.onEvent(e);
   }
@@ -1179,16 +1366,16 @@ export class Game {
     if (k > 1 && this.ballOverride) {
       const bw = this.figures.bowler;
       if (bw._ballOut === this.ballOverride.pos && bw.holdingBall()) {
-        const m = this.ballView.mesh.position, h = bw.actor.h;
-        const gp = h.gripBall(_bbG), rp = bw.actor.handPos(_bbR), span = gp.distanceTo(rp);
+        const m = this.ballView.mesh.position, h = bw.actor.h, hand = bw.actor.hand;
+        const gp = h.gripBall(_bbG, hand), rp = bw.actor.handPos(_bbR), span = gp.distanceTo(rp);
         const rolled = span > 1e-4 ? Math.min(1, m.distanceTo(gp) / span) : 0;
-        m.addScaledVector(h.gripOut(_bbO), (k - 1) * CONFIG.ball.radius * (1 - rolled));
+        m.addScaledVector(h.gripOut(_bbO, hand), (k - 1) * CONFIG.ball.radius * (1 - rolled));
       }
     }
     if (!paused) {
       this.stumps.batting.update(dt);
       this.stumps.bowling.update(dt);
-      this.pitchMark.update(dt);
+      this.pitchMark.update(dt); this.marks.update(dt);
     }
     if (this.session && this.session.updateViews) this.session.updateViews(dt, paused);
     Humanoid.updateLods(this.input.headPose.p);
@@ -1196,14 +1383,16 @@ export class Game {
     // (your hands: while the chance is on, and while the ball you caught is still in them)
     const run = this.catchRun(), bo = this.ballOverride;
     const caughtIn = !!(run && run.held && bo && Math.abs(bo.pos.x - run.holdPos.x) + Math.abs(bo.pos.y - run.holdPos.y) + Math.abs(bo.pos.z - run.holdPos.z) < 1e-3);
-    const catching = (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;
+    const cup = !!(this.viewOverride && this.viewOverride.hands), catching = cup || (this.viewOverride && !this.viewOverride.scene) || this.catchMarker.visible;       // (cup: the trophy is yours to pick up, trophy.js)
     if ((catching || caughtIn) && !(this.replay && this.replay.active)) {
       if (!this.catchHands.visible) this.catchHands.setSkin(this.playerBowler.h.u.uSkin.value, this.playerBowler.h.u.uKit2.value);   // (your skin; your team's trim on the sweatbands)
-      this.catchHands.update(paused ? 0 : dt, this.input, run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
+      this.catchHands.update(paused ? 0 : dt, this.input, cup ? this.ceremony.trophy.run : run, this.input.xr ? null : this.playerHands()[0], this.input.headPose.q);
     } else this.catchHands.hide();
     // Particles (point size needs the per-eye half height).
     this.particles.pollContacts(this.contacts);     // (dust where the bat's toe hits the turf)
-    this.particles.update(pdtFx(paused, dt), this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2);
+    const halfH = this.input.xr ? 900 : this.renderer.getDrawingBufferSize(_dbs).y / 2;
+    this.particles.update(pdtFx(paused, dt), halfH);
+    if (this.env.night) this.env.night.halfH = halfH;
     // People.
     const lookBall = b.active ? _look.set(b.pos.x, b.pos.y, b.pos.z) : (this.ballOverride ? _look.set(this.ballOverride.pos.x, this.ballOverride.pos.y, this.ballOverride.pos.z) : null);
     const pdt = paused ? 0 : dt;
@@ -1270,7 +1459,9 @@ export class Game {
       const bGhost = bowling && this.input.xr && !behind && !this.viewOverride;
       this.playerBowler.h.setGhost(bGhost, false, this.settings.ownBody === false);
       if (bGhost) this.playerBowler.h.seeThrough(null, null, null, 0, this.eye.p);
-      this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (this.desktopView % 4) === 3));
+      // (on a monitor: from every camera but your own eyes, those of a caught and bowled too -- and at his end while you are a man in the field)
+      const O = this.viewOverride, ret = O && this.session && this.session.field && this.session.field.catch && this.session.field.catch.ret;      // (no game yet: the toss)
+      this.playerBowler.visible = bowling && (behind || bGhost || (!this.input.xr && (O ? !O.scene && !ret : this.desktopView % 4 !== 0)));
       this.playerBowler.h.replayVisible = bowling;
     }
     // Nobody (and no bat) is ever drawn inside your head.
@@ -1298,14 +1489,24 @@ export class Game {
     return a.visible ? out.set(a.pos.x, 1.5, a.pos.z) : null;
   }
 
+  // The two sides of the next game (teams.js ids): kits, badges, the crowd's colours. Yours is 'home'.
+  setSides(home, away) { setFixture(home, away); this.dressTeams(); }
+  dressTeams() {
+    const H = SQUADS.home.team, A = SQUADS.away.team;
+    if (dressSides(H, A)) Humanoid.refreshKits();
+    this.env.crowd.userData.setTeams?.(H.fans, A.fans);          // (put on over the next few frames: frame())
+  }
+
   // Kit colours: the player's team is 'home'.
   setTeams(playerBatting) {
+    this.dressTeams();
     const bat = playerBatting ? 'home' : 'away', bowl = playerBatting ? 'away' : 'home';
     this.fieldView.setTeam(bowl);
     this.figures.bowler.setTeam(bowl);
     this.batterView.setTeam(bat);
     this.nonStrikerView.setTeam(bat);
     this.crew.setTeam(bat);
+    this.sheet.side(playerBatting);
   }
 
   // After an odd number of runs the batters have changed ends.
@@ -1382,7 +1583,10 @@ const _off = new Quat(), _tilt = new Quat(), _xAxis = new Vec3(1, 0, 0);
 const _batPose = new Pose();
 const _swRef = { x: 0, y: 0, z: 0 }, _lin = new Vec3();
 const BAT_ABOVE_TURF = 0.01;       // m: the lowest corner of your bat's toe is kept this far up while the view is dropped
+const DESK_FOV = 70;               // the monitor's camera (main.js)
+const BOWL_EYES = [[0.75, 1.72, -20.3], [0.0, 0.9, 0.0]];      // ... bowling, camera 0: over your own shoulder, down the pitch
 const DESK_DROP = [0.42, 2];       // the monitor's own-eyes camera while the sweep key is held: m lower, m lower where it looks (18 m off)
+const HANDS_IN = 0.4;              // s the view comes back in over when the hand you play with changes
 const DROP_IN = 0.22, DROP_OUT = 0.3, DROP_FLOOR = 0.12;   // s the sweep's view drop takes down / back up; m your eyes may go under the kneeling height
 const _fpA = new THREE.Vector3(), _fpB = new THREE.Vector3(), _fpC = new THREE.Vector3(), _fpD = new THREE.Vector3(0, 0, -1), _fpE = new THREE.Vector3(), _fpQ = new THREE.Quaternion();   // (your blade's shoulder and toe, for your own body to stay out of your view of it)
 const _bd = new Vec3();
@@ -1418,8 +1622,18 @@ function makeActions(game) {
   const persist = () => { g.saveSettings(); g.ui.refresh(); if (g.session && g.session.onSettingsChanged) g.session.onSettingsChanged(); };
   return {
     start: (kind) => { g.sfx.init(); g.startSession(kind); },
-    play: (kind) => { g.sfx.init(); g.startSession(kind, { intro: true }); },     // (from the menu: with its intro)
-    quit: () => { g.ceremony.stop(); g.endSession(); g.state = 'menu'; g.setEnd('batting'); g.ui.openMenu('main'); g.ui.setHud({ title: 'Crease VR', score: '', sub: 'Choose a mode', big: '', last: '', detail: '' }); },
+    play: (kind) => { g.sfx.init(); if (g.session) g.leaveGame(); g.pickSides(kind); g.startSession(kind, { intro: true }); },     // (from the menu: with its intro)
+    again: () => { g.sfx.init(); g.startSession(g.lastMode, { intro: true }); },                      // (the same two sides)
+    resume: (slot = 'game') => { g.sfx.init(); if (!g.resumeGame(slot)) g.ui.refresh(); },            // (a game left half-way)
+    challenge: (id) => { g.sfx.init(); if (g.session) g.leaveGame(); g.challengePick = id; g.pickSides('challenge'); g.startSession('challenge', { intro: true }); },     // (challenges.js)
+    page: (name) => { g.actions.quit(); g.ui.go(name); },                                              // (out of the game, to a page of the menu)
+    // The teams page: your side, the one you meet ('next': each of the others in turn).
+    team: (id) => { const s = g.settings; s.team = id; if (s.rival === id) s.rival = 'next'; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },
+    rival: (id) => { const s = g.settings; if (id !== s.team) s.rival = id; if (!g.session) { g.pickSides(); g.dressTeams(); } persist(); },
+    // The cup (season.js, cup.js).
+    cupNew: () => { g.season.startCup({ team: g.settings.team, overs: g.settings.overs, seed: (Math.random() * 0xffffffff) >>> 0, when: Date.now() }); g.ui.refresh(); },
+    cupEnd: () => { g.season.endCup(); g.ui.refresh(); },
+    quit: () => { g.ceremony.stop(); if (g.session) g.leaveGame(); g.pickSides(); g.state = 'menu'; g.setEnd('batting'); g.ui.openMenu('main'); g.ui.setHud({ title: 'Crease VR', score: '', sub: 'Choose a mode', big: '', last: '', detail: '' }); },
     safetyOk: () => {
       g.settings.seenSafety = true; g.saveSettings();
       if (!g.calibration && g.input.xr) g.beginCalibration();
@@ -1483,8 +1697,11 @@ function makeActions(game) {
       g.settings[key] = values[(Math.max(0, i) + dir + values.length) % values.length];
       if (key === 'contactAssist') g.applyDifficulty();
       if (key === 'view') g.applyView();
+      if (key === 'time') timePicked(g);
       persist();
     },
+    // The hand you bat with, the arm you bowl with, or both (hands.js; the game goes over to the mirror, or back: updateHands).
+    hand: (...keys) => { const s = g.settings, to = s[keys[0]] === 'left' ? 'right' : 'left'; for (const k of keys) s[k] = to; persist(); },
     toggle: (key) => { g.settings[key] = !g.settings[key]; if (key === 'sound') g.sfx.setEnabled(g.settings.sound); persist(); },
     // Vision page: a field of settings.vision (eye: 'L' | 'R' for the prescription), or turn it on / off.
     vision: (key, d, lo, hi, eye = null) => {

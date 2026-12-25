@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Vec3, Quat, Pose, angularVelocityFromQuats, clamp, smoothstep, curve } from '../physics/math.js';
 import { CONFIG } from '../config.js';
+import { MIRROR, other, mirrorPose, mirrorSpin, mirrorMatrix } from '../game/hands.js';
 
 class Button {
   constructor() { this.pressed = false; this.value = 0; this.down = false; this.up = false; this.muted = false; }
@@ -111,6 +112,13 @@ export const MOTION_GAP = 0.25;    // s between samples: more than this and the 
 
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 const _rq = new THREE.Quaternion(), _v = new THREE.Vector3(), _rqv = new Quat();
+// Where a controller is in the world (o: its grip or its ray, a child of the rig); in a left-hander's game its place in the
+// mirror (game/hands.js): the left one is the game's right hand, and moved to your right it goes to the game's left.
+function worldPose(o, rig, out) {
+  if (MIRROR.on) { mirrorMatrix(_m.copy(o.matrix).elements); _m.premultiply(rig.matrixWorld).decompose(_p, _q, _s); } else o.matrixWorld.decompose(_p, _q, _s);
+  out.p.set(_p.x, _p.y, _p.z);
+  out.q.set(_q.x, _q.y, _q.z, _q.w);
+}
 
 export class InputManager {
   constructor(renderer, rig, camera, dom) {
@@ -136,6 +144,26 @@ export class InputManager {
 
   get xr() { return this.mode === 'xr'; }
 
+  // The controller you hold in the hand that is c's in the game (in a left-hander's game the other one).
+  slotOf(c) { const hand = other(c.hand); return this.slots.find((s) => s.source && s.source.handedness === hand); }
+
+  // The game has just gone over to the mirror, or back (game/hands.js): what it knows of where you are is told round, and the
+  // hands have changed places -- a trigger still held (the one that chose it in the menu) is not one pressed anew by the other.
+  changeHands() {
+    mirrorPose(this.headRef.p, this.headRef.q);
+    if (this.mode !== 'xr') return;
+    const L = this.left, R = this.right;
+    [L.buttons, R.buttons] = [R.buttons, L.buttons];
+    for (const c of [L, R]) {
+      c.resetMotion(); c.stick.x = c.stick.y = 0;
+      for (const b of Object.values(c.buttons)) b.swallow();
+      const slot = this.slotOf(c);
+      c.source = slot ? slot.source : null; c.connected = c.seen = c.tracked = !!slot;
+      if (slot) { slot.grip.matrix.decompose(_p, _q, _s); c.gripRef.p.set(_p.x, _p.y, _p.z); c.gripRef.q.set(_q.x, _q.y, _q.z, _q.w); if (MIRROR.on) mirrorPose(c.gripRef.p, c.gripRef.q); }
+    }
+    this.refreshHeadWorld();
+  }
+
   // Recompute the world head and controller poses from the reference-space
   // ones (after the rig moved: crease stick, charging, turning, recentering),
   // so the bat and your figure are posed this frame from where the rig is now,
@@ -150,7 +178,7 @@ export class InputManager {
     this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
     for (const c of [this.left, this.right]) {
       if (!c.connected || !c.seen) continue;
-      const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
+      const slot = this.slotOf(c);
       if (!slot) continue;
       if (!c.tracked) {              // (the headset has lost sight of it: it goes on with you, held where it was last)
         _p.set(c.gripRef.p.x, c.gripRef.p.y, c.gripRef.p.z).applyMatrix4(this.rig.matrixWorld);
@@ -159,12 +187,8 @@ export class InputManager {
         c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
         continue;
       }
-      slot.grip.matrixWorld.decompose(_p, _q, _s);
-      c.gripPose.p.set(_p.x, _p.y, _p.z);
-      c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
-      slot.ray.matrixWorld.decompose(_p, _q, _s);
-      c.rayPose.p.set(_p.x, _p.y, _p.z);
-      c.rayPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      worldPose(slot.grip, this.rig, c.gripPose);
+      worldPose(slot.ray, this.rig, c.rayPose);
     }
   }
 
@@ -184,9 +208,10 @@ export class InputManager {
         const ref = this.renderer.xr.getReferenceSpace();
         const vp = frame && ref ? frame.getViewerPose(ref) : null;
         if (vp) {
-          const tp = vp.transform.position, to = vp.transform.orientation;
-          this.headRef.p.set(tp.x, tp.y, tp.z);
-          this.headRef.q.set(to.x, to.y, to.z, to.w);
+          const P = this.headRef;
+          { const { position: a, orientation: b } = vp.transform; P.p.set(a.x, a.y, a.z); P.q.set(b.x, b.y, b.z, b.w); }
+          if (MIRROR.on) mirrorPose(P.p, P.q);
+          const tp = P.p, to = P.q;
           _p.set(tp.x, tp.y, tp.z).applyMatrix4(this.rig.matrixWorld);
           this.rig.getWorldQuaternion(_rq);
           _q.set(to.x, to.y, to.z, to.w).premultiply(_rq);
@@ -212,7 +237,7 @@ export class InputManager {
     this.rig.getWorldQuaternion(_rq);
     const useXR = CONFIG.bat.velocitySource !== 'pose';
     for (const c of [this.left, this.right]) {
-      const slot = this.slots.find((s) => s.source && s.source.handedness === c.hand);
+      const slot = this.slotOf(c);
       if (!slot) {
         if (c.connected) c.releaseButtons();
         c.connected = false; c.source = null;
@@ -225,22 +250,21 @@ export class InputManager {
       c.tracked = slot.grip.visible !== false;
       if (!c.tracked) { c.linVel.set(0, 0, 0); c.angVel.set(0, 0, 0); c.hasXRVel = false; c.resetMotion(); c.releaseButtons(); continue; }
       c.seen = true;
-      slot.grip.matrixWorld.decompose(_p, _q, _s);
-      c.gripPose.p.set(_p.x, _p.y, _p.z);
-      c.gripPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      worldPose(slot.grip, this.rig, c.gripPose);
       slot.grip.matrix.decompose(_p, _q, _s);
       c.gripRef.p.set(_p.x, _p.y, _p.z);
       c.gripRef.q.set(_q.x, _q.y, _q.z, _q.w);
-      slot.ray.matrixWorld.decompose(_p, _q, _s);
-      c.rayPose.p.set(_p.x, _p.y, _p.z);
-      c.rayPose.q.set(_q.x, _q.y, _q.z, _q.w);
+      if (MIRROR.on) mirrorPose(c.gripRef.p, c.gripRef.q);
+      worldPose(slot.ray, this.rig, c.rayPose);
       const g = slot.grip;
       const xrVel = useXR && g.hasLinearVelocity && g.hasAngularVelocity;
       c.hasXRVel = !!xrVel;
       if (xrVel) {
-        _v.copy(g.linearVelocity).applyQuaternion(_rq);
+        _v.copy(g.linearVelocity); if (MIRROR.on) _v.x = -_v.x;
+        _v.applyQuaternion(_rq);
         c.linVel.set(_v.x, _v.y, _v.z);
-        _v.copy(g.angularVelocity).applyQuaternion(_rq);
+        _v.copy(g.angularVelocity); if (MIRROR.on) mirrorSpin(_v);
+        _v.applyQuaternion(_rq);
         c.angVel.set(_v.x, _v.y, _v.z);
       }
       _rqv.set(_rq.x, _rq.y, _rq.z, _rq.w);
@@ -259,6 +283,7 @@ export class InputManager {
         const ax = gp.axes || [];
         c.stick.x = ax.length >= 4 ? ax[2] : (ax[0] || 0);
         c.stick.y = ax.length >= 4 ? ax[3] : (ax[1] || 0);
+        if (MIRROR.on) c.stick.x = -c.stick.x;
       }
     }
   }
@@ -305,6 +330,11 @@ export class DesktopControls {
     this.sweeping = false; this.sw = 0; this.top = 0; this.gap = [0, 0];     // the sweep key, its hold on the bat (0..1), and where it was let go of (batPose)
     this.angV = 0;                 // rad/s the bat is swinging at (swung)
     this.gone = true; this.past = 1;   // no ball can be met any more: hit, or past him (batting.js); 0..1, his arms going out after it (ARC.gone)
+    this.away = null;              // getting out of a short ball's way: { k, bat (0..1: him, his bat), down, side } (BattingSession.stepAway; tuck)
+    this.loft = 0;                 // 0..1: the mouse button held as the bat comes down: in the air (LOFT)
+    this.short = null;             // a short ball on its way: where a pull and a cut will meet it, { pull: { x, y }, cut: { x, y } }, where it is along the pitch (z, m) and how fast it comes (v, m/s) (batting.js; cross)
+    // his pull or cut at it: under way, 0..1 for the bat and for the rest of him, 0 a pull .. 1 a cut, rad round to leg, m further on that he meets it (early or late), across and up for the one and the other; which way round the bat goes into it; where that comes to, and which way the bat points there
+    this.flat = { on: false, k: 0, hold: 0, cut: 0, turn: 0, off: 0, x: 0, y: 1, cx: 0, cy: 1, way: 1, at: { x: 0, y: 1, z: -1.5 }, toe: { x: 1, y: 0, z: 0 } };
     this.walk = 0; this.wide = 0;  // m/s the game is taking him across to the off side (batting.js); m further that way he has the bat for it (clear)
     this.bowlShoulder = new Vec3(0.6, 1.55, -19.4);
     this.wheel = 0;
@@ -334,6 +364,9 @@ export class DesktopControls {
     return false;
   }
   held(code) { return this.keys.has(code); }
+  // Where the pointer is across the picture, for the bat and the bowling arm: + is the game's off side, in a left-hander's game
+  // (seen in a mirror: game/hands.js) on the left. (The menus' pointer is a ray through the picture as it is: mouseRay.)
+  get across() { return MIRROR.on ? -this.nx : this.nx; }
   endFrame() { if (this.pressedKeys.size) this.pressedKeys.clear(); }   // (clear() makes a new table: only when there is something)
 
   mouseRay(o, d) {
@@ -353,7 +386,7 @@ export class DesktopControls {
     L.buttons.a.set(this.held('Space') || this.held('Enter'));                              // X: next ball / RUN
     L.buttons.b.set(this.held('KeyV'));                                                     // Y: dive
     L.buttons.stick.set(this.held('Escape') || this.held('KeyM'));                          // stick click: menu
-    L.stick.x = (this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0);
+    L.stick.x = ((this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0)) * (MIRROR.on ? -1 : 1);
     L.stick.y = (this.held('ArrowDown') ? 1 : 0) - (this.held('ArrowUp') ? 1 : 0);
     R.buttons.a.set(this.held('KeyZ'));
     R.buttons.b.set(this.held('KeyX'));
@@ -384,7 +417,7 @@ export class DesktopControls {
     const dt = this._lastT != null ? Math.max(0, t - this._lastT) : 0;
     this._lastT = t;
     const k = dt > 0 ? 1 - Math.exp(-dt / 0.015) : 1;
-    this.sx = this.sx == null ? this.nx : this.sx + (this.nx - this.sx) * k;
+    this.sx = this.sx == null ? this.across : this.sx + (this.across - this.sx) * k;
     this.sy = this.sy == null ? this.ny : this.sy + (this.ny - this.sy) * k;
     let alpha = this.swung(clamp(-this.sy, -1, 1) * 2.15, dt);      // up = backlift, down = follow-through
     this.lifting = this.angV < 0.5;                       // (whatever else it does: not a swing at the ball, BattingSession.bodyState())
@@ -408,11 +441,67 @@ export class DesktopControls {
     // (on guard they are lower and nearer him: a swing takes them out to where the ball is met, his stride a little on to a full one)
     const rest = (1 - this.stride.near) * (1 - smoothstep(ARC.rest[0], ARC.rest[1], alpha)), out = ARC.full * Math.max(0, this.stride.step);
     const across = this.aim = clamp(this.sx, -1, 1) * 0.3;         // hands move across the crease too
-    const p = R.gripPose.p.set(this.batHand.x + across + sb * fwd + cb * A[1], this.batHand.y + Math.abs(Math.sin(alpha)) * 0.06 + A[2] - ARC.guard[0] * rest, this.batHand.z - cb * fwd + sb * A[1] + ARC.guard[1] * rest - out);
-    const q = turned(R.gripPose.q, alpha + A[4], A[5], A[7], A[6] - beta);
+    // (in the air: the blade laid back about a point well down it, his hands so much lower and nearer the stumps; up to a ball that comes higher)
+    const lay = this.layBack(alpha, dt), a0 = alpha + A[4], dn = LOFT.about * (Math.cos(a0 + lay) - Math.cos(a0)), bk = LOFT.about * (Math.sin(a0 + lay) - Math.sin(a0)), on = fwd - bk;
+    const up = (this.stride.rise || 0) * curve(ARC.rise, alpha, _arc1)[1];
+    const p = R.gripPose.p.set(this.batHand.x + across + sb * on + cb * A[1], this.batHand.y + Math.abs(Math.sin(alpha)) * 0.06 + A[2] + dn + up - ARC.guard[0] * rest, this.batHand.z - cb * on + sb * A[1] + ARC.guard[1] * rest - out);
+    const q = turned(R.gripPose.q, a0 + lay, A[5], A[7], A[6] - beta);
     if (this.sw > 0) this.sweepPose(p, q, swept, beta, across, dt); else this.side = this.sd = null;
     p.x += this.clear(alpha, dt);
+    this.cross(p, q, alpha, sweep, dt);
+    if (this.away && this.away.bat > 0) this.tuck(p, q, this.away);
     q.normalize();
+  }
+
+  // The mouse button held as the bat comes down: through the ball its blade is laid back, so that it goes in the air (rad; LOFT).
+  // Only a full swing, from well up; what it has begun as it is to its end, whatever the button does.
+  layBack(alpha, dt) {
+    const L = LOFT, down = this.angV > 2 && alpha > L.set && alpha < L.off[1];
+    if (!down) this.lofted = this.mouseDown && this.mode === 'bat' && alpha < L.set;
+    this.loft = clamp(this.loft + (this.lofted ? dt : -dt) * L.rate, 0, 1);
+    return this.loft > 0 && !(this.sw > 0) ? L.tilt * smoothstep(0, 1, this.loft) * smoothstep(L.on[0], L.on[1], alpha) * (1 - smoothstep(L.off[0], L.off[1], alpha)) : 0;
+  }
+
+  // At a short ball, the bat well up: a pull, or a cut to one outside his off stump with the pointer over there (CROSS). The pointer
+  // swings the bat as ever, and further across it goes squarer; where the ball will be his hands go to by themselves, as in a sweep.
+  cross(p, q, alpha, sweep, dt) {
+    const C = CROSS, B = this.short, F = this.flat, up = alpha < C.from;
+    if (B && up && !sweep && this.stride.near > 0) {
+      const to = B.cut.x > C.off[0] && this.sx > mix(C.off[1], C.off[2], smoothstep(C.off[0], C.off[3], B.cut.x)) ? 1 : 0;
+      F.cut = F.on ? clamp(F.cut + clamp(to - F.cut, -C.flip * dt, C.flip * dt), 0, 1) : to;
+      if (!F.on) { F.on = true; F.off = 0; }
+    } else if (F.on && (sweep || (!B && (this.angV < -0.5 || this.stride.near < 1)))) F.on = false;     // (the finish is held as long as the pointer is)
+    if (!F.on && !(F.k > 0) && !(F.hold > 0)) return;
+    if (F.on && B) { F.x = B.pull.x; F.y = B.pull.y; F.cx = B.cut.x; F.cy = B.cut.y; }
+    if (F.on && alpha < 0) {
+      F.turn = mix(C.turn[0] * (C.at[0] - this.sx), C.turn[1] * (C.at[1] - this.sx), F.cut);
+      // (where it will be as the bat gets there: his hands go on after it a little, or out to it)
+      if (B && this.angV > 3 && -alpha < C.sees * this.angV) F.off += clamp(clamp(B.z + B.v * (dt - alpha / this.angV) - mix(C.z[0], C.z[1], F.cut), -C.reach, C.reach) - F.off, -C.go * dt, C.go * dt);
+    }
+    F.k = clamp(F.k + (F.on ? C.rate[0] : -C.rate[1]) * dt, 0, 1);
+    F.hold = F.on ? F.k : sweep ? F.hold - C.rate[1] * dt : Math.min(F.hold, this.stride.near);      // (his feet stay where the stroke took them till he goes back on guard)
+    const k = smoothstep(0, 1, F.k), c = smoothstep(0, 1, F.cut), s = Math.sin(F.turn), e = Math.cos(F.turn), face = mix(C.down, C.loft, smoothstep(0, 1, this.loft));
+    let x = 0, y = 0, z = 0; F.toe.x = F.toe.y = F.toe.z = 0; F.at.x = mix(F.x, F.cx, c); F.at.y = mix(F.y, F.cy, c); F.at.z = mix(C.z[0], C.z[1], c) + F.off;
+    for (let i = 0; i < 2; i++) {
+      const w = i ? c : 1 - c, T = MET[i]; if (!(w > 0)) continue;
+      const A = curve(i ? C.cutWay : C.pullWay, alpha, _arc), Q = i ? _qr : _qs;
+      Q.set(A[4], A[5], A[6], A[7]).normalize().multiply(_qa.setFromAxisAngle(_Y, face)).premultiply(_qa.setFromAxisAngle(_Y, F.turn));
+      x += w * ((i ? F.cx : F.x) + e * A[1] + s * A[3]); y += w * (clamp(i ? F.cy : F.y, C.low, C.high[i]) + A[2]); z += w * (C.z[i] + F.off - s * A[1] + e * A[3]);
+      F.toe.x += w * (e * T.x + s * T.z); F.toe.y += w * T.y; F.toe.z += w * (e * T.z - s * T.x);
+    }
+    if (c === 1) _qs.copy(_qr); else if (c > 0) _qs.slerpQuats(_qs, _qr, c);
+    if (k === 1 || F.on) F.way = q.dot(_qs) < 0 ? -1 : 1;
+    p.x += (x - p.x) * k; p.y += (y - p.y) * k; p.z += (z - p.z) * k;
+    q.slerpQuats(q, _qs, k, F.way);
+  }
+
+  // Out of a short ball's way his hands drop: under it, low in front of his knee with the bat laid back; inside it, to about where
+  // they are on guard, and with him to the side he sways to.
+  tuck(p, q, W) {
+    const T = W.down > 0 ? TUCK.duck : TUCK.sway, B = this.batHand, k = W.bat;
+    p.x += (B.x + T.at[0] + W.side - p.x) * k; p.y += (T.at[1] - p.y) * k; p.z += (B.z + T.at[2] - p.z) * k;
+    turned(_qs, T.bat[0], T.bat[1], T.bat[2], T.bat[3]);
+    q.slerpQuats(q, _qs, k);
   }
 
   // Coming back from a stroke he takes the bat round in front of him, clear of his knees, and walking across to the off side he has it
@@ -476,7 +565,7 @@ export class DesktopControls {
   // arm through. Facing +Z (bowling end).
   bowlPose(R) {
     const phi = -clamp(this.ny, -1, 1) * 2.2 + 0.2;       // radians from vertical
-    const yaw = clamp(this.nx, -1, 1) * 0.14;
+    const yaw = clamp(this.across, -1, 1) * 0.14;
     const L = 0.72;
     const s = this.bowlShoulder;
     const lx = 0, ly = Math.cos(phi) * L, lz = Math.sin(phi) * L;
@@ -498,7 +587,7 @@ const _X = new Vec3(1, 0, 0), _Y = new Vec3(0, 1, 0), _Z = new Vec3(0, 0, 1), _f
 // further out to a full ball; ease: 1/s, how fast the bat past the ball comes to rest (arms cannot follow one that whips on much
 // faster: the top wrist folds); back: rad/s, the most it comes back at; again: 1/rad, how soon a new swing has it; round, carry: m
 // further to off, round his knees on the way back and as he walks across (clear)
-export const ARC = { from: 0.7, to: 2.05, guard: [0.27, 0.2], rest: [-0.6, -0.05], full: 0.2, ease: 11, back: 7, again: 2.5, round: 0.16, carry: 0.12, gone: [0.05, 0.3],
+export const ARC = { from: 0.7, to: 2.05, rise: [[-1.3, 0], [-0.4, 1], [0.7, 1], [2, 0.3]], guard: [0.27, 0.2], rest: [-0.6, -0.05], full: 0.2, ease: 11, back: 7, again: 2.5, round: 0.16, carry: 0.12, gone: [0.05, 0.3],
   lift: [[0.7, 0, 0, 0, 0, 0, 0, 0], [1.1, 0.11, -0.03, 0.04, -0.18, 0.22, 0.7, 0.29], [1.55, 0.15, 0.01, 0.14, -0.35, 0.45, 0.76, 0.37], [2.1, 0.16, 0.08, 0.35, -0.41, 0.72, 0.73, 0.23]],
   thru: [[0, 0, 0, 0, 0, 0, 0, 0], [0.35, 0.03, 0.02, -0.02, -0.06, 0, -0.09, 0.06], [0.7, 0.06, 0.04, -0.03, -0.04, -0.1, -0.3, 0.15], [1.05, 0.07, 0.07, -0.05, 0.15, -0.37, -0.67, 0.26], [1.4, 0.05, 0.14, -0.04, 0.59, -0.68, -1.05, 0.3], [1.75, -0.02, 0.23, 0.02, 1.05, -0.87, -1.29, 0.16], [2.15, -0.14, 0.36, 0.16, 1.47, -0.94, -1.47, -0.14]] };
 const _arc = new Array(8).fill(0), _arc1 = new Array(8).fill(0), _qa = new Quat(), _qs = new Quat(), _qr = new Quat();
@@ -508,6 +597,26 @@ function turned(q, swing, open, roll, turn) {
   q.set(0, 1, 0, 0).multiply(_qa.setFromAxisAngle(_Y, -open)).premultiply(_qa.setFromAxisAngle(_X, swing));
   return q.premultiply(_qa.setFromAxisAngle(_Z, roll)).premultiply(_qa.setFromAxisAngle(_Y, turn));
 }
+// Hitting in the air with the mouse (layBack): the blade laid back this much (rad), turned about a point so far down the bat (m: the
+// ball is met where and when it is along the ground; his hands go back a little, and he stays back for it: render/playerBody.js, DESK),
+// coming in and going out over these parts of the swing (rad from hanging down). set: rad, a swing from further up than this is one; rate: 1/s
+export const LOFT = { tilt: 0.7, about: 0.36, on: [-1.1, -0.35], off: [0.8, 1.6], set: -1.2, rate: 9 };
+// The mouse's pull and cut at a short ball (cross): the computer batter's own (tools/strokes/cross.mjs). from: rad, the bat up further
+// than this; off: m outside his guard a ball can be cut from, and how far over the pointer is for that, to one there and to one as wide
+// as the last; rate: 1/s, into it and out again; flip: 1/s, from the one to the other; z: m along the pitch where they meet it; reach,
+// sees, go: early or late for it his hands go on up to so many m to where it will be, once the bat is that many s from it, at so many
+// m/s; low, high: m, not under this height, nor over that (a pull, a cut); at, turn: where the pointer sends it as he does, and rad
+// further round per the rest of the way across; down, loft: rad, the wrists rolled over it, and under it with the button held (LOFT).
+// pullWay, cutWay: as in ARC, the hands from the ball (m), the bat (a quaternion)
+export const CROSS = { from: -1.2, off: [0.12, 0.3, -0.35, 0.7], rate: [7, 2], flip: 8, z: [-1.76, -0.62], reach: 0.3, sees: 0.12, go: 6, low: 0.75, high: [1.55, 1.25], at: [-0.1, 0.65], turn: [0.5, 0.8], down: 0.1, loft: -0.5,
+  pullWay: [[-2.15, -0.024, 0.205, 0.934, 0.895, -0.095, 0.373, -0.225], [-1.75, -0.124, 0.195, 0.841, 0.87, -0.287, 0.338, -0.215], [-1.4, -0.212, 0.165, 0.719, 0.796, -0.485, 0.308, -0.193], [-1.05, -0.281, 0.128, 0.615, 0.747, -0.628, 0.194, -0.098], [-0.7, -0.327, 0.098, 0.555, 0.717, -0.696, 0.039, 0.031], [-0.35, -0.362, 0.077, 0.512, 0.671, -0.713, -0.114, 0.166], [0, -0.388, 0.069, 0.483, 0.617, -0.685, -0.254, 0.294], [0.35, -0.406, 0.08, 0.477, 0.541, -0.625, -0.392, 0.403], [0.7, -0.497, 0.134, 0.381, 0.672, -0.398, -0.413, 0.468], [1.05, -0.623, 0.194, 0.282, 0.796, -0.11, -0.371, 0.465], [1.4, -0.806, 0.238, 0.26, 0.787, 0.157, -0.396, 0.446], [1.75, -0.955, 0.309, 0.306, 0.765, 0.369, -0.444, 0.286], [2.15, -0.995, 0.395, 0.4, 0.775, 0.376, -0.507, -0.007]],
+  cutWay: [[-2.15, -0.433, 0.297, 0.026, 0.707, -0.201, 0.672, -0.091], [-1.75, -0.361, 0.323, -0.08, 0.675, -0.191, 0.693, -0.169], [-1.4, -0.374, 0.304, -0.133, 0.627, -0.217, 0.692, -0.283], [-1.05, -0.393, 0.27, -0.202, 0.555, -0.257, 0.671, -0.419], [-0.7, -0.392, 0.21, -0.322, 0.467, -0.345, 0.604, -0.545], [-0.35, -0.301, 0.143, -0.499, 0.441, -0.517, 0.497, -0.539], [0, -0.244, 0.123, -0.56, 0.508, -0.632, 0.38, -0.446], [0.35, -0.225, 0.136, -0.578, 0.59, -0.69, 0.244, -0.34], [0.7, -0.23, 0.156, -0.607, 0.697, -0.678, 0.155, -0.176], [1.05, -0.254, 0.184, -0.644, 0.795, -0.598, 0.094, 0.023], [1.4, -0.294, 0.235, -0.7, 0.86, -0.46, 0.029, 0.219], [1.75, -0.428, 0.418, -0.845, 0.938, -0.21, -0.008, 0.277], [2.15, -0.584, 0.523, -0.906, 0.984, 0.051, -0.055, 0.162]],
+};
+// (which way the blade points as each of them meets the ball)
+const MET = [CROSS.pullWay, CROSS.cutWay].map((way) => { const r = way.find((r) => r[0] === 0); return new Vec3(0, -1, 0).applyQuat(new Quat(r[4], r[5], r[6], r[7]).normalize()); });
+// The mouse's bat while he gets out of a short ball's way: the hands [m to the off side of the mouse's, m up, m toward the stumps],
+// the bat as turned() has it [swing, open, roll, turn].
+const TUCK = { duck: { at: [0.1, 0.6, 0.12], bat: [-1.05, 0.3, 0, 0.1] }, sway: { at: [0.02, 0.76, 0.2], bat: [-0.45, 0.2, 0, 0.1] } };
 // The mouse's sweep, to leg and (the second of each pair) the other way round, a reverse sweep: the plane of the swing rolled over
 // (rad) so that the blade comes round nearly level, meeting the ball out in front of the pad with its face the way it goes (yaw, rad).
 // Hands: [m to the off side of guard, m above the ball, z] as they meet it; lift, thru: the way they and the bat go from there, as in ARC.

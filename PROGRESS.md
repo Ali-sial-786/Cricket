@@ -1,6 +1,28 @@
 # Progress
 
-_Last updated after the hands-and-grip round (how everybody holds the bat) and the running between the wickets._
+_Last updated after round four of five: what your shot was, left-handed play, the ball on the body, challenges, charts, no long frames._
+
+## Five rounds of overall improvement (in progress)
+- **Round 1: something to play for.** Eight teams with their own players, kits, crests, supporters and strengths; 1 to 20
+  overs a side; super overs; the Crease Cup (three group games, semi-final, final) with a trophy to pick up and lift;
+  records and 24 milestones; any game left at any ball and carried on later; a result page about the whole match
+  (DECISIONS.md, TM / LG / SO / CU / RC / SV / RS).
+- **Round 2: smarter cricket.** The other side's captain sets and moves his field, with a powerplay and a map; you set yours
+  when you bowl (X, or `F`); the computer's batter looks for the gaps and sweeps the spinners; five pitches that wear; a
+  left-arm bowler in every side; chase targets to match (DECISIONS.md, CF / GP / SW / KR / CT / PT / LA). Not done:
+  left-handed batters on the computer's side.
+- **Round 3: the ground.** Evening games, games under the lights and day-night matches, the cup final at night; the light
+  changes only in the dark; five pitches you can tell apart and that age ball by ball; at night phone lights, beams and
+  fireworks; boards that say SIX, FOUR, WICKET and WINNERS; early swing and later dew under the lights; loading in half the
+  time (DECISIONS.md, TD / PL / NS, P27, P28).
+- **Round 4: feel and learning.** After every ball the board says what your shot was (when the bat came down, where on it the
+  ball met) and in the nets what to do about it; the whole game left-handed; a ball that meets pads, body or helmet does what
+  it would, for you and for the computer's batter; pull, cut and shots in the air with the mouse; twelve challenges with
+  medals; catches on a monitor that you can see coming; charts of every game (DECISIONS.md, SH / LH / HB / MS / CH / CL / MC).
+  And, asked for on the way: **no long frames** (the first of everything happens while the page loads, no frame does two big
+  things, far less garbage), a guard for slow graphics chips on a monitor, 90 Hz between games where 72 is easy, and nothing
+  that flickers or pops (P29 to P38).
+- Round 5: movement and polish (fielders' pick-up and throw, your delivery stride, offline install).
 
 ## Done
 - **Phase 1: Nets (batting core)**
@@ -348,7 +370,7 @@ Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the sc
   high will still show bent elbows.
 - Strokes from footage: the references were still frames (the videos themselves could not be played there), so the timing
   within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
-  bat is there too. The AI striker does not sweep.
+  bat is there too. The computer's batter does not play the reverse sweep.
 - The fielders' throw and pick-up were not reworked in this pass. A dive for the line is still the game's own, a slide
   along the turf as before.
 - Only the pads have a collider (for LBW). The ball passes through the rest of a body.

@@ -125,10 +125,13 @@ export function pathStats(frames, { jump = 0.5, turn = 0.2, cone = 20 * D2R } = 
 // ---------------------------------------------------------------- the timing
 export const TAIL = 1.0;    // s on the tape after the ball is dead before its replay starts…
 export const TAIL_OUT = 2.0;   // …after a catch, or the stumps broken by a fielder (stumped, run out, or a near thing)
-export const tailFor = (m) => (m && (m.caught != null || m.break != null) ? TAIL_OUT : TAIL);
+// …and after what is to be enjoyed first: a six goes on into the stands (the crowd up, at night the fireworks), a four has its
+// signal, the stumps lie there a moment.
+export const TAIL_FOR = { six: 2.8, four: 1.6, bowled: 1.5 };
+export const tailFor = (m) => (m && (m.caught != null || m.break != null) ? TAIL_OUT : (m && TAIL_FOR[m.story]) || TAIL);
 
 // When the replay of a ball whose result went up at t plays (game s): once
-// TAIL s of its aftermath are on the tape; after a review (the result came
+// tailFor s of its aftermath are on the tape; after a review (the result came
 // well after the ball was dead), a moment after the verdict.
 export function replayAt(m, t) {
   const dead = m.dead ?? t;

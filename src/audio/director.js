@@ -10,6 +10,7 @@
 import { CONFIG } from '../config.js';
 import { MIX } from './mix.js';
 import { surfaceAt } from '../physics/pitch.js';
+import { calledAs } from '../game/aiBowler.js';
 import { Vec3, hypot2, hypot3, distGT, distLT } from '../physics/math.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -132,8 +133,7 @@ export class AudioDirector {
     this._warmed = d;
     const len = d.length;
     try {
-      C.warmRelease({ type: s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name) ? s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_') : s.spinType === 'off' ? 'off_spin' : s.spinType === 'leg' ? 'leg_spin' : s.bowlerType === 'swing' ? 'swing' : 'fast',
-        length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
+      C.warmRelease({ type: calledAs(s), length: len < 2 ? 'yorker' : len > 10.5 ? 'bouncer' : undefined, pace: d.paceKmh });
     } catch { /* (only a warm-up) */ }
   }
 
@@ -213,7 +213,7 @@ export class AudioDirector {
   update(dt) {
     const g = this.g, s = this.sfx;
     this.t += dt;
-    if (!s.ctx || !s.bus) return;
+    if (!s.ctx || !s.bus || s.awake === false) return;
     if (!this.started) {
       this.started = true;
       this.samples.preload();
@@ -342,7 +342,7 @@ export class AudioDirector {
     for (let i = S.n; i < ev.length; i++) {
       const c = ev[i];
       if (c.type !== 'pad' && c.type !== 'body') continue;
-      const part = c.type === 'body' && c.pos.y > 1.45 ? 'helmet' : c.type;
+      const part = c.part === 'helmet' || (!c.part && c.type === 'body' && c.pos.y > 1.45) ? 'helmet' : c.type;
       this.sfx.pad(c.pos, c.speed, part);
       if (part === 'pad') this.samples.play('pad', { gain: 0.6, pos: c.pos, rate: rr(), prio: 2 });
       this.lastPad = this.t;

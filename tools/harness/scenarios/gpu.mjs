@@ -16,7 +16,7 @@
 // The scene: a seeded chase, 200 frames in (the field set, the bowler at his mark), quality QUALITY (high).
 // Output: `GPU {json}` with ms[view][variant] = median, and a table (also the cost of each group).
 // Compare: RUNS runs (default 3) of base and build interleaved; a table of medians, deltas and spread.
-// env: N=15 (draws per view and variant), QUALITY=high, FOV=96, VIEWS, GROUPS (comma lists), RUNS.
+// env: N=15 (draws per view and variant), QUALITY=high, FOV=96, VIEWS, GROUPS (comma lists), RUNS, TIME (day, evening, night: the light).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +39,7 @@ export default async function ({ page, log }) {
   const groups = (process.env.GROUPS || GROUPS.join(',')).split(',').filter((v) => GROUPS.includes(v));
   await page.evaluate((q) => window.__game.perf.force(q), process.env.QUALITY || 'high');
   await page.evaluate((s) => window.__seed(s), +(process.env.SEED || 1));
-  await page.evaluate(() => { const g = window.__game; g.startSession('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); window.__step(200, 72); });
+  await page.evaluate((t) => { const g = window.__game; if (t) g.settings.time = t; g.startSession('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); window.__step(200, 72); }, process.env.TIME || '');
   await page.evaluate(async () => { window.__HumanoidAll = (await import('/src/render/humanoid.js')).Humanoid.all; });
   const found = await page.evaluate(installGpu);
   log(`gpu: groups ${JSON.stringify(found)}`);

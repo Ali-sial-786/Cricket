@@ -22,6 +22,10 @@ export function removeKey(key) {
 export function defaultSettings() {
   return {
     difficulty: 'medium',          // easy | medium | hard
+    team: 'HK',                    // your side (teams.js), and the one you meet: 'next' (each of the others in turn) or a side
+    rival: 'next',
+    batHand: 'right',              // the hand you bat with, and the arm you bowl with (hands.js): right | left
+    bowlArm: 'right',
     machine: { ...DEFAULT_MACHINE },
     autoFeed: true,
     batAngleDeg: 0,                // extra tilt of the bat relative to calibration
@@ -41,6 +45,8 @@ export function defaultSettings() {
     sound: true,
     volMaster: 1, volCrowd: 1, volEffects: 1, volCommentary: 1,   // the Audio tab's volumes (0..1, src/audio/mix.js)
     overs: 5,
+    pitch: 'surprise',             // what you play on (pitches.js): 'surprise' (each in turn; the nets: a good one) or one of them
+    time: 'surprise',              // when it is played (timeOfDay.js): 'surprise' (each in turn), day | evening | daynight | night
     bowlerType: 'fast',            // your bowler: fast | medium | offspin | legspin
     contactAssist: 'normal',       // off | low | normal | high (see CONFIG.contactAssist)
     view: 'eyes',                  // eyes | helmet (eyes behind a helmet grille) | behind (third person)

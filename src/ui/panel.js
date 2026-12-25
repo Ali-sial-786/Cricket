@@ -10,6 +10,7 @@ import * as THREE from 'three';
 
 import { C, font, rr, surface, shadow, vgrad, hgrad, drawIcon, chip } from './theme.js';
 import { oneFont, SHAPE_PX } from './oneFont.js';
+import { flipPlane } from '../render/mirror.js';
 
 export const FONT = font;
 export const UI_OVERFLOW = [];
@@ -120,7 +121,7 @@ export class CanvasPanel {
     this.tex.generateMipmaps = false;
     this.tex.minFilter = THREE.LinearFilter;
     this.mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
+      flipPlane(new THREE.PlaneGeometry(width, height)),
       new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, toneMapped: false, fog }),
     );
     // (fog: a panel by the player is never 140 m away, where the haze starts; the stadium screen can be)
@@ -131,7 +132,7 @@ export class CanvasPanel {
     this.widgets = [];
     this.hover = null;
     this.interactive = interactive;
-    this.dirty = true;
+    this.dirty = true; this.first = false; this.stepAt = 0;
     this.title = '';
   }
 
@@ -170,22 +171,27 @@ export class CanvasPanel {
     return false;
   }
 
+  // It comes up with something else on it than when it was last seen: nothing is seen of it until that is there, and it goes
+  // before whatever else waits to be redrawn. (A menu opened right after a ball had the page before on it for up to 0.1 s.)
+  renew() { this.dirty = this.first = true; this.mesh.material.visible = false; }
+
   update() {
     if (!this.dirty) return;
-    if (!this.renderer) { this.dirty = false; this.draw(); this.tex.needsUpdate = true; return; }
+    if (!this.renderer) { this.dirty = this.first = false; this.draw(); this.tex.needsUpdate = this.mesh.material.visible = true; return; }
     // (changed again before the last picture went up: that one goes first, then this is drawn; a panel
     // that changed every frame would never show otherwise)
-    if (this.stepAt === 1 && queue.includes(this)) return;
+    if (this.stepAt === 1 && !this.first && queue.includes(this)) return;
     this.dirty = false;
     this.stepAt = 0;
+    if (this.first && queue[0] !== this) { if (queue.includes(this)) queue.splice(queue.indexOf(this), 1); queue.unshift(this); }
     if (!queue.includes(this)) queue.push(this);
   }
 
   // One step of a redraw (pump); true when the texture has the new picture.
   step() {
-    if (this.stepAt === 0) { this.draw(); this.stepAt = 1; return false; }
+    if (this.stepAt === 0) { this.draw(); this.stepAt = 1; this.first = false; return false; }
     this.stepAt = 0;
-    this.tex.needsUpdate = true;
+    this.tex.needsUpdate = this.mesh.material.visible = true;
     // (now, not at the panel's next draw: one hidden while it changed would go up later, with others)
     if (this.renderer.initTexture) this.renderer.initTexture(this.tex);
     return true;
@@ -206,7 +212,9 @@ export class CanvasPanel {
       const tw = Math.min(this.measureText(text).width, maxWidth || Infinity);
       const a = this.textAlign;
       const x0 = a === 'center' ? x - tw / 2 : a === 'right' || a === 'end' ? x - tw : x;
-      if (tw > 0 && (x0 < -0.5 || x0 + tw > W + 0.5 || y < 0 || y > H)) reportOverflow(name, text, tw, a === 'center' ? 2 * Math.min(x, W - x) : a === 'right' || a === 'end' ? x : W - x);
+      // (where it lands on the panel: a crest, a leaning title and a medal are drawn about their own origin)
+      const T = this.getTransform ? this.getTransform() : null, k = T && T.a > 0 ? T.a : 1, ox = T && T.a > 0 ? T.e + T.c * y : 0, oy = T && T.a > 0 ? T.f : 0, ky = T && T.d > 0 ? T.d : 1;
+      if (tw > 0 && (ox + k * x0 < -0.5 || ox + k * (x0 + tw) > W + 0.5 || oy + ky * y < 0 || oy + ky * y > H)) reportOverflow(name, text, tw, a === 'center' ? 2 * Math.min(x, W - x) : a === 'right' || a === 'end' ? x : W - x);
       return fill.call(this, text, x, y, maxWidth);
     };
     try {

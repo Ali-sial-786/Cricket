@@ -11,7 +11,8 @@
 // Directions are [off, up, bowler]: +X, +Y, -Z for the right-hander.
 // Facing (deg): 0 side-on (chest to the off side), 90 chest on to the bowler.
 import * as THREE from 'three';
-import { clamp, mix, sstep, hyp, SIDES, nm } from './anim.js';
+import { clamp, mix, sstep, hyp, angDiff, SIDES, nm } from './anim.js';
+import { liftPole, PAD_KNEE } from './legs.js';
 import { curve } from '../physics/math.js';
 
 const RAD = Math.PI / 180, HALF = Math.PI / 2;
@@ -30,7 +31,8 @@ const lagOf = (m) => (m.hit == null ? 0 : m.hit - m.Tc);
 // front shoulder up (deg; -: dipped at the ball)]
 // hands at contact from the shoulders: `reach`; the row at d = 0 leans on top of what reaching the ball needs
 // bat rows:  [d, hands [off, up, bowler] from the shoulders, toe [off, up, bowler], roll about the handle (deg)]
-// before contact, the same without d: `top` the top of the backlift, `slot` coming down past the back leg, `mid` nearly there.
+// before contact, the same without d: `top` the top of the backlift, `slot` coming down past the back leg, `mid` nearly there; `by`
+// (a sweep) on the way round his front knee.
 // A + roll turns the face toward the inside edge (closed), a - one opens it, each on top of those nearer the ball's.
 // `lead`: the front foot goes no further down the pitch than this in front of his shoulders, so that his head gets over it, but at
 // least that far from guard (m); `clear`: and lands this far to leg of the bat (m); `tilt`: a block's handle this much further
@@ -112,16 +114,24 @@ STROKES.push = { ...STROKES.forward_defence, hold: 0, reach: [0.13, -0.28, 0.39]
   bat: [[0.12, [0.17, -0.22, 0.48], [-0.03, -0.96, 0.21], -27], [0.3, [0.2, -0.21, 0.47], [0.07, -0.95, 0.24], -15], [0.6, [0.24, -0.24, 0.45], [0.03, -0.97, 0.16], -10]] };
 STROKES.charge = { ...STROKES.lofted_drive };
 
-// Strokes only you play (the AI striker has none of them): the body for your own figure, your hands have the bat (playerBody.js).
+// Only you play this one (the AI striker does not): the body for your own figure, your hands have the bat (playerBody.js).
 // Off the back foot, standing tall: a straight drive without the stride.
 STROKES.back_foot_punch = { foot: 'back', elbow: 0.8, heel: 0.3, turn: 0.25,
   body: [[-0.34, 2, -16, 6, 2, 0.42, 0.82, 0], [-0.17, 6, -14, 7, 1, 0.34, 0.84, 0], [0, 16, 8, 8, 4, 0.4, 0.86, 0], [0.12, 22, 20, 7, 3, 0.44, 0.86, 0], [0.32, 26, 30, 5, 1, 0.48, 0.86, 0], [0.75, 24, 28, 5, 1, 0.48, 0.86, 0]] };
-// Down on the back knee, head over the front one, chest opening to midwicket behind the bat and no further.
-STROKES.sweep = { foot: 'kneel', elbow: 0.1, heel: 1, turn: 0.35,
-  body: [[-0.34, 6, -14, 9, 6, 0.44, 0.74, 0], [-0.17, 10, -12, 15, 14, 0.54, 0.58, 0], [0, 28, 28, 25, 24, 0.6, 0.44, 0], [0.12, 44, 58, 22, 27, 0.62, 0.42, 0], [0.32, 60, 88, 10, 22, 0.62, 0.42, 0], [0.75, 60, 88, 9, 20, 0.62, 0.43, 0]] };
+// Down on the back knee, head over the front one, chest opening to midwicket behind the bat and no further. (`own`: your own
+// figure's body rows, lower and side-on for longer: your eyes and hands are where you hold them.)
+STROKES.sweep = { foot: 'kneel', reach: [0.08, -0.43, 0.45], elbow: 0.1, heel: 1, turn: 0.35,
+  own: [[-0.34, 6, -14, 9, 6, 0.44, 0.74, 0], [-0.17, 10, -12, 15, 14, 0.54, 0.58, 0], [0, 28, 28, 25, 24, 0.6, 0.44, 0], [0.12, 44, 58, 22, 27, 0.62, 0.42, 0], [0.32, 60, 88, 10, 22, 0.62, 0.42, 0], [0.75, 60, 88, 9, 20, 0.62, 0.43, 0]],
+  body: [[-0.34, 6, -14, 9, 6, 0.44, 0.76, 0], [-0.17, 14, 0, 10, 6, 0.54, 0.627, 2], [0, 49, 72, 36, 25, 0.6, 0.537, 1], [0.12, 55, 77, 15, 33, 0.62, 0.519, -5], [0.32, 62, 91, 2, 27, 0.62, 0.52, -5], [0.75, 60, 89, 4, 21, 0.62, 0.53, -1]],
+  top: [[0.43, -0.1, -0.11], [0.31, 0.76, -0.52], 12],
+  by: [[0.33, -0.22, 0.28], [0.91, 0.33, -0.05], 1],
+  bat: [[0.07, [-0.02, -0.32, 0.45], [-0.16, 0.23, 0.96], 46], [0.15, [-0.13, -0.22, 0.43], [-0.69, 0.47, 0.67], 18], [0.26, [-0.19, -0.09, 0.4], [-0.66, 0.74, 0.23], 6], [0.45, [-0.13, -0.02, 0.38], [-0.29, 0.94, 0.09], 1], [0.78, [-0.06, -0.03, 0.34], [-0.15, 0.95, 0.14], 1]] };
 // The same knee down, a full swing up and over midwicket: the chest comes up as he goes through with it.
-STROKES.slog_sweep = { foot: 'kneel', elbow: 0.1, heel: 1, turn: 0.35,
-  body: [[-0.34, 6, -18, 8, 4, 0.44, 0.75, 0], [-0.17, 14, -16, 13, 9, 0.52, 0.6, 0], [0, 38, 38, 20, 18, 0.6, 0.46, 0], [0.12, 54, 66, 14, 17, 0.62, 0.45, 0], [0.32, 68, 92, 4, 14, 0.62, 0.46, 0], [0.75, 68, 92, 3, 13, 0.62, 0.47, 0]] };
+STROKES.slog_sweep = { foot: 'kneel', reach: [0.11, -0.29, 0.48], elbow: 0.1, heel: 1, turn: 0.35,
+  own: [[-0.34, 6, -18, 8, 4, 0.44, 0.75, 0], [-0.17, 14, -16, 13, 9, 0.52, 0.6, 0], [0, 38, 38, 20, 18, 0.6, 0.46, 0], [0.12, 54, 66, 14, 17, 0.62, 0.45, 0], [0.32, 68, 92, 4, 14, 0.62, 0.46, 0], [0.75, 68, 92, 3, 13, 0.62, 0.47, 0]],
+  body: [[-0.34, 6, -18, 8, 4, 0.44, 0.77, 0], [-0.17, 23, 6, 2, 4, 0.52, 0.652, 3], [0, 48, 70, 42, 24, 0.6, 0.553, 4], [0.12, 52, 92, 18, 18, 0.62, 0.526, 0], [0.32, 68, 97, -4, 18, 0.62, 0.55, -3], [0.75, 66, 94, -2, 14, 0.62, 0.55, -2]],
+  top: [[0.43, -0.08, -0.09], [0.27, 0.86, -0.43], -9],
+  bat: [[0.07, [0, -0.24, 0.51], [-0.01, 0.32, 0.98], 64], [0.15, [-0.12, -0.07, 0.44], [-0.56, 0.81, 0.4], 28], [0.26, [-0.15, 0.05, 0.37], [-0.47, 0.92, -0.16], 19], [0.45, [-0.15, 0.11, 0.31], [-0.27, 0.88, -0.4], 13], [0.78, [-0.09, 0.05, 0.32], [-0.17, 0.95, -0.16], 4]] };
 // The other way round: he opens up to the bowler as the bat goes back over the front leg, and it takes his chest back to point.
 STROKES.reverse_sweep = { foot: 'kneel', elbow: 0, heel: 1, turn: 0.3,
   body: [[-0.34, 10, 0, 8, 6, 0.46, 0.74, 0], [-0.17, 40, 58, 14, 18, 0.56, 0.58, 0], [0, 34, 44, 20, 28, 0.62, 0.44, 0], [0.12, 26, 24, 24, 27, 0.62, 0.42, 0], [0.32, 18, 6, 27, 20, 0.6, 0.42, 0], [0.75, 18, 6, 26, 19, 0.6, 0.43, 0]] };
@@ -140,7 +150,7 @@ export const ownFeet = (name) => OWN_FEET[name];
 export const ROW = 11;
 export function strokeRow(name, d, out) {
   const D = STROKES[name], front = D.foot === 'front';
-  curve(D.body, d, out); out[10] = out[7];
+  curve(D.own || D.body, d, out); out[10] = out[7];
   out[7] = (0.25 * Math.min(1, D.heel / 0.3) * sstep(-0.16, 0, d) + 0.75 * D.heel * sstep(-0.05, 0.28, d)) * (front ? 1 : 0.8);      // (a back-foot block: off a flat foot)
   out[8] = front ? sstep(-0.3, -0.06, d) : 0; out[9] = D.knee || 98;
   return out;
@@ -184,10 +194,14 @@ export const ELBOWS = {
     R: [324, 328, 318, 330, 336, 331, 319, 306, 277, 244, 232, 227, 224, 222, 218, 215, 215, 215, 215, 215, 215, 213, 213, 216, 225, 219, 212, 210, 210, 280, 335, 333, 323, 321] },
   late_cut: { L: [59, 67, 70, 63, 52, 46, 52, 69, 88, 101, 91, 73, 53, 62, 61, 52, 50, 47, 45, 45, 45, 45, 45, 47, 52, 73, 138, 161, 183, 189, 183, 171, 135, 62],
     R: [-37, -28, -18, -12, -13, -16, -16, -11, -8, -6, -13, -11, -16, -22, -20, -20, -24, -27, -30, -33, -34, -34, -34, -30, -30, -37, -33, -29, -27, -27, -27, -33, -39, -39] },
+  sweep: { L: [57, 54, 54, 52, 47, 40, 32, 34, 42, 57, 62, 63, 59, 40, 27, 20, 15, 12, 12, 14, 15, 18, 24, 26, 26, 30, 48, 57, 57, 54, 54, 66, 100, 62],
+    R: [325, 352, 357, 356, 349, 340, 328, 326, 323, 303, 286, 266, 247, 266, 279, 273, 266, 263, 263, 264, 268, 272, 279, 281, 279, 281, 300, 326, 338, 334, 315, 314, 320, 321] },
+  slog_sweep: { L: [57, 44, 47, 54, 61, 68, 78, 91, 105, 115, 124, 151, 156, 113, 76, 47, 36, 33, 33, 31, 29, 25, 25, 30, 26, 24, 36, 49, 54, 51, 47, 51, 91, 60],
+    R: [-36, -21, -18, -14, -14, -19, -29, -42, -55, -57, -50, -55, -64, -55, -43, -48, -57, -61, -60, -60, -64, -72, -76, -73, -73, -73, -57, -36, -21, -28, -37, -39, -39, -39] },
 };
 const _way = [0, 0, 0], wayRows = {};
-export function elbowWays(name, d, out) {
-  const W = ELBOWS[name]; if (!W) return null;
+export function elbowWays(name, d, out, own = false) {
+  const W = ELBOWS[name]; if (!W || (own && STROKES[name].own)) return null;
   curve(wayRows[name] ||= ELBOW_AT.map((t, i) => [t, W.L[i], W.R[i]]), d, _way);
   out.L = _way[1] * RAD; out.R = _way[2] * RAD;
   return out;
@@ -198,12 +212,13 @@ export function phaseTime(p) { const i = clamp(Math.floor(p), 0, 2); return mix(
 
 const NAMES = { defend: 'forward_defence', backdef: 'back_defence', flick: 'flick' };
 // How he leaves a ball: swaying out of a short one's way, a late withdrawal from one close to off stump (now and then), or
-// shouldering arms. null: he plays at it, or ducks.
+// shouldering arms. null: he plays at it, or ducks. (Over the top of the stumps at the height of his ribs his lifted arms would
+// be in its way: he sways from it. The hands drawn back late stay low: only over a ball below them.)
 export function leaveKind(p) {
   const I = p.info, s = p.shot, now = (k) => (p.t0 * k) % 1;
   if (s.type !== 'leave' || !I) return null;
-  if (s.duck) return I.yb < 1.7 && now(5.17) < 0.5 ? 'sway' : null;
-  return I.yb > 1.15 ? 'sway' : I.xb > 0.05 && I.xb < 0.42 && now(7.31) < 0.6 ? 'late' : 'shoulder';
+  if (s.duck) return I.yb < 1.7 && I.xb > -0.22 && now(5.17) < 0.5 ? 'sway' : null;      // (swaying his head goes to leg: only from a ball outside it)
+  return I.yb > (I.xb < 0.06 ? 0.8 : I.xb < 0.3 ? 0.98 : 1.15) ? 'sway' : I.yb < 0.8 && I.xb > 0.05 && I.xb < 0.42 && now(7.31) < 0.6 ? 'late' : 'shoulder';
 }
 // The stroke a plan is played with.
 export function strokeName(p) {
@@ -212,11 +227,13 @@ export function strokeName(p) {
   if (s.type === 'drive') return p.adv > 0 ? (s.loft > 0.14 ? 'charge' : 'straight_drive') : s.loft > 0.22 ? 'lofted_drive' : s.ang > 0.2 ? 'cover_drive' : 'straight_drive';
   if (s.type === 'pull') return p.C && p.C.y > 1.27 ? 'hook' : 'pull';
   if (s.type === 'cut') return s.ang > 1.3 ? 'late_cut' : 'square_cut';
+  if (s.type === 'sweep') return s.slog ? 'slog_sweep' : 'sweep';
   if (s.push) return 'push';
   return NAMES[s.type] || null;
 }
 
 const _row = [];
+const LAND = { front: -0.075, kneel: -0.12 };       // when the foot that goes to the ball is down (s from contact); any other: -0.1
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
 const _a = V(), _b = V(), _c = V(), _d = V(), _q = Q(), _q2 = Q(), UP = new THREE.Vector3(0, 1, 0), ZERO = [0, 0, 0];
@@ -255,7 +272,7 @@ const _h = V(), _k = V(), _f = V(), _u = V(), _p = V(), _o = { p: V(), q: Q() },
 export class StrokeSolver {
   constructor() {
     this.S = V(); this.P = V(); this.A = V(); this.H = V(); this.S0 = V(); this.q0 = Q(); this.lean = [0, 0]; this.shift = V();
-    this.fL = V(); this.fR = V(); this.fF = { L: [0, 0], R: [0, 0] };
+    this.fL = V(); this.fR = V(); this.fF = { L: [0, 0], R: [0, 0] }; this.hj = { L: V(), R: V() };
     this.keys = []; this.nk = 0; this.body = []; this.read = V(); this.pivot = [0, 0]; this.was = [];
     this.bat = { p: V(), q: Q() };
     this.wide = WIDE_AT.map((d) => [d, 0]);
@@ -366,8 +383,9 @@ export class StrokeSolver {
   plant(S0) {
     const D = this.def, plan = this.plan, adv = this.adv, Q0 = this.q0;
     const r = curve(D.body, 0, _row), base = [r[3], r[4], r[6], r[5]], fh = r[1], fc = r[2]; let sx = S0.x;
-    if (D.foot === 'front') {
+    if (D.foot !== 'back') {
       for (const s of SIDES) { this.fF[s][0] = plan.feet[s][0] - this.aside; this.fF[s][1] = plan.feet[s][1] - adv; }
+      if (D.foot === 'front') {
       // the front foot lands inside the line of the bat, which comes through beside the pad
       // (a ball that beats the inside edge finds the pad where the AI has it: there the bat goes outside it)
       const x = this.H.x - this.off + 0.55 * 2 * (Q0.z * Q0.w - Q0.x * Q0.y);
@@ -377,7 +395,8 @@ export class StrokeSolver {
       if (D.lead) this.fF.L[1] = Math.max(this.fF.L[1], Math.min(S0.z - D.lead[0], this.st.L[1] - adv - D.lead[1]));
       const off = Math.min(0.2, over * past); this.H.x += off - this.off; S0.x += off - this.off; sx = S0.x; this.off = off;
       // (no longer a stride than he can stand up out of: the back foot comes up after it)
-      const L = this.fF.L, B = this.fF.R, dx = B[0] - L[0], dz = B[1] - L[1], l = hyp(dx, dz), most = D.hold || !D.drag ? 0.88 : 0.74;
+      }
+      const L = this.fF.L, B = this.fF.R, dx = B[0] - L[0], dz = B[1] - L[1], l = hyp(dx, dz), most = D.foot === 'kneel' ? 0.95 : D.hold || !D.drag ? 0.88 : 0.74;
       if (l > most) { B[0] = L[0] + dx * most / l; B[1] = L[1] + dz * most / l; }
       for (let pass = 0; ; pass++) {
         this.pelvisAt(1, base[3], base[2], this.P);
@@ -444,11 +463,13 @@ export class StrokeSolver {
   }
   // How far the stride has gone at d (s from contact): 0 stance .. 1 planted, and back.
   stride(d) {
-    const p = this.plan, t0 = p.t0 - this.Tc, front = this.def.foot === 'front', land = front ? -0.075 : -0.1;
+    const p = this.plan, t0 = p.t0 - this.Tc, front = this.def.foot !== 'back', land = LAND[this.def.foot] ?? -0.1;
     const a = this.adv > 0 ? t0 + 0.05 : Math.max(t0 + 0.06, land - (front ? 0.33 : 0.3));
     return sstep(a, land, d);
   }
   back(d) { return sstep(0.78, 1.32, d); }
+  // Down on the back knee (a sweep): 0 on his feet .. 1 right down.
+  down(d) { return this.def.foot === 'kneel' ? sstep(-0.34, -0.12, d) * (1 - sstep(0.84, 1.26, d)) : 0; }
 
   // Body row at d into this.body, pelvis into P, middle of the shoulders into S.
   bodyAt(d) {
@@ -463,8 +484,9 @@ export class StrokeSolver {
     trunkQuat(this.A, r[1], TILT.hips, _q2);
     const most = (THIGH + SHIN) * 0.992; let y = 0;
     for (const s of SIDES) {
+      _h.set(s === 'L' ? 0.11 : -0.11, 0.003, 0.065).applyQuaternion(_q2).add(this.P); this.hj[s].copy(_h);
       legAt(this, s, d, ANKLE, TOES, _f, _k);
-      _h.set(s === 'L' ? 0.11 : -0.11, 0.003, 0.065).applyQuaternion(_q2).add(this.P); if (this.way > 0) _h.addScaledVector(this.home, this.way);
+      if (this.way > 0) _h.addScaledVector(this.home, this.way);
       const dx = _h.x - _f.x, dz = _h.z - _f.z; y = Math.min(y, _f.y + Math.sqrt(Math.max(0.09, most * most - dx * dx - dz * dz)) - _h.y);
     }
     this.P.y += y; this.S.y += y;
@@ -536,18 +558,19 @@ export class StrokeSolver {
     this.phys(ready).row[3] += this.carry(ready);
     const top = this.key(Math.min(-0.15, Math.max(-0.19, ready + 0.08)));
     // (the physics' arc through a ball hit square would come down from behind his back: down outside the pad instead)
-    const slot = D.slot ? this.key(-0.068) : null, mid = D.mid ? this.key(-0.034) : null;
+    const slot = D.slot ? this.key(-0.068) : null, mid = D.mid ? this.key(-0.034) : null, by = D.by ? this.key(-0.08) : null;
     const i0 = this.nk; if (!slot) { this.phys(this.a0); this.phys(this.a0 / 2); }
     this.phys(0);
     if (!slot) this.phys(this.a1);
     const hit = this.keys[i0].q;
     if (mid) this.hold(mid, D.mid[0], hit, D.mid[1], D.mid[2] || 0);
+    if (by) this.hold(by, D.by[0], hit, D.by[1], D.by[2] || 0);
     if (slot) {
       this.hold(slot, D.slot[0], hit, D.slot[1], D.slot[2] || 0);
       // (blocking a ball that has got up, the hands ride up with it, not all at once at the last moment)
       if (D.hold) slot.row[2] += 0.75 * Math.max(0, this.keys[i0].row[2] - this.S.y);
     }
-    this.hold(top, D.top[0], slot ? slot.q : hit, D.top[1], D.top[2] || 0);
+    this.hold(top, D.top[0], slot ? slot.q : by ? by.q : hit, D.top[1], D.top[2] || 0);
     // the follow-through, turned part of the way after the ball (the cover drive's table already goes to the off side)
     const swing = D.foot === 'front' && !D.hold ? turn * 0.5 - (this.name === 'cover_drive' ? 0.175 : 0) : 0, c = Math.cos(swing), s = Math.sin(swing);
     const spun = (v, o) => { o[0] = v[0] * c + v[2] * s; o[1] = v[1]; o[2] = v[2] * c - v[0] * s; return o; };
@@ -663,8 +686,8 @@ function tread(side, s, n) {
 }
 // Where a foot is at d: its spot, its lift, its yaw and how far the heel is off the ground.
 function footAt(so, side, d, out) {
-  const D = so.def, p = so.plan, st = so.st[side], F = so.fF[side], front = D.foot === 'front', lead = (side === 'L') === front;
-  const t0 = p.t0 - so.Tc, land = front ? -0.075 : -0.1, back = so.back(d);
+  const D = so.def, p = so.plan, st = so.st[side], F = so.fF[side], front = D.foot === 'front' || D.foot === 'kneel', lead = (side === 'L') === front;
+  const t0 = p.t0 - so.Tc, land = LAND[D.foot] ?? -0.1, back = so.back(d);
   let k, lift = 0, x, z;
   const far = hyp(F[0] - st[0], F[1] - st[1]);
   if (so.adv > 0) {
@@ -702,6 +725,7 @@ function footAt(so, side, d, out) {
   return out;
 }
 const fo = { x: 0, y: 0, z: 0, yaw: 0, roll: 0 };
+const KNEEL_TOE = 1.2;        // the back heel up when he is down on that knee (rad)
 // Leg `s` at d: where its ankle goes (F; F.yaw, F.roll: the foot's) and which way its knee bends (P, a point).
 // ank, toe: the ankle's height off the sole and its distance to the toes (m).
 function legAt(so, s, d, ank, toe, F, P) {
@@ -711,7 +735,21 @@ function legAt(so, s, d, ank, toe, F, P) {
   const kw = D.foot === 'front' ? mix(f.yaw, facingYaw(s === 'L' ? D.knee || 98 : 70), (s === 'L' ? 0.85 : 0.7) * sstep(-0.3, -0.06, d) * (1 - so.back(d))) : f.yaw;
   P.set(F.x + Math.sin(kw) * 0.6, F.y + 0.42, F.z + Math.cos(kw) * 0.6);
   F.yaw = f.yaw; F.roll = f.roll;
+  // (a sweep: down on the back knee, a little to the off side of its hip, that foot round on its toe to point at the front one, the
+  // heel right up; the front knee up over its foot)
+  const kn = so.down(d), J = so.hj[s];
+  if (kn <= 0) return;
+  if (s === 'R') {
+    const L = so.fF.L, y = f.yaw + clamp(angDiff(f.yaw, Math.atan2(L[0] - f.x, L[1] - f.z)), -2, 2) * kn, r = mix(f.roll, KNEEL_TOE, kn), b = toe * Math.cos(r) - ank * Math.sin(r);
+    F.set(f.x + Math.sin(f.yaw) * toe - Math.sin(y) * b, f.y + ank * Math.cos(r) + toe * Math.sin(r), f.z + Math.cos(f.yaw) * toe - Math.cos(y) * b);
+    F.yaw = y; F.roll = r;
+    P.lerp(_kp.set(J.x + 0.12, -0.6, J.z), kn);
+  } else {
+    const o = 0.7 * (1 - sstep(0.1, 0.35, hyp(J.x - F.x, J.z - F.z)));
+    P.lerp(_kp.set(F.x + Math.sin(f.yaw) * o, F.y + 1, F.z + Math.cos(f.yaw) * o), kn);
+  }
 }
+const _kp = V();
 
 // Poses actor `a` (BatterActor) in stroke `so` at time t, the bat already placed. mid: the middle of the stance.
 export function poseStroke(a, so, t, mid) {
@@ -737,8 +775,10 @@ export function poseStroke(a, so, t, mid) {
     hip.y = Math.min(hip.y, F.y + Math.sqrt(Math.max(0.09, leg * leg - dx * dx - dz * dz)) - (j.y - y0));
   }
   place();
+  const kn = so.down(d);
   for (const s of SIDES) {
     const F = s === 'L' ? footL : footR;
+    if (kn > 0 && s === 'R') liftPole(h, s, F, poleR, PAD_KNEE * sc * kn);      // (the pad on the turf, not through it)
     h.ikLeg(s, F, s === 'L' ? poleL : poleR);
     h.setWorldQuat(nm('ankle', s), _q.setFromAxisAngle(UP, F.yaw).multiply(_q2.setFromAxisAngle(ax.set(1, 0, 0), F.roll)));
   }
@@ -751,7 +791,7 @@ export function poseStroke(a, so, t, mid) {
   h.bones.spine.getWorldQuaternion(_q);
   h.setWorldQuat('spine', _q.premultiply(_q2.setFromUnitVectors(have, want)));
   h.update();
-  h.clearFoot('L', poleL); h.clearFoot('R', poleR);
+  h.clearFoot('L', poleL); h.clearFoot('R', poleR, kn > 0);
   a.pos.set(hip.x, 0, hip.z);
   a._elbowUp = D.elbow * sstep(-0.2, -0.03, d) * (1 - sstep(0.75, 1.1, d));
   a._ways = elbowWays(so.name, d, a._ways || { L: 0, R: 0 });

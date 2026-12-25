@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { Actor } from './actors.js';
 import { plantFeet, keys, sstep, nm, SIDE_SG, hyp } from './anim.js';
-import { hash01, envelope, live, lookSteady } from './gestures.js';
+import { hash01, envelope, live, lookSteady, restAt, restTurn } from './gestures.js';
 import { clipsReady } from './clips.js';
 import { poseEvery } from './humanoid.js';
 import { PITCH } from '../physics/pitch.js';
@@ -31,34 +31,39 @@ class UmpireActor extends Actor {
   // The hands while he stands: clasped behind his back, and now and then
   // (idleHands) clasped in front, in his trouser pockets, or the right hand
   // at his waist counting the balls of the over -- always by way of behind the
-  // back, the hands moving there over most of a second.
+  // back, the hands moving there over most of a second, round his sides.
   clasp(left, right, now = 0) {
     const h = this.h, sc = h.root.scale.y;
     h.update();
     this.forward(_f);
     _l.set(_f.z, 0, -_f.x);                        // figure's left
-    const T = now + this.idleOff, slot = Math.floor(T / UMP_SLOT), mode = this.still ? 'front' : UMP_HANDS[Math.floor(hash01(this.seed, slot) * UMP_HANDS.length)];
+    const T = now + this.idleOff, slot = Math.floor(T / UMP_SLOT), mode = this.still ? 'front' : handsIn(this.seed, slot);
     // (a ceremony -- the toss: standing square, hands clasped in front of him, all the time)
     const w = this.still ? 1 : mode ? envelope(T - slot * UMP_SLOT, UMP_SLOT, 0.8, 0.8) : 0;
     for (let n = 0; n < 2; n++) {
       const side = n ? 'R' : 'L', sg = n ? -1 : 1, on = n ? right : left;
       if (!on) continue;
-      h.worldPos('hips', _t).addScaledVector(_f, -0.2).add(_c.set(0, 0.06, 0)).addScaledVector(_l, sg * 0.03);
+      restAt(h, side, 'behind', 0, _t);
       h.worldPos(nm('shoulder', side), _b).addScaledVector(_l, sg * 0.5).addScaledVector(_f, -0.2);
+      let round = 0, turn = 1;                      // (how far on its way round his side; how much of a resting hand's turn)
       if (w > 0.001 && !(mode === 'count' && side === 'L')) {
-        if (mode === 'front') h.worldPos('hips', _a).addScaledVector(_f, 0.2 * sc).add(_c.set(0, 0.03 * sc, 0)).addScaledVector(_l, sg * 0.035);
+        round = swing(w); turn = mode === 'front' || w < 0.5 ? 1 : round;
+        if (mode === 'front') restAt(h, side, mode, 0, _a);
         else if (mode === 'pockets') h.worldPos(nm('hip', side), _a).addScaledVector(_f, 0.07 * sc).addScaledVector(_l, sg * 0.03).add(_c.set(0, -0.02 * sc, 0));
-        else h.worldPos('hips', _a).addScaledVector(_f, 0.24 * sc).add(_c.set(0, (0.12 + 0.015 * Math.sin(now * 7)) * sc, 0)).addScaledVector(_l, -0.07);   // (count: fingers at the waist)
+        else h.worldPos('hips', _a).addScaledVector(_f, 0.3 * sc).add(_c.set(0, (0.12 + 0.015 * Math.sin(now * 7)) * sc, 0)).addScaledVector(_l, -0.07);   // (count: fingers at the waist)
         _t.lerp(_a, w);
         _b.addScaledVector(_f, 0.3 * w);
       }
       // (the delivery: whatever his hands were doing, they come together in front of him, low, quiet)
       if (this.dh > 0.001) {
-        h.worldPos('hips', _a).addScaledVector(_f, 0.2 * sc).add(_c.set(0, 0.01 * sc, 0)).addScaledVector(_l, sg * 0.035);
-        _t.lerp(_a, this.dh);
-        _b.addScaledVector(_f, 0.3 * this.dh * (1 - (mode === 'front' ? w : 0)));
+        const there = mode === 'front' || (mode === 'count' && side === 'R') ? w : 0, way = swing(this.dh) * (1 - there);
+        _t.lerp(restAt(h, side, 'front', -0.03, _a), this.dh);
+        _b.addScaledVector(_f, 0.3 * this.dh * (1 - there));
+        round = Math.max(round * (1 - this.dh), way); turn = Math.max(turn, this.dh, way);
       }
+      _t.addScaledVector(_l, sg * 0.2 * sc * round);
       h.ikArm(side, _t, _b);
+      restTurn(h, side, 'behind', turn, round);
     }
   }
   // Out of the way of a ball hit straight at him (look: the ball, each frame):
@@ -248,7 +253,11 @@ class UmpireActor extends Actor {
 const UMP_WIDE = 1.6;      // m off the middle stump's line, on the side away from the bowler, when the AI bowls
 const ARMS = ['shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR'];
 // Standing about (clasp): slots of UMP_SLOT s, each with one of these for his hands (null: behind his back).
-const UMP_SLOT = 6.5, UMP_HANDS = [null, null, 'front', 'pockets', 'count', null, 'front'];
+export const UMP_SLOT = 6.5;
+// (a hand from behind his back to the front of him, w 0..1: how far out at his side it is -- out first, then round)
+const swing = (w) => 1 - (1 - 2 * w) ** 4;
+const UMP_HANDS = [null, null, 'front', 'pockets', 'count', null, 'front'];
+export const handsIn = (seed, slot) => UMP_HANDS[Math.floor(hash01(seed, slot) * UMP_HANDS.length)];
 const _q = new THREE.Quaternion();
 
 export class UmpireView {

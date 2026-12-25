@@ -21,7 +21,7 @@
 // room in the period (FrameStats.bound), so a slow CPU never costs picture quality it cannot buy back.
 //   hz          highest display rate asked for (capped by CONFIG.xr.maxFrameRate). 72 Hz that holds beats
 //               90 Hz that judders, and it is a quarter off every other cost. The rate is never changed
-//               upward in a session, and downward only between balls (render/perf.js): a switch is a hiccup
+//               upward in a game, and downward only between balls (render/perf.js): a switch is a hiccup
 //   foveation   fixed foveation (XRProjectionLayer.fixedFoveation): the lens edges at lower resolution. The
 //               graphics ladder's main lever, because it is the only one that leaves the middle of the view
 //               at full resolution. Low at the top: a batter stands side-on and looks at the bowler partly
@@ -99,16 +99,16 @@ export function graphicsTurn(level, sharp, steps, movable, blame, gClimbOK) {
   return { g: blame && (level === 0 || !sLeft), s: blame && level >= 1 && sLeft, sClimbOK: !(level > 0 && gClimbOK) };
 }
 
-// Where the next session starts, from how this one went (the display rate is only ever raised
-// between sessions, on evidence; a switch in play is a hiccup). rec: { level, cpu, hz90Fail };
+// Where the next session (or, with 72 Hz held easily, the next game: perf.js) starts, from how this one went (the display
+// rate is only ever raised between two of them, on evidence; a switch in play is a hiccup). rec: { level, cpu, hz90Fail };
 // ses: { s: seconds of play, start: graphics level it began at, typical: the level it spent most
 // of its time at, cpu: the processor level likewise, latePct: late frames over the play,
-// fits90: the game's own work would fit a 90 Hz period with room to spare }.
+// fell: it had to go back from 90 Hz; fits90: the game's own work would fit a 90 Hz period with room to spare }.
 export const RATE_TRIAL_S = 120;
 export function nextStart(rec = {}, ses = null) {
   let level = rec.level ?? null, cpu = rec.cpu ?? null, hz90Fail = rec.hz90Fail || 0;
   if (!ses || !(ses.s >= RATE_TRIAL_S)) return { level, cpu, hz90Fail };
-  if (ses.start === 0 && ses.typical >= 1) { hz90Fail++; level = ses.typical; cpu = Math.max(1, ses.cpu); }       // 90 Hz did not hold
+  if (ses.start === 0 && (ses.typical >= 1 || ses.fell)) { hz90Fail++; level = Math.max(1, ses.typical); cpu = Math.max(1, ses.cpu); }       // 90 Hz did not hold
   else if (ses.typical === 1 && ses.cpu <= 1 && ses.latePct < 1.5 && ses.fits90 && hz90Fail < 2) { level = 0; cpu = 0; }   // try 90 Hz next time
   else { level = ses.typical; cpu = ses.cpu; }
   return { level, cpu, hz90Fail };
@@ -203,8 +203,9 @@ export class FrameStats {
 // last second's) for badS on end: within about a second of trouble starting.
 export class Governor {
   constructor({ levels = LEVELS.length, start = 0, top = 0, dropPct = 8, bigDropPct = 40, cleanPct = 1,
-    badS = 0.5, climbS = 10, holdS = 2, probationS = 15, maxClimbS = 160 } = {}) {
-    Object.assign(this, { levels, top, dropPct, bigDropPct, cleanPct, badS, climbS, holdS, probationS, maxClimbS });
+    badS = 0.5, climbS = 10, holdS = 2, probationS = 15, maxClimbS = 160, topPct = 0 } = {}) {
+    Object.assign(this, { levels, top, dropPct, bigDropPct, cleanPct, badS, climbS, holdS, probationS, maxClimbS, topPct });
+    this.late = 0; this.spell = 0;  // the late share on the whole (over the last quarter of a minute) at this level, and s of play at it
     this.bad = 0;                   // s the late share has been over dropPct
     this.level = Math.max(top, Math.min(levels - 1, start));
     this.fixed = -1;                // >= 0: a level chosen in the settings
@@ -233,7 +234,7 @@ export class Governor {
     if (level === this.level) return;
     if (level < this.level) this.sinceClimb = 0;
     this.level = level; this.changes++; this.lastReason = reason;
-    this.hold = this.bench > 0 ? 1.0 : this.holdS; this.clean = 0; this.bad = 0;
+    this.hold = this.bench > 0 ? 1.0 : this.holdS; this.clean = 0; this.bad = 0; this.late = 0; this.spell = 0;
   }
 
   // blame: late frames count against this ladder (else it only refuses to climb while they last);
@@ -246,6 +247,12 @@ export class Governor {
     if (paused && !bench) { this.clean = 0; this.bad = 0; return this.level; }
     if (this.hold > 0) { this.hold -= dt; this.clean = 0; this.bad = 0; return this.level; }
     if (!windowFull) return this.level;
+    // topPct: the top level is the faster rate, and one frame late here and there all the time is worse than the slower rate
+    // without any: it has to be clean on the whole, not only never bad.
+    if (this.topPct && this.level === 0) {
+      this.spell += dt; this.late += (latePct - this.late) * Math.min(1, dt / Math.min(15, this.spell));
+      if (blame && this.spell > 12 && this.late >= this.topPct) { if (this.fails[0] < 8) this.fails[0]++; this.set(1, `late ${this.late.toFixed(1)}% on the whole`); return this.level; }
+    }
     if (blame && latePct >= this.dropPct) {
       this.bad += dt; this.clean = 0;
       if (this.bad < (bench ? this.badS / 2 : this.badS)) return this.level;
@@ -258,6 +265,45 @@ export class Governor {
     if (latePct <= this.cleanPct && climbOK) this.clean += dt; else this.clean = 0;
     if (this.level > this.top && this.clean >= (bench ? 2 : this.climbNeed(this.level - 1))) this.set(this.level - 1, 'clean');
     return this.level;
+  }
+}
+
+// On a monitor there are no levels: the game is drawn as designed, and what a big screen on a small graphics chip can
+// spare is how finely it is drawn (device pixels to the page's one). From the screen's own (two at most, no more than
+// DESK_MOST in all) down in steps of a third fewer, never under DESK_LEAST pixels or DESK_COARSE.
+export const DESK_MOST = 8.3e6, DESK_LEAST = 1.3e6, DESK_COARSE = 0.6;
+export function deskSteps(dpr, w, h) {
+  const n = Math.max(1, w * h), out = [Math.min(dpr > 0 ? dpr : 1, 2, Math.sqrt(DESK_MOST / n))];
+  for (let r = out[0] * 0.82; r >= DESK_COARSE && r * r * n >= DESK_LEAST; r *= 0.82) out.push(r);
+  return out;
+}
+// Is a monitor's picture stuttering for want of graphics power (S: FrameStats)? Under 57 pictures a second; or, on a
+// screen of up to a hundred, one in ten late (a faster one at half its rate is still smoother than most). Not when the
+// game's own work fills the time.
+export function deskSlow(S) {
+  const f = S.fps;
+  if (f < 5 || S.spanMs < 900 || S.work > 0.6 * 1000 / f) return false;
+  return f < 57 || (S.latePct > 10 && f < 100 && S.period > 9.5);
+}
+// Its governor: down a step when that has gone on for `badS`, never back up for the same window (nothing says from here how
+// near the edge it runs, and up and down again is worse than either) -- unless even the last step brought nothing: then it
+// is not the pixels (a browser saving the battery shows thirty pictures a second whatever they cost), and all are given back.
+export class DeskGuard {
+  constructor({ badS = 2.5, holdS = 2 } = {}) { this.badS = badS; this.holdS = holdS; this.key = ''; this.steps = [1]; this.from(0); }
+  from(at) { this.at = at; this.bad = 0; this.hold = this.holdS; this.fps = 0; this.done = false; }
+  // The window: its device pixel ratio and size in the page's pixels. A new one starts at the top. -> the ratio to draw at
+  size(dpr, w, h) { const k = `${dpr}|${w}|${h}`; if (k !== this.key) { this.key = k; this.steps = deskSteps(dpr, w, h); this.from(0); } return this.ratio; }
+  get ratio() { return this.steps[this.at]; }
+  // Once a frame; paused: no play to judge by. -> the ratio it should be drawn at
+  update(dt, S, paused = false) {
+    if (this.done || this.steps.length < 2 || paused) { this.bad = 0; return this.ratio; }
+    if (this.hold > 0) { this.hold -= dt; this.bad = 0; return this.ratio; }
+    this.bad = deskSlow(S) ? this.bad + dt : 0;
+    if (this.bad < this.badS) return this.ratio;
+    if (!this.at) this.fps = S.fps;
+    if (this.at < this.steps.length - 1) { this.at++; this.bad = 0; this.hold = this.holdS; }
+    else { this.done = true; if (S.fps < this.fps * 1.15) this.at = 0; }
+    return this.ratio;
   }
 }
 

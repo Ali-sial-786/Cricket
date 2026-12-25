@@ -6,9 +6,10 @@
 // the stadium -> the game -> every shader compiled in parallel, every texture
 // uploaded and everything drawn once (render/warmup.js) -> ready: only then
 // do the headset buttons light up and the animation loop start, so the
-// first look round in VR compiles and uploads nothing. Audio is fetched and
-// decoded later (src/audio: once a click has unlocked it). Each step leaves
-// a performance mark ('load:<step>'); game.loadTiming has the durations.
+// first look round in VR compiles and uploads nothing. The sounds are fetched
+// and decoded meanwhile (a click only wakes them: audio/sfx.js), and a few
+// seconds of the game played out of sight (game/dressRehearsal.js). Each step
+// leaves a performance mark ('load:<step>'); game.loadTiming has the durations.
 import * as THREE from 'three';
 import { Game } from './game/game.js';
 import { XRSessionManager } from './xr/session.js';
@@ -17,6 +18,11 @@ import { loadClips } from './render/clips.js';
 import { loadShots } from './render/shots.js';
 import { buildEnvironment } from './render/env.js';
 import { warmUp } from './render/warmup.js';
+import { loadSettings } from './game/settings.js';
+import { firstLight } from './game/season.js';
+import { setMirror, mirroredAt } from './game/hands.js';
+import { mirrorView } from './render/mirror.js';
+import { deskSteps } from './render/quality.js';
 
 const container = document.getElementById('app');
 const statusEl = document.getElementById('status');
@@ -43,11 +49,11 @@ HTMLCanvasElement.prototype.getContext = function (type, opts) {
 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(deskSteps(window.devicePixelRatio, window.innerWidth, window.innerHeight)[0]);      // (render/quality.js: from there down only if the graphics chip cannot keep up, perf.js desk())
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-renderer.setClearColor(0xcfdbe6, 1);       // (the sky's horizon haze, lighting.js HAZE_COLOR)
+renderer.setClearColor(0xcfdbe6, 1);       // (the sky's horizon haze by day: lighting.js TIMES; from the stadium on, the time of day's: daylight.js)
 // Neutral (Khronos PBR Neutral) keeps kit and turf hues true and rolls the
 // highlights off gently: whites (kit, pads, ball, creases) stay white without
 // clipping, where ACES pushed reds to orange and greens to yellow.
@@ -57,11 +63,16 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.matrixAutoUpdate = false;            // (never moves: else it forces every world matrix every frame, render/drawCost.js)
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.03, 700);
+// (near: as far out as your own helmet's grille lets it, 6.5 cm: what the depth buffer can tell apart far away grows with it, and
+// what it cannot flickers -- tools/harness/scenarios/depth.mjs)
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 700);
 const rig = new THREE.Group();
 rig.name = 'playerRig';
 rig.add(camera);
 scene.add(rig);
+// A left-hander's game is this one in a mirror (game/hands.js): known before anything with lettering on it is painted.
+mirrorView(renderer, scene, camera);
+setMirror(mirroredAt(loadSettings(), 'batting'));
 
 // The headset check runs while we load; its answer is shown once we are ready.
 const vrBtn = document.getElementById('enter-vr');
@@ -90,11 +101,14 @@ try {
 mark('assets');
 progress(0.25, 'Building the stadium');
 await nextFrame();
-const env = buildEnvironment(scene);
+const env = buildEnvironment(scene, { time: firstLight(loadSettings()) });      // (in the light of your next game: game/timeOfDay.js)
+renderer.setClearColor(env.haze);
 mark('stadium');
 progress(0.42, 'Dressing the players');
 await nextFrame();
 game = new Game({ renderer, scene, camera, rig, dom: renderer.domElement, env, deferPrewarm: true });
+game.sfx.make(); game.samples.preload();
+supported.then((s) => { game.xrSupported = s; });         // (before the warm-up: it plays a little in the headset too, if there is one)
 mark('game');
 progress(0.55, 'Preparing the shaders');
 await nextFrame();
@@ -107,6 +121,7 @@ HTMLCanvasElement.prototype.getContext = getContext0;
 game.prewarmMs = timing.warmup;
 game.loadTiming = timing;
 game.ready = true;
+game.perf.window(window.devicePixelRatio, window.innerWidth, window.innerHeight);
 window.__game = game; // handy for debugging in the console (and the harness: everything is loaded once it is set)
 
 game.requestXR = (kind) => { if (game.ready) xr.start(kind); };
@@ -121,7 +136,6 @@ const enter = (kind) => {
   xr.start(kind);
 };
 supported.then((s) => {
-  game.xrSupported = s;
   if (vrBtn) { vrBtn.disabled = !s.vr; vrBtn.textContent = s.vr ? 'Enter VR' : 'VR not available'; }
   if (arBtn) { arBtn.disabled = !s.ar; arBtn.textContent = s.ar ? 'Enter MR nets' : 'MR not available'; }
   setStatus(s.vr ? 'Headset ready.' : 'No WebXR headset found — desktop debug mode (see controls).');
@@ -135,7 +149,9 @@ window.addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;   // the XR runtime owns the framebuffer size
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  if (game) renderer.setPixelRatio(game.perf.window(window.devicePixelRatio, window.innerWidth, window.innerHeight));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (game && game.end && !game.viewOverride && !(game.replay && game.replay.active)) game.placeDesktopCamera();      // (the board and the field map in its corners: ui.js deskPlace)
 });
 
 // One frame: the game's update, then the draw; each one's CPU time goes to the
@@ -149,6 +165,7 @@ renderer.setAnimationLoop((time, frame) => {
     setStatus('Error: ' + (e.message || e));
   }
   const t1 = performance.now();
+  if (game.perf.newRatio) { renderer.setPixelRatio(game.perf.newRatio); game.perf.newRatio = 0; }      // (a monitor's picture drawn less finely from here on: perf.js desk)
   if (game.visionActive()) game.vision.render(scene, camera);     // (vision correction: render/visionCorrect.js)
   else renderer.render(scene, camera);
   const t2 = performance.now();

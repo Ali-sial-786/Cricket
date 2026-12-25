@@ -46,6 +46,7 @@ export const CONFIG = {
     spinTurnScale: 1.6,      // >1 exaggerates spin turn (energy neutral) — game feel
     seamMaxDeg: 3.0,         // seam slider at ±1 deflects this much off the pitch
     seamRandomDeg: 0.6,      // natural random seam wobble (1 sigma)
+    unevenBounce: 0,         // how much one ball's bounce off the pitch differs from the next's (1 sigma, a part of it). All of these: the good pitch; game/pitches.js lays the others
   },
 
   bat: {
@@ -200,7 +201,7 @@ export const CONFIG = {
     framebufferScale: 1.0,   // (fixed per session: the remembered quality level picks the next session's)
     dynamicViewport: true,   // let the governor scale the drawn viewport (XRView.requestViewportScale, where the browser has it)
     // Quality governor (render/quality.js): drop when this share of frames is late for badS; climb after climbS clean.
-    governor: { dropPct: 8, badS: 0.5, climbS: 20, holdS: 2, benchmarkS: 8 },
+    governor: { dropPct: 8, badS: 0.5, climbS: 20, holdS: 2, benchmarkS: 8, topPct: 3 },     // (topPct: the faster rate is kept only with fewer late than this on the whole)
     driftWarn: 0.6,          // m your head has wandered from where play was centred (between balls): "step back to your spot",
                              // so a few steps forward per ball never add up to walking into the Quest's own boundary
   },
@@ -215,7 +216,9 @@ export const CONFIG = {
     fielderReaction: 0.40,   // s
     keeperReaction: 0.15,
     reach: 1.0,              // m: pick up radius
-    diveReach: 1.8,
+    diveReach: 2.1,          // m: a catch or a stop at full stretch
+    upReach: 0.65,           // the keeper standing up, and his slip: m from where he is that he catches one at once …
+    upGlove: 5,              // … and how fast that grows (m/s), up to diveReach
     catchHeightMax: 2.6,
     throwSpeed: 27,          // m/s
     pickupTime: 0.78,         // gather + wind-up before the throw leaves the hand
@@ -228,7 +231,7 @@ export const CONFIG = {
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…
     diveSlide: 7.0,          // …then slowing by this much a second along the ground (never below 2.5 m/s)
-    diveReach: 2.1,          // m the bat reaches ahead of a batter at full stretch (1.0 running)
+    batDive: 2.1,            // m the bat reaches ahead of a batter at full stretch (1.0 running)
     getUp: 1.45,             // s on the ground after a dive (lying a moment, then ~1.1 s getting up) before another run can be called
     // When you bowl (the AI bats: Fielding bowlerFields false) the captain sends square leg back to deep
     // midwicket, where the AI's lofted pulls come down (45-57 m out, 60-90 degrees to leg): the man under
@@ -263,9 +266,12 @@ export const CONFIG = {
     // slog (x his aggression, from aggression slogFrom): a good-length ball hit over the top; loftDrive: the base
     // chance (+ 0.9 x aggression) a half-volley is driven in the air; keepDown: the share of pulls he keeps on
     // the ground with a man back at deep midwicket (DECISIONS CM5, CM9).
-    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55, slog: 0.3, keepDown: 0.0 },
-    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.115, catchSkill: 0.72, line: 0.3, miscue: 0.45, flight: 0.09, premed: 0.55, slog: 0.2, slogFrom: 0.55, loftDrive: 0.2, errFull: 1.2, keepDown: 0.7 },
-    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.1, catchSkill: 0.88, line: 0.36, miscue: 0.08, flight: 0.05, premed: 0.6, slog: 0.35, slogFrom: 0.3, loftDrive: 0.6, keepDown: 0.9 },
+    // gaps: how often he looks for the gap in your field when he hits it along the ground, and how surely he sees
+    // the man back under one in the air (gaps.js; under: how much less any of them hits it up straight at that man).
+    // sweep: how often he goes down and sweeps a spinner's ball on a length (x 0.4 + his aggression, x the room behind square).
+    easy:   { timingSigma: 0.024, posSigma: 0.052, readFactor: 0.35, adjust: 0.45, mistakeRate: 0.2, err: 0.3, catchSkill: 0.55, line: 0.14, miscue: 0.5, flight: 0.11, premed: 0.55, slog: 0.3, keepDown: 0.0, gaps: 0.2, sweep: 0.1 },
+    medium: { timingSigma: 0.018, posSigma: 0.045, readFactor: 0.55, adjust: 0.6, mistakeRate: 0.12, err: 0.12, catchSkill: 0.72, line: 0.3, miscue: 0.52, flight: 0.09, premed: 0.55, slog: 0.2, slogFrom: 0.55, loftDrive: 0.2, errFull: 1.2, keepDown: 0.7, gaps: 0.4, sweep: 0.2 },
+    hard:   { timingSigma: 0.010, posSigma: 0.028, readFactor: 0.8, adjust: 0.85, mistakeRate: 0.05, err: 0.18, errFull: 0.5, intent: 0.03, catchSkill: 0.88, line: 0.36, miscue: 0.08, flight: 0.05, premed: 0.6, slog: 0.35, slogFrom: 0.3, loftDrive: 0.6, keepDown: 0.9, gaps: 0.5, sweep: 0.26 },
     // premed (per level above): the chance (x how much he expects it, x 0.5 + his aggression) that he sets up for
     // the full one before it is bowled (Y5: at easy as often as at medium -- a weaker batter still reads a bowler
     // who bowls one ball every ball; set up, he is out more often too, so easy stays easy). fullBall (aiBatter.js sawLength / premeditate / hardness): each ball
@@ -275,6 +281,7 @@ export const CONFIG = {
     // given another length, x `caught` as hard.
     fullBall: { len: 2.2, learn: 0.45, from: 0.3, span: 0.45, out: 0.5, outM: [0.55, 0.9], awayM: [0.3, 0.45], ready: 0.8, caught: 1.5, move: 0.2,
       spinOut: 0.6, spinOutM: [0.9, 1.5], acrossM: [0.25, 0.4] },   // (to the spinner: down the pitch spinOut of the time, else across to off)
+    under: 0.15,
     charge: { easy: 0.35, medium: 0.28, hard: 0.22 },   // chance (scaled by aggression) of coming down the pitch to a slow ball
     reactionTime: 0.20,      // s after release before the batter commits
     bounceReaction: 0.09,    // s after the bounce before it can adjust
@@ -287,6 +294,7 @@ export const CONFIG = {
     hard:   { accuracy: 0.88, variation: 0.75 },
     releaseHeight: 1.98,     // spinners
     releaseHeightPace: 2.15, // seamers and quicks
+    aroundX: 0.9,            // m from the middle, bowling round the wicket (over it: machine.releaseX)
   },
 
   // What each difficulty changes for the PLAYER.
@@ -333,6 +341,7 @@ export const CONFIG = {
     deepScale: 0.35,         // ...this
     skyGap: 2.2,             // m from the striker at least for a skier's take (you are looking up)
     reachUp: 0.55,           // m above your eyes: the highest take (overhead)
+    deskUp: 0.3,             // ...and where a monitor's skier is taken: hands up in front of the face, so that the ball coming down and the hands under it are in one picture (catchLook.js)
     // Over the shoulder (catching.js shoulderStand): a skier the fielder runs back for -- C.shoulderRun m or more on
     // along its line from where he stood, in the air shoulderHang s or more -- is taken facing the way it goes,
     // turned shoulderTurn rad, up in front of your face (shoulderUp m above your eyes), shoulderOff m ahead and
@@ -352,6 +361,7 @@ export const CONFIG = {
     // REVIEW14 #12 -- and 0.27 m with both hands together: two hands stay the safer take; practice's levels
     // scale both, catchPractice.js: easy 0.19 m one-handed, hard 0.14 m)
     oneHand: 0.7,
+    deskHand: 0.75,          // x that for the mouse's hand on a monitor: it goes exactly where you point
     twoHand: 1.12,
     twoHandSpan: 0.34,
     fumbleZone: 0.11,        // m

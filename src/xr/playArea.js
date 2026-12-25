@@ -47,3 +47,6 @@ export function bestSpot(poly, step = 0.1) {
 export function toLocal(points, m) {
   return Array.from(points, (p) => ({ x: m[0] * p.x + m[8] * p.z + m[12], z: m[2] * p.x + m[10] * p.z + m[14] }));
 }
+
+// The same area as a left-hander's game has it (x the other way round: game/hands.js); worked out once an area.
+export const inMirror = (A) => A && (A.across || (A.across = { poly: A.poly.map((p) => ({ x: -p.x, z: p.z })), spot: { ...A.spot, x: -A.spot.x } }));

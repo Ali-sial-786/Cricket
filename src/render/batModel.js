@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { BatGeometry } from '../physics/bat.js';
+import { flipAreas } from './mirror.js';
 
 // Texture layout (u around the section, v along the bat, toe = 0):
 //   left edge [0, .1) | face [.1, .5) | right edge [.5, .6) | back [.6, 1]
@@ -344,6 +345,8 @@ function batTexture(geo) {
   g.restore();
   g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(0, yg - 3, TEX_W, 3);
   _tex = new THREE.CanvasTexture(c);
+  const top = Math.ceil(yBladeTop);                      // (the stickers read in a left-hander's game too: each side of the blade about its own middle, mirror.js)
+  flipAreas(_tex, Object.values(U).map(([a, b]) => [Math.round(a * TEX_W), top, Math.round(b * TEX_W) - Math.round(a * TEX_W), TEX_H - top]));
   _tex.colorSpace = THREE.SRGBColorSpace;
   _tex.anisotropy = 4;
   return _tex;
@@ -407,4 +410,9 @@ export function addBatMark(mesh, local, strength = 1) {
   const mk = u.marks[u.next];
   mk.set(local.x, local.y, 0, Math.min(1, 0.35 + 0.65 * strength));
   u.next = (u.next + 1) % MARKS;
+}
+// A clean face again (it keeps its own material).
+export function cleanBat(mesh) {
+  const u = mesh && mesh.material && mesh.material.userData;
+  if (u && u.marks) { for (const m of u.marks) m.set(0, 0, 0, 0); u.next = 0; }
 }

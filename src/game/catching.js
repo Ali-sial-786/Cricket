@@ -34,6 +34,7 @@ export function segDist(ax, ay, az, bx, by, bz, px, py, pz) {
 //   from   where that fielder is as it is hit {x, z} (null: anywhere), react his reaction (s) -- the
 //          place you are put is one he could really have got to (planFrom(Fielding) gives these three)
 //   up     he is the keeper standing up to the stumps (or the slip beside him): the striker is that near
+//   skyUp  m above your eyes a skier is taken (null: about chest high): a monitor's, C.deskUp
 // Every chance is a fair one (fair() below), or none: it is the fielder's own (Fielding: his catchSkill).
 // Returns null (no chance for you: it bounces first, or there is no fair one) or
 //   { kind: 'close' | 'sky', x, y, z (the ball at the take), tArrive, tStart (s from the hit),
@@ -52,7 +53,7 @@ export function chooseCatch(samples, opts = {}) {
 }
 const _low = new WeakMap();
 function lowOf(C) { let L = _low.get(C); if (!L) { L = { ...C, takeLow: C.lowTake }; _low.set(C, L); } return L; }
-function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, from = null, react = 0, up = false } = {}, C) {
+function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.field.boundaryRadius, from = null, react = 0, up = false, skyUp = null } = {}, C) {
   if (!samples || samples.length < 2) return null;
   const chest = clamp(eyeY - 0.37, 0.95, 1.45);
   let land = samples.length, peak = 0;
@@ -78,11 +79,12 @@ function choose(samples, { planT = null, bat = null, eyeY = 1.62, R = CONFIG.fie
     // Running back for it (he would have had to go C.shoulderRun or more back along its line, and it hangs):
     // over the shoulder -- you stand facing the way it is going, the take up in front of your face.
     if (overShoulder(samples[down], from, C)) {
-      const hi = descentAt(samples, peak, land, t0, eyeY + C.shoulderUp);
+      const hi = descentAt(samples, peak, land, t0, eyeY + C.shoulderUp + (skyUp || 0));
       const c = hi >= 0 ? skyCatch(samples, hi, peak, land, { bat, chest, eyeY, R, C, ok, over: true }) : null;
       if (c) return c;
     }
-    return skyCatch(samples, down, peak, land, { bat, chest, eyeY, R, C, ok });
+    const hi = skyUp == null ? -1 : descentAt(samples, peak, land, t0, eyeY + skyUp);
+    return skyCatch(samples, hi >= 0 ? hi : down, peak, land, { bat, chest, eyeY, R, C, ok });
   }
   return closeCatch(samples, land, planT, bat, chest, R, C, ok, up);
 }
@@ -111,8 +113,8 @@ export function overShoulder(s, from, C = CONFIG.catching) {
 export function planFrom(L, F = CONFIG.field) {
   const p = L.plan, f = p ? L.fielders[p.fi] : null;
   if (!f) return { planT: null, from: null, react: 0, up: false };
-  const close = f.keeper || p.fi === 1;
-  return { planT: p.t, from: { x: f.pos.x, z: f.pos.z }, react: f.keeper || f.name === 'slip' ? F.keeperReaction : F.fielderReaction, up: !!(L.keeperUp && close) };
+  const close = f.keeper || f.cordon;
+  return { planT: p.t, from: { x: f.pos.x, z: f.pos.z }, react: f.keeper || f.close ? F.keeperReaction : F.fielderReaction, up: !!(L.keeperUp && close) };
 }
 
 // A fair chance (every one you are given):
@@ -275,11 +277,11 @@ const SIDES = ['left', 'right'];
 
 export class CatchRun {
   // spec: from chooseCatch (its times from hitT); opts: { radius: x CONFIG.catching.handRadius,
-  // view: put you at spec.stand (false: you are there already -- a return catch off your own bowling) }
-  constructor(game, spec, hitT, { radius = 1, view = true } = {}) {
+  // view: put you at spec.stand (false: you are there already -- a return catch off your own bowling); there: a view that is up already }
+  constructor(game, spec, hitT, { radius = 1, view = true, there = false } = {}) {
     this.g = game; this.spec = spec; this.hitT = hitT;
     this.tArrive = hitT + spec.tArrive; this.tStart = hitT + spec.tStart;
-    this.radius = radius; this.view = view;
+    this.radius = radius; this.view = view; this.there = there;
     this.state = 'pending';
     this.prev = null;                 // the ball where it was last frame {x, y, z}
     this.fumbleT = null;              // a fumble: when it popped up (a second grab until fumbleT + C.juggle)
@@ -295,7 +297,7 @@ export class CatchRun {
   begin() {
     const g = this.g, s = this.spec, C = CONFIG.catching;
     this.state = 'live';
-    if (this.view) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
+    if (this.view && !this.there) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
     g.timeScaleTarget = this.sky ? C.skyScale : (s.scale || C.slowMo);
     if (this.view) g.timeScale = g.timeScaleTarget;    // (the view cuts: straight into it -- the time you have is all slowed)
     if (!this.sky) {
@@ -373,7 +375,7 @@ export class CatchRun {
     }
     if (!ball.active) { this.finish('dropped'); return this.result; }
     const b = ball.pos, P = this.prev || (this.prev = { x: b.x, y: b.y, z: b.z });
-    const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius, r2 = C.handRadius * C.twoHand * this.radius;
+    const H = this.hands(), r1 = C.handRadius * C.oneHand * this.radius * (g.input && !g.input.xr ? C.deskHand : 1), r2 = C.handRadius * C.twoHand * this.radius;
     let best = -1, bd = Infinity, d0 = Infinity, d1 = Infinity;
     for (let i = 0; i < H.n; i++) {
       const p = H[i].p, d = segDist(P.x, P.y, P.z, b.x, b.y, b.z, p.x, p.y, p.z);

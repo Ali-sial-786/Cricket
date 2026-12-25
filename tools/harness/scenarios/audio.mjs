@@ -30,6 +30,8 @@ export default async function ({ page, log }) {
       sting_win: (S) => S.sting('win'),
       sting_menu: (S) => S.sting('menu'),
       heartbeat: (S) => S.heartbeat(1),
+      firework_up: (S) => S.firework({ x: 40, y: 28, z: -110 }, false),
+      firework: (S) => S.firework({ x: 40, y: 70, z: -110 }, true, true),
       cheer: (S) => S.cheer(1),
       groan: (S) => S.groan(),
       pileup: (S) => { S.batCrack(1, 40, false, P); S.stumps({ x: 0, y: 0.5, z: 0 }, 30, true); S.cheer(1.2); S.sting('win'); S.gloves({ x: 0, y: 1, z: 1.5 }, 30); S.cheer(1.2); },

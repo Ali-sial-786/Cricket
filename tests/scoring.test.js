@@ -34,7 +34,7 @@ test('chase result: won / lost / tied', () => {
 });
 
 test('chase targets scale with overs and difficulty', () => {
-  assert.equal(chaseTarget('medium', 2), Math.round(1.6 * 12));
+  assert.equal(chaseTarget('medium', 2), Math.round(1.4 * 12));
   assert.ok(chaseTarget('hard', 2) > chaseTarget('easy', 2));
 });
 
@@ -52,4 +52,15 @@ test('the wagon wheel: a shot\'s bearing (0 straight back, + toward +x, behind t
   inn.record({ runs: 1, wicket: 'run out', dir: 2 });       // (the completed run of a run-out counts)
   inn.record({ runs: 3 });                                  // (no direction: an old save / a ball not tracked)
   assert.deepEqual(wagonShots(inn.log), [{ a: 0.5, runs: 4, boundary: 4 }, { a: -0.3, runs: 6, boundary: 6 }, { a: 2, runs: 1, boundary: 0 }]);
+});
+
+test('leg byes: runs to the side, not to the batter and not off the bat; told apart from byes', async () => {
+  const { runsText, wagonShots } = await import('../src/game/scoring.js');
+  const inn = new Innings({ balls: 12, wickets: 3 });
+  inn.record({ runs: 1, byes: true, legBye: true, dir: 0.4 }); inn.record({ runs: 2, byes: true }); inn.record({ runs: 0, byes: true, legBye: true });
+  assert.equal(inn.runs, 3); assert.equal(inn.extras, 3); assert.equal(inn.legal, 3);
+  assert.deepEqual(inn.log.map((b) => b.sym), ['1lb', '2b', '•']);
+  assert.deepEqual(wagonShots(inn.log), []);
+  assert.equal(runsText({ runs: 1, byes: true, leg: true }), '1 leg bye'); assert.equal(runsText({ runs: 2, byes: true, leg: true }), '2 leg byes');
+  assert.equal(runsText({ runs: 3, overthrows: 1, byes: true, leg: true }), '2 leg byes + 1 overthrow');
 });

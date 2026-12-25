@@ -200,7 +200,7 @@ export class Runs {
   shortBy() {
     if (!this.running) return 0;
     const F = this.cfg.field;
-    const reach = this.diving ? 1.0 + (F.diveReach - 1.0) * ss(0.05, 0.3, this.diveT) : 1.0;   // bat (and body) stretched for the line
+    const reach = this.diving ? 1.0 + (F.batDive - 1.0) * ss(0.05, 0.3, this.diveT) : 1.0;   // bat (and body) stretched for the line
     return this.remaining * CREASE_TO_CREASE - reach;
   }
 

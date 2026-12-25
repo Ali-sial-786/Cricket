@@ -10,7 +10,7 @@ import { settle } from './clips.js';
 import { CONFIG } from '../config.js';
 import { walkTask, stepWalk, fadeNearHead, bendAround, MERGE_BACK } from './crew.js';
 import { FAST_CLEAR } from '../game/playerSpace.js';
-import { live, lastCrowd, joyAt } from './gestures.js';
+import { live, lastCrowd, lastBlow, flinch, joyAt } from './gestures.js';
 import { RunMotion } from './runMotion.js';
 
 // The runner in your kit is not drawn close to your head (you are looking out
@@ -30,6 +30,7 @@ export class BatterView {
   constructor(scene, ai) {
     this.ai = ai;
     this.actor = new BatterActor(scene, { team: 'away', seed: 11 });
+    this.actor.h.watched = true;       // (the man you bowl at, 18 m off and closer: his gloves, his grille, his hands on the bat)
     this.pose = new Pose();
     this._poseAt = (t, out) => this.ai.poseAt(t, out);
     this.show(false);
@@ -146,9 +147,9 @@ export class BatterView {
       }
       if (this.between && this.routine === undefined) {
         // what he does first: a new man takes guard; after a play-and-miss a look back and a practice
-        // shot; after a boundary a twirl of the bat (and a fist pump, actors.js)
+        // shot; after a boundary a twirl of the bat (and a fist pump, actors.js); hit by the ball, his hand on the place
         const recent = t - lastCrowd.t < 4;
-        this.routine = this.justIn ? 'guard' : recent && (lastCrowd.kind === 'beaten' || lastCrowd.kind === 'miss') ? 'beaten'
+        this.routine = this.justIn ? 'guard' : t >= lastBlow.t && t - lastBlow.t < 6 ? 'sore' : recent && (lastCrowd.kind === 'beaten' || lastCrowd.kind === 'miss') ? 'beaten'
           : recent && (lastCrowd.kind === 'boundaryAgainst' || lastCrowd.kind === 'four' || lastCrowd.kind === 'six') ? 'boundary' : null;
         this.justIn = false; this.relaxT = 0;
       }
@@ -156,7 +157,7 @@ export class BatterView {
       this.relaxT = (this.relaxT || 0) + dt;
       a.speed = 0;
       const R = this.routine, T0 = this.relaxT, O = _ro;
-      O.upright = 0; O.shadow = 0; O.shadowW = 0; O.twirl = 0;
+      O.upright = 0; O.shadow = 0; O.shadowW = 0; O.twirl = 0; O.soreW = 0;
       let tap = 0, look = this.between ? null : ball;
       a.turnToward(R === 'guard' ? Math.PI / 2 + 1.2 : RELAX_FACE, dt, 0.9);
       if (R === 'guard' && T0 < ROUTINE_END) {
@@ -169,6 +170,9 @@ export class BatterView {
         look = T0 < 1.3 ? _look.set(0.2, 1.0, 3) : _look.set(0.3, 0.2, -3);
         O.shadowW = sstep(1.1, 1.5, T0) * (1 - sstep(2.8, 3.2, T0));
         O.shadow = 0.5 - 0.5 * Math.cos(Math.max(0, T0 - 1.1) * Math.PI * 1.6);
+      } else if (R === 'sore' && T0 < ROUTINE_END) {
+        O.sore = lastBlow.part; O.soreW = sstep(0.1, 0.55, T0) * (1 - sstep(ROUTINE_END - 0.6, ROUTINE_END, T0));
+        look = lastBlow.part === 'helmet' ? _look.set(...LOOKS[0]) : _look.set(a.pos.x - 0.5, 0, a.pos.z - 1.4);
       } else if (R === 'boundary' && T0 < ROUTINE_END) {
         O.twirl = TAU2 * 2 * sstep(0.3, 1.3, T0);
         look = _look.set(...LOOKS[0]);
@@ -208,6 +212,7 @@ export class BatterView {
     let w = 1;
     if (B) { B.t += dt; w = sstep(0, 0.45, B.t); _p.lerpVectors(B.p, _p, w); _q.copy(B.q).slerp(toQ(_bq, this.pose.q), w); }
     a.updateBatting(dt, _p, _q, { t, plan: plan ? this._plan : null, adv: this.ai.advanceAt(t), ball, poseAt: this._poseAt, tap });
+    flinch(a.h, t);
     if (B) {
       if (w >= 1) this.blend = null;
       else {
@@ -225,7 +230,7 @@ const _bq = new THREE.Quaternion(), _look2 = new THREE.Vector3();
 // (the bowler walking back, square leg, the off side, the pitch in front of him while he taps it).
 const RELAX_FACE = Math.PI / 2 + 0.55;
 const ROUTINE_END = 3.4, TAU2 = Math.PI * 2;
-const _ro = { upright: 0, shadow: 0, shadowW: 0, twirl: 0 };
+const _ro = { upright: 0, shadow: 0, shadowW: 0, twirl: 0, sore: null, soreW: 0 };
 const LOOKS = [[0.5, 1.5, -26], [-22, 1.2, -1], [20, 1.2, -6], [-0.2, 0, -2.2]];
 
 // AI bowler wrapper (keeps the session API).
@@ -241,9 +246,10 @@ export class BowlerView {
   }
   show(v) { this.actor.visible = v; }
   setTeam(team) { this.actor.h.setTeam(team); }
-  startRunup(t, releasePos, kind) { this.actor.startRunup(t, releasePos, kind); }
+  // left: a left-armer (BowlerActor.planRunup)
+  startRunup(t, releasePos, kind, left = false) { this.actor.startRunup(t, releasePos, kind, left); }
   // The next ball's run-up: he walks to the top of it and turns; atMark(): he is there.
-  setMark(releasePos, kind) { this.actor.setMark(releasePos, kind); }
+  setMark(releasePos, kind, left = false) { this.actor.setMark(releasePos, kind, left); }
   atMark() { return !this.actor.visible || this.actor.atMark(); }
   hurry() { this.actor.hurry = true; }
   placeAtMark() { this.actor.placeAtMark(); }
@@ -253,7 +259,7 @@ export class BowlerView {
     const r = this.actor.update(dt, t);
     // his fingers round the ball from the top of his run-up; at the release they open and the wrist comes through (0.1 s)
     const g = this.grip = this.actor.holdingBall() ? Math.min(1, this.grip + dt / 0.3) : Math.max(0, this.grip - dt / 0.1);
-    this.actor.h.setGrip(g);
+    this.actor.h.setGrip(this.actor.hand === 'L' ? -g : g);
     return r;
   }
   holdingBall() { return this.actor.visible && this.actor.holdingBall(); }
@@ -263,13 +269,13 @@ export class BowlerView {
   // release frame.
   handPos(out) {
     this._ballOut = out;
-    this.actor.h.gripBall(out);
+    this.actor.h.gripBall(out, this.actor.hand);
     const r = this.actor.run;
     if (r && !r.released && this._t != null) { const k = sstep(-RELEASE_ROLL, 0, this._t - r.tr); if (k > 0) out.lerp(this.actor.handPos(_roll), k); }
     return out;
   }
   // (and its seam along his fingers: Humanoid.gripSeam)
-  seam(q) { return this.actor.h.gripSeam(q); }
+  seam(q) { return this.actor.h.gripSeam(q, this.actor.hand); }
 }
 
 // Fielders (+ keeper + bowler-fielder).

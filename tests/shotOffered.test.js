@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { ShotEvidence, OFFER, pointVelocity, intoSpeed } from '../src/game/shotOffered.js';
 import { Vec3, Quat, Pose } from '../src/physics/math.js';
 import { BallState } from '../src/physics/ball.js';
+import { Seen } from '../src/game/struck.js';
+import { BodyShape } from '../src/game/bodyHit.js';
 
 const SWEET = 0.62;                 // m from your hand down the blade to its middle
 const HZ = 72, T = 0.35;            // the delivery's last 0.35 s, as checkLive sees it
@@ -75,18 +77,18 @@ test('the session: a wristy swing and miss is "beaten" and offers a shot to an L
     const ball = new BallState();
     ball.active = true; ball.pos.set(0, 0.3, -4); ball.vel.set(0, -1, 30);
     let result = null, lbw = null;
-    const pose = new Pose(new Vec3(0.02, 0.95, -0.98), new Quat(0, 1, 0, 0));
+    const pose = new Pose(new Vec3(0.02, 0.95, -0.98), new Quat(0, 1, 0, 0)), leg = new BodyShape().add('pad', -0.1, 0.21, -1.15, -0.1, 0.52, -1.15, 0.113);
     const g = { world: { ball }, realDt: 1 / HZ, rng: () => 0.5, diff: { lbwAgainstPlayer: true },
       input: { xr: true, headPose: { p: new Vec3(-0.25, 1.56, -1.05) }, right: { connected: true, linVel: new Vec3(), angVel } },
-      playerBatProvider: { curr: { pose } }, batDistance: () => 1 };
+      playerBatProvider: { curr: { pose } }, batDistance: () => 1, batterShape: () => (padded ? leg : null) };
     const s = Object.create(BattingSession.prototype);
-    Object.assign(s, { game: g, path: [], offer: new ShotEvidence(), crossedCrease: true, hit: null, noBall: false, freeHit: false,
-      field: padded ? { result: () => null } : null, lbw: { start: (o) => { lbw = o; } }, finish: (r) => { result = r; }, body: () => ({ x: -0.25, z: -1.05 }) });
+    Object.assign(s, { game: g, path: [], seen: new Seen(), offer: new ShotEvidence(), crossedCrease: true, hit: null, noBall: false, freeHit: false,
+      field: padded ? { result: () => null } : null, lbw: { start: (o) => { lbw = o; }, notePad() {} }, finish: (r) => { result = r; }, body: () => ({ x: -0.05, z: -1.05 }) });
     // the ball comes on through the last 7 m (a missed nets ball runs on past the stumps; an LBW one hits the pad)
     for (let z = -6.9; z < 0.5 && !lbw && !result; z += 0.4) { ball.pos.z = z; s.checkLive(z); }
     if (!padded) { ball.pos.z = 3; s.checkLive(1); }
     else {
-      ball.pos.set(-0.25, 0.3, -1.0); s.checkLive(1);
+      ball.pos.set(-0.1, 0.3, -1.0); s.checkLive(1);
       // (the bat gets its go through your legs: the pad is given once the ball is past where a late bat could reach)
       if (!lbw && !result) { assert.ok(s.padPending, 'the pad waits for the bat'); ball.pos.z = -0.3; s.checkLive(1.02); }
     }

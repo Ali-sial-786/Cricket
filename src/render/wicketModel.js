@@ -5,6 +5,7 @@
 // (the base window, the tops and the bails light up when the wicket is broken).
 import * as THREE from 'three';
 import { PITCH } from '../physics/pitch.js';
+import { flipAreas } from './mirror.js';
 
 const H = PITCH.stumpHeight, R = PITCH.stumpRadius;
 export const BAIL_LEN = 0.108, BAIL_R = 0.009;
@@ -144,6 +145,7 @@ export function wicketTextures() {
   l.fillStyle = '#fff'; l.fillRect(0, Ye(0.105), 64, Ye(0.03) - Ye(0.105));
   l.fillRect(0, 0, 64, Ye(H - 0.012));
   _tex = new THREE.CanvasTexture(c); _tex.colorSpace = THREE.SRGBColorSpace; _tex.anisotropy = 4;
+  flipAreas(_tex, [0, 1].map((half) => [half * TW / 2, Math.round(Y(0.585)), TW / 2, Math.round(Y(0.2)) - Math.round(Y(0.585))]));       // (the names read in a left-hander's game too: mirror.js)
   _led = new THREE.CanvasTexture(e); _led.colorSpace = THREE.SRGBColorSpace;
   return { map: _tex, led: _led };
 }

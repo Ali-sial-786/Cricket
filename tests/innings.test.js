@@ -111,3 +111,9 @@ test('batting session: between balls it waits for the last ball\'s replay before
   assert.equal(s.prepared, 1);
 });
 
+test('the ball machine set differently between two balls: the very next ball is as it is set now; a bowler\'s own plan stays', () => {
+  const s = (over) => Object.assign(Object.create(BattingSession.prototype), { aiBowler: null, state: 'idle', planned: { settings: {} }, updateHud() {}, ...over });
+  const a = s(), b = s({ aiBowler: {} }), c = s({ state: 'cue' });
+  for (const x of [a, b, c]) x.onSettingsChanged();
+  assert.equal(a.planned, null, 'worked out before you changed it: again'); assert.ok(b.planned && c.planned, 'his plan, and a ball on its way out already, stay');
+});

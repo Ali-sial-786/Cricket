@@ -1,8 +1,12 @@
-// AI bowling attack (pure JS). Five bowler types, each with its own pace
-// band and repertoire of named deliveries; one bowler per over, rotating.
-// next() returns machine-style settings (+ name / bowler info) for the solver.
+// AI bowling attack (pure JS). Seven bowler types, two of them left-armers, each
+// with its own pace band and repertoire of named deliveries; one bowler per over,
+// rotating. next() returns machine-style settings (+ name / bowler info) for the
+// solver; releaseX() is where across the pitch the ball is let go.
 import { clamp } from '../physics/math.js';
 import { CONFIG } from '../config.js';
+import { TEAMS } from './teams.js';
+import { lengthOn, lineOn, swingOn } from './pitches.js';
+import { MIRROR } from './hands.js';
 
 // length: metres from the batter's stumps; line: x at the stumps (+ = off side).
 const D = (name, weight, o) => ({ name, weight, ...o });
@@ -60,14 +64,106 @@ export const BOWLER_TYPES = {
       D('tossed-up leg-break', 2, { length: 3.4, line: 0.0, spinType: 'leg', spinAmount: 1.0, pace: 0.9 }),
     ],
   },
+  // The left-armers, from the other side of the stumps. The quick goes across a right-hander with the angle, over the
+  // wicket, or swings it back in to him; the spinner comes round the wicket: in with the arm, and away off the pitch.
+  leftfast: {
+    label: 'Left-arm fast', pace: [134, 147], runup: 'long', arm: 'left',
+    deliveries: [
+      D('angled across', 5, { length: 6.4, line: 0.24 }),
+      D('inswinger', 4, { length: 5.2, line: 0.12, swing: -0.8 }),
+      D('back of a length', 2, { length: 8.6, line: 0.18 }),
+      D('inswinging yorker', 2, { length: 1.0, line: 0.02, swing: -0.9 }),
+      D('bouncer', 2, { length: 11.2, line: 0.0 }),
+      D('slower ball', 1, { length: 6.0, line: 0.16, pace: 0.8 }),
+    ],
+  },
+  leftspin: {
+    label: 'Left-arm spin', pace: [77, 91], runup: 'short', spinner: true, arm: 'left', from: 'around',
+    deliveries: [
+      D('turning away', 6, { length: 4.8, line: 0.02, spinType: 'leg', spinAmount: 0.7 }),
+      D('arm ball', 3, { length: 5.2, line: 0.08, spinType: 'off', spinAmount: 0.1, pace: 1.06 }),
+      D('flighted, turning away', 2, { length: 3.6, line: 0.04, spinType: 'leg', spinAmount: 0.8, pace: 0.9 }),
+      D('quicker one', 2, { length: 6.0, line: 0.06, spinType: 'leg', spinAmount: 0.35, pace: 1.12 }),
+    ],
+  },
 };
 
-const NAMES = {
-  fast: ['R. Thunder', 'J. Vance', 'M. Okoro'], swing: ['T. Hale', 'S. Whitby', 'A. Renner'], seam: ['D. Marsh', 'P. Castell', 'K. Nduka'],
-  offspin: ['N. Sato', 'H. Banerjee', 'L. Adeyemi'], legspin: ['C. Warrick', 'Y. Farouk', 'I. Lindqvist'],
+// You bat left-handed (the game in a mirror: hands.js). Each still bowls with the arm he is listed with, which in the
+// right-hander's game underneath is the other one: so he bowls what a man of that arm bowls to a right-hander, under his own
+// names for it. The right-arm quick slants it across you as a left-armer does to the others, the left-armer does not; the
+// off-break turns away from you, the leg-break and the slow left-armer's in to you.
+const renamed = (type, names, not = null) => BOWLER_TYPES[type].deliveries.filter((d) => d.name !== not).map((d) => ({ ...d, name: names[d.name] || d.name }));
+const TO_LEFT_HANDER = {
+  fast: { arm: 'left', deliveries: BOWLER_TYPES.leftfast.deliveries },
+  swing: { arm: 'left' },
+  seam: { arm: 'left', deliveries: renamed('seam', { 'off-cutter': 'leg-cutter', 'leg-cutter': 'off-cutter' }) },
+  offspin: { arm: 'left', from: 'around', deliveries: renamed('leftspin', { 'turning away': 'off-break', 'flighted, turning away': 'flighted off-break' }) },
+  legspin: {
+    arm: 'left',
+    deliveries: [
+      D('leg-break', 6, { length: 4.8, line: 0.2, spinType: 'off', spinAmount: 0.85 }),
+      D('googly', 3, { length: 4.8, line: 0.02, spinType: 'leg', spinAmount: 0.7 }),
+      D('top-spinner', 2, { length: 5.4, line: 0.06, spinType: 'off', spinAmount: 0.15, pace: 1.04 }),
+      D('flipper', 1, { length: 6.4, line: 0.04, spinType: 'none', pace: 1.14 }),
+      D('tossed-up leg-break', 2, { length: 3.4, line: 0.22, spinType: 'off', spinAmount: 1.0, pace: 0.9 }),
+    ],
+  },
+  leftfast: { arm: 'right', deliveries: BOWLER_TYPES.fast.deliveries },
+  leftspin: { arm: 'right', from: null, deliveries: renamed('offspin', { 'off-break': 'turning in', 'flighted off-break': 'flighted, turning in' }, 'doosra') },
 };
-// One bowler per over; a five-over innings sees every type.
-const ROTATION = ['swing', 'fast', 'offspin', 'seam', 'legspin'];
+const toYou = (b) => (MIRROR.on ? { ...b, ...TO_LEFT_HANDER[b.type] } : b);
+// The machine's spin as you know it: what turns in to a right-hander is an off-break, to a left-hander a leg-break.
+export const spinName = (type) => (MIRROR.on ? (type === 'off' ? 'leg' : type === 'leg' ? 'off' : type) : type);
+
+// Where he lets the ball go (x, + = a right-hander's off side): just past the stumps from over the wicket, wider from
+// round it; a left-armer the other way about.
+export const releaseX = (s) => (s.arm === 'left' ? -1 : 1) * (s.release === 'around' ? -CONFIG.bowlerAI.aroundX : CONFIG.machine.releaseX);
+// The kind of ball the commentator calls (commentary.js).
+export function calledAs(s) {
+  if (s.name && /googly|doosra|arm ball|slower|outswing|inswing/.test(s.name)) return s.name.replace('outswinger', 'outswing').replace('inswinger', 'inswing').replace(' ', '_');
+  if (s.bowlerType === 'leftspin') return MIRROR.on ? 'left_in' : 'left_spin';
+  if (s.bowlerType === 'offspin') return MIRROR.on ? 'off_away' : 'off_spin';
+  if (s.bowlerType === 'legspin') return MIRROR.on ? 'leg_in' : 'leg_spin';
+  const spin = spinName(s.spinType);
+  return spin === 'off' ? (MIRROR.on ? 'off_away' : 'off_spin') : spin === 'leg' ? (MIRROR.on ? 'leg_in' : 'leg_spin') : s.bowlerType === 'swing' ? 'swing' : 'fast';
+}
+
+// One bowler per over; a five-over innings sees all five of the side's bowlers (teams.js: who, and what each bowls),
+// starting anywhere in their order. A longer one is planned: planOvers.
+
+// Who bowls which over of a longer innings (more than five overs). bowlers: [{ type, spinner }]; returns a place in
+// that list for every over. Nobody bowls two in a row, or more than a fifth of the overs (rounded up). The quicks take
+// the new ball (the first third) and the last fifth, for which one or two overs each are kept back; the spinners and
+// the medium-pacer bowl the middle.
+export function planOvers(overs, bowlers) {
+  const n = bowlers.length, most = Math.ceil(overs / n), left = bowlers.map(() => most), plan = [];
+  const quick = (b) => b.type === 'fast' || b.type === 'swing' || b.type === 'leftfast', pace = (b) => !b.spinner;
+  const start = Math.round(overs * 0.3), death = Math.round(overs * 0.2), quicks = Math.max(1, bowlers.filter(quick).length);
+  const keep = Math.min(most - 1, Math.ceil(death / quicks));
+  const want = (b, i, o) => {
+    if (o === overs - 2 && pace(b) && left[i] === 1 && !bowlers.some((c, j) => j !== i && left[j] && pace(c))) return -1;     // (the last of the quicker men with an over left: he has the last one)
+    if (o >= overs - death) return (b.type === 'fast' || b.type === 'leftfast' ? 3 : b.type === 'swing' ? 2.6 : b.type === 'seam' ? 1.5 : 0) + 0.3 * left[i];
+    if (quick(b) && left[i] <= keep) return -2;                                   // (his last overs are for the end)
+    if (o < start) return (quick(b) ? 3 : b.type === 'seam' ? 1 : 0) - 0.01 * i;
+    return (b.spinner ? 2 : b.type === 'seam' ? 2 : 0) + 0.5 * left[i] - 0.01 * i;
+  };
+  for (let o = 0; o < overs; o++) {
+    const after = overs - o - 1, prev = plan[o - 1];
+    let best = -1, bw = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!left[i] || i === prev) continue;
+      // (could the rest still be bowled without anyone bowling two in a row or over his share?)
+      let sum = 0;
+      for (let j = 0; j < n; j++) { const l = left[j] - (j === i ? 1 : 0); sum += Math.min(l, j === i ? Math.floor(after / 2) : Math.ceil(after / 2)); }
+      if (sum < after) continue;
+      const w = want(bowlers[i], i, o);
+      if (w > bw) { bw = w; best = i; }
+    }
+    if (best < 0) best = (prev ?? -1) + 1 < n ? (prev ?? -1) + 1 : 0;              // (never: kept from standing still)
+    plan.push(best); if (left[best]) left[best]--;
+  }
+  return plan;
+}
 
 // How each level bowls (round 20; kept here, not in config.js). stock / vary: weights on his first two
 // (stock) deliveries and on the rest (the variations); loose: the chance of a bad ball (a half-volley or
@@ -89,16 +185,19 @@ const SPIN_LOOSE = [
 ];
 
 export class AIBowler {
-  constructor(difficulty = 'medium', rng = Math.random) {
-    this.q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+  // team: whose attack it is (teams.js: the names, what each bowls, how accurate and how quick they are)
+  constructor(difficulty = 'medium', rng = Math.random, team = TEAMS.SS) {
+    const q = CONFIG.bowlerAI[difficulty] || CONFIG.bowlerAI.medium;
+    this.q = team.acc ? { ...q, accuracy: clamp(q.accuracy + team.acc, 0.4, 0.95) } : q;
     this.L = LEVEL[difficulty] || LEVEL.medium;
     this.lastLength = null;
-    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale;
+    this.paceScale = (CONFIG.difficulty[difficulty] || CONFIG.difficulty.medium).paceScale * (1 + (team.pace || 0));
     this.difficulty = difficulty;
     this.rng = rng;
     this.over = -1;
-    this.offset = Math.floor(rng() * ROTATION.length);
-    this.attack = ROTATION.map((type) => ({ type, name: NAMES[type][Math.floor(rng() * NAMES[type].length)], ...BOWLER_TYPES[type] }));
+    this.offset = Math.floor(rng() * team.bowlers.length);
+    this.attack = team.bowlers.map(([i, type]) => { rng(); return { type, place: i, name: team.players[i], ...BOWLER_TYPES[type] }; });   // (rng: a draw each, as always: a seeded game bowls the same balls)
+    this.plan = null; this.planFor = 0;    // (more than five overs: who bowls which)
     this.current = this.attack[0];
     this.lastName = '';
     this.bouncers = { over: -1, n: 0 };   // bouncers bowled this over (one allowed: ICC T20I 41.6)
@@ -110,7 +209,13 @@ export class AIBowler {
     return list[list.length - 1];
   }
 
-  bowlerForOver(over) { return this.attack[(over + this.offset) % this.attack.length]; }
+  // How long the innings is: past five overs it is planned.
+  setOvers(overs) {
+    if (this.planFor === overs) return;
+    this.planFor = overs;
+    this.plan = overs > this.attack.length ? planOvers(overs, this.attack) : null;
+  }
+  bowlerForOver(over) { return this.plan && over < this.plan.length ? this.attack[this.plan[over]] : this.attack[(over + this.offset) % this.attack.length]; }
 
   // Returns true when a new bowler has just come on.
   startOver(over) {
@@ -122,8 +227,9 @@ export class AIBowler {
 
   next(innings) {
     const legal = innings ? innings.legal : 0;
+    if (innings && innings.ballsLimit) this.setOvers(Math.ceil(innings.ballsLimit / 6));
     const newBowler = this.startOver(Math.floor(legal / 6));
-    const b = this.current;
+    const b = toYou(this.current);
     const death = innings && innings.ballsLeft <= 6 && !b.spinner, L = this.L;
     let list = b.deliveries.map((d, i) => ({ ...d, weight: d.weight * (i < 2 ? L.stock : L.vary) }));
     if (death) list = list.map((d) => ({ ...d, weight: d.weight * (d.name.includes('yorker') ? L.death : d.name.includes('slower') ? (1 + L.death) / 2 : 1) }));
@@ -150,13 +256,15 @@ export class AIBowler {
     const paceKmh = (lo + (this.rng() + this.rng()) / 2 * (hi - lo)) * (d.pace || 1) * this.paceScale;
     return {
       paceKmh,
-      line: clamp(d.line + noise(0.16), -0.5, 0.75),
-      length: clamp(d.length + noise(d.length < 2 ? 0.7 : 1.2), 0.3, 13),
-      swing: (d.swing || 0) * (0.5 + 0.5 * this.q.variation + 0.3 * this.rng()),
+      // (as this pitch wants it: pitches.js)
+      line: clamp(lineOn(d.line, d.spinType, d.spinAmount) + noise(0.16), -0.5, 0.75),
+      length: clamp(lengthOn(d.length) + noise(d.length < 2 ? 0.7 : 1.2), 0.3, 13),
+      swing: swingOn((d.swing || 0) * (0.5 + 0.5 * this.q.variation + 0.3 * this.rng())),
       seam: clamp((d.seam || 0) * (0.5 + 0.5 * this.q.variation), -1, 1),
       spinType: d.spinType || 'none',
       spinAmount: d.spinAmount || 0,
-      release: b.spinner || this.rng() < 0.85 ? 'over' : 'around',
+      release: b.from ? (this.rng() < 0.85 ? b.from : 'over') : b.spinner || this.rng() < 0.85 ? 'over' : 'around',
+      arm: b.arm || 'right',
       variation: 0,
       // info for the HUD / commentary / figure
       name: d.name, bowler: b.name, bowlerType: b.type, bowlerLabel: b.label, runup: b.runup, spinner: !!b.spinner, newBowler,

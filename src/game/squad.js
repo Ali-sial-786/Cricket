@@ -1,21 +1,24 @@
-// Fictional squads. Pure JS.
+// The two sides of the game being played, and how a batter bats by his place in the order. Pure JS.
 //
-// Each side has a batting order (the top six bat in a 5-wicket game) and the
-// AI batters differ: openers are steady, the middle order hits, the tail is
+// The sides are two of teams.js's eight: yours (home) and theirs (away). SQUADS.home and SQUADS.away are the
+// same two objects for good (everything that shows a name reads them when it draws): setFixture() fills them.
+//
+// The AI batters differ: openers are steady, the middle order hits, the tail is
 // easier to get out. `sigma` scales the batter's timing / placement errors
 // (1 = the difficulty's standard, more = worse), `aggr` shifts how often
 // they attack, `charge` how readily they come down the pitch to slow bowling.
+import { TEAMS } from './teams.js';
 
-export const SQUADS = {
-  home: {
-    name: 'Harbour Kings', short: 'HK',
-    batters: ['J. Carter', 'K. Mensah', 'R. Tanaka', 'D. Okafor', 'S. Whitlock', 'A. Rahimi', 'T. Vance'],
-  },
-  away: {
-    name: 'Summit Stars', short: 'SS',
-    batters: ['M. Delgado', 'P. Nwosu', 'H. Lindqvist', 'C. Bairam', 'O. Fairweather', 'N. Kapule', 'E. Brandt'],
-  },
-};
+const side = (id) => { const T = TEAMS[id]; return { id, name: T.name, short: T.short, batters: T.players.slice(), team: T }; };
+export const SQUADS = { home: side('HK'), away: side('SS') };
+
+// Who plays whom from now on. Returns true if that changed anything (kits, badges and shirts to make: Game.dressTeams).
+export function setFixture(home, away) {
+  if (!TEAMS[home] || !TEAMS[away] || home === away) return false;
+  if (SQUADS.home.id === home && SQUADS.away.id === away) return false;
+  Object.assign(SQUADS.home, side(home)); Object.assign(SQUADS.away, side(away));
+  return true;
+}
 
 export const BAT_PROFILES = [
   { role: 'opener', sigma: 1.0, aggr: -0.06, charge: 0.6 },
@@ -33,4 +36,8 @@ export const BAT_PROFILES = [
 ];
 
 // (an eleven: past the eleventh, the last man's)
-export function batProfile(position) { return BAT_PROFILES[Math.min(Math.max(0, position), BAT_PROFILES.length - 1)]; }
+export function batProfile(position, team = null) {
+  const p = BAT_PROFILES[Math.min(Math.max(0, position), BAT_PROFILES.length - 1)];
+  if (!team || (team.sigma === 1 && !team.aggr)) return p;
+  return { ...p, sigma: p.sigma * team.sigma, aggr: p.aggr + team.aggr };      // (his side's way: teams.js)
+}

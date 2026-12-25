@@ -278,7 +278,7 @@ export class VisionCorrector {
   // Each eye's PSF taps, from its prescription and its view's own pixels-per-radian.
   updateKernels(views, xrOn) {
     const c = this.cfg;
-    const scale = views.map((v) => [(v.vp.z / 2) * v.P[0], (v.vp.w / 2) * v.P[5]]);
+    const scale = views.map((v) => [Math.abs(v.vp.z / 2 * v.P[0]), (v.vp.w / 2) * v.P[5]]);       // (a left-hander's picture has its x the other way round: mirror.js)
     const key = JSON.stringify([c.L, c.R, c.pupil, c.imageDist, c.accom, c.tune, scale.map((s) => s.map((x) => Math.round(x)))]);
     if (key === this.kernelKey) return;
     this.kernelKey = key;

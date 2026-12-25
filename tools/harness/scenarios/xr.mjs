@@ -15,7 +15,7 @@
 //   errors <n> [first 5]
 //   XR: errors=<n> presenting=<bool> inXR=<bool> views=<n> input=<n> vision=<bool>
 // Pictures: <out>/xr_stereo.png, <out>/xr_vision.png (the emulator's canvas: both eyes side by side).
-// env: QUALITY=low (ultra|high|medium|low|minimum), PLAY_S=8 (simulated s of chase, before and after vision
+// env: HAND=right (left: a left-hander's game, the whole ground in a mirror), QUALITY=low (ultra|high|medium|low|minimum), PLAY_S=8 (simulated s of chase, before and after vision
 //   is on), RX=-2 (the sphere in each eye, dioptres), DRAW_EVERY=4 (frames drawn: 1 in N).
 export const xr = true;
 export const width = 960, height = 540;
@@ -73,7 +73,7 @@ export default async function ({ page, errors, log, shot }) {
     }
     return { frames: out.frames, states: out.states.join('>'), balls: out.balls, inXR: !!g.input.xr, fps: +g.stats.fps.toFixed(1) };
   }, s);
-  await page.evaluate(() => { const g = window.__game; g.actions.start('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); });
+  await page.evaluate((hand) => { const g = window.__game; g.settings.batHand = g.settings.bowlArm = hand; g.actions.start('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); }, process.env.HAND === 'left' ? 'left' : 'right');
   log('play ' + JSON.stringify(await play(playS)));
   await drawn();
   log('picture ' + await shot('xr_stereo'));

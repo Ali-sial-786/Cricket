@@ -2,8 +2,8 @@
 
 An original WebXR cricket game for **Meta Quest 3 / 3S** (Quest Browser). Bat against a
 bowling machine or an AI bowler with your controller held like a bat handle, bowl overarm
-to a physics-driven AI batter, and play short run chases and two-innings matches with
-fielders. It also runs in a normal desktop browser in a debug mode, so everything can be
+to a physics-driven AI batter, and play run chases, two-innings matches of 1 to 20 overs a side and
+a cup against seven other teams. It also runs in a normal desktop browser in a debug mode, so everything can be
 tested without a headset.
 
 * **Static site, no build step:** `index.html` + ES modules in `src/`; three.js r180 comes from
@@ -13,6 +13,12 @@ tested without a headset.
   and throw; batters run, turn and dive; umpires signal.
 * **A live ground:** about 25,000 spectators who stand, bounce and do the Mexican wave, recorded crowd reactions
   (oohs, gasps, cheers, groans) and a terrace of clapping chants, drums and whistles.
+* **Smart opponents:** their captain changes his field to your score and your shots (with a powerplay in longer
+  games), their batters look for the gaps in the field you set, and every side has a left-arm bowler.
+* **Five pitches:** a good one, a green one that seams, a hard one that is quick and climbs, a dry one that turns more
+  and more, a slow one that holds the ball up. They wear as the game goes on, and look it.
+* **Day, evening and night:** a low golden sun, floodlights with four shadows a man, day-night matches and a cup final under
+  the lights, with phone lights in the stands, light beams and fireworks for a six.
 * **Full match rules:** bowled, caught, LBW (DRS with Snicko, Hot Spot and ball tracking, 2 reviews per side per
   innings), stumped and run out; wides, no-balls and free
   hits; a third umpire for close run-outs and stumpings (your bat grounded behind the line counts, even after
@@ -31,7 +37,9 @@ tested without a headset.
 | Nets: Bowling | Bowl to the AI batter from the bowler's end. Stats on dots, beaten balls and edges. |
 | Run Chase | Chase a target against a rotating attack of five AI bowlers, with fielders, a keeper and two umpires. 5 overs, 5 wickets by default. |
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |
-| Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 5 overs, 5 wickets. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page. |
+| Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 1 to 20 overs a side (Settings → Overs; 5 overs and 5 wickets by default, all ten wickets from ten overs). Level at the end: a super over. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page; and charts of the runs, the shots, where the balls pitched and your timing (*Charts*, on the result page and in the menu during a game). |
+| Crease Cup | Eight teams, two groups: three group games, a semi-final and the final. Win it and the cup is yours to pick up and hold over your head. |
+| Challenges | Twelve short tasks with a bronze, silver and gold medal each: five with the bat (strokes through a gate, sixes, the last over, the new ball, spin on a dust bowl), four with the ball (a mat to land it on, the tail, their openers, a web of spin) and three in the field. |
 | Mixed reality nets | Passthrough. Place the stumps on your real floor; the pitch runs off into the room. |
 
 **Difficulty** (Settings): *Easy* plays the ball in flight at 70% speed (a 140 km/h ball feels like ~100), with a
@@ -39,19 +47,48 @@ tested without a headset.
 bigger sweet spot. *Hard* is real time and real size. The slow motion gives you more time, never more power: your
 bat's speed is always measured in real time.
 
+**Left-handed?** Say so once, on the calibration page or in Settings → Batting (*You bat*) and Settings → Bowling
+(*You bowl*); each can be left or right on its own. The bat goes in your left hand, the off side is on your left, and
+every button named below is the same button on the other controller.
+
+**Teams** (menu → Teams): eight invented sides, each with its own players, kit, crest, supporters in the stands and
+strengths. Pick the one you play for and whom you meet, or take the others as they come.
+
+**Records** (menu → Records): your best scores, hits and bowling, and 24 milestones to reach. They are kept in this
+browser on this device.
+
+**Leave whenever you like:** a match, a chase or a cup game is kept after every ball. The green *Carry on* button in
+the menu takes you back to where you left it, even after closing the page.
+
 **The AI attack** (one bowler per over): swing (126–138 km/h: out-swinger, in-swinger, yorker), express pace
 (136–150: bouncer, yorker, back of a length), seam (114–127: off-cutter, leg-cutter, slower ball), off-spin
-(78–92: off-break, arm ball, doosra) and leg-spin (74–89: leg-break, googly, top-spinner, flipper).
+(78–92: off-break, arm ball, doosra) and leg-spin (74–89: leg-break, googly, top-spinner, flipper). One of each
+side's five bowls left-arm: a quick (134–147: across you from over the wicket, or swinging back in) or a spinner
+(77–91: from round the wicket, turning away, with an arm ball).
+
+**The field** is told on a map beside the pitch. On *Easy* it stays where it is; on *Medium* and *Hard* their captain moves
+it: catchers in for the new ball and a new batter, men back on the rope later, and on *Hard* wherever you keep scoring.
+In matches of two overs or more the first three tenths are the **powerplay** (a yellow **P** on the score display): only two men back.
+
+**The pitch** (Settings → Match → Pitch: one you pick, or a surprise) is told at the toss, and it matters there: bat first
+on a dry one, bowl first on a green one.
+
+**The time of day** (Settings → Match → Time of day: day, evening, day-night, night, or a surprise). Under the lights the new
+ball swings more, and later in a chase dew makes it skid on and turn less.
 
 ## Playing on Quest
 
 1. Open the deployed URL in the Quest Browser and press **Enter VR**, or **Enter MR nets** for passthrough.
 2. **Safety screen:** clear at least 2 × 2 m of swing space, then confirm. Use a **room-scale boundary**, not a
    stationary one: with a stationary boundary the headset shows your room as soon as you step away from the centre.
-3. **Bat calibration** runs the first time, or from the menu. Hold the **right** controller like a bat
-   handle, stand in your stance and look at the bowler, letting the bat hang straight down with the
+3. **Bat calibration** runs the first time, or from the menu. Left-handed? Press **I’m left-handed** on it first. Hold
+   the **right** controller (left-handed: the left one) like a bat handle, stand in your stance and look at the bowler, letting the bat hang straight down with the
    face toward the bowler. Press **A**. Fine-tune the angle with the left thumbstick, then press **A** to save.
 4. The menu has a **How to play** page with all of this in the headset.
+
+Below, everything is told for a right-hander. Left-handed it is all mirrored: the bat or the ball is in your left hand,
+**A**/**B** and **X**/**Y** change places, and so do the sticks, triggers and grips. The hints in the headset, the *How to
+play* page and the monitor's words (off side, leg side) say it your way round.
 
 ### Batting (right controller is the bat)
 
@@ -81,7 +118,9 @@ bat's speed is always measured in real time.
 
 1. **Choose your bowler** — a page opens when you start bowling and before the first ball of every over: *Fast*,
    *Medium-fast*, *Off-spin* or *Leg-spin*. In the nets you can change any time from the menu (**Change bowler**);
-   in a match only at the start of an over.
+   in a match only at the start of an over. **Your field** is on the same page, and at your mark **X** goes through the
+   fields (*Standard, Attacking, Spread, Off side, Leg side, Spin*): the men walk there and the map beside the pitch
+   shows them. Men up bring wickets and fours, men back save runs; the batter sees your field and looks for the gaps.
 2. **Pick the delivery** with **A** (next) / **B** (previous). A **delivery card** low on your left while you wait at
    your mark shows your bowler and pace range, the deliveries with the picked one lit and what it does, the target
    in words ("good length · off stump") and the controls.
@@ -99,8 +138,8 @@ bat's speed is always measured in real time.
 
 * **Pace:** how quickly you bring the ball down in the moment before you let go, spread across your bowler's pace
   range, times your run-up: a full run gives full pace; from a standstill a seamer loses about 14%, a spinner 5%.
-* After each ball a line near the middle of your view says what you bowled and where it went, e.g. *Out-swinger ·
-  128 km/h · good length · 30 cm outside off*.
+* After each ball the score display says what you bowled, what it did off the pitch and where it went, e.g. *Out-swinger ·
+  1.2° away* and *Good length (6.5 m) · 30 cm outside off*, with its speed above.
 * **Bounce** comes from pace and length together: at 140 km/h a good length arrives about bail height and a ball
   pitched 10–11 m from the batter about chest height. Lengths stop at 12 m (fast), 11.5 m (medium) and 10.5 m
   (spin), and a ball that passes over the batter's head is a **wide**.
@@ -124,7 +163,7 @@ bat's speed is always measured in real time.
 ### Looking around
 
 The **right stick** turns you (left / right) in one continuous motion, the same as turning your body: push it
-further to turn faster; your figure turns with you. (Settings → **Right stick turn**: smooth / snap 30° per
+further to turn faster; your figure turns with you. (Settings → **Turn with the stick**: smooth / snap 30° per
 flick / off.) **Click the right stick** to face down the pitch again; the
 view also faces forward by itself before each ball, on recenter, catches and replays.
 
@@ -231,7 +270,9 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Input | Batting | Bowling |
 |---|---|---|
 | Mouse move | Up lifts the bat (backlift), a fast flick down swings it. Left/right moves your hands and turns the swing plane (right = off side). | Arm angle of a virtual overarm action |
-| Left button | — | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
+| Left button | Hold it as you swing (from well up): the ball goes in the air | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
+| Mouse, to a short ball | With the bat lifted the same flick pulls it. With the pointer over to the off side it cuts a ball outside off stump. Further across sends it squarer. | — |
+| Mouse, a catch | — | The picture turns to the ball by itself; your hand is where the pointer is: put it on the ball as it gets to you |
 | `Space` / `Enter` | Next ball · call a run | — |
 | `Shift` (hold) | Come down the pitch, bat and all: you meet the ball up to 1.6 m earlier, so swing sooner | — |
 | `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |
@@ -240,7 +281,8 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | `R` (hold) | — | Run in |
 | `B` | — | Run in and bowl a clean delivery at the aim marker by itself |
 | `1`–`4` | — | Bowler: fast, medium-fast, off-spin, leg-spin (also on the bowler page) |
-| `Q` / `E` (+ `F`) | — | Wrist roll clockwise / anticlockwise (`F` = back of the hand) |
+| `Q` / `E` (+ `H`) | — | Wrist roll clockwise / anticlockwise (`H` = back of the hand) |
+| `F` | — | Your field: the next one |
 | `Z` / `X` | Review (`Z`) | Next / previous delivery (by feel: seam out / in) · throw to keeper / bowler's end · after the ball: appeal (`X`), review (`Z`) |
 | `Esc` or `M` | Menu (click buttons with the mouse) | Menu |
 | `C` / `T` | Cycle cameras (the second is your own eyes, with your arms and gloves on the bat; it goes down with you for a sweep) / toggle ball trail | |
@@ -285,16 +327,20 @@ src/game/             game.js (orchestrator + frame loop), batting.js / bowling.
                       lbw.js + lbwFlow.js (appeal, decision, review), edgeTrack.js (what the ball touched: Snicko,
                       Hot Spot), reviews.js, thirdUmpire.js, scoring.js, scorecard.js,
                       squad.js, bowlerTypes.js + bowlingInput.js (your bowlers and their deliveries),
+                      fields.js (places, fields, the captain), gaps.js (what a batter makes of a field), pitches.js,
+                      timeOfDay.js (when a game is, and the night air), daylight.js (when the light changes),
+                      teams.js (the eight sides), teamSheet.js (who is who on the field), cup.js, records.js,
+                      matchSave.js (a game left half-way), season.js (what is kept between games), trophy.js,
                       replay.js (recording and replays), ceremony.js (the presentation beats and the result scene),
                       playerSpace.js (the player's space: how near a figure may come, walking or fast)
                       calibration.js, settings.js
-src/render/           env (stadium), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
+src/render/           env (stadium), lighting (the three lights), nightShow (after dark), objects (bat/ball/stumps/machine), humanoid (skinned athlete + IK), gear (helmets, pads, gloves),
                       actors + people + anim, clips (authored animation clips), umpires, drsView (review board + ball tracking;
                       snicko / hotspot draw its screen),
                       viewModes (helmet grille, your bowling body, hiding bodies inside your head)
                       headMesh (every figure's head: a signed-distance sculpt meshed at load; the hair, six cuts,
                       is drawn on the scalp in humanoid's shader; per-player look: 19 of 24 texels in the bone texture)
-src/ui/               canvas-texture panels: menus, HUD, scoreboard, laser pointer
+src/ui/               canvas-texture panels: menus, HUD, scoreboard, field map, laser pointer
 src/xr/               session.js (VR/MR, frame rate, foveation), input.js (controllers + desktop emulation), mr.js
 src/audio/            sfx.js (synthesised), samples.js (recorded effects), commentary.js (two-voice engine),
                       crowd.js (crowd reactions and terrace)

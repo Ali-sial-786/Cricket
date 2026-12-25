@@ -9,19 +9,27 @@ stepped frames (simulated time), so a busy machine changes how long they take, n
     tools/harness/scenarios/gate.sh [outDir]
     BASE_ROOT=<base tree> tools/harness/scenarios/gate.sh [outDir]      # + the cost compare
 
-npm test, smoke, xr and (with `BASE_ROOT`) the cost compare, then a summary:
+npm test, smoke, scenes, xr and (with `BASE_ROOT`) the cost compare, then a summary:
 
     tests: # pass 521 # fail 0 (PASS)
     SMOKE: errlines=0 ok=3/3            (+ the three mode lines)
+    SCENES: errlines=0 end=result scenes=intro,toss,...
     XR: errors=0 presenting=true inXR=true views=2 input=2 vision=true
     COSTDELTA: draws <d> upd <d> ms rend <d> ms rendS <d> ms (min-of-runs means; ...)   (+ table rows)
     GATE: PASS | FAIL
 
-Exit 0 when tests pass, `SMOKE` is `errlines=0 ok=3/3` and XR has no errors and is in VR. The cost compare is
+Exit 0 when tests pass, `SMOKE` is `errlines=0 ok=3/3`, `SCENES` is `errlines=0 end=result` and XR has no errors and is in VR. The cost compare is
 reported, not judged. env: `RUNS` (cost runs per side, default 2), `GPU=1` (the GPU compare too, ~5 min),
 `SKIP_TESTS=1`. About 12 min with `BASE_ROOT` on a quiet machine (tests 1.7, smoke 3, xr 1.3, cost 2x2x2.3).
 `BASE_ROOT` is any tree with `index.html`, `src`, `assets` (three.js is taken from this repo's
 `node_modules` when the base has none), e.g. `git archive main index.html src assets | tar -x -C /tmp/base`.
+
+## scenes.mjs
+
+    [XR=1] [HAND=left] [TIME=night] node tools/harness/run.mjs tools/harness/scenarios/scenes.mjs <out>
+
+A match of a few balls a side from its title card to the result page, with the toss, the walk-ins, the replays and the change of
+innings all switched on: no page error on the way, and it gets to the end. The other scenarios start in the middle of the pitch.
 
 ## coverDrive.mjs
 
@@ -211,3 +219,18 @@ The synthesised sounds (sfx.js) rendered offline through the game's mix (groups,
 OfflineAudioContext each, and a pile-up (bat, stumps, two cheers, a sting, gloves at once): peak, loudest 50 ms
 RMS, the largest sample step, whether it ends silent. `AUDIO: peak -8.2 dBFS (pile-up -8.3), sounds ending
 unsilenced: none` (round 19). The recorded clips are levelled by `tools/audio_levels.py` (tests/audioMix.test.js).
+
+## hitches.mjs, rehearsal.mjs
+
+    node tools/harness/scenarios/hitches.mjs <out>            # every frame of a match measured, the longest named
+    [XR=1] node tools/harness/scenarios/rehearsal.mjs <out>   # the hidden match while the page loads leaves nothing behind
+
+`hitches.mjs` plays the same seeded game `RUNS` times and takes each frame's fastest run: what stays long is the game's own work,
+with what it was made of. `COLD=1` loads the page without its hidden match (DECISIONS.md, P30), `XR=1` plays in the emulated
+headset, where over half of each frame is the emulator's own. One browser at a time, or the numbers mean nothing.
+
+## challenges.mjs, leftovers.mjs, depth.mjs
+
+    [IDS=gate,web] node tools/harness/run.mjs tools/harness/scenarios/challenges.mjs <out>     # every challenge to its end, again, and left half-way
+    XR=1 node tools/harness/run.mjs tools/harness/scenarios/leftovers.mjs <out>                # what is still drawn after you quit
+    [VIEWS=bat,tvo] [TIME=night] node tools/harness/run.mjs tools/harness/scenarios/depth.mjs <out>   # surfaces that flicker into each other

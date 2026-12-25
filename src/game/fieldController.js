@@ -14,7 +14,12 @@ import { Vec3, clamp, smoothstep as sstep, hypot2, hypot3 } from '../physics/mat
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { HINTS } from '../ui/controllerHint.js';
+import { FIELDS } from './fields.js';
+import { FieldRead } from './gaps.js';
+import { SQUADS } from './squad.js';
+import { other } from './hands.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
+import { shapeNow, inHisWay } from './struck.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
 // A kept circle {x, z, r, soft} from pool[i], refilled.
@@ -85,6 +90,7 @@ const BOWL_CREASE_Z = PITCH.bowlingStumpsZ + PITCH.poppingOffset;
 const THROW_HINTS = [HINTS.toKeeper, HINTS.toBowler];     // (asked for every frame: one list, not one a frame)
 const KEEPER_BREAK_REACH = 1.6;  // m from the stumps: the keeper can lunge in and take the bails off
 const DEAD_BALL_REACH = 4.0;    // m in front of the stumps: an unhit ball that dies this close is the keeper's to pick up
+const PAST_HIM = 0.03;          // s: a ball that passes close to the batter is taken to have missed him this much later
 const DEAD_BALL_SPEED = 0.8;    // m/s: ...once it is barely rolling
 
 export class FieldController {
@@ -115,10 +121,12 @@ export class FieldController {
     this.logic.runs = g.runs;
     g.fieldView.update(0, this.logic.states(), { t: g.simTime, ball: null, delivering: false });
     this.clearRunners();
+    this.mapField();
   }
   exit() {
     const g = this.game;
     g.fieldView.show(false);
+    g.ui.fieldMap.hide();
     g.ballOverride = null;
     this.endCatchView(true);
     this.clearRunners();
@@ -190,6 +198,7 @@ export class FieldController {
 
   // Next ball: whoever is still away from his place keeps going there (nobody is put anywhere).
   reset() {
+    if (this.game.viewOverride && !this.game.viewOverride.scene) this.endCatchView(true);      // (whatever became of a catch: you are back for the next ball)
     this.logic.newBall();
     this.pendingBreak = null;
     this.droppedTold = false;
@@ -226,7 +235,37 @@ export class FieldController {
   beginDelivery() { this.delivering = true; this.logic.walkIn(); }
   released() { this.logic.onRelease(); }
   endDelivery() { this.delivering = false; }
-  setSpinner(on) { this.logic.setSpinner(on); }
+  setSpinner(on) {
+    if (this.logic.keeperUp === !!on) return;
+    this.logic.setSpinner(on);
+    if (this.mapped) this.mapField(this.mapped);
+  }
+  // Another field (fields.js FIELDS) from the next ball on: everyone walks to it. o: { powerplay, note } (note: the
+  // line under the map, why he has set it).
+  setField(key, o = {}) {
+    const from = this.homes(), moved = this.logic.setField(key, o);
+    this.note = o.note || '';
+    if (this.mapped) this.mapField(this.logic.started ? from : null);       // (before the first ball they are simply stood there)
+    return moved;
+  }
+  // Where everyone stands for the next ball, on the map beside the pitch (ui/fieldMap.js). from: where they stood till now.
+  homes() { return this.logic.fielders.map((f) => ({ x: f.home.x, z: f.home.z })); }
+  // The field as the batter you bowl to reads it (gaps.js), kept for as long as it stands.
+  read() {
+    const L = this.logic, key = `${L.fieldKey} ${L.powerplay} ${L.keeperUp}`;
+    if (!this.seen || this.seen.key !== key) this.seen = Object.assign(new FieldRead(L.fielders), { key });
+    return this.seen;
+  }
+  mapField(from = null) {
+    const L = this.logic, F = FIELDS[L.fieldKey];
+    this.mapped = from || this.homes();
+    this.game.ui.fieldMap.set({
+      label: F.label, powerplay: L.powerplay, note: this.note || '', button: this.playerBatting ? null : this.game.input.xr ? other('X') : 'F', you: this.playerBatting ? 'bat' : 'bowl', team: (this.playerBatting ? SQUADS.away : SQUADS.home).team,
+      men: L.fielders.map((f, i) => ({ x: f.home.x, z: f.home.z, keeper: f.keeper, bowler: f.bowler, from: from && !f.keeper && !f.bowler && hypot2(from[i].x - f.home.x, from[i].z - f.home.z) > 3 ? from[i] : null })),
+    });
+  }
+  // ...and where the last ball was hit to (the runs off it; out: caught), or null: it was not hit.
+  mapHit(hit) { const e = this.logic.hitEnd; this.game.ui.fieldMap.shot(hit && e ? { x: e.x, z: e.z, runs: hit.runs, out: hit.out } : null); }
   // The keeper goes for the wicket (bails off, or a throw at the stumps from
   // where he stands back). Returns when it will be broken (or the throw gets there).
   keeperAttack(t) { return this.logic.keeperAttack(t, this.game.rng, CONFIG.keeper.shyHit[this.game.settings.difficulty] ?? 0.5); }
@@ -246,6 +285,10 @@ export class FieldController {
     // active with nobody to resolve them: the non-striker stood frozen in his run until the next run-up began,
     // then walked across your line to the bowler during it)
     if (L.dead) return;
+    // (a catch of yours already on: the ball has come off him since, and everything is planned afresh)
+    const on = this.catch && this.catch.state !== 'done' ? this.catch : null;
+    const there = !!on && on.state === 'live' && on.run.view;
+    if (on) { on.f.playerControlled = false; this.catch = null; if (on.state === 'live') on.run.finish('dropped'); }      // (its mark, its slow motion)
     // The bowler fields as himself: from where his follow-through has taken him, at the pace he is going.
     if (L.bowlerFields) {
       const A = g.figures.bowler.actor, f = L.fielders[L.fielders.length - 1];
@@ -271,7 +314,18 @@ export class FieldController {
       this.goAt = opts && opts.byes ? t : t + CONFIG.field[soft ? 'setOffSoft' : 'setOff'];
     }
     // A catch for the player to take?
-    if (this.playerFielding && !this.planReturn() && L.plan && L.plan.airborne) this.planCatch(t);
+    if (!this.playerFielding) return;
+    if (there) this.turned(on);
+    else if (!this.planReturn() && L.plan && L.plan.airborne) this.planCatch(t);
+  }
+  // ...with you at that catch by now: yours still if it comes to where you stand; else that chance is gone, and you are
+  // back where you were.
+  turned(on) {
+    const g = this.game, spec = this.comesTo(on.spec.stand);
+    if (!spec) { this.endCatchView(true); g.ui.prompt('Off the batter: no catch', 1.4, '#ffb347'); return; }
+    spec.tStart = 0; spec.stand = on.spec.stand;
+    this.catch = { f: on.f, fi: on.fi, state: 'pending', spec, run: new CatchRun(g, spec, this.logic.hitT, { there: true }), tStart: this.logic.hitT, tArrive: this.logic.hitT + spec.tArrive };
+    on.f.playerControlled = true;
   }
 
   onBoundary(e) {
@@ -302,8 +356,11 @@ export class FieldController {
     const bat = g.batterView && g.batterView.actor ? g.batterView.actor.pos : null;
     // (a chance that cannot be a fair one -- too soon, out of reach of a standing player, or somewhere he
     // could not have got to -- is his own: he takes it, or not, at his catchSkill)
-    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY() });
+    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY(), skyUp: g.input.xr ? null : CONFIG.catching.deskUp });
     if (!spec) return;
+    // (his pads or his body in its way: you go when it is past him -- it may come off them, and be planned afresh)
+    const met = inHisWay(shapeNow(g, false), this.pred.samples);
+    if (met) spec.tStart = Math.max(spec.tStart, met + PAST_HIM);
     this.catch = { f: L.fielders[p.fi], fi: p.fi, state: 'pending', spec, run: new CatchRun(g, spec, L.hitT), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
     const f = this.catch.f;
     f.playerControlled = true;
@@ -311,23 +368,26 @@ export class FieldController {
     if (spec.kind === 'sky') { f.state = 'chase'; f.target = new Vec3(spec.stand.x, 0, spec.stand.z); }
   }
   // Caught and bowled: off your bowling, the ball back at you in the air, within C.returnReach of your head
-  // (where you are: no cut), sooner than anyone else could take it.
+  // (where you are: no cut -- on a monitor's other cameras to your own eyes), sooner than anyone else could take it.
   planReturn() {
-    const g = this.game, L = this.logic, C = CONFIG.catching, hp = this.playerSpot();
-    if (!hp || L.bowlerFields || !this.pred) return false;
-    const eye = this.eyeY(), p = L.plan;
+    const g = this.game, L = this.logic, hp = this.playerSpot(), spec = hp && !L.bowlerFields && this.pred && this.comesTo(hp);
+    if (!spec) return false;
+    const fi = L.fielders.length - 1;
+    this.catch = { f: L.fielders[fi], fi, state: 'pending', spec, ret: true, run: new CatchRun(g, spec, L.hitT, { view: !g.input.xr && g.desktopView % 4 !== 0 }), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
+    this.catch.f.playerControlled = true;
+    return true;
+  }
+  // The ball in the air within your reach of where you stand (hp), before anyone else could take it: the chance, or null.
+  comesTo(hp) {
+    const C = CONFIG.catching, eye = this.eyeY(), p = this.logic.plan;
     for (const s of this.pred.samples) {
       if (s.bouncesSinceBat > 0 || (p && p.airborne && s.t > p.t + 0.05)) break;
       if (s.t < 0.15 || s.y < 0.25 || s.y > eye + C.reachUp) continue;
       if (hypot2(s.x - hp.x, s.z - hp.z) > C.returnReach) continue;
       const hv = hypot2(s.vx, s.vz) || 1, dir = { x: s.vx / hv, z: s.vz / hv };
-      const spec = { kind: 'close', x: s.x, y: s.y, z: s.z, tArrive: s.t, tStart: Math.max(0.12, s.t - CONFIG.catching.leadTime), dir, stand: { x: hp.x, z: hp.z }, face: { x: -dir.x, z: -dir.z }, rope: false, peak: 0, hang: s.t };
-      const fi = L.fielders.length - 1;
-      this.catch = { f: L.fielders[fi], fi, state: 'pending', spec, ret: true, run: new CatchRun(g, spec, L.hitT, { view: false }), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
-      this.catch.f.playerControlled = true;
-      return true;
+      return { kind: 'close', x: s.x, y: s.y, z: s.z, tArrive: s.t, tStart: Math.max(0.12, s.t - C.leadTime), dir, stand: { x: hp.x, z: hp.z }, face: { x: -dir.x, z: -dir.z }, rope: false, peak: 0, hang: s.t };
     }
-    return false;
+    return null;
   }
   // Your standing eye height (the take is about chest high for you).
   eyeY() { const g = this.game; return g.input && g.input.xr ? clamp(g.standEye ?? g.input.headRef.p.y, 1.2, 1.95) : 1.62; }
@@ -374,7 +434,7 @@ export class FieldController {
     c.state = 'done';
     c.success = success;
     g.ui.prompt(success ? (c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!') : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : '#ff9f43', { gaze: true });
-    this.restoreViewAt = c.ret ? 0 : (g.clock || 0) + (success ? 1.6 : 0.7);
+    this.restoreViewAt = c.run.view ? (g.clock || 0) + (success ? 1.6 : 0.7) : 0;
     if (!success) g.say('drop');
   }
 
@@ -549,8 +609,8 @@ export class FieldController {
     }
     this.keepClear(dt);
     // (a huddle while you bat: the men coming past you go round your off side, HUDDLE_ROUTE wide)
-    // (side: away from the bat hand -- the game bats right-handed; a settings.batHand 'left' would mirror it)
-    if (this._route) { const hp = this.playerSpot(); this._route = !!hp && routeHuddle(L, hp, g.settings && g.settings.batHand === 'left' ? -1 : 1); }
+    // (side: away from the bat hand -- in the game underneath you always bat right-handed: hands.js)
+    if (this._route) { const hp = this.playerSpot(); this._route = !!hp && routeHuddle(L, hp, 1); }
     // Where the ball goes back to once it is dead: the AI bowler's hand (his own
     // figure, or his fielding one while he is out), or the turf in front of you when you bowl.
     if (L.bowlerFields) {

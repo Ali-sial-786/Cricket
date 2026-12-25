@@ -6,14 +6,26 @@ import { CanvasPanel, fitText, fillFit, reportOverflow, FONT } from './panel.js'
 import { C, font, rr, surface, caps, drawIcon, drawWordmark, vgrad, hgrad, slant, teamBlock, teamByName } from './theme.js';
 import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, drawResultBody, stingKind, shade, HUD_MIN } from './broadcast.js';
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
-import { PLAYER_BOWLERS, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
+import { playerBowler, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
+import { spinName } from '../game/aiBowler.js';
+import { said } from '../game/hands.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
-import { chaseTarget } from '../game/scoring.js';
+import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
+import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
+import { GAME_TIMES, TIME_PICKS } from '../game/timeOfDay.js';
 import { CONFIG } from '../config.js';
 import { buildVisionChart } from './visionChart.js';
 import { QUALITY_NAMES, SHARPNESS_NAMES, sharpnessScale } from '../render/quality.js';
 import { CEREMONIES, CEREMONY_NAMES, drawCoinIcon } from '../game/ceremony.js';
 import { SQUADS } from '../game/squad.js';
+import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
+import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
+import { challengesPage, drawChallengeBody } from './challengePage.js';
+import { chartsPage, hasCharts } from './chartsPage.js';
+import { TEAMS as SIDES } from '../game/teams.js';
+import { FieldMap } from './fieldMap.js';
+import { drawShot } from './shotCard.js';
+import { FIELDS, YOUR_FIELDS } from '../game/fields.js';
 import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -26,7 +38,7 @@ const REPLAYS = ['off', 'highlights', 'every'];
 const REPLAY_NAMES = { off: 'off', highlights: 'highlights', every: 'every ball', bowler: 'highlights' };
 const TURNS = ['smooth', 'snap', 'off'];
 // The result page's "change mode": the mode it offers after each.
-const NEXT_MODE = { chase: 'over', over: 'match', match: 'chase', nets: 'chase', bowlnets: 'over' };
+const NEXT_MODE = { chase: 'over', over: 'match', match: 'chase', cup: 'chase', nets: 'chase', bowlnets: 'over' };
 const MODE_NAMES = { chase: 'Run Chase', over: 'Bowl an Over', match: 'Match', nets: 'Nets', bowlnets: 'Bowling nets' };
 // Graphics setting: 'auto' shows the level the governor is on now.
 const sharpName = (g, v) => { const xm = g.xrManager, pc = Math.round(sharpnessScale(v, xm && xm.nativeScale) * 100); return v === 'lighter' ? 'Lighter · 100%' : v === 'high' ? `High · ${pc}%` : `Standard · ${pc}%`; };
@@ -70,9 +82,19 @@ const VISION_YAW = 14 * Math.PI / 180, CHART_YAW = 31 * Math.PI / 180, CHART_W =
 const _UP = new THREE.Vector3(0, 1, 0);
 
 // Settings, by tab: [tab id, label, icon].
-const SET_TABS = [['gameplay', 'Gameplay'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
+// (Settings -> Match: what each time of day means)
+const TIME_TELL = {
+  surprise: 'Whatever the fixture list says: day, evening, day-night or night',
+  day: 'Every game in the afternoon sun', evening: 'Low sun and long shadows; the lights come on',
+  daynight: 'First innings in the evening, the chase at night', night: 'Every game under the floodlights',
+};
+const SET_TABS = [['gameplay', 'Match'], ['batting', 'Batting'], ['bowling', 'Bowling'], ['ball', 'Ball'], ['view', 'View & comfort'], ['audio', 'Audio'], ['vision', 'Vision']];
 
 const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+
+// (deskPlace) m before the camera; shares of the picture's height (the board, the map) and width (the board at the most);
+// where in it: its top, the board's right edge and the map's, from the middle (1: the picture's edge).
+const DESK = { at: 3, hud: 0.4, map: 0.32, wide: 0.34, top: 0.94, right: 0.95, left: 0.3 };
 
 export class UI {
   constructor(game) {
@@ -94,6 +116,7 @@ export class UI {
     // HUD (world-locked, beside the pitch): the score bug.
     this.hud = new CanvasPanel({ width: 1.3, height: 1.05, ppm: 600, name: 'hud', bg: 'rgba(9,15,27,0.95)', interactive: false });
     this.scene.add(this.hud.mesh);
+    this.fieldMap = new FieldMap(this.scene);      // (under it: where the fielders stand)
     this.hudData = { title: 'Crease VR', score: '', sub: '', players: '', drs: '', last: '', big: '', bigColor: '#ffd34d', detail: '', footer: '' };
 
     // Big stadium scoreboard: an opaque LED face, mipmapped (it is seen from
@@ -152,7 +175,7 @@ export class UI {
     this.anchorYaw = null;       // where the floating panels were put (see updatePrompt): [left side, right side]
     this.pendingPick = null;     // bowler page: the bowler just picked, confirmed before it closes
     this.pressUntil = 0;
-    this.prevInnings = null;     // a match's other innings, for the final scorecard
+    this.resView = 0;            // the result page: a match's summary (0), its first innings in full (1), its second (2)
     this.markAlpha = 1;          // the bowler's-mark fade (see markFade)
     this.cardWakeUntil = 0; this._cardSel = -1;
     this._mf = new THREE.Vector3(); this._md = new THREE.Vector3(); this._mq = new THREE.Quaternion();
@@ -213,7 +236,11 @@ export class UI {
     } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t; }
     else if (kind === 'notout') { word = 'NOT OUT'; sub = /^NOT OUT$/i.test(t) ? null : t; }
     else if (kind === 'review') { word = 'DECISION PENDING'; sub = t.replace(/…|\.\.\./g, ''); }
-    else if (kind === 'milestone') { const m = /(\d+)/.exec(t); word = m ? m[1] : 'MILESTONE'; sub = t; }
+    else if (kind === 'milestone') {
+      // (a title and a line -- a medal, a first in your book -- stand as they are; a batter's fifty: the number)
+      const [a, b] = t.split('\n'), m = /(\d+)/.exec(t);
+      word = b ? a.toUpperCase() : m ? m[1] : 'MILESTONE'; sub = b || t;
+    }
     else if (kind === 'catch') { word = /WHAT A CATCH/i.test(t) ? 'WHAT A CATCH' : 'CAUGHT'; const m = /STREAK (\d+)/i.exec(t); sub = m ? `STREAK ${m[1]}` : null; }
     this.boardSting = { kind, word, sub, until: this.clock + STING_SECS };
     this.drawBoard();
@@ -238,6 +265,8 @@ export class UI {
     P.set(this.hintList.map((h, i) => ({ type: 'custom', draw: (g) => drawHintCard(g, x0 + i * (cw + gap), 6, cw, ch, h, desktop) })), '');
   }
   clearHints() { this.hintUntil = 0; }
+  // The cards at your bowling mark up at full strength for a moment (markFade): something on them has changed.
+  wakeCards() { this.cardWakeUntil = this.clock + MARK_WAKE; }
 
   // The bowling delivery card (null hides it). See BowlingSession.updateCard().
   setBowlCard(d) {
@@ -369,6 +398,7 @@ export class UI {
   // oz: the bowling run-up offset (the board comes with you to your mark).
   setHudPose(end, oz = 0) {
     const m = this.hud.mesh;
+    this.fieldMap.place(end, oz);
     // Scaled up so the smallest text (HUD_MIN, 38 px) is a 16 px cap in the headset where the panel
     // sits in your view (REVIEW13 #13); its bottom edge where it was. Its centre ~23-24 degrees off the
     // line you look down (was ~32): with a straight-ahead gaze all of it sits inside both eyes' views
@@ -389,8 +419,24 @@ export class UI {
     }
   }
 
+  // On a monitor, any camera but through your own eyes (from there the two stand beside the pitch, setHudPose): the board in the
+  // top right corner of the picture, the field map left of the middle, square to it, as big in it as they are from your eyes.
+  // Far off beside the pitch they were too small to read from behind the batter, and out of the picture from the side.
+  deskPlace(cam, end, oz = 0) {
+    const D = DESK.at, h = Math.tan(cam.fov * DEG / 2) * D, w = h * cam.aspect, m = this.hud.mesh, map = this.fieldMap.panel;
+    const put = (o, x, y) => o.set(x, y, -D).applyQuaternion(cam.quaternion).add(cam.position);
+    const s = Math.min(DESK.hud * 2 * h / this.hud.h, DESK.wide * 2 * w / this.hud.w), top = h * DESK.top;
+    m.scale.setScalar(s); m.quaternion.copy(cam.quaternion);
+    put(m.position, w * DESK.right - s * this.hud.w / 2, top - s * this.hud.h / 2);
+    const d = this._desk || (this._desk = { p: new THREE.Vector3(), q: new THREE.Quaternion(), s: 1 });
+    d.s = s * (DESK.map / DESK.hud) * this.hud.h / map.h; d.q.copy(cam.quaternion);
+    put(d.p, -w * DESK.left - d.s * map.w / 2, top - d.s * map.h / 2);
+    this.fieldMap.place(end, oz, d);
+  }
+
   openMenu(page = 'main') {
     this.page = page;
+    if (!this.menu.mesh.visible) this.menu.renew();
     this.placeMenu();
     this.menu.mesh.visible = true;
     this.buildPage();
@@ -465,6 +511,7 @@ export class UI {
     const tog = (id, r, label, on, onClick, extra = {}) => W.push({ type: 'toggle', id, ...r, label, active: !!on, onClick, ...extra });
     const label = (x, y, text, extra = {}) => W.push({ type: 'label', x, y, text, ...extra });
     const custom = (draw) => W.push({ type: 'custom', draw });
+    const area = (id, r) => W.push({ type: 'area', id, ...r });          // (a part of a picture you can point at: chartsPage.js)
     const M = 24, CW = PW - 2 * M;
     // The page header: an icon and a title (the wordmark on the main page),
     // a Back button on the right; a hairline under it.
@@ -510,9 +557,9 @@ export class UI {
           const y = top + 28 + i * rowH + rowH * 0.32;
           c.beginPath(); c.arc(x0 + 18, y, 18, 0, Math.PI * 2); c.fillStyle = 'rgba(255,201,60,0.18)'; c.fill();
           c.fillStyle = C.accent; c.font = font(900, 22); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x0 + 18, y + 1);
-          drawRich(c, t, x0 + 50, y, 29, wmax - 50, 800);
+          drawRich(c, said(t), x0 + 50, y, 29, wmax - 50, 800);
           c.fillStyle = C.text3; c.textAlign = 'left';
-          fillFit(c, sub, x0 + 50, y + 34, wmax - 50, 500, 22, 16, 'menu');
+          fillFit(c, said(sub), x0 + 50, y + 34, wmax - 50, 500, 22, 16, 'menu');
         });
       });
       const bw = (CW - 2 * 16) / 3, by = PH - 140, bh = 76;
@@ -520,6 +567,7 @@ export class UI {
         btn('cal-redo', { x: M, y: by, w: bw, h: bh }, 'Recapture', () => g.actions.calibRedo(), { icon: 'refresh' });
         btn('cal-save', { x: M + bw + 16, y: by, w: bw, h: bh }, 'Save', () => g.actions.calibSave(), { active: true, variant: 'primary', icon: 'check' });
       } else {
+        btn('cal-hand', { x: M, y: by, w: bw, h: bh }, s.batHand === 'left' ? 'I’m right-handed' : 'I’m left-handed', () => g.actions.hand('batHand', 'bowlArm'), { icon: 'swap' });
         btn('cal-cap', { x: M + bw + 16, y: by, w: bw, h: bh }, 'Capture now', () => g.actions.calibCapture(), { active: true, variant: 'primary', icon: 'calibrate' });
       }
       btn('cal-skip', { x: M + 2 * (bw + 16), y: by, w: bw, h: bh }, g.calibration ? 'Cancel' : 'Use default', () => g.actions.calibSkip());
@@ -535,30 +583,35 @@ export class UI {
       });
       btn('realign', { x: PW - M - 224, y: 22, w: 224, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
       btn('recenter', { x: PW - M - 224 - 12 - 180, y: 22, w: 180, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
-      // Play modes: big cards -- the practice (four) over the games (three) -- and the rows under them,
-      // all on one four-column grid (every edge shared: REVIEW13 #18); Match, the full game, two columns.
+      // Play modes: big cards -- the practice (four) over the games (four) -- and the rows under them,
+      // all on one four-column grid (every edge shared: REVIEW13 #18).
       const G = 14, colW = (CW - 3 * G) / 4, colX = (c) => M + c * (colW + G), span = (c0, n) => ({ x: colX(c0), w: n * colW + (n - 1) * G });
       const chh = 136, cy0 = 130;
-      const cardR = (i) => {
-        const top = i < 4, c0 = top ? i : [0, 1, 2][i - 4], n = !top && i === 6 ? 2 : 1;
-        return { ...span(c0, n), y: cy0 + (top ? 0 : chh + 14), h: chh };
-      };
-      const cur = playing ? g.session.kind : null;
+      const cardR = (i) => ({ ...span(i % 4, 1), y: cy0 + (i < 4 ? 0 : chh + 14), h: chh });
+      const cur = playing ? (g.session.kind === 'match' && g.match && g.match.cup ? 'cup' : g.session.kind) : null, S = g.season;
+      // (whom you meet: known before you start)
+      const foe = SIDES[S.rival(s.team, s.rival)];
       const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 26, subSize: i < 4 ? 20 : 22,     // (one title size for every tile: REVIEW14 #8)
         tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
       mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
-      mode(3, 'machine', 'Ball machine', 'Pace, line, spin', 'machine', () => this.go('machine'));
-      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
+      mode(3, 'challenge', 'Challenges', 'Win the medals', 'medal', () => this.go('challenges'));
+      mode(4, 'chase', 'Run Chase', `Chase ${chaseTarget(s.difficulty, s.overs, PITCHES[S.pitch(s.pitch)].par)} · ${s.overs} ov`, 'target', () => g.actions.play('chase'));
       mode(5, 'over', 'Bowl an Over', 'Defend a total', 'over', () => g.actions.play('over'));
-      mode(6, 'match', 'Match', `${s.overs} overs a side, 5 wickets`, 'trophy', () => g.actions.play('match'));
+      mode(6, 'match', 'Match', `${s.overs} ov · ${foe.name}`, 'stumps', () => g.actions.play('match'));
+      mode(7, 'cup', 'Crease Cup', cupLine(S), 'trophy', () => this.go('cup'));
       // Secondary.
       const sy = 450, sh = 60;
       // (How to play is lit green until you have seen it)
-      btn('howto', { ...span(0, 1), y: sy, h: sh }, 'How to play', () => this.go('howto'), { active: !s.seenHowTo, icon: 'help', size: 25 });
-      btn('settings', { ...span(1, 2), y: sy, h: sh }, `Settings · ${s.difficulty}`, () => this.go('settings'), { icon: 'gear', size: 25 });
-      btn('calib', { ...span(3, 1), y: sy, h: sh }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
+      const fw = (CW - 4 * 12) / 5, five = (i) => ({ x: M + i * (fw + 12), y: sy, w: fw, h: sh });
+      btn('howto', five(0), 'How to play', () => this.go('howto'), { active: !s.seenHowTo, size: 23 });
+      btn('teams', five(1), `Teams · ${s.team}`, () => this.go('teams'), { size: 23 });
+      // (a game going on has its charts; the machine is for the nets)
+      if (playing && hasCharts(g, false)) btn('charts', five(2), 'Charts', () => { this.chartsFrom = 'main'; this.go('charts'); }, { size: 23, icon: 'chart' });
+      else btn('machine', five(2), 'Ball machine', () => this.go('machine'), { size: 23 });
+      btn('records', five(3), 'Records', () => this.go('records'), { size: 23 });
+      btn('settings', five(4), 'Settings', () => this.go('settings'), { size: 23 });
       // Primary row: back into the game, or mixed reality.
       const py = 526, ph = 70;
       if (playing && g.session.isBowling) {
@@ -568,11 +621,26 @@ export class UI {
         btn('quit', { ...span(3, 1), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
       } else if (playing) {
         btn('resume', { ...span(0, 2), y: py, h: ph }, 'Resume', () => this.closeMenu(), { active: true, variant: 'primary', icon: 'play', size: 30 });
-        btn('quit', { ...span(2, 2), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 26 });
+        btn('calib', { ...span(2, 1), y: py, h: ph }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
+        btn('quit', { ...span(3, 1), y: py, h: ph }, 'End this game', () => g.actions.quit(), { variant: 'danger', icon: 'exit', size: 25 });
       } else {
-        btn('mr', { x: M, y: py, w: CW, h: ph }, g.mr ? 'Mixed reality: re-place the stumps' : (g.input.xr ? 'Switch to mixed reality nets' : 'Mixed reality nets (in headset)'), () => g.actions.mr(), { icon: 'mr', size: 27 });
+        // (a game left half-way, the cup's or another, is what the green button is for: the newer of the two)
+        const A = S.saved.game, B = S.saved.cupGame, slot = B && (!A || (B.when || 0) >= (A.when || 0)) ? 'cupGame' : A ? 'game' : null, sv = slot && S.saved[slot];
+        if (sv) btn('carry', { ...span(0, 2), y: py, h: ph }, `Carry on: ${describeGame(sv, true)}`, () => g.actions.resume(slot), { active: true, variant: 'primary', icon: 'play', size: 26 });
+        btn('mr', { ...span(sv ? 2 : 0, sv ? 1 : 3), y: py, h: ph }, sv ? 'Mixed reality' : g.mr ? 'Mixed reality: re-place the stumps' : (g.input.xr ? 'Switch to mixed reality nets' : 'Mixed reality nets (in headset)'), () => g.actions.mr(), { icon: 'mr', size: sv ? 25 : 27 });
+        btn('calib', { ...span(3, 1), y: py, h: ph }, 'Calibrate bat', () => g.actions.calibrate(), { icon: 'calibrate', size: 25 });
       }
-      hint(g.input.xr ? 'Point with either controller · trigger selects · click the left stick to close' : 'Click to select · Esc / M closes the menu');
+      hint(g.input.xr ? said('Point with either controller · trigger selects · click the left stick to close') : 'Click to select · Esc / M closes the menu');
+      P.set(W, '');
+    } else if (this.page === 'teams' || this.page === 'cup' || this.page === 'records') {
+      const h = { P, M, CW, PW, PH, btn, step, label, custom, header, hint };
+      if (this.page === 'teams') teamsPage(this, h); else if (this.page === 'cup') cupPage(this, h); else recordsPage(this, h);
+      P.set(W, '');
+    } else if (this.page === 'charts') {
+      chartsPage(this, { P, M, CW, PW, PH, btn, step, label, custom, area, header, hint });
+      P.set(W, '');
+    } else if (this.page === 'challenges') {
+      challengesPage(this, { P, M, CW, PW, PH, btn, step, label, custom, header, hint });
       P.set(W, '');
     } else if (this.page === 'howto') {
       const tab = this.howTab || 0;
@@ -604,22 +672,31 @@ export class UI {
         ]],
         ['Fielding', 'glove', [
           { hand: 'both', title: 'CATCH', text: 'Time slows and you are the fielder: get a hand to the ball. No button.' },
-          { hand: 'R', button: 'a', title: 'TO KEEPER', text: 'A fielder has it: A throws to the keeper.' },
+          { hand: 'R', button: 'a', title: 'TO KEEPER', text: 'Once a fielder has it, A throws to the keeper.' },
           { hand: 'R', button: 'b', title: "BOWLER'S END", text: "B throws to the bowler's end. Beat the batter home: run out." },
           { icon: 'glove', title: 'STUMPING', text: 'Bowl slow and they come down the pitch: beat the bat and the keeper stumps them.' },
           { hand: 'R', button: 'a', title: 'REVIEW', text: 'Turned-down LBW? A reviews it.' },
           { hand: 'L', button: 'click', title: 'MENU', text: 'Click the left stick: the menu (play pauses).' },
         ]],
+        ['Games', 'trophy', [
+          { icon: 'shirt', title: 'YOUR SIDE', text: 'Teams: who you play for and whom you meet. Eight sides, each good at something else.' },
+          { icon: 'trophy', title: 'CREASE CUP', text: 'Three group games, a semi-final, the final. Win it and lift the trophy.' },
+          { icon: 'play', title: 'CARRY ON', text: 'Stop whenever you like: the green button takes you back to the same ball.' },
+          { icon: 'medal', title: 'CHALLENGES', text: 'Twelve short tasks with bat, ball and hands: bronze, silver and gold, at each level.' },
+          { icon: 'ball', title: 'LONGER GAMES', text: 'Settings, Overs: 1 to 20 a side. Level at the end? A super over settles it.' },
+          { icon: 'stumps', title: 'RECORDS', text: 'Your bests and 24 milestones, kept in this browser.' },
+        ]],
       ];
       const done = () => { s.seenHowTo = true; g.saveSettings(); this.go('main'); };
       header('How to play', 'help', done);
-      const tw = (CW - 3 * 12) / 4;
-      pages.forEach((pg, i) => btn('tab' + i, { x: M + i * (tw + 12), y: 110, w: tw, h: 56 }, pg[0], () => { this.howTab = i; this.go('howto'); }, { active: i === tab, variant: 'tab', icon: pg[1], size: 25 }));
+      const tw = (CW - (pages.length - 1) * 12) / pages.length;
+      pages.forEach((pg, i) => btn('tab' + i, { x: M + i * (tw + 12), y: 110, w: tw, h: 56 }, pg[0], () => { this.howTab = i; this.go('howto'); }, { active: i === tab, variant: 'tab', icon: pg[1], size: 24 }));
       const tiles = pages[tab][2];
       custom((c) => {
         const top = 180, gap = 12, cols = 2, rows = Math.ceil(tiles.length / cols);
         const tw2 = (CW - gap) / cols, th = (PH - 46 - top - gap * (rows - 1)) / rows;
-        tiles.forEach((t, i) => drawHowTile(c, M + (i % cols) * (tw2 + gap), top + Math.floor(i / cols) * (th + gap), tw2, th, t));
+        const left = (tab < 2 ? s.batHand : s.bowlArm) === 'left';       // (batting and running, bowling and fielding: each its own hand)
+        tiles.forEach((t, i) => drawHowTile(c, M + (i % cols) * (tw2 + gap), top + Math.floor(i / cols) * (th + gap), tw2, th, t, left));
       });
       hint('Buttons are for the Touch controllers · the page beside the pitch says the desktop keys');
       P.set(W, '');
@@ -635,7 +712,7 @@ export class UI {
         btn('drill-' + k, R(i), d.name, () => g.actions.catching(k), { variant: 'card', icon: i === 0 ? 'catch' : 'ball', sub: d.sub, size: 26, subSize: 20, tag: cur === k ? 'IN PLAY' : '' });   // (the practice cards' sizes: clear of the icon on a 120 high card)
       });
       label(PW / 2, y0 + 134 + 2 * (ch - 30 + 14) + 26, `${CATCH_SET} balls a set · level: ${lv} (Settings) · hand reach ${rad} cm · two hands are safer`, { align: 'center', size: 23, color: C.text2, maxW: CW });
-      hint(g.input.xr ? 'You stand where the ball is going: no walking, just reach · Y: menu' : 'Mouse: your hand · Esc: menu');
+      hint(g.input.xr ? said('You stand where the ball is going: no walking, just reach · Y: menu') : 'Mouse: your hand · Esc: menu');
       P.set(W, '');
     } else if (this.page === 'machine') {
       const m = s.machine;
@@ -650,7 +727,7 @@ export class UI {
       step('fine', R(1, 1), 'Line fine', `${signed(m.line)} m`, () => g.actions.machine('line', -0.02), () => g.actions.machine('line', 0.02));
       step('swing', R(0, 2), 'Swing', m.swing === 0 ? 'none' : `${m.swing > 0 ? 'out' : 'in'} ${Math.abs(m.swing).toFixed(2)}`, () => g.actions.machine('swing', -0.25), () => g.actions.machine('swing', 0.25));
       step('seam', R(1, 2), 'Seam', m.seam === 0 ? 'none' : `${m.seam > 0 ? 'away' : 'back'} ${Math.abs(m.seam).toFixed(2)}`, () => g.actions.machine('seam', -0.25), () => g.actions.machine('seam', 0.25));
-      step('spin', R(0, 3), 'Spin', m.spinType === 'none' ? 'none' : `${m.spinType}-spin`, () => g.actions.machineSpin(-1), () => g.actions.machineSpin(1));
+      step('spin', R(0, 3), 'Spin', m.spinType === 'none' ? 'none' : `${spinName(m.spinType)}-spin`, () => g.actions.machineSpin(-1), () => g.actions.machineSpin(1));
       step('spinAmt', R(1, 3), 'Spin amount', `${Math.round(m.spinAmount * 100)}%`, () => g.actions.machine('spinAmount', -0.1), () => g.actions.machine('spinAmount', 0.1));
       step('rel', R(0, 4), 'Release', m.release === 'over' ? 'over wkt' : 'around', () => g.actions.machineRelease(), () => g.actions.machineRelease());
       step('var', R(1, 4), 'Variation', `${Math.round(m.variation * 100)}%`, () => g.actions.machine('variation', -0.1), () => g.actions.machine('variation', 0.1));
@@ -681,13 +758,17 @@ export class UI {
         const add = (kind, id, labelT, desc, extra) => rows.push({ kind, id, label: labelT, desc, ...extra });
         if (tab === 'gameplay') {
           add('step', 'diff', 'Difficulty', 'How good the bowlers, batters and fielders are', { value: s.difficulty, dec: () => g.actions.difficulty(-1), inc: () => g.actions.difficulty(1) });
-          add('step', 'overs', 'Overs', 'Length of a run chase or match innings', { value: String(s.overs), dec: () => g.actions.setting('overs', -1, 1, 5), inc: () => g.actions.setting('overs', 1, 1, 5) });
+          add('step', 'overs', 'Overs', `Length of a run chase or match innings: ${wicketsForOvers(s.overs)} wickets a side`, { value: String(s.overs), dec: () => stepOvers(g, -1), inc: () => stepOvers(g, 1) });
+          add('step', 'pitch', 'Pitch', PITCHES[s.pitch] ? pitchLine(s.pitch) : 'Whatever the day brings: a different one each game', { value: PITCHES[s.pitch] ? PITCHES[s.pitch].short.toLowerCase() : 'surprise me', dec: () => g.actions.cycle('pitch', PITCH_PICKS, -1), inc: () => g.actions.cycle('pitch', PITCH_PICKS, 1) });
+          add('step', 'time', 'Time of day', TIME_TELL[s.time] || TIME_TELL.surprise, { value: GAME_TIMES[s.time] ? GAME_TIMES[s.time].name : 'surprise me', dec: () => g.actions.cycle('time', TIME_PICKS, -1), inc: () => g.actions.cycle('time', TIME_PICKS, 1) });
           add('step', 'replay', 'Replays', 'A replay from the bowler’s end', { value: REPLAY_NAMES[s.replay] || s.replay, dec: () => g.actions.cycle('replay', REPLAYS, -1), inc: () => g.actions.cycle('replay', REPLAYS, 1) });
           add('step', 'cere', 'Ceremonies', 'Toss, walk-out, wicket and result scenes', { value: CEREMONY_NAMES[s.ceremonies] || 'full', dec: () => g.actions.cycle('ceremonies', CEREMONIES, -1), inc: () => g.actions.cycle('ceremonies', CEREMONIES, 1) });
+        } else if (tab === 'ball') {
           add('tog', 'trail', 'Ball trail', 'A streak behind the ball in flight', { on: s.trail, fn: () => g.actions.toggle('trail') });
           add('tog', 'boost', 'Big ball', 'The ball never looks smaller than a dot far away', { on: s.ballBoost, fn: () => g.actions.toggle('ballBoost') });
           add('tog', 'finder', 'Ball finder', 'Arrow, halo and landing ring after a hit', { on: s.ballFinder, fn: () => g.actions.toggle('ballFinder') });
         } else if (tab === 'batting') {
+          add('cyc', 'batHand', 'You bat', 'Left-handed: the bat in your left hand, the off side on your left', { value: s.batHand === 'left' ? 'left-handed' : 'right-handed', fn: () => g.actions.hand('batHand') });
           add('step', 'contact', 'Contact assist', 'Helps the bat find the ball', { value: s.contactAssist, dec: () => g.actions.cycle('contactAssist', CONTACT, -1), inc: () => g.actions.cycle('contactAssist', CONTACT, 1) });
           add('step', 'batAngle', 'Bat angle', 'Tilt of the bat in your hand', { value: `${signed(s.batAngleDeg, 0)}°`, dec: () => g.actions.setting('batAngleDeg', -2, -30, 30), inc: () => g.actions.setting('batAngleDeg', 2, -30, 30) });
           add('step', 'batReach', 'Bat reach', 'How far the bat sits out from your body', { value: `${Math.round((s.batReach || 0) * 100)} cm`, dec: () => g.actions.setting('batReach', -0.02, 0, 0.2), inc: () => g.actions.setting('batReach', 0.02, 0, 0.2) });
@@ -697,15 +778,16 @@ export class UI {
           add('step', 'guard', 'Guard', 'Where you take your stance on the crease', { value: `${guardName} ${gx >= 0 ? '+' : ''}${Math.round(gx * 100)}cm`, dec: () => g.actions.setting('guardX', -0.03, -0.2, 0.15), inc: () => g.actions.setting('guardX', 0.03, -0.2, 0.15) });
           add('tog', 'sweepDrop', 'Sweep view drop', 'Holding sweep lowers your view to a kneeling sweeper’s', { on: s.sweepDrop !== false, fn: () => g.actions.toggle('sweepDrop') });
         } else if (tab === 'bowling') {
+          add('cyc', 'bowlArm', 'You bowl', 'Left-arm: the ball in your left hand, over the wicket from the other side', { value: s.bowlArm === 'left' ? 'left-arm' : 'right-arm', fn: () => g.actions.hand('bowlArm') });
           add('step', 'pace', 'Bowl pace', 'Speed your arm action turns into', { value: `×${s.paceMultiplier.toFixed(2)}`, dec: () => g.actions.setting('paceMultiplier', -0.1, 1.0, 5), inc: () => g.actions.setting('paceMultiplier', 0.1, 1.0, 5) });
-          add('tog', 'marker', 'Aim marker', 'The ball pitches on the target (left stick moves it). Off: where you throw it', { on: s.aimMarker, fn: () => g.actions.toggle('aimMarker') });
+          add('tog', 'marker', 'Aim marker', said('The ball pitches on the target (left stick moves it). Off: where you throw it', s.bowlArm === 'left'), { on: s.aimMarker, fn: () => g.actions.toggle('aimMarker') });
           add('tog', 'runup', 'Run-up', 'Run in to bowl; off: bowl from the crease', { on: s.runUp, fn: () => g.actions.toggle('runUp') });
-          add('cyc', 'feel', 'Deliveries', 'Choose them, or let your wrist decide', { value: s.bowlByFeel ? 'by wrist action' : 'pick with A/B', fn: () => g.actions.toggle('bowlByFeel') });
+          add('cyc', 'feel', 'Deliveries', 'Choose them, or let your wrist decide', { value: s.bowlByFeel ? 'by wrist action' : said('pick with A/B', s.bowlArm === 'left'), fn: () => g.actions.toggle('bowlByFeel') });
           add('cyc', 'relcal', 'Calibrate release', 'Bowl a few balls to learn your release', { value: 'start', fn: () => g.actions.bowlCalib() });
         } else if (tab === 'view') {
           add('step', 'view', 'View', 'Where you see the game from', { value: VIEW_NAMES[s.view] || s.view, dec: () => g.actions.cycle('view', VIEWS, -1), inc: () => g.actions.cycle('view', VIEWS, 1), vw: 300 });
           add('tog', 'body', 'Own body', 'A faint body when you look down', { on: s.ownBody, fn: () => g.actions.toggle('ownBody') });
-          add('cyc', 'turn', 'Right-stick turn', 'Smooth, snap, or off (turn for real)', { value: s.turn, fn: () => g.actions.cycle('turn', TURNS, 1) });
+          add('cyc', 'turn', 'Turn with the stick', 'The bat hand’s stick turns you: smooth, snap, or off (turn for real)', { value: s.turn, fn: () => g.actions.cycle('turn', TURNS, 1) });
           add('step', 'quality', 'Graphics', 'Auto keeps the frame rate; or fix a level', { value: qualityName(g, s.quality), dec: () => g.actions.cycle('quality', QUALITY_NAMES, -1), inc: () => g.actions.cycle('quality', QUALITY_NAMES, 1), vw: 300 });
           add('step', 'sharpness', 'Sharpness', 'Standard is the headset\'s full resolution. From your next time in VR', { value: sharpName(g, s.sharpness), dec: () => g.actions.cycle('sharpness', SHARPNESS_NAMES, -1), inc: () => g.actions.cycle('sharpness', SHARPNESS_NAMES, 1), vw: 300 });
           add('tog', 'perfPanel', 'Performance panel', perfLine(g), { on: s.debugFrames, fn: () => g.actions.toggle('debugFrames') });
@@ -738,7 +820,7 @@ export class UI {
         // (the frame rate and the controllers' velocity source are on the performance panel)
         label(PW - M, PH - 24, `v${g.version}`, { align: 'right', size: 20, color: C.text3 });
         // (in the headset Esc means nothing, and with no game on there is no game to go back to: the header's Back)
-        if (g.session) hint(g.input.xr ? 'Y: back to the game' : 'Esc: back to the game');
+        if (g.session) hint(g.input.xr ? said('Y: back to the game') : 'Esc: back to the game');
       } else {
         const v = s.vision, cw = (CW - 16) / 2, rh = 47, gap = 6;     // (clear of the two lines under them)
         const R = (c, r) => ({ x: M + c * (cw + 16), y: y0 + r * (rh + gap), w: cw, h: rh });
@@ -762,51 +844,63 @@ export class UI {
         btn('vab', { x: M + bw + 12, y: by, w: bw, h: 54 }, g.vision && !g.vision.show ? 'Showing: without' : 'Showing: with', () => { g.actions.visionCompare(); this.refresh(); }, { size: 24, icon: 'swap' });
         btn('vcopy', { x: M + 2 * (bw + 12), y: by, w: bw, h: 54 }, 'Left eye = right eye', () => g.actions.visionCopyEye(), { size: 24 });
         label(PW / 2, PH - 52, `Your glasses' prescription. A help, not glasses. Blur: ${blur} · ${Math.round(g.stats.fps)} fps`, { align: 'center', size: 20, color: C.text2 });
-        hint('Look at the chart on the right. Sphere/cylinder/axis as written on your prescription.');
+        hint(said('Look at the chart on the right. Sphere/cylinder/axis as written on your prescription.'));
       }
       P.set(W, '');
     } else if (this.page === 'bowler') {
       // The tick marks who bowls: the bowler you just picked (shown for a
       // moment before the page closes), else the current one. Hover is blue.
-      const ses = g.session, cur = s.bowlerType;
+      const ses = g.session, cur = ses && ses.isBowling ? ses.bowler.key : s.bowlerType, kinds = (ses && ses.kinds) || PLAYER_BOWLER_ORDER;     // (a challenge may be for some of them only)
       const chosen = this.pendingPick ? this.pendingPick.key : cur;
       const canChange = !ses || !ses.canChangeBowler || ses.canChangeBowler();
-      header('Choose your bowler', 'ball');
-      const cw = (CW - 16) / 2, chh = 196, y0 = 116;
+      // (a match: your field too, in a row under the bowlers -- picking the bowler closes the page)
+      const field = !!(ses && ses.isBowling && ses.field && ses.setField);
+      header(field ? 'Your bowler and field' : 'Choose your bowler', 'ball');
+      // (what he bowls on)
+      if (ses && ses.innings && ses.pitch) { const [n, t] = pitchLine(ses.pitch.key, wearOf(ses)).split(': '); label(PW - M, 38, n.toUpperCase(), { align: 'right', size: 25, weight: 900, bold: true, color: C.accentHi, maxW: 310 }); label(PW - M, 70, t, { align: 'right', size: 22, color: C.text2, maxW: 310 }); }
+      const cw = (CW - 16) / 2, chh = field ? 172 : 196, y0 = field ? 110 : 116;
       PLAYER_BOWLER_ORDER.forEach((k, i) => {
-        const b = PLAYER_BOWLERS[k], r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen;
-        const ru = CONFIG.bowling.runUp[k], tw = r.w - 44;
-        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: !canChange && k !== cur });
+        const b = playerBowler(k), r = { x: M + (i % 2) * (cw + 16), y: y0 + Math.floor(i / 2) * (chh + 16), w: cw, h: chh }, here = k === chosen, off = (!canChange && k !== cur) || !kinds.includes(k);
+        const ru = CONFIG.bowling.runUp[k], tw = r.w - 44, ink = (col) => (off ? C.text3 : col);
+        btn('bw-' + k, r, '', () => this.pickBowler(k), { active: here, disabled: off });
         custom((c) => {
+          c.globalAlpha = off ? 0.4 : 1;
           c.beginPath(); c.arc(r.x + 44, r.y + 46, 24, 0, Math.PI * 2);
           c.fillStyle = here ? 'rgba(255,255,255,0.22)' : 'rgba(255,201,60,0.16)'; c.fill();
           c.fillStyle = here ? '#fff' : C.accent; c.font = font(900, 28); c.textAlign = 'center'; c.textBaseline = 'middle';
           c.fillText(String(i + 1), r.x + 44, r.y + 47);
           if (here) drawIcon(c, 'check', r.x + r.w - 40, r.y + 46, 40, '#ffffff', { weight: 3.2 });
+          c.globalAlpha = 1;
         });
-        label(r.x + 82, r.y + 46, b.label, { size: 40, bold: true, weight: 900, color: here ? '#ffffff' : C.text, maxW: tw - 120 });
-        label(r.x + 24, r.y + 98, `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : C.accentHi, maxW: tw });
+        label(r.x + 82, r.y + 46, b.label, { size: 40, bold: true, weight: 900, color: here ? '#ffffff' : ink(C.text), maxW: tw - 120 });
+        label(r.x + 24, r.y + (field ? 90 : 98), `${b.pace[0]}–${b.pace[1]} km/h · run-up ${ru.length} m`, { size: 26, weight: 700, color: here ? '#ffffff' : ink(C.accentHi), maxW: tw });
         const names = b.deliveryList.map((d) => d.label);
         const lines = names.length > 4 ? [names.slice(0, 3).join(' · '), names.slice(3).join(' · ')] : [names.slice(0, 2).join(' · '), names.slice(2).join(' · ')];
-        label(r.x + 24, r.y + 138, lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : C.text2, maxW: tw, maxH: r.h - 138 + 6 });
+        label(r.x + 24, r.y + (field ? 124 : 138), lines.filter(Boolean).join('\n'), { size: 23, color: here ? 'rgba(255,255,255,0.9)' : ink(C.text2), maxW: tw, maxH: field ? 56 : r.h - 138 + 6 });
       });
+      if (field) {
+        const fy = y0 + 2 * chh + 16 + 14, lw = 84, n = YOUR_FIELDS.length, fw = (CW - lw - 8 * (n - 1)) / n;
+        label(M, fy + 29, 'Field', { size: 27, bold: true, weight: 900, color: C.text });
+        YOUR_FIELDS.forEach((k, i) => btn('fld-' + k, { x: M + lw + i * (fw + 8), y: fy, w: fw, h: 58 }, FIELDS[k].label, () => { ses.setField(k); this.refresh(); }, { active: ses.fieldKey === k, size: 25 }));
+      }
+      const pp = field && ses.field.logic.powerplay, some = kinds.length < PLAYER_BOWLER_ORDER.length;
       const note = !canChange ? 'You can change bowler at the start of the next over'
-        : ses && ses.innings ? 'Pick for this over · your mark is behind you' : 'Pick a bowler · change any time from the menu';
-      label(PW / 2, PH - 50, note, { align: 'center', size: 27, color: canChange ? C.text2 : C.warn, maxW: PW - 60 });
+        : some ? `${ses.challenge ? ses.challenge.def.name : 'Here'}: ${kinds.map((k) => playerBowler(k).label.toLowerCase()).join(' or ')} only · pick your bowler to start the over`
+        : pp ? 'Powerplay: only two men back · pick your bowler to start the over'
+          : field ? `${FIELDS[ses.fieldKey].tip[0].toUpperCase()}${FIELDS[ses.fieldKey].tip.slice(1)} · pick your bowler to start the over`
+            : ses && ses.innings ? 'Pick for this over · your mark is behind you' : 'Pick a bowler · change any time from the menu';
+      label(PW / 2, PH - (field ? 38 : 50), note, { align: 'center', size: field ? 25 : 27, color: canChange ? (pp ? C.accentHi : C.text2) : C.warn, maxW: PW - 60 });
       P.set(W, '');
     } else if (this.page === 'result') {
       const r = g.resultInfo || { title: 'Done', lines: [] };
       const lines = r.lines.filter(Boolean);
       if (r.compact) { this.buildCompact(W, r, btn, custom); P.set(W, ''); return; }
-      // The innings just played (its scorecard), and in a match the other one.
-      const ses = g.session, inn = ses && ses.innings && ses.innings.card ? ses.innings : null;
-      let prev = null;
-      if (inn && ses.kind === 'match') {
-        if (this.prevInnings && this.prevInnings.session !== ses && inn.target != null) prev = this.prevInnings.innings;
-        if (!prev) this.prevInnings = { session: ses, innings: inn };
-      }
+      // A match that is over: its two innings (modes.js), or one of them in full (resView 1, 2); else the innings
+      // just played.
+      const ses = g.session, pair = r.innings || null, view = pair ? this.resView || 0 : 0;
+      const inn = pair ? (view ? pair[view - 1] : null) : ses && ses.innings && ses.innings.card ? ses.innings : null;
       const color = r.color || C.accent;
-      const sub = inn || prev || r.catching ? lines[0] : null;
+      const sub = !pair && (inn || r.catching || r.challenge) ? lines[0] : null;
       const cta = lines.filter((l) => /^Now /.test(l)).join(' ');
       // Result banner.
       custom((c) => {
@@ -826,39 +920,50 @@ export class UI {
         void tr;
       });
       const bodyTop = sub ? 158 : 138, btnY = PH - 98;
-      const foot = cta || r.potm ? 52 : 16;
+      // (under it: what comes next, or the player of the match, the cup, the milestones of this game)
+      const feet = cta || view || r.choices || r.challenge ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
+      const foot = cta ? 52 : feet.length ? 10 + feet.length * FOOT : 16;
       const body = { x: M + 4, y: bodyTop, w: CW - 8, h: btnY - bodyTop - foot };
-      const bodyLines = inn || prev ? [] : lines;
-      if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
-      else if (r.toss && !inn && !prev) custom((c) => drawTossBody(c, body, r, lines));
-      else custom((c) => drawResultBody(c, body, { inn, prev, lines: bodyLines }));
+      if (r.challenge) custom((c) => drawChallengeBody(c, body, r.challenge));
+      else if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
+      else if (r.toss && !inn) custom((c) => drawTossBody(c, body, r, lines));
+      else if (pair && !view) custom((c) => drawMatchCard(c, body, { pair, win: r.winner, superOver: r.superOver }));
+      else if (inn) custom((c) => drawCard(c, body, inn));
+      else custom((c) => drawResultBody(c, body, { lines }));
       if (cta) label(PW / 2, btnY - 28, cta, { align: 'center', size: 27, weight: 800, bold: true, color: C.accentHi, maxW: CW });
-      else if (r.potm) custom((c) => {
-        // Player of the match: a gold tag, the name, the figures.
-        const y = btnY - 30, t = 'PLAYER OF THE MATCH', who = `${r.potm.name}  ·  ${r.potm.text}`;
-        c.font = font(900, 22); const tw = c.measureText(t).width + 40;
-        c.font = font(800, 28); const ww = Math.min(CW - tw - 30, c.measureText(who).width);
-        const x0 = PW / 2 - (tw + 18 + ww) / 2;
-        chipTag(c, t, x0, y, tw);
-        c.fillStyle = C.accentHi; c.textAlign = 'left'; c.textBaseline = 'middle';
-        fillFit(c, who, x0 + tw + 18, y, CW - tw - 30, 800, 28, 18, 'menu');
-      });
-      const bh = 76;
+      else if (feet.length) custom((c) => drawFoot(c, feet, M, CW, btnY - 5));
+      const bh = 76, four = () => (i) => ({ x: M + i * ((CW - 42) / 4 + 14), y: btnY, w: (CW - 42) / 4, h: bh });
+      const charts = (R) => btn('charts', R, 'Charts', () => { this.chartsFrom = 'result'; this.go('charts'); }, { icon: 'chart', size: 26, disabled: !hasCharts(g, true) });
       if (r.choices) {
         const n = Math.max(2, r.choices.length + 1), bw = (CW - (n - 1) * 14) / n;
         const Rr = (i) => ({ x: M + i * (bw + 14), y: btnY, w: bw, h: bh });
         r.choices.forEach((ch, i) => btn('choice' + i, Rr(i), ch.text, ch.fn, { active: true, variant: 'primary', size: 30 }));
         btn('menu', Rr(Math.max(1, r.choices.length)), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+      } else if (r.challenge) {
+        // A challenge: again, the next one, all of them, the menu.
+        const n = r.challenge, at = four();
+        btn('again', at(0), 'Again', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
+        btn('nextch', at(1), 'Next one', () => g.actions.challenge(n.next), { icon: 'next', size: 27 });
+        btn('allch', at(2), 'Challenges', () => { this.chTab = null; g.actions.page('challenges'); }, { icon: 'medal', size: 27 });
+        btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 27 });
+      } else if (pair) {
+        // A match: again (or on to the cup), its scorecards one after the other, its charts, the menu.
+        const at = four();
+        btn('again', at(0), r.next ? r.nextText : 'Rematch', r.next || (() => g.actions.again()), { active: true, variant: 'primary', icon: r.next ? 'trophy' : 'refresh', size: 29 });
+        btn('card', at(1), view === 2 ? 'Summary' : view === 1 ? 'Other innings' : 'Scorecards', () => { this.resView = (view + 1) % 3; this.refresh(); }, { icon: 'stumps', size: 26 });
+        charts(at(2));
+        btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 26 });
       } else if (r.next) {
         const bw = (CW - 14) / 2;
         btn('next', { x: M, y: btnY, w: bw, h: bh }, r.nextText || 'Continue', r.next, { active: true, variant: 'primary', icon: 'next', size: 30 });
         btn('menu', { x: M + bw + 14, y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
       } else {
-        // The next actions: the same again, another mode, or the menu.
-        const bw = (CW - 2 * 14) / 3, nm = NEXT_MODE[g.lastMode] || 'chase';
-        btn('again', { x: M, y: btnY, w: bw, h: bh }, 'Rematch', () => g.actions.play(g.lastMode), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
-        btn('mode', { x: M + bw + 14, y: btnY, w: bw, h: bh }, MODE_NAMES[nm], () => g.actions.play(nm), { icon: nm === 'match' ? 'trophy' : nm === 'over' ? 'over' : 'target', size: 27 });
-        btn('menu', { x: M + 2 * (bw + 14), y: btnY, w: bw, h: bh }, 'Main menu', () => g.actions.quit(), { icon: 'home', size: 28 });
+        // The next actions: the same again, another mode, its charts (an innings), or the menu.
+        const drawn = !!inn && hasCharts(g, true), at = drawn ? four() : (i) => ({ x: M + i * ((CW - 28) / 3 + 14), y: btnY, w: (CW - 28) / 3, h: bh }), nm = NEXT_MODE[g.lastMode] || 'chase';
+        btn('again', at(0), 'Rematch', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: drawn ? 29 : 30 });
+        btn('mode', at(1), MODE_NAMES[nm], () => g.actions.play(nm), { icon: nm === 'match' ? 'trophy' : nm === 'over' ? 'over' : 'target', size: drawn ? 26 : 27 });
+        if (drawn) charts(at(2));
+        btn('menu', at(drawn ? 3 : 2), 'Main menu', () => g.actions.quit(), { icon: 'home', size: drawn ? 26 : 28 });
       }
       P.set(W, '');
     }
@@ -869,7 +974,7 @@ export class UI {
   buildCompact(W, r, btn, custom) {
     const g = this.game, P = this.menu, PW = P.W, PH = P.H, M = 30, CW = PW - 2 * M;
     const lines = r.lines.filter(Boolean), call = r.toss === 'call';
-    const sub = call ? lines[1] || 'Call it.' : lines[lines.length - 1] || '';
+    const sub = call ? lines[1] || 'Call it.' : r.pitch || lines[lines.length - 1] || '';        // (what the pitch is like: what you decide on)
     custom((c) => {
       surface(c, M, M, CW, 250, 26, { top: '#18263f', bottom: '#111c30', lift: false });
       c.fillStyle = r.color || C.accent; c.fillRect(M, M + 246, CW, 4);
@@ -879,7 +984,8 @@ export class UI {
       c.fillStyle = '#ffffff'; c.textAlign = 'left'; c.textBaseline = 'middle';
       fillFit(c, call ? `${SQUADS.home.name} to call` : String(r.toss).toUpperCase(), tx, M + 130, tw, 900, 62, 34, 'menu');
       c.fillStyle = C.text2;
-      fillFit(c, sub, tx, M + 198, tw, 600, 36, 22, 'menu');
+      fillFit(c, sub, tx, M + (r.air ? 184 : 198), tw, 600, r.air ? 32 : 36, 22, 'menu');
+      if (r.air) fillFit(c, r.air, tx, M + 222, tw, 600, 32, 22, 'menu');
     });
     const ch = r.choices || [], bw = (CW - 24) / Math.max(1, ch.length), by = M + 290, bh = 170;
     ch.forEach((x, i) => btn('choice' + i, { x: M + i * (bw + 24), y: by, w: bw, h: bh }, x.text, x.fn, { active: true, variant: 'primary', size: 60 }));
@@ -917,7 +1023,7 @@ export class UI {
   // Bowler page: show the tick on the pick for a moment, then take it.
   pickBowler(k) {
     const ses = this.game.session;
-    if (ses && ses.canChangeBowler && !ses.canChangeBowler() && k !== this.game.settings.bowlerType) { this.refresh(); return; }
+    if (ses && ses.canChangeBowler && !ses.canChangeBowler() && k !== ses.bowler.key) { this.refresh(); return; }
     this.pendingPick = { key: k, at: this.clock + 0.35 };
     this.refresh();
   }
@@ -936,7 +1042,7 @@ export class UI {
       this.dot.position.copy(h.point);
       this.dot.visible = true;
     } else this.dot.visible = false;
-    if (this.menu.setHover(hit) && hit) {
+    if (this.menu.setHover(hit) && hit && hit.widget.type !== 'area') {
       this.game.sfx.ui('hover');
       input.pointerController()?.pulse(CONFIG.haptics.uiTickIntensity, 8);
     }
@@ -946,14 +1052,15 @@ export class UI {
       this.laser.position.copy(this._o);
       this.laser.lookAt(this._o.clone().add(this._d));
       this.laser.scale.set(1, 1, len);
-      this.laser.visible = true;
     }
+    this.laser.visible = !!input.xr;
     const c = input.pointerController();
     if (c && c.buttons.trigger.down && hit) this.click(hit);
   }
 
   click(hit) {
     const w = hit.widget;
+    if (w.type === 'area') return;                       // (there to be pointed at)
     this.game.sfx.ui();
     this.menu.press(`${w.id}:${hit.part}`);
     this.pressUntil = this.clock + PRESS_SECS;
@@ -969,6 +1076,7 @@ export class UI {
   // The score bug (score, overs, the chase, batters, bowler, this over),
   // then this ball's result, the lines under it and the controls footer.
   setHud(patch) {
+    if ('last' in patch && !('speed' in patch)) this.hudData.speed = null;      // (the ball's speed goes with what is said about the ball)
     Object.assign(this.hudData, patch);
     const d = { ...this.hudData }, P = this.hud, st = matchState(this.game);
     P.set([{ type: 'custom', draw: (g) => drawHud(g, P.W, P.H, d, st) }], '');
@@ -1004,7 +1112,7 @@ export class UI {
         // down the pitch: the head's yaw near the line to the batter (at the origin), its pitch near level
         const tx = -eye.x, tz = -eye.z, th = Math.hypot(tx, tz) || 1, fh = Math.hypot(f.x, f.z) || 1;
         const down = (f.x * tx + f.z * tz) / (fh * th) > Math.cos(MARK_YAW * DEG) && Math.abs(f.y) < Math.sin(MARK_PITCH * DEG);
-        if (down && !this.markLooked(this.card, f, eye, g.input) && !this.markLooked(this.hud, f, eye, g.input)) target = MARK_DIM;
+        if (down && !this.markLooked(this.card, f, eye, g.input) && !this.markLooked(this.hud, f, eye, g.input) && !this.markLooked(this.fieldMap.panel, f, eye, g.input)) target = MARK_DIM;
       }
     }
     // (eased toward the target; snaps to full away from the mark)
@@ -1035,9 +1143,11 @@ export class UI {
     this.menu.update();
     // The HUD panel: between balls only (not while a delivery is on, not in a replay).
     const g = this.game, replay = !!(g.replay && g.replay.active);
-    this.hud.mesh.visible = this.hudOn && !this.quiet && !replay && !this.menuOpen;   // (not behind a menu or the result card)
+    const cut = !g.input.xr && g.viewOverride && !g.viewOverride.scene;       // (a monitor's camera gone to a catch: it stands where it was)
+    this.hud.mesh.visible = this.hudOn && !this.quiet && !replay && !this.menuOpen && !cut;   // (not behind a menu or the result card)
     this.markFade(this.game.realDt || 0.016);
     this.hud.update();
+    this.fieldMap.update(this.hud.mesh.visible, this.markAlpha, !!g.input.xr);
     // The screen: a sting ends, a replay starts or ends: one redraw each.
     if (this.boardSting && this.clock >= this.boardSting.until) { this.boardSting = null; this.drawBoard(); }
     if (this.boardOver && this.clock >= this.boardOver.until) { this.boardOver = null; this.drawBoard(); }
@@ -1061,14 +1171,6 @@ function sameRefs(a, b) {
 
 function shadow2(c, fn) { c.save(); c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 16; c.shadowOffsetY = 5; fn(); c.restore(); }
 
-// A small gold tag with dark caps (Player of the match), centred on y.
-function chipTag(c, text, x, y, w) {
-  c.save();
-  slant(c, x, y - 20, w, 40, 10); c.fillStyle = C.accent; c.fill();
-  c.restore();
-  caps(c, text, x + w / 2, y + 1, 22, '#16120a', { weight: 900, align: 'center', maxW: w - 20 });
-}
-
 // The toss card (on a monitor, or with the ceremonies off / cards only): the
 // two sides, the coin between them (its face once it has landed), the call or
 // the choice under it.
@@ -1085,8 +1187,8 @@ function drawTossBody(c, rect, r, lines) {
   c.save(); c.shadowColor = 'rgba(0,0,0,0.5)'; c.shadowBlur = 18; c.shadowOffsetY = 6;
   drawCoinIcon(c, cx, cy, 74, face);
   c.restore();
-  if (r.toss === 'heads' || r.toss === 'tails') caps(c, r.toss.toUpperCase(), cx, cy + 108, 30, C.accent, { align: 'center', weight: 900 });
   const rest = lines.slice(1);
+  if ((r.toss === 'heads' || r.toss === 'tails') && rest.length < 3) caps(c, r.toss.toUpperCase(), cx, cy + 108, 30, C.accent, { align: 'center', weight: 900 });      // (the title says it too)
   const y0 = y + h - 34 - (rest.length - 1) * 44;
   rest.forEach((ln, i) => {
     c.fillStyle = i === rest.length - 1 ? '#ffffff' : C.text2; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -1102,6 +1204,7 @@ function drawHud(g, W, H, d, st) {
   if (d.big) y = drawBigBar(g, W, y, d.big, d.bigColor || C.accent) + 8;
   // Lower lines flow down (each may wrap); the footer keeps to the bottom.
   let floor = H - 16;
+  if (d.shot) { drawShot(g, d, { x: M, y, w: tw, floor, F, name: N }); return; }      // (the shot you just played: shotCard.js)
   if (d.footer) {
     const r = fitText(g, d.footer, { maxW: tw, maxH: F + F * 1.2, size: F, min: F, weight: 500, wrap: true, lineHeight: 1.2 });
     if (!r.fits) reportOverflow(N, d.footer, r.width, tw);
@@ -1207,7 +1310,7 @@ function drawKindIcon(c, kind, cx, cy, s, col) {
 
 // How to play: one action -- the controller with its button lit (two for a
 // pair, both hands for a catch, or an icon), its name, what it does.
-function drawHowTile(c, x, y, w, h, t) {
+function drawHowTile(c, x, y, w, h, t, left) {
   surface(c, x, y, w, h, 16, { top: '#1a2944', bottom: '#122038', lift: false });
   c.fillStyle = 'rgba(255,201,60,0.55)'; c.fillRect(x + 16, y, 4, h);
   const pw = Math.min(118, h * 0.95), pcx = x + 26 + pw / 2, pcy = y + h / 2;
@@ -1215,16 +1318,16 @@ function drawHowTile(c, x, y, w, h, t) {
     c.beginPath(); c.arc(pcx, pcy, pw * 0.36, 0, Math.PI * 2); c.fillStyle = 'rgba(255,201,60,0.14)'; c.fill();
     drawIcon(c, t.icon, pcx, pcy, pw * 0.42, C.accent, { weight: 2.4 });
   } else if (t.hand === 'both') {
-    drawController(c, pcx - pw * 0.24, pcy, pw * 0.62, 'L', null);
-    drawController(c, pcx + pw * 0.24, pcy, pw * 0.62, 'R', null);
+    drawController(c, pcx - pw * 0.24, pcy, pw * 0.62, 'L', null, false);
+    drawController(c, pcx + pw * 0.24, pcy, pw * 0.62, 'R', null, false);
   } else if (t.button2) {
-    drawController(c, pcx - pw * 0.22, pcy - 4, pw * 0.66, t.hand, t.button);
-    drawController(c, pcx + pw * 0.24, pcy + 4, pw * 0.66, t.hand, t.button2);
-  } else drawController(c, pcx, pcy, pw * 0.92, t.hand, t.button || null);
+    drawController(c, pcx - pw * 0.22, pcy - 4, pw * 0.66, t.hand, t.button, left);
+    drawController(c, pcx + pw * 0.24, pcy + 4, pw * 0.66, t.hand, t.button2, left);
+  } else drawController(c, pcx, pcy, pw * 0.92, t.hand, t.button || null, left);
   const tx = x + 40 + pw, tw = w - (tx - x) - 16;
   caps(c, t.title, tx, y + h * 0.27, 26, C.accent, { weight: 900, maxW: tw });
-  const r = fitText(c, t.text, { maxW: tw, maxH: h * 0.56, size: 23, min: 16, weight: 500, wrap: true });
-  if (!r.fits) reportOverflow('menu', t.text, r.width, tw);
+  const text = said(t.text, left), r = fitText(c, text, { maxW: tw, maxH: h * 0.56, size: 23, min: 16, weight: 500, wrap: true });
+  if (!r.fits) reportOverflow('menu', text, r.width, tw);
   c.fillStyle = C.text; c.textAlign = 'left'; c.textBaseline = 'middle';
   r.lines.forEach((ln, i) => c.fillText(ln, tx, y + h * 0.54 + i * r.lh));
 }
@@ -1366,9 +1469,9 @@ function drawBowlCard(g, W, H, d, desktop) {
   if (d.runUp) items.push({ hand: 'R', button: 'grip', key: 'R', head: desktop ? 'HOLD R' : 'HOLD GRIP', text: 'run in' });
   items.push({ hand: 'R', button: 'trigger', key: 'Mouse', head: desktop ? 'MOUSE' : 'HOLD TRIGGER', text: desktop ? 'hold, sweep down, let go' : 'bowl overarm, let go' });
   items.push(d.byFeel
-    ? { hand: 'R', button: 'ab', key: 'Z / X', head: desktop ? 'Z / X' : 'A / B', text: 'seam out / in' }
-    : { hand: 'R', button: 'ab', key: 'Z / X', head: desktop ? 'Z / X' : 'A / B', text: 'delivery' });
-  items.push({ hand: 'L', button: 'stick', key: 'Arrows', head: desktop ? 'ARROWS' : 'L STICK', text: 'aim' });
+    ? { hand: 'R', button: 'ab', key: 'Z / X', head: desktop ? 'Z / X' : said('A / B'), text: 'seam out / in' }
+    : { hand: 'R', button: 'ab', key: 'Z / X', head: desktop ? 'Z / X' : said('A / B'), text: 'delivery' });
+  items.push({ hand: 'L', button: 'stick', key: 'Arrows', head: desktop ? 'ARROWS' : said('L STICK'), text: 'aim' });
   const cy = 436, ch = H - cy - 16, gap = 12, cw = (W - 48 - gap * (items.length - 1)) / items.length;
   items.forEach((it, i) => {
     const cx = 24 + i * (cw + gap), mx = cx + cw / 2;

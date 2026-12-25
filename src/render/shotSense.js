@@ -25,10 +25,11 @@
 export const FAMILIES = ['forward_defence', 'back_defence', 'straight_drive', 'cover_drive', 'lofted_drive', 'back_foot_punch', 'flick',
   'square_cut', 'late_cut', 'pull', 'hook', 'sweep', 'slog_sweep', 'reverse_sweep'];
 import { hypot2, hypot3 } from '../physics/math.js';
+import { copyOf } from './copyState.js';
 
 const IX = Object.fromEntries(FAMILIES.map((n, i) => [n, i]));
 const NF = FAMILIES.length;
-const _rows = [];   // (spare velocity-history rows, ShotSense.update)
+const HB = 13, HN = 13;     // the bat a few frames ago (ShotSense.s.hist): numbers a row, rows at most
 const GAP = 0.2;     // s: a longer gap between frames and the velocity history starts again
 
 // The blade at contact: hanging down (upright bat), square out to the off side (bat across the line); unit.
@@ -68,8 +69,14 @@ export const SENSE = {
 //   low     0 standing .. 1 right down (kneeling)        lowBat 0 .. 1 the bat down by the turf
 //   sense   +1 the usual way round (off to leg) .. -1 the other way (a reverse)
 //   sweep   { k, slog, reverse } the sweep button, if held: then the stroke is a sweep (slog / reverse as held)
+//   flat    { cut, round, flatAt } a stroke known to be a pull (cut 0) or a cut (1), or null (see update)
 export function scoreShots(f, out = new Array(NF)) {
-  const V = 1 - f.cross, C = f.cross;
+  const V = 1 - f.cross, C = f.cross, F = f.flat;
+  if (F) {
+    const high = sstep(1.2, 1.45, F.flatAt.y), late = sstep(0.15, 0.5, -F.round); out.fill(0);
+    out[IX.square_cut] = F.cut * (1 - late); out[IX.late_cut] = F.cut * late; out[IX.pull] = (1 - F.cut) * (1 - high); out[IX.hook] = (1 - F.cut) * high;
+    return out;
+  }
   const pw = f.power, fr = sstep(-0.3, 0.3, f.front);
   const off = sstep(0.12, 0.42, f.dirX), leg = sstep(0.18, 0.5, -f.dirX), mid = 1 - Math.max(off, leg);
   const up = sstep(0.25, 0.6, f.up);
@@ -118,7 +125,7 @@ export class ShotSense {
     this.s = {
       t: null, n: 0,
       // the bat a few frames ago (for velocities over >= 30 ms)
-      hist: [],                 // [t, sx, sy, sz, dx, dy, dz, gx, gy, gz, hx, hy, hz]
+      hist: new Array(HB * HN).fill(0.5), hn: 0,   // hn rows of t, sx, sy, sz, dx, dy, dz, gx, gy, gz, hx, hy, hz, the oldest first (one list: copyState.js)
       speed: 0,                 // smoothed speed of the middle of the bat
       quiet: 0, headQuiet: 0,   // s the bat / the head has been still
       guard: null,              // settled handle position relative to the head, and blade direction
@@ -134,8 +141,8 @@ export class ShotSense {
       feat: null,
     };
   }
-  save() { return structuredClone(this.s); }
-  load(s) { this.s = structuredClone(s); }
+  save() { return copyOf(this.s); }
+  load(s) { this.s = copyOf(s); }
 
   get state() { return this.s.state; }
   get engage() { return this.s.E; }
@@ -152,7 +159,9 @@ export class ShotSense {
   // was hit | null, simT: the game time now (hitT is compared with it),
   // face: the bat's face direction (its +Z) {x, y, z} | null, foot: how far he has gone forward (+) or back (-) to the ball, 0..1, where
   // that is known better than from the head (the batter made up on a monitor), lifting: true while the bat is known not to be coming down (a monitor's), live: a delivery is on its way (true / false, or
-  // null when not known: between balls a slow block is only waggling, not a stroke) }.
+  // null when not known: between balls a slow block is only waggling, not a stroke), flat: { cut, round, flatAt, toeX, toeY, toeZ }: a
+  // monitor's pull or cut, which is known to be one (cut 0..1): how far round to leg it goes (rad), where it meets the ball and which way
+  // its blade points there; else null }.
   update(t, dt, head, grip, axis, off = null, ctx = null) {
     const S = this.s;
     if (S.t != null && (t < S.t || t - S.t > 1.5)) {
@@ -163,23 +172,23 @@ export class ShotSense {
       return this.update(t, dt, head, grip, axis, off, ctx);
     }
     // (a shorter gap: no velocity is read across it)
-    if (S.t != null && t - S.t > GAP) S.hist.length = 0;
+    if (S.t != null && t - S.t > GAP) S.hn = 0;
     S.t = t; S.n++;
     const dx = -axis.x, dy = -axis.y, dz = -axis.z;                         // the blade, from the hands to the toe
     const sx = grip.x + dx * SENSE.sweet, sy = grip.y + dy * SENSE.sweet, sz = grip.z + dz * SENSE.sweet;
-    const H = S.hist;
-    // (the rows are recycled: one a frame otherwise)
-    const row = _rows.length ? _rows.pop() : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    row[0] = t; row[1] = sx; row[2] = sy; row[3] = sz; row[4] = dx; row[5] = dy; row[6] = dz;
-    row[7] = grip.x; row[8] = grip.y; row[9] = grip.z; row[10] = head.x; row[11] = head.y; row[12] = head.z;
-    H.push(row);
-    while (H.length > 2 && t - H[1][0] >= 0.03) _rows.push(H.shift());
-    if (H.length > 12) _rows.push(H.shift());
-    const p = H[0], lag = Math.max(1e-3, t - p[0]);
+    const p = S.hist, r = HB * S.hn;
+    p[r] = t; p[r + 1] = sx; p[r + 2] = sy; p[r + 3] = sz; p[r + 4] = dx; p[r + 5] = dy; p[r + 6] = dz;
+    p[r + 7] = grip.x; p[r + 8] = grip.y; p[r + 9] = grip.z; p[r + 10] = head.x; p[r + 11] = head.y; p[r + 12] = head.z;
+    let old = 0;
+    S.hn++;
+    while (S.hn - old > 2 && t - p[HB * (old + 1)] >= 0.03) old++;
+    if (S.hn - old > HN - 1) old++;
+    if (old) { S.hn -= old; for (let i = 0; i < HB * S.hn; i++) p[i] = p[i + HB * old]; }
+    const lag = Math.max(1e-3, t - p[0]);                      // (p: the oldest row is its first)
     // velocities over the lag: the middle of the bat, the hands, the head; the blade's turning (rad/s, a vector)
     // (the bat's and the hands' are taken against your head: walking down the pitch is not a swing)
     let vx = 0, vy = 0, vz = 0, wx = 0, wy = 0, wz = 0, gvx = 0, hv = 0, dDown = 0;
-    if (H.length > 1) {
+    if (S.hn > 1) {
       const hvx = (head.x - p[10]) / lag, hvz = (head.z - p[12]) / lag;
       vx = (sx - p[1]) / lag - hvx; vy = (sy - p[2]) / lag; vz = (sz - p[3]) / lag - hvz;
       const cx = p[5] * dz - p[6] * dy, cy = p[6] * dx - p[4] * dz, cz = p[4] * dy - p[5] * dx;
@@ -219,7 +228,8 @@ export class ShotSense {
     S.lift += (lift - S.lift) * Math.min(1, dt / 0.05);
 
     const sweepBtn = ctx && ctx.sweep && ctx.sweep.k > 0.05 ? ctx.sweep : null;
-    const blockOK = !(ctx && ctx.live === false), foot = ctx && ctx.foot != null ? ctx.foot : null;
+    const blockOK = !(ctx && ctx.live === false), foot = ctx && ctx.foot != null ? ctx.foot : null, F = (ctx && ctx.flat) || null;
+    const ox = F ? F.toeX : OUT[0], oy = F ? F.toeY : OUT[1], oz = F ? F.toeZ : OUT[2];     // (a bat across the line as it meets the ball)
     // which way the face looks, along the ground (+ off side): a cover drive opens it, an on drive closes it
     const fc = ctx && ctx.face, fh = fc ? hypot2(fc.x, fc.z) : 0, faceX = fh > 0.3 ? fc.x / fh : 0;
     const simT = ctx && ctx.simT != null ? ctx.simT : t;
@@ -256,12 +266,12 @@ export class ShotSense {
       // (how upright the blade is, near contact only: at the top of a backlift every bat lies flat)
       const wa = wgt * sstep(SENSE.flatFrom[0], SENSE.flatFrom[1], sw.prog);
       sw.ay = sw.ay * a + Math.abs(dy) * wa; sw.aw = sw.aw * a + wa;
-      const feat = this.features(head, sweepBtn, foot);
+      const feat = this.features(head, sweepBtn, foot, F);
       // contact: the blade pointing down (upright bat) or square out to the off side (bat across the line)
-      const cx = mix(DOWN[0], OUT[0], feat.cross), cy = mix(DOWN[1], OUT[1], feat.cross), cz = mix(DOWN[2], OUT[2], feat.cross), cl = hypot3(cx, cy, cz);
+      const cx = mix(DOWN[0], ox, feat.cross), cy = mix(DOWN[1], oy, feat.cross), cz = mix(DOWN[2], oz, feat.cross), cl = hypot3(cx, cy, cz);
       const rem = Math.acos(clamp((dx * cx + dy * cy + dz * cz) / cl, -1, 1));
       // (how far past either of them: apart, so that a bat found to be going round flat has not gone past anything by that)
-      const d0 = Math.acos(clamp((dx * DOWN[0] + dy * DOWN[1] + dz * DOWN[2]), -1, 1)), d1 = Math.acos(clamp((dx * OUT[0] + dy * OUT[1] + dz * OUT[2]), -1, 1));
+      const d0 = Math.acos(clamp((dx * DOWN[0] + dy * DOWN[1] + dz * DOWN[2]), -1, 1)), d1 = Math.acos(clamp((dx * ox + dy * oy + dz * oz), -1, 1));
       sw.min0 = Math.min(sw.min0, d0); sw.min1 = Math.min(sw.min1, d1);
       const by = mix(d0 - sw.min0, d1 - sw.min1, feat.cross);
       const prog = sw.prog = sw.th / (sw.th + rem + 1e-6);
@@ -285,7 +295,7 @@ export class ShotSense {
           sw.peak = Math.max(sw.peak, S.speed); sw.stop = Math.min(sw.stop, sstep(SENSE.stops[0], SENSE.stops[1], S.speed / sw.vC));
           sw.vx = sw.vx * a + vx * wgt; sw.vy = sw.vy * a + vy * wgt; sw.vz = sw.vz * a + vz * wgt; sw.vw = sw.vw * a + speed * wgt;
           sw.fx = sw.fx * a + faceX * wgt; sw.ww = sw.ww * a + wgt;
-          this.weigh(this.features(head, sweepBtn, foot), dt, false);
+          this.weigh(this.features(head, sweepBtn, foot, F), dt, false);
         } else { S.locked = true; this.weigh(null, dt, true); }
       } else {
         // (how hard it was is all that can still change: a bat that goes on round after the ball was no block)
@@ -298,7 +308,8 @@ export class ShotSense {
       // and blade against the head so moving around with the bat held still
       // does not collapse the pose. A stroke without a pause can go straight
       // back to guard.
-      if (!sw.finish && S.tState > 0.15 && S.quiet > 0.12) {
+      // (one that never stops has finished by then all the same)
+      if (!sw.finish && S.tState > 0.15 && (S.quiet > 0.12 || S.tState > 0.6)) {
         sw.finish = { gx, gy, gz, dx, dy, dz };
       }
       const f = sw.finish, scale = S.stand / 1.62;
@@ -350,13 +361,13 @@ export class ShotSense {
   }
 
   // The features of the swing so far and the scores they give.
-  features(head, sweepBtn, foot = null) {
+  features(head, sweepBtn, foot = null, flat = null) {
     const S = this.s, sw = S.sw, k = S.stand / 1.62, home = S.home;
     const nl = hypot3(sw.nx, sw.ny, sw.nz) || 1, vl = hypot3(sw.vx, sw.vy, sw.vz) || 1, hl = hypot2(sw.vx, sw.vz) || 1;
     const ww = sw.ww || 1;
     // the swing plane: the blade turning about the vertical is a bat across the line; near contact the bat lying flat says so too
-    const turn = Math.max(Math.abs(sw.ny) / nl, sw.ry / (sw.rw || 1)), flat = sw.aw > 1e-6 ? (1 - sw.ay / sw.aw) * sstep(0, 0.3, sw.aw / ww) : 0;
-    const cross = clamp(0.55 * sstep(0.35, 0.8, turn) + 0.45 * sstep(0.35, 0.75, flat), 0, 1);
+    const turn = Math.max(Math.abs(sw.ny) / nl, sw.ry / (sw.rw || 1)), lies = sw.aw > 1e-6 ? (1 - sw.ay / sw.aw) * sstep(0, 0.3, sw.aw / ww) : 0;
+    const cross = flat ? 1 : clamp(0.55 * sstep(0.35, 0.8, turn) + 0.45 * sstep(0.35, 0.75, lies), 0, 1);
     const fwd = home.z - head.z, down = S.stand - head.y;
     const sy = sw.sy / ww;
     const f = {
@@ -367,7 +378,7 @@ export class ShotSense {
       faceX: sw.fx / ww,
       handX: sw.hx / ww, handY: sw.hy / ww,
       low: sstep(0.25 * k, 0.42 * k, down), lowBat: sstep(0.5 * k, 0.28 * k, sy),
-      sense: sw.ny / nl, sweep: sweepBtn,
+      sense: sw.ny / nl, sweep: sweepBtn, flat,
       fwd, back: -fwd, lat: head.x - home.x, down, advance: sstep(0.55, 0.9, fwd), offOn: S.offOn, lift: S.lift, batY: sy,
     };
     f.scores = scoreShots(f, (S.feat && S.feat.scores) || new Array(NF));

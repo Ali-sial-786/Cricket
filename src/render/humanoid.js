@@ -17,9 +17,10 @@ import { buildGear } from './gear.js';
 import { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE, seenIndex, outlineOf, inTheWay } from './ownBody.js';
 export { FP_ELBOW, FP_CAP, FP_THIGH, FP_DOME, FP_DOME_FORE } from './ownBody.js';
 import { TEAMS, SKIN_TONES, HAIR, lookFor, lookTextures, ATLAS, glyphOf } from './playerLook.js';
-import { buildTrousers } from './trousers.js';
+import { buildTrousers, closeSeat } from './trousers.js';
 import { replaceHead } from './headMesh.js';
 import { rebuildCollar } from './collar.js';
+import { stitch } from './stitch.js';
 
 const PARENT = {
   hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck',
@@ -70,6 +71,7 @@ function prepareRig(meta, bin) {
     g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(new Uint8Array(bin, p.joints, p.vCount * 4)), 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
     g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin.slice(p.idx, p.idx + p.iCount * 2)), 1));
+    if (p.name === 'Performance_Polo') stitch(g);            // (its panels meet without cracks: stitch.js)
     return { name: p.name, optional: !!p.optional, geo: g };
   }));
   // Proportions (bind space, joints and skin together, before the skeleton is set up from them).
@@ -279,7 +281,7 @@ function slimBoots(lods, J, meta) {
 // at the waist (a fitted cut that still hangs over the trousers' waistband).
 function fitClothes(lods, J, meta) {
   lods.forEach((L, lod) => L.forEach((p) => {
-    if (p.name === 'Trousers') { p.geo = buildTrousers(J, meta.bones, lod); weldNormals(p.geo, 0.5, true, 1); }
+    if (p.name === 'Trousers') { p.geo = buildTrousers(J, meta.bones, lod); weldNormals(p.geo, 0.5, true, 1); closeSeat(p.geo); }
     if (p.name === 'Details_Shirt') p.geo = rebuildCollar(p.geo, L.find((q) => q.name === 'Performance_Polo').geo, lod);   // (collar.js: a flat folded collar, REVIEW16 A2)
     if (p.name === 'Athlete_Body') {
       // (the source's thigh skin left inside the shorts would poke through the fitted trousers)
@@ -540,7 +542,7 @@ function refinePart(p, lod) {
   if (p.name === 'HairCap') hairEdge(g);
   if (p.name === 'Details_Hair') for (let v = 0; v < C.count; v++) C.setX(v, 1);
   // (the build kept vertices whose normals differ by a little split, so the skin showed creases: weld them)
-  if (lod > 0) weldNormals(g, 0.3, true, 3);
+  if (lod > 0) { weldNormals(g, 0.3, true, 3); if (p.name === 'Trousers') closeSeat(g); }
   else if (p.name === 'Athlete_Body' || p.name === 'Details_Mouth') weldNormals(g, 0.5, false, 2);
   // (the shirt's painted panels split its vertices, and the simplifier left creases on the shoulders,
   // upper arms and collar: one smooth normal per place, then smoothed over its neighbours)
@@ -825,6 +827,8 @@ function sharedUniforms() {
     uGlyph: { value: ATLAS.glyph.clone() }, uMakerUV: { value: ATLAS.maker.clone() },
     uDetail: { value: 1 },        // quality.js: 0 skips the cloth's procedural folds and their bump (every figure)
   };
+  // (seen in a mirror, a left-hander's game, the badge is still over the heart and the maker's mark on the other side)
+  onMirror((on) => { const s = on ? -1 : 1, S = SHARED; S.uCrestAt.value.x = s * Math.abs(S.uCrestAt.value.x); S.uMakerAt.value.x = -s * Math.abs(S.uMakerAt.value.x); });
   return SHARED;
 }
 const KIT_GLSL_COMMON = /* glsl */`
@@ -832,10 +836,10 @@ const KIT_GLSL_COMMON = /* glsl */`
   // kit1 + seed, kit2 + lod, kit3 + team, kit4 + no head, skin + gloved, hair + hidden hand,
   // panel + shades, iris + name length, look (build, hair volume, sleeves, sweatband),
   // look2 (beard, stubble, hair cut, zinc), crest rect, sponsor rect, brim + tens, the name's
-  // 12 glyphs, units + grip, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
+  // 12 glyphs, units + grip + shade, look3 (age, nose, brow, jaw), look4 (expression). The kit's first two colours and the sleeves / sweatband go on to the
   // fragments as flat varyings (cloth and skin use them); the rest is fetched where it is used.
   #define FIG(i) texelFetch(boneTexture, ivec2((i) & 15, 14 + ((i) >> 4)), 0)
-  flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec2 vLookZW;
+  flat varying vec3 vK1; flat varying vec3 vK2; flat varying vec3 vLookZW;      // (z: how much of the sun reaches him)
   uniform vec4 uArmL; uniform vec4 uArmR; uniform vec3 uShoulderL; uniform vec3 uShoulderR;
   uniform vec4 uSkull; uniform float uTime;
   varying vec3 vBind; varying float vArmW; varying vec2 vTro;
@@ -942,7 +946,7 @@ function figureValues() {
     uShades: { value: 0 },         // 1: sunglasses (geometry near, painted far)
     uBrim: { value: new THREE.Vector3(0, 0, 0) },
     uGloved: { value: 0 },         // 1: bare hands are not drawn (they are inside gloves)
-    uGrip: { value: 0 },           // the right hand round the ball: 0 open .. 1 holding (setGrip; FIG(16).y)
+    uGrip: { value: 0 },           // the bowling hand round the ball: 0 open .. 1 holding, below 0 a left-armer's (setGrip; FIG(16).y)
     // Your own body (setGhost, FP_BODY): where the ball is (xyz, w = 1 when it counts) and the bat's
     // blade (from its shoulder to its toe), so the body steps aside from them in your view. (uniforms of its own material)
     uFpBall: { value: new THREE.Vector4() },
@@ -1077,7 +1081,7 @@ function kitMaterial(fig = null, kind = '') {
       .replace('#include <color_vertex>', `#include <color_vertex>
         float k = kit.x;
         vec4 uLook = FIG(8);
-        vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = uLook.zw;
+        vK1 = FIG(0).rgb; vK2 = FIG(1).rgb; vLookZW = vec3(uLook.zw, 1.0 - FIG(16).z);
         float uGloved = 0.0;                              // (only a skin vertex reads it)
         if (k > 4.5 && k < 5.5) uGloved = FIG(4).w;
         float trunkW = 0.0, upperW = 0.0, foreW = 0.0;
@@ -1100,7 +1104,7 @@ function kitMaterial(fig = null, kind = '') {
         #endif
         vArmW = upperW + foreW;
         // The hands (bind space, the normals turned with them): at rest the fingers a little curled from the
-        // knuckles (HAND.rest); the bowling hand round the ball (FIG(16).y: 0 open .. 1 holding; Humanoid.setGrip)
+        // knuckles (HAND.rest); the bowling hand round the ball (FIG(16).y: 0 open .. 1 holding, below 0 the left hand; Humanoid.setGrip)
         // a seam grip -- index and middle bent round it from the knuckles, the ring and little fingers curled
         // tighter at its side, the thumb in across the palm under it, the wrist cocked back (the ball drawn
         // there: Humanoid.gripBall). The left hand is the right mirrored (uGrip*: the right's frame).
@@ -1119,7 +1123,7 @@ function kitMaterial(fig = null, kind = '') {
             cup = smoothstep(${f4(CUP.far)}, ${f4(CUP.near)}, distance(hL, hR));
           }
           #endif
-          float gg = gripS > 0.0 ? FIG(16).y : 0.0, cu = max(gg, mix(${f4(HAND.rest)}, ${f4(CUP.curl)}, cup));
+          float gg = max(0.0, gripS * FIG(16).y), cu = max(gg, mix(${f4(HAND.rest)}, ${f4(CUP.curl)}, cup));
           vec3 pm = vec3(position.x * gripS, position.yz), d = pm - uGripO;
           float t = dot(d, uGripA), n0 = dot(d, uGripN), z = dot(d, gZ), s = t - ${f4(KNUCKLE)}, t2 = t, z2 = z;
           float n = n0 + cup * (1.0 - gg) * ${f4(CUP.hollow)} * min(1.0, z * z / 0.0016) * smoothstep(0.015, 0.05, t), n2 = n;
@@ -1263,7 +1267,7 @@ function kitMaterial(fig = null, kind = '') {
         // breathing: the chest and upper back rise and fall a few millimetres
         float uSeed = FIG(0).w;
         float br = sin(uTime * (1.45 + 0.4 * uSeed) + uSeed * 40.0);
-        push += 0.0022 * br * trunkW * smoothstep(1.12, 1.3, position.y) * smoothstep(1.47, 1.38, position.y) * step(k, 7.5);
+        push += 0.0022 * br * trunkW * smoothstep(1.12, 1.3, position.y) * smoothstep(1.47, 1.38, position.y) * step(k, 23.5);     // (.. and the number's own panels, slots 10..23, with the rest of the shirt)
         transformed += objectNormal * push;
         #ifndef FP_BODY       // (through your own eyes you have no head)
         // the gaze (FIG(18).w: yaw and pitch, see Humanoid.updateGaze): the eyeballs turn about their centres
@@ -1382,7 +1386,7 @@ function kitMaterial(fig = null, kind = '') {
         uniform vec4 uMakerUV; uniform vec4 uGlyph; uniform vec3 uBackL; uniform vec3 uBackR;
         uniform float uDetail;
         ${KIT_GLSL_COMMON}
-        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0;
+        float gWrap = 0.25, gSpec = 0.04, gShin = 10.0, gKind = 0.0, gSSS = 0.0, gShade = 0.0; vec3 gSpecC = vec3(1.0); float gBounce = 0.0, gFar = 0.0, gBeam = 0.0;
         vec3 gBX, gBY;                     // screen derivatives of the bind position
         // a decal: r = centre, half size (bind metres), uvr = its atlas rect; flip: mirrored (read from behind)
         vec4 decalAt(vec2 p, vec4 r, vec4 uvr, float flip) {
@@ -1409,20 +1413,22 @@ function kitMaterial(fig = null, kind = '') {
         varying vec3 vViewPosition;
         struct LambertMaterial { vec3 diffuseColor; float specularStrength; };
         void RE_Direct_Kit( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          // (the first light is the sun: a man in the stands' shade gets none of it. ShadowPool.set, setShaded)
+          vec3 beam = directLight.color; if ( gBeam < 0.5 ) beam *= vLookZW.z; gBeam += 1.0;
           float nl = dot( geometryNormal, directLight.direction );
           float w = gWrap * ( 1.0 - 0.75 * gFar );     // (far figures: a harder terminator, so an arm in front of the body reads)
           float lit = 1.0 - gShade;
-          vec3 irr = directLight.color * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
+          vec3 irr = beam * max( 0.0, ( nl + w ) / ( ( 1.0 + w ) * ( 1.0 + w ) ) );
           // skin: light scattered under the surface reddens the terminator
           // skin: light scattered under the surface: a wrapped falloff, tinted red, in the terminator's band only
-          irr += directLight.color * gSSS * vec3( 0.42, 0.13, 0.05 ) * max( 0.0, max( 0.0, ( nl + 0.5 ) / 1.5 ) - max( nl, 0.0 ) );
+          irr += beam * gSSS * vec3( 0.42, 0.13, 0.05 ) * max( 0.0, max( 0.0, ( nl + 0.5 ) / 1.5 ) - max( nl, 0.0 ) );
           reflectedLight.directDiffuse += irr * lit * BRDF_Lambert( material.diffuseColor );
           vec3 H = normalize( directLight.direction + geometryViewDir );
           float nh = max( dot( geometryNormal, H ), 0.0 );
           float sp = gSpec * pow( nh, gShin ) * ( gShin + 8.0 ) * 0.04 * smoothstep( -0.05, 0.25, nl );
           // (far figures: the sun catching their edges on its side)
-          if ( gFar > 0.0 ) { float ev = 1.0 - max( dot( geometryNormal, geometryViewDir ), 0.0 ); reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * gFar * 0.9 * ev * ev * ev * smoothstep( -0.1, 0.4, nl ) * lit; }
-          reflectedLight.directSpecular += directLight.color * sp * lit * gSpecC;
+          if ( gFar > 0.0 ) { float ev = 1.0 - max( dot( geometryNormal, geometryViewDir ), 0.0 ); reflectedLight.directDiffuse += beam * BRDF_Lambert( material.diffuseColor ) * gFar * 0.9 * ev * ev * ev * smoothstep( -0.1, 0.4, nl ) * lit; }
+          reflectedLight.directSpecular += beam * sp * lit * gSpecC;
         }
         void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
           reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor ) * ( 1.0 - 0.18 * gFar );
@@ -2097,6 +2103,7 @@ export class Humanoid {
     this._ms = new Int32Array(bones.length).fill(-1);      // (... and the version of the world matrices it was made at)
     this.root = new THREE.Group();
     this.root.add(this.mesh);
+    this.shaded = 0;                         // in the stands' shade: 0 none .. 1 (lighting.js standShade)
     this._lookV = 1; this._blockV = 0;          // (the look's version, and the one written into the bone texture)
     this.trackMatrices();
     this.baseScale = BASE_SCALE * scale;
@@ -2110,7 +2117,7 @@ export class Humanoid {
     // shape, so the per-frame code that reads and writes them stays monomorphic and boxes nothing)
     this.guardLift = 0; this.lowBone = -1; this.ghost = this.ghostDesk = this.ghostArm = false; this.fade = 1;
     this.arms = [1, 1];                           // (how far each arm is lengthened, left and right: setArms)
-    this.replayVisible = undefined; this.lodNear = undefined; this.extras = null;
+    this.replayVisible = undefined; this.lodNear = undefined; this.watched = false; this.extras = null;
     this._hullGeo = null; this._hull = null; this._low = 0.5; this._lowV = -1; this._lowB = -1; this._lowOut = 0.5;
     this._clipRig = null; this._shotLeg = null; this._lieIdx = null; this._kneeIdx = null; this._diveIdx = null; this._shinIx = null;
     u.uGloved.value = gloves ? 1 : 0;
@@ -2134,7 +2141,8 @@ export class Humanoid {
 
   // Pick the level of detail for every visible figure from the viewer's position
   // (h.lodNear: a figure the player watches closely keeps full detail further out).
-  // (Humanoid.lodNear: the quality level's near distance, render/quality.js; a figure's own lodNear wins)
+  // (Humanoid.lodNear: the quality level's near distance, render/quality.js; a figure's own lodNear wins; watched: the man
+  // you play against, in full detail all the way at every level but the two lowest)
   static updateLods(viewer, nearDist = Humanoid.lodNear) {
     Humanoid.frame = (Humanoid.frame + 1) | 0;    // (once a frame: the pose LOD's stagger)
     if (SHARED) SHARED.uTime.value = (performance.now() / 1000) % 1000;
@@ -2142,7 +2150,7 @@ export class Humanoid {
       if (!h.root.visible) continue;
       const p = h.root.position, dx = p.x - viewer.x, dz = p.z - viewer.z;
       const d = Math.sqrt(dx * dx + dz * dz);
-      h.setLod(d > (h.lodNear || nearDist) * (h.lod === 0 ? 1.15 : 1) ? 1 : 0);
+      h.setLod(d > (h.lodNear || (h.watched && nearDist >= 13 ? 45 : nearDist)) * (h.lod === 0 ? 1.15 : 1) ? 1 : 0);
     }
     Humanoid.updateGaze(viewer);
   }
@@ -2217,6 +2225,16 @@ export class Humanoid {
     this.lookChanged();
   }
 
+  // The two sides have changed (playerLook.js dressSides): every figure's kit again.
+  static refreshKits() { for (const h of Humanoid.all) h.setTeam(h.team); }
+
+  // The man he is (game/teams.js): the name and the number on his back.
+  wear(name, number) {
+    name = String(name || '').toUpperCase().slice(0, 12);
+    if (name !== this.name) this.setName(name);
+    if (number !== this.number) this.setNumber(number);
+  }
+
   // Look like another figure (skin, hair, face, build, shirt name and number): the two figures that draw the same man.
   // o: him, or the likeness kept of one.
   copyLook(o) {
@@ -2242,15 +2260,17 @@ export class Humanoid {
     this.lookChanged();
   }
   // The right hand round the ball (0 open .. 1 holding: the bowler's from his mark to the release; in
-  // steps of 1/16, so the look block is written again only while it opens or closes).
+  // steps of 1/16, so the look block is written again only while it opens or closes). Below 0: the left hand.
   setGrip(g) {
-    g = Math.round(Math.max(0, Math.min(1, g)) * 16) / 16;
+    g = Math.round(Math.max(-1, Math.min(1, g)) * 16) / 16 + 0;
     if (this.u.uGrip.value === g) return;
     this.u.uGrip.value = g;
     this.lookChanged();
   }
   // A value of the figure's look changed: its block in the bone texture is written again (Humanoid.writeLook).
   lookChanged() { this._lookV++; }
+  // How deep he stands in the stands' shade (shadows.js, as he moves).
+  setShaded(v) { this.shaded = v; this._lookV++; }
   // The material it is drawn with: everyone's, or one of its own, by kind: 'fade' (alpha hash), or your body through your
   // own eyes (FP_BODY). That is 'desk' on a monitor and one of two in the headset: 'own' cuts nothing away, so the graphics
   // chip can leave out what is behind something nearer before working it out; 'cut' has the hole you see the ball and your
@@ -2511,9 +2531,11 @@ export class Humanoid {
     c3(0, u.uKit1.value, u.uSeed.value); c3(1, u.uKit2.value, u.uLod.value); c3(2, u.uKit3.value, u.uTeamIx.value); c3(3, u.uKit4.value, 0);
     c3(4, u.uSkin.value, u.uGloved.value); c3(5, u.uHair.value, 0); c3(6, u.uPanel.value, u.uShades.value); c3(7, u.uIris.value, u.uNameLen.value);
     v4(8, u.uLook.value); v4(9, u.uLook2.value); v4(10, u.uCrestUV.value); v4(11, u.uSponsorUV.value); v4(17, u.uLook3.value); v4(18, u.uLook4.value); v4(19, u.uLook5.value); v4(20, u.uBody.value); v4(21, u.uLook6.value);
-    { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = u.uNum.value.x; }
-    for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[i];
-    M[o + 64] = u.uNum.value.y; M[o + 65] = u.uGrip.value;
+    // (in a left-hander's game the digits and the letters in the other order: each is turned in the atlas, playerLook.js)
+    const back = MIRROR.on, n = u.uNum.value, two = back && n.x >= 0, len = u.uNameLen.value;
+    { const k = o + 48, b = u.uBrim.value; M[k] = b.x; M[k + 1] = b.y; M[k + 2] = b.z; M[k + 3] = two ? n.y : n.x; }
+    for (let i = 0; i < 12; i++) M[o + 52 + i] = u.uName.value[back && i < len ? len - 1 - i : i];
+    M[o + 64] = two ? n.x : n.y; M[o + 65] = u.uGrip.value; M[o + 66] = this.shaded;
   }
 
   // Route every matrix refresh of this figure through update() (see there), and skin from
@@ -2600,6 +2622,21 @@ export class Humanoid {
     this.bones.hips.position.lerpVectors(snap.hipsP, this.bones.hips.position, w);
   }
 
+  // The pose turned into its mirror image about the figure's own middle, where it stands: left and right change over (a
+  // right-armer's delivery made a left-armer's: actors.js BowlerActor). The skeleton is the same on both sides, so each
+  // joint takes its twin's turn, reflected; the man himself -- his face, his number and name -- is as he was.
+  mirrorPose() {
+    const L = this.boneList, T = RIG.twins || (RIG.twins = RIG.bones.map((b) => RIG.index[/L$/.test(b) ? b.slice(0, -1) + 'R' : /R$/.test(b) ? b.slice(0, -1) + 'L' : b]));
+    for (let i = 0; i < L.length; i++) {
+      const j = T[i], a = L[i].quaternion;
+      if (j < i) continue;
+      const b = L[j].quaternion, x = a.x, y = a.y, z = a.z, w = a.w;
+      a.set(b.x, -b.y, -b.z, b.w);
+      if (j !== i) b.set(x, -y, -z, w);
+    }
+    this.bones.hips.position.x *= -1;
+  }
+
   // Turn neck + head toward a world point (after the body is posed).
   lookAt(target, amount = 1, maxYaw = 1.4) {
     this.update();
@@ -2616,27 +2653,34 @@ export class Humanoid {
   worldPos(name, out) { return this.bones[name].getWorldPosition(out); }
   // Where the ball is drawn in the right hand (world, into out): out along the hand where Actor.handPos has
   // it (the release solver's point) while the hand is open, in the seam grip's fingers as it closes
-  // (uGrip; the kit shader's HAND pose, the same numbers).
-  gripBall(out) {
-    this.update();
-    const G = RIG.grip, g = this.u.uGrip.value;
+  // (uGrip; the kit shader's HAND pose, the same numbers). side: 'L' for a left-armer (the same, mirrored: handSpace).
+  gripBall(out, side = 'R') {
+    const G = RIG.grip, g = Math.abs(this.u.uGrip.value);
     out.copy(G.o).addScaledVector(G.a, 0.06).lerp(gripPoint(), g);
-    return out.applyMatrix4(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    return out.applyMatrix4(this.handSpace(side));
+  }
+  // From the model as it was built (m: x to his left, y up, z ahead of him) to where that bone carries it (world, into m).
+  carried(name, m) { this.update(); return m.multiplyMatrices(this.bones[name].matrixWorld, RIG.inverses[RIG.index[name]]); }
+  // From the right hand's bind space (RIG.grip) to that hand in the world; for the left hand by way of its mirror image.
+  handSpace(side) {
+    this.update();
+    const n = side === 'L' ? 'handL' : 'handR';
+    _wl.multiplyMatrices(this.bones[n].matrixWorld, RIG.inverses[RIG.index[n]]);
+    if (side === 'L') { const e = _wl.elements; e[0] = -e[0]; e[1] = -e[1]; e[2] = -e[2]; }
+    return _wl;
   }
   // The way out of his right palm to the ball in his fingers (world, unit), into out: a ball drawn larger
   // than life (game.js's visibility boost) is moved out along it, so it sits in the fingers, not over them.
-  gripOut(out) {
-    this.update();
+  gripOut(out, side = 'R') {
     const G = RIG.grip;
     if (!RIG.gripOutB) { const d = gripPoint().clone().sub(G.o); RIG.gripOutB = d.addScaledVector(G.a, -d.dot(G.a)).normalize(); }
-    return out.copy(RIG.gripOutB).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    return out.copy(RIG.gripOutB).transformDirection(this.handSpace(side));
   }
   // ... and the ball turned so its seam (the ball mesh's XZ plane) runs along the fingers, between the
   // index and middle (its axis across the hand), into q.
-  gripSeam(q) {
-    this.update();
+  gripSeam(q, side = 'R') {
     const G = RIG.grip;
-    _v.crossVectors(G.a, G.n).transformDirection(_wl.multiplyMatrices(this.bones.handR.matrixWorld, RIG.inverses[RIG.index.handR]));
+    _v.crossVectors(G.a, G.n).transformDirection(this.handSpace(side));
     return q.setFromUnitVectors(_v2.set(0, 1, 0), _v);
   }
 
@@ -2694,6 +2738,7 @@ export class Humanoid {
 // All actor shadows (sun shadows shaped by the bones + foot contact): one
 // instanced draw, render/shadows.js.
 import { ShadowPool } from './shadows.js';
+import { MIRROR, onMirror } from '../game/hands.js';
 export { ShadowPool };
 
 // Aim a bone's -Y axis along a world direction.
@@ -2830,6 +2875,7 @@ function setBoneWorld(bone, x, y, z) {
   bone.quaternion.copy(_pq).multiply(_hq);
 }
 Humanoid.all = [];
+onMirror(() => { for (const h of Humanoid.all) h.lookChanged(); });
 Humanoid.lodNear = 13;          // m: full detail inside this (the quality level sets it; render/quality.js)
 Humanoid.eye = null;            // your eyes (world; NearCull.update keeps it: the game's eye, the replay's or a ceremony's camera)
 Humanoid.frame = 0;

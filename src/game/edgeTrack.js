@@ -211,7 +211,7 @@ export class ContactLog {
     const halfX = at && at.halfX ? at.halfX : 0.2;
     const u = at ? clamp((pos.x - at.x) / halfX, -1.2, 1.2) : 0;
     const ev = {
-      type: pos.y > EDGE.kneeRoll ? 'body' : 'pad', t, pos: { x: pos.x, y: pos.y, z: pos.z }, speed,
+      type: at && at.part ? (at.part === 'pad' || at.part === 'boot' ? 'pad' : 'body') : pos.y > EDGE.kneeRoll ? 'body' : 'pad', part: (at && at.part) || null, t, pos: { x: pos.x, y: pos.y, z: pos.z }, speed,
       u, v: pos.y, leg: u >= 0 ? 'front' : 'back',   // right-hander: the front (left) leg is on the off side
     };
     this.events.push(ev);
@@ -278,10 +278,11 @@ export function classifyBat(e, geom, R = R0(), edgeDir = null) {
 }
 
 // In words, for the board and the Hot Spot caption.
+const ON_BODY = { thigh: 'THIGH PAD', body: 'BODY', arm: 'ARM GUARD', helmet: 'HELMET' };
 export function describeContact(e) {
   if (!e) return '';
-  if (e.type === 'pad') return 'PAD';
-  if (e.type === 'body') return 'THIGH PAD';
+  if (e.type === 'pad') return e.part === 'boot' ? 'BOOT' : 'PAD';
+  if (e.type === 'body') return ON_BODY[e.part] || ON_BODY.thigh;
   if (e.type === 'ground') return 'BAT ON THE GROUND';
   switch (e.where) {
     case 'edge': return e.edge ? `${e.edge.toUpperCase()} EDGE` : 'EDGE';

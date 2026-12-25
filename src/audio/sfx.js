@@ -10,6 +10,7 @@
 import { MIX, groupGains, airCutoff, travelDelay, clipCurve, SPACE } from './mix.js';
 import { VoicePool, VoiceBudget } from './pool.js';
 import { hypot3 } from '../physics/math.js';
+import { onMirror } from '../game/hands.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -22,6 +23,7 @@ const VOWEL = { a: [730, 1090, 2440], e: [530, 1840, 2480], i: [300, 2200, 2950]
 export class Sfx {
   constructor() {
     this.ctx = null;
+    this.awake = false;              // somebody has clicked: sounds may be made (init)
     this.enabled = true;
     this.noiseBuf = null; this.pinkBuf = null;
     this.bus = null;                 // { crowd, fx, voice, ui } once started
@@ -31,7 +33,20 @@ export class Sfx {
   }
 
   init(ctx = null) {
-    if (this.ctx) { if (this.enabled && this.realtime && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
+    this.make(ctx);
+    if (!this.ctx) return;
+    const first = !this.awake;
+    this.awake = true;
+    if (this.enabled && this.realtime && (first || this.ctx.state === 'suspended')) this.ctx.resume().catch(() => {});
+  }
+
+  /**
+   * Everything the sounds go through, made while the page loads (main.js) and asleep until init(): a browser starts no
+   * sound before a click, and the click that takes you into the headset has only to wake it. (Made in that click it was
+   * a frame of 20 ms, and the 54 files decoded in one burst some more: samples.js preload.)
+   */
+  make(ctx = null) {
+    if (this.ctx) return;
     try {
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!ctx && !AC) return;
@@ -40,12 +55,13 @@ export class Sfx {
       const L = this.levels;
       // master -> limiter -> soft clip -> out: nothing reaches full scale however much piles up.
       const clip = c.createWaveShaper(); clip.curve = clipCurve(); clip.connect(c.destination);
+      this._off = onMirror((on) => this.overEars(clip, on));
       const lim = this.limiter = c.createDynamicsCompressor();
       const P = MIX.limiter;
       lim.threshold.value = P.threshold; lim.knee.value = P.knee; lim.ratio.value = P.ratio; lim.attack.value = P.attack; lim.release.value = P.release;
       lim.connect(clip);
       this.master = c.createGain(); this.master.gain.value = this.enabled ? L.master : 0; this.master.connect(lim);
-      if (!this.enabled && this.realtime) c.suspend().catch(() => {});      // (sound off: the clock waits)
+      if (this.realtime) c.suspend().catch(() => {});      // (until the click; and with the sound off: the clock waits)
       const mk = (g, to) => { const n = c.createGain(); n.gain.value = g; n.connect(to); return n; };
       this.duck = mk(1, this.master);
       this.bus = { crowd: mk(L.crowd, this.duck), fx: mk(L.fx, this.master), voice: mk(L.voice, this.master), ui: mk(L.ui, this.master) };
@@ -71,7 +87,7 @@ export class Sfx {
     }
   }
 
-  get ok() { return this.enabled && !!this.ctx && !!this.bus && this.ctx.state !== 'closed'; }
+  get ok() { return this.awake && this.enabled && !!this.ctx && !!this.bus && this.ctx.state !== 'closed'; }
   get now() { return this.ctx ? this.ctx.currentTime : 0; }
 
   setEnabled(on) {
@@ -79,7 +95,7 @@ export class Sfx {
     if (!this.master) return;
     this.master.gain.value = on ? this.levels.master : 0;
     // (off: stop the clock too, the graph costs nothing; on: pick it up again)
-    if (this.realtime) { try { if (on) this.ctx.resume().catch(() => {}); else this.ctx.suspend().catch(() => {}); } catch { /* closed */ } }
+    if (this.realtime && this.awake) { try { if (on) this.ctx.resume().catch(() => {}); else this.ctx.suspend().catch(() => {}); } catch { /* closed */ } }
   }
 
   /** The volume steppers (settings.volMaster, volCrowd, volEffects, volCommentary). */
@@ -107,6 +123,20 @@ export class Sfx {
     p.panningModel = model; p.distanceModel = 'inverse'; p.refDistance = SPACE.ref; p.rolloffFactor = rolloff; p.maxDistance = 10000;
     g.connect(lp).connect(p).connect(bus);
     return { g, lp, p };
+  }
+
+  // A left-hander's game is seen in a mirror (game/hands.js), and heard in one: what each ear would have had goes to the
+  // other, at the very end of everything.
+  overEars(last, on) {
+    const c = this.ctx;
+    if (!c || !c.createChannelSplitter) return;
+    if (on && !this.ears) {
+      const both = c.createGain(), split = c.createChannelSplitter(2), join = c.createChannelMerger(2);
+      both.channelCount = 2; both.channelCountMode = 'explicit';      // (a voice in the middle of your head stays in both)
+      both.connect(split); split.connect(join, 0, 1); split.connect(join, 1, 0); join.connect(c.destination);
+      this.ears = both;
+    }
+    last.disconnect(); last.connect(on ? this.ears : c.destination);
   }
 
   static place(p, x, y, z) {
@@ -403,6 +433,22 @@ export class Sfx {
   // The arm coming over (and your own when you bowl): air past your ear.
   whoosh(speed = 20, pos = null) {
     this.noise(0.12, { pos, freq: 700, q: 0.8, gain: Math.min(0.35, speed / 80), attack: 0.04, sweep: 2.2, prio: 0 });
+  }
+
+  // A firework (nightShow.js) going up from the roof, a thud and a hiss, or bursting: a boom that rolls round the ground, some of them
+  // crackling out. A long way off: as late as it takes to get to you, under the crowd.
+  firework(pos = null, bursts = true, crackles = false) {
+    if (!this.ok) return;
+    const a = this.at(pos, { dur: bursts ? 2.2 : 0.9, prio: 1 }), o = { out: a.out, prio: 1, when: a.delay }, t = a.delay;
+    if (!bursts) {
+      this.tone(rnd(84, 98), 0.16, { ...o, gain: 0.8, slide: 0.5 });
+      this.noise(0.7, { ...o, when: t + 0.05, freq: 900, q: 1.4, gain: 0.22, attack: 0.1, sweep: 1.9, prio: 0 });
+      return;
+    }
+    this.tone(rnd(62, 74), 0.5, { ...o, gain: 2.2, slide: 0.55 });
+    this.noise(0.7, { ...o, type: 'lowpass', freq: rnd(480, 680), q: 0.6, gain: 3, attack: 0.004, sweep: 0.3 });
+    this.noise(1.3, { ...o, when: t + 0.28, type: 'lowpass', freq: 260, q: 0.6, gain: 1.2, attack: 0.08, pink: true, prio: 0 });      // (off the far stand)
+    if (crackles) for (let i = 0; i < 9; i++) this.noise(0.02, { ...o, when: t + 0.7 + i * 0.11 + rnd(0, 0.08), type: 'highpass', freq: 2600, gain: rnd(0.7, 1.6), prio: 0 });
   }
 
   // The bowling machine: wheels humming while it is set, a thunk as it fires.

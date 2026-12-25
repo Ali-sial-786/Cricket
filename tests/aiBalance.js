@@ -21,6 +21,8 @@ import { Fielding } from '../src/game/fielding.js';
 import { planRuns } from '../src/game/running.js';
 import { FIELD_CLEAR, FAST_CLEAR } from '../src/game/playerSpace.js';
 import { chooseCatch, planFrom } from '../src/game/catching.js';
+import { FieldRead } from '../src/game/gaps.js';
+import { lineOn, lengthOn } from '../src/game/pitches.js';
 
 const DT = 1 / 72;
 const UMPIRE = { easy: 0.8, medium: 0.86, hard: 0.92 };      // (lbwFlow.js ACC)
@@ -40,6 +42,8 @@ export function mixAim(kind, rng) {
   else if (u < 0.8) { _mix.x = j(-0.08, 0.08); _mix.len = spin ? j(2.4, 3.4) : j(2.8, 4.0); _mix.cls = 'full'; }
   else if (u < 0.9) { _mix.x = j(-0.1, 0.25); _mix.len = spin ? j(6.5, 7.5) : j(8.5, 10); _mix.cls = 'short'; }
   else { _mix.x = j(-0.1, 0.05); _mix.len = j(0.6, 1.4); _mix.cls = 'yorker'; }
+  // (as this pitch wants it: pitches.js; the good one changes nothing)
+  _mix.len = lengthOn(_mix.len); if (spin) _mix.x = lineOn(_mix.x, 'off', 0.8);
   return _mix;
 }
 const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter', 'legcutter', 'slower'], spin: ['offbreak', 'offbreak', 'offbreak', 'armball', 'doosra'] };
@@ -60,8 +64,10 @@ const CHOICES = { fast: ['stock', 'stock', 'outswinger', 'inswinger', 'offcutter
 // (null: the level's catchSkill, as the in-game harness takes them; a player new to it holds fewer).
 // expect: the batter's expectation of the full one pinned before every ball (aiBatter.js sawLength: 0 -- each
 // yorker a surprise, 1 -- he knows it is coming); null: he learns it from what you bowl, as in the game.
+// set: the field you bowl to ({ key, powerplay }: fields.js); null: the standard one.
+// each: called after every ball with (plan, ball, res), ball = { dir, exit, vy, q, edge }: to look at one kind of ball.
 // c.pre: the balls he set up for the full one before it was bowled ({ out, away }: aiBatter.js premeditate).
-export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null, hold = null, expect = null } = {}) {
+export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium', n = 200, seed = 1, aggression = 0.35, auto = false, profile = null, hold = null, expect = null, set = null, each = null } = {}) {
   const rng = makeRng(seed * 9973 + 7);
   const world = new PhysicsWorld(CONFIG, seed);
   const ai = new AIBatter();
@@ -72,6 +78,10 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
   const B = CONFIG.bowling;
   const c = { bowled: 0, lbw: 0, caught: 0, stumped: 0, r0: 0, r1: 0, r2: 0, r3: 0, r4: 0, r6: 0, dot: 0, beaten: 0, left: 0, appeals: 0, plumb: 0, edges: 0, skyChances: 0, closeChances: 0, skyCaught: 0, byShot: {}, byEx: {}, byCls: {}, pre: { out: 0, away: 0, charge: 0, across: 0 } };
   const ball = { res: '', edge: false, keeper: null };
+  // (the field he sees: bowling.js gives him the men where they stand)
+  const F0 = new Fielding({ rng: makeRng(1), spinner: kind === 'spin', bowlerFields: false });
+  if (set) F0.setField(set.key, { powerplay: !!set.powerplay });
+  const men = new FieldRead(F0.fielders);
   const krng = makeRng(seed * 7919 + 3);         // (the keeper's: his shy at the stumps, kept off the batting stream)
   let t = 0;
   for (let i = 0; i < n; i++) {
@@ -95,13 +105,14 @@ export function bowlAt({ aim = 'fullMiddle', kind = 'fast', difficulty = 'medium
     ai.setProfile(difficulty, profile);
     ai.aggression = aggression;
     if (expect != null) ai.expect = expect;
-    const plan = ai.planDelivery(world.ball.clone(), t, rng, { charge: (CONFIG.ai.charge[difficulty] ?? 0.4) });
+    const plan = ai.planDelivery(world.ball.clone(), t, rng, { charge: (CONFIG.ai.charge[difficulty] ?? 0.4), men });
     // (down the pitch to it: the keeper, up to the spinner, can stump him if it beats him -- bowling.js keeperHold)
     ball.keeper = plan.adv ? new Fielding({ rng: krng, spinner: kind === 'spin', bowlerFields: false }) : null;
     if (plan.pre) c.pre[plan.pre]++;
     playBall(world, ai, plan, t, rng, difficulty, ball);
     let res = ball.res;
-    if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin', c, hold);        // he hit it: the field (from now: the hit)
+    if (res === 'r') res = field(world, rng, aggression, world.time, difficulty, kind === 'spin', c, hold, set);        // he hit it: the field (from now: the hit)
+    if (each) each(plan, ball, res);
     if (res === 'padNotOut' || res === 'lbw') { c.appeals++; if (ball.plumb) c.plumb++; }
     if (res === 'r0') c.dot++;
     if (res !== 'padNotOut') c[res]++;
@@ -191,12 +202,13 @@ function stumping(K, ai, t, difficulty) {
 const STRIKER_AT = { x: -0.4, z: -1.1 };
 
 // A ball he hit, to the field: 'caught' | 'r0'..'r6'.
-function field(world, rng, aggression, t0, difficulty, spinner, tally = null, hold = null) {
+export function field(world, rng, aggression, t0, difficulty, spinner, tally = null, hold = null, set = null) {
   const b = world.ball;
   const skill = CONFIG.ai[difficulty] || CONFIG.ai.medium;    // (the field's hands and arms by the difficulty, as fieldController.js)
   // (you bowl: the field is the ten others -- modes.js fieldForBowling, bowlerFields false)
   const L = new Fielding({ rng, catchSkill: skill.catchSkill, throwSkill: 0.85 + (skill.catchSkill - 0.55) / (0.88 - 0.55) * 0.3, spinner, bowlerFields: false });
   L.autoRuns = false;
+  if (set) L.setField(set.key, { powerplay: !!set.powerplay });
   const pred = predict(b, { maxTime: 8, h: 1 / 240 });
   L.onHit(b, t0, pred);
   // (a catch is yours when you bowl: fieldController.js planCatch puts you where it can be taken and you

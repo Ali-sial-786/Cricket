@@ -14,6 +14,8 @@
 //   KEEP_DOM=1    keep the page's hero card and help over the canvas (hidden by default; or export keepDom).
 //   ECHO=1        echo the page's console to stdout.
 //   ISOLATE=1     serve the page cross-origin isolated (COOP/COEP; or export isolate = true): a ~5 us clock.
+//   COLD=1        the page without the game's hidden run while it loads (src/game/dressRehearsal.js).
+//   STORE='{"creasevr.settings.v2":{"batHand":"left"}}'   what the browser has kept of an earlier visit (localStorage).
 //
 // A scenario is an ES module:
 //   export const width = 2064, height = 2208;        // optional viewport
@@ -80,7 +82,7 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 
 const browser = await chromium.launch({
   headless: process.env.HEADFUL !== '1',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--js-flags=--expose-gc'],
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--js-flags=--expose-gc', '--enable-precise-memory-info'],
 });
 const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
 const page = await context.newPage();
@@ -97,6 +99,11 @@ await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, (rout
   if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: 'missing ' + rel });
   route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(f), headers: { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } });
 });
+
+// STORE='{…}': what the browser has kept of an earlier visit.
+if (process.env.STORE) await page.addInitScript((kept) => { for (const k in kept) localStorage.setItem(k, typeof kept[k] === 'string' ? kept[k] : JSON.stringify(kept[k])); }, JSON.parse(process.env.STORE));
+// COLD=1: without the game's hidden run while the page loads (src/game/dressRehearsal.js): what it is worth, and that it leaves nothing.
+if (process.env.COLD === '1') await page.route('**/src/game/dressRehearsal.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const PLAYED = { monitor: { steps: 0, did: [] }, headset: { steps: 0, did: [] } }; export function* dressRehearsal() {}', headers: { 'cross-origin-resource-policy': 'cross-origin' } }));
 
 if (XR) {
   await page.addInitScript({ content: fs.readFileSync(iwerFile, 'utf8') });
@@ -160,6 +167,8 @@ await page.addInitScript(({ manual }) => {
     Math.random = () => r();
     const g = window.__game;
     if (g) { g.rng = makeRng(n >>> 0 || 1); if (g.world) g.world.rng = makeRng(((n + 6) >>> 0) || 7); }
+    // (and the game's own clocks: where a frame falls between two steps of the physics decides the frame a ball is hit in)
+    if (g && g.world && !g.session) g.simTime = g.world.time = g.clock = 1000;
     if (isManual) window.__simT = 1e7;
     return n;
   };

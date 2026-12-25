@@ -381,6 +381,13 @@ test('the between-ball chat follows the situation, and the running gags pay off'
   assert.equal(c.prediction, '', 'a prediction lapses after three balls');
 });
 
+test('a blow on the body: nothing is said about his shot (runs and wickets still are)', async () => {
+  const { c } = await fresh();
+  assert.equal(kind(c, 'ball', { runs: 0 }), 'dot'); assert.equal(kind(c, 'ball', { runs: 0, blow: true }), '');
+  assert.equal(kind(c, 'ball', { runs: 1, blow: true }), 'single'); assert.equal(kind(c, 'ball', { runs: 4, boundary: 4, blow: true }), 'four');
+  assert.equal(kind(c, 'ball', { runs: 0, wicket: 'bowled', blow: true }), 'bowled');
+});
+
 test('match event kinds map to the right lines', async () => {
   const { c } = await fresh();
   c.say('toss', { winner: 0, choice: 'bowl' });

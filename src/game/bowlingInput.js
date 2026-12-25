@@ -27,6 +27,7 @@ import { Vec3, clamp, kmhToMs, msToKmh, DEG, hypot2 } from '../physics/math.js';
 import { PITCH, bowlingPoppingZ } from '../physics/pitch.js';
 import { pitchPointFor, spinVector, solveLaunch, solveThrough } from '../physics/bowlingMachine.js';
 import { CONFIG } from '../config.js';
+import { swingOn } from './pitches.js';
 
 export function clampReleasePos(p) {
   return new Vec3(
@@ -174,10 +175,10 @@ export function mapRelease({ releasePos, handVel, handAngVel, palmDir = null, sw
     } else if (stock === 'off') {                                        // no roll, or a leg-spinner's roll
       name = 'arm ball'; kmh = Math.min(bowler.pace[1], kmh * 1.06);
       swing = 0.3;                                                       // drifts on with the arm
-      if (rollDir) note = 'An off-spinner cannot bowl a leg-break: arm ball';
+      if (rollDir) note = 'Off the fingers it does not turn that way: arm ball';
     } else if (rollDir) {                                                // leg-spinner rolling it the off-spinner's way
       spinType = 'top'; spinAmount = rolled; name = 'top-spinner';
-      note = 'A leg-spinner cannot bowl an off-break: top-spinner';
+      note = 'Out of the wrist it does not turn that way: top-spinner';
     } else {
       name = 'slider'; kmh = Math.min(bowler.pace[1], kmh * 1.05);
     }
@@ -220,6 +221,7 @@ export function mapRelease({ releasePos, handVel, handAngVel, palmDir = null, sw
     swing = seamSet * B.swingAmount;
     if (swing) name = swing > 0 ? 'outswinger' : 'inswinger';
   }
+  swing = swingOn(swing);
   // Run-up momentum, then the floor: nothing ever comes out slower than this bowler can bowl.
   const floor = paceFloorKmh(bowler, cfg);
   kmh = Math.max(floor, (Number.isFinite(kmh) ? kmh : floor) * clamp(Number.isFinite(paceScale) ? paceScale : 1, 0, 1.2));

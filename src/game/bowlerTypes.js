@@ -25,6 +25,10 @@
 // That is the "by feel" mode (Settings). Normally you PICK the delivery with
 // A / B from each bowler's `deliveryList` (first = stock ball); the wrist roll
 // then only adds a little extra spin / cut. Effects are for a right-handed batter.
+//
+// Bowled with the left arm (Settings; the game in a mirror, to a left-hander: hands.js) every ball does to the batter just
+// what it does here; only the two spinners go by other names, off-spin and leg-spin being a right-armer's.
+import { MIRROR } from './hands.js';
 
 export const PLAYER_BOWLERS = {
   fast: {
@@ -72,9 +76,25 @@ export const PLAYER_BOWLERS = {
   },
 };
 
+const leftArm = (b, label, names, says) => ({
+  ...b, label, deliveries: b.deliveryList.map((d) => (names[d.key] || d.label).toLowerCase()).join(' · '),
+  deliveryList: b.deliveryList.map((d) => ({ ...d, label: names[d.key] || d.label, effect: says[d.key] || d.effect })),
+});
+const LEFT_ARM = {
+  offspin: leftArm(PLAYER_BOWLERS.offspin, 'Finger spin', { offbreak: 'Stock ball' }, { doosra: 'The same action, turns AWAY from the bat' }),
+  legspin: leftArm(PLAYER_BOWLERS.legspin, 'Wrist spin', { legbreak: 'Stock ball' }, { googly: "The same action, turns IN: the wrong 'un" }),
+};
+// What it was, on the board: the names mapRelease (bowlingInput.js) gives the two stock balls.
+const LEFT_ARM_BALL = { 'off-break': 'stock ball', 'leg-break': 'stock ball' };
+export const ballName = (name) => (MIRROR.on && LEFT_ARM_BALL[name]) || name;
+// ... and what the commentator calls it (commentary.js: his lines go by how it moves and who bowls it).
+const CALLED = { 'off-break': 'off_spin', 'leg-break': 'leg_spin', outswinger: 'outswing', inswinger: 'inswing', 'seam-up': 'fast', 'arm ball': 'arm_ball', 'slower ball': 'slower' };
+const LEFT_ARM_CALLED = { 'off-break': 'left_in', 'leg-break': 'left_spin' };
+export const ballCalled = (name) => (MIRROR.on && LEFT_ARM_CALLED[name]) || CALLED[name] || name;
+
 export const PLAYER_BOWLER_ORDER = ['fast', 'medium', 'offspin', 'legspin'];
 
-export function playerBowler(key) { return PLAYER_BOWLERS[key] || PLAYER_BOWLERS.fast; }
+export function playerBowler(key, left = MIRROR.on) { return (left && LEFT_ARM[key]) || PLAYER_BOWLERS[key] || PLAYER_BOWLERS.fast; }
 // The pace the auto run-up bowls at (bowling.js autoBowl; your own arm decides it otherwise): the
 // machine's pace when it is one this bowler bowls at, else his stock pace (stockKmh: the middle of
 // a real one's range -- a finger spinner about 84 km/h, not the 130 the machine is set to for pace).

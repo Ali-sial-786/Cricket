@@ -34,7 +34,8 @@ import { ShotSense, FAMILIES, bodyPhase, leadElbow, SENSE } from './shotSense.js
 import { Footwork } from './footwork.js';
 import { liftPole, steadyKnees, kneeWay, PAD_KNEE } from './legs.js';
 import { strokeRow, phaseTime, ownFeet, trunkQuat, elbowWays, TILT, ROW } from './strokes.js';
-import { sstep, clamp, mix, nm, SIDES, hyp, angDiff } from './anim.js';
+import { sstep, clamp, mix, nm, SIDES, hyp, angDiff, fromList, toList } from './anim.js';
+import { copyInto, copyOf } from './copyState.js';
 import { PITCH } from '../physics/pitch.js';
 import { strideTo } from '../game/stride.js';
 import { CONFIG } from '../config.js';
@@ -59,10 +60,11 @@ const KNEE_MIN = 0.12;             // knee joint above the turf at least (the pa
 // On a monitor no head is tracked: one is made, where a batter's is for his bat (m): [across, below standing, along the pitch] on
 // guard, and at the ball: gone out to a full one, back to a short one (stride.js; good: a stroke with no ball about), with room for his arms between his chest and the
 // hands the mouse has out in front of him; going across with them (follow, as far as that), and a little along the pitch.
-// on: a drive's bat that swings on up after the ball (its phase, from .. to) takes his chest and arms round with it, as one hit
+// loft: he stays back this much to hit over the top. pull, cut: to a short ball, across from where it is met (as far as room lets him), up for one a metre high, along the pitch from there, up per m higher; and round it with a stroke that goes squarer. on: a drive's bat that swings on up after the ball (its phase, from .. to) takes his chest and arms round with it, as one hit
 // over the top does. (its eyes are over the head joint)
 export const DESK = { guard: [-0.1, -0.08, -0.93], full: [-0.1, -0.07, -1.19], good: [-0.1, -0.05, -1.04], short: [-0.1, -0.01, -0.9], follow: 0.85, wide: [-0.25, 0.35], along: 0.15, on: [1.6, 2.4],
-  sweep: [-0.34, -0.12, -1.37], reverse: 0.36, followSweep: 0.1, down: 0.07, tau: 0.1 };
+  sweep: [-0.34, -0.12, -1.37], reverse: 0.36, followSweep: 0.1, down: 0.07, loft: 0.28, tau: 0.1,
+  pull: [-0.59, -0.015, 0.955, 0.2], cut: [-0.74, 0.07, -0.36, 0.26], room: [-0.75, 0.15] };
 const DRIVES = ['straight_drive', 'cover_drive', 'flick'];
 const SNAP_EVERY = 12;             // frames between saved solver states in the log
 const LOG_SECONDS = 24, LOG_MAX = 3200;   // the log covers what the replay tape does (24 s of game time; 120 Hz frames)
@@ -90,48 +92,8 @@ const _P = new THREE.Vector3(), _yp = new THREE.Vector3(), _hf = new THREE.Vecto
 const _sg = new THREE.Vector3(), _so = new THREE.Vector3(), _hd = new THREE.Vector3(), _qt = new THREE.Quaternion();
 const _eul = new THREE.Euler(), _dh = new THREE.Vector3(), _dg = new THREE.Vector3(), _do = new THREE.Vector3();
 const v3 = () => new THREE.Vector3(), q4 = () => new THREE.Quaternion();
+const listOf = (v) => toList(v, [0.5, 0.5, 0.5]);
 
-// Plain data (objects, arrays, numbers, strings, booleans, null) copied into dst, reusing dst's objects and
-// arrays where they are there to reuse: what structuredClone(src) gives, without making new ones each time.
-const own = Object.prototype.hasOwnProperty;
-const isObj = (v) => v !== null && typeof v === 'object';
-// (what a copy held where src now has nothing - a null, a shorter array - kept for when src has one
-// there again, so that it is filled in place, not made anew: dst -> { key: object } / [object])
-const SPARE = new WeakMap();
-function spare(o, k, v) { let sp = SPARE.get(o); if (!sp) SPARE.set(o, (sp = Array.isArray(o) ? [] : {})); sp[k] = v; }
-function unspare(o, k) { const sp = SPARE.get(o), v = sp ? sp[k] : undefined; if (!v) return null; sp[k] = null; return v; }
-function copyInto(dst, src) {
-  if (!isObj(src)) return src;
-  if (Array.isArray(src)) {
-    // (a new one is src.slice(), so that its numbers are held unboxed as src's are; its own objects and arrays made anew)
-    if (!Array.isArray(dst)) { const n = src.slice(); for (let i = 0; i < n.length; i++) if (isObj(n[i])) n[i] = copyInto(null, n[i]); return n; }
-    for (let i = src.length; i < dst.length; i++) if (isObj(dst[i])) spare(dst, i, dst[i]);
-    if (dst.length !== src.length) dst.length = src.length;
-    for (let i = 0; i < src.length; i++) {
-      const sv = src[i], dv = dst[i];
-      if (isObj(sv)) dst[i] = copyInto(isObj(dv) ? dv : unspare(dst, i), sv);
-      else { if (isObj(dv)) spare(dst, i, dv); dst[i] = sv; }
-    }
-    return dst;
-  }
-  const o = isObj(dst) && !Array.isArray(dst) ? dst : null;
-  if (!o) {
-    // (a new one is a copy of src's own shape, {...src}, so its numbers are held as src's are: a {} filled
-    // key by key goes over to a dictionary past a dozen keys, and every number put in it later is a new
-    // object kept as long as the copy is; its own objects and arrays made anew)
-    const n = { ...src };
-    for (const k in n) { const v = n[k]; if (isObj(v)) n[k] = copyInto(null, v); }
-    return n;
-  }
-  for (const k in o) if (!own.call(src, k)) { if (isObj(o[k])) spare(o, k, o[k]); delete o[k]; }
-  for (const k in src) {
-    if (!own.call(src, k)) continue;
-    const sv = src[k], dv = o[k];
-    if (isObj(sv)) o[k] = copyInto(isObj(dv) ? dv : unspare(o, k), sv);
-    else { if (isObj(dv)) spare(o, k, dv); o[k] = sv; }
-  }
-  return o;
-}
 // The log's entries and saved solver states: made once and filled in place, taken in turn. An entry
 // is filled again only LOG_MAX + 1 frames after it was last, when the log no longer holds it (the
 // log keeps the last LOG_MAX at most); a state only after as many saved states as the log can hold
@@ -141,7 +103,7 @@ const XYZ = () => ({ x: 0.5, y: 0.5, z: 0.5 }), XYZW = () => ({ x: 0.5, y: 0.5, 
 const logEntry = () => ({
   t: 0.5, dt: 0.5, mt: 0.5, mdt: 0.5, drop: 0.5, bp: XYZ(), bq: XYZW(), head: null, off: null, ball: null, extra: null, sc: 0.5, turn: 0.5, state: null,
   _head: { p: XYZ(), q: XYZW() }, _off: XYZ(), _ball: XYZ(),
-  _extra: { sweep: null, hit: null, crease: null, live: null, lifting: false, step: 0.5, near: 0.5, at: 0.5, aim: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
+  _extra: { sweep: null, hit: null, crease: null, live: null, lifting: false, loft: 0.5, rise: 0.5, flat: 0.5, cut: 0.5, round: 0.5, flatAt: { x: 0.5, y: 0.5, z: 0.5 }, toeX: 0.5, toeY: 0.5, toeZ: 0.5, step: 0.5, near: 0.5, at: 0.5, aim: 0.5, down: 0.5, side: 0.5, mx: 0.5, mz: 0.5, vx: 0.5, vz: 0.5, left: 0.5 }, _sweep: null, _hit: { t: 0.5 }, _crease: null,
 });
 const LOG_POOL = LOG_MAX + 1, STATE_POOL = Math.ceil(LOG_MAX / SNAP_EVERY) + 4;
 const xyz = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; return o; };
@@ -186,9 +148,9 @@ export class PlayerBodyView {
   saveState() {
     const A = this.actor, eb = A._eb, G = A._arms;
     return {
-      sense: this.sense.save(), feet: this.feet.save(), st: structuredClone(this.st),
+      sense: this.sense.save(), feet: this.feet.save(), st: copyOf(this.st),
       tw: A._tw ? { ...A._tw } : null, roll: A._roll ? { ...A._roll } : null,
-      eb: eb ? { L: eb.L.toArray(), R: eb.R.toArray(), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? eb.pbL.toArray() : null, pbR: eb.pbR ? eb.pbR.toArray() : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
+      eb: eb ? { L: listOf(eb.L), R: listOf(eb.R), okL: eb.okL, okR: eb.okR, pbL: eb.pbL ? listOf(eb.pbL) : null, pbR: eb.pbR ? listOf(eb.pbR) : null, pokL: eb.pokL, pokR: eb.pokR, pf: eb.pf ?? null } : null,
       arms: G ? { L: G.L.save(), R: G.R.save() } : null,
     };
   }
@@ -203,8 +165,8 @@ export class PlayerBodyView {
     if (eb) {
       const E = d._eb || (d._eb = { L: [0.5, 0.5, 0.5], R: [0.5, 0.5, 0.5], okL: false, okR: false, pbL: null, pbR: null, pokL: false, pokR: false, pf: null });
       const P = d._pb || (d._pb = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]);
-      eb.L.toArray(E.L); eb.R.toArray(E.R); E.okL = eb.okL; E.okR = eb.okR;
-      E.pbL = eb.pbL ? eb.pbL.toArray(P[0]) : null; E.pbR = eb.pbR ? eb.pbR.toArray(P[1]) : null;
+      toList(eb.L, E.L); toList(eb.R, E.R); E.okL = eb.okL; E.okR = eb.okR;
+      E.pbL = eb.pbL ? toList(eb.pbL, P[0]) : null; E.pbR = eb.pbR ? toList(eb.pbR, P[1]) : null;
       E.pokL = eb.pokL; E.pokR = eb.pokR; E.pf = eb.pf ?? null;
       d.eb = E;
     } else d.eb = null;
@@ -214,10 +176,10 @@ export class PlayerBodyView {
   }
   loadState(s) {
     const A = this.actor;
-    this.sense.load(s.sense); this.feet.load(s.feet); this.st = structuredClone(s.st);
+    this.sense.load(s.sense); this.feet.load(s.feet); this.st = copyOf(s.st);
     A._tw = s.tw ? { ...s.tw } : null;
     A._roll = s.roll ? { ...s.roll } : null;
-    const v = (a) => (a ? new THREE.Vector3().fromArray(a) : undefined);
+    const v = (a) => (a ? fromList(new THREE.Vector3(), a) : undefined);
     A._eb = s.eb ? { L: v(s.eb.L), R: v(s.eb.R), okL: s.eb.okL, okR: s.eb.okR, pbL: v(s.eb.pbL), pbR: v(s.eb.pbR), pokL: s.eb.pokL, pokR: s.eb.pokR, pf: s.eb.pf ?? null } : null;
     if (A._arms) { A._arms.L.load(s.arms && s.arms.L); A._arms.R.load(s.arms && s.arms.R); }
   }
@@ -270,7 +232,9 @@ export class PlayerBodyView {
       if (head) x.step = x.near = x.at = 0; else strideTo(extra.ball, t, x);
       const m = extra.moved, go = extra.going;
       x.mx = m ? m.x : 0; x.mz = m ? m.z : 0; x.vx = go ? go.x : 0; x.vz = go ? go.z : 0; x.left = extra.ahead || 0;
-      x.aim = extra.aim ?? batPos.x - x.mx + 0.01; x.lifting = !!extra.lifting;
+      x.aim = extra.aim ?? batPos.x - x.mx + 0.01; x.lifting = !!extra.lifting; x.loft = extra.loft || 0;
+      const W = extra.away; x.down = W ? W.k * W.down : 0; x.side = W ? W.k * W.side : 0;      // (out of a short ball's way)
+      const F = extra.flat; x.flat = F ? sstep(0, 1, F.hold) : 0; x.cut = F ? F.cut : 0; x.round = F ? F.turn : 0; if (F) xyz(x.flatAt, F.at); x.toeX = F ? F.toe.x : 0; x.toeY = F ? F.toe.y : 0; x.toeZ = F ? F.toe.z : 0;      // (a pull or a cut at it, where it is met, which way the bat points there)
       e.extra = x;
     } else e.extra = null;
     e.sc = h.root.scale.x; e.turn = turn || 0;
@@ -366,13 +330,18 @@ export class PlayerBodyView {
       step = (e.extra && e.extra.step) || 0;
       due = (e.extra && e.extra.near) || 0;
       const near = Math.max(due, was ? was.engage : 0), x0 = bp.x - mx, z0 = bp.z - mz;
-      const tx = mix(deskAt(0, step, near) + DESK.follow * clamp(e.extra ? e.extra.aim : x0 + 0.01, DESK.wide[0], DESK.wide[1]), DESK.sweep[0] + (S && S.reverse ? DESK.reverse : 0) + DESK.followSweep * clamp(x0, -0.2, 0.45), sw);
-      const tz = mix(deskAt(2, step, near), DESK.sweep[2] + DESK.along * (z0 + 1.25), sw);
+      let tx = mix(deskAt(0, step, near) + DESK.follow * clamp(e.extra ? e.extra.aim : x0 + 0.01, DESK.wide[0], DESK.wide[1]), DESK.sweep[0] + (S && S.reverse ? DESK.reverse : 0) + DESK.followSweep * clamp(x0, -0.2, 0.45), sw);
+      let tz = mix(deskAt(2, step, near) + DESK.loft * due * ((e.extra && e.extra.loft) || 0), DESK.sweep[2] + DESK.along * (z0 + 1.25), sw);
       // (lower as his feet go apart)
-      const f = this.feet.s, ty = mix(deskAt(1, step, near), DESK.sweep[1], sw) - (f.init ? DESK.down * sstep(0.45, 0.8, hyp(f.L.x - f.R.x, f.L.z - f.R.z)) : 0);
+      const f = this.feet.s; let ty = mix(deskAt(1, step, near), DESK.sweep[1], sw) - (f.init ? DESK.down * sstep(0.45, 0.8, hyp(f.L.x - f.R.x, f.L.z - f.R.z)) : 0);
+      const X = e.extra && e.extra.flat ? e.extra : null;
+      if (X && X.flat > 0) {
+        const at = (i) => mix(DESK.pull[i], DESK.cut[i], X.cut), s = Math.sin(X.round), c = Math.cos(X.round), ax = c * at(0) + s * at(2), az = c * at(2) - s * at(0);
+        tx = mix(tx, clamp(X.flatAt.x + ax, DESK.room[0], DESK.room[1]), X.flat); ty = mix(ty, at(1) + at(3) * (X.flatAt.y - 1), X.flat); tz = mix(tz, X.flatAt.z + az, X.flat);
+      }
       const D = st.desk || (st.desk = { x: tx, y: ty, z: tz, sw: 0 }), k = Math.min(1, dt / DESK.tau);
       D.x += (tx - D.x) * k; D.y += (ty - D.y) * k; D.z += (tz - D.z) * k;
-      hp = this._hp || (this._hp = { x: 0.5, y: 0.5, z: 0.5 }); hp.x = D.x + mx; hp.y = standJ + EYES + D.y; hp.z = D.z + mz;
+      hp = this._hp || (this._hp = { x: 0.5, y: 0.5, z: 0.5 }); hp.x = D.x + mx + ((e.extra && e.extra.side) || 0); hp.y = standJ + EYES + D.y - ((e.extra && e.extra.down) || 0); hp.z = D.z + mz;
       // (going down into a sweep: where he is going, all the way)
       if (sw > 0 && sw >= D.sw) { to = this._to || (this._to = { x: 0, z: 0 }); to.x = tx + mx; to.z = DESK.sweep[2] + mz; }
       D.sw = sw;
@@ -395,10 +364,10 @@ export class PlayerBodyView {
       shp = _dh.set(hp.x, hp.y + dr, hp.z); ssg = _dg.set(sg.x, sg.y + dr, sg.z);
       if (so) sso = _do.set(so.x, so.y + dr, so.z);
     }
-    const o = dt > 5e-4 || !st.out ? this.sense.update(mt, dt, shp, ssg, _ax, sso, { sweep: ex ? ex.sweep : null, hitT: ex && ex.hit ? ex.hit.t : null, simT: e.t, live: ex ? ex.live ?? null : null, foot: e.head ? null : step, face: _fc, lifting: !!ex && ex.lifting }) : st.out;
+    const o = dt > 5e-4 || !st.out ? this.sense.update(mt, dt, shp, ssg, _ax, sso, { sweep: ex ? ex.sweep : null, hitT: ex && ex.hit ? ex.hit.t : null, simT: e.t, live: ex ? ex.live ?? null : null, foot: e.head ? null : step, face: _fc, lifting: !!ex && ex.lifting, flat: ex && ex.flat > 0.5 ? ex : null }) : st.out;
     st.out = { state: o.state, phase: o.phase, engage: o.engage, leader: o.leader, weights: o.weights, quiet: o.quiet, offOn: o.offOn };
     // (the batter made up on a monitor is in his stroke before the bat has said which: a drive, or back for a short one)
-    const E = Math.max(o.engage, due), weights = due > o.engage ? this.deskWeights(o.weights, o.engage / due, step, ex.sweep) : o.weights;
+    const E = Math.max(o.engage, due), weights = due > o.engage ? this.deskWeights(o.weights, o.engage / due, step, ex.sweep, ex) : o.weights;
     // (your head joint: behind your eyes as well as under them, whichever way you look; nodding or looking round does not move it)
     const Hj = _Hj.set(0, -EYES, hq ? FACE : 0); if (hq) Hj.applyQuaternion(_q.set(hq.x, hq.y, hq.z, hq.w));
     Hj.x += hp.x; Hj.y = Math.min(Hj.y + hp.y, standJ - SOFT); Hj.z += hp.z;
@@ -460,7 +429,7 @@ export class PlayerBodyView {
     const FI = this._fi || (this._fi = { pinAt: { z: 0, k: 0 } }), pinned = cr && cr.z != null && cr.pin > 0;     // (the footwork's inputs and answer: the same objects every frame)
     // (on a monitor the stride he took for the ball is his whole stroke's, whichever that turns out to be)
     const strode = due > 0 && !(ex.sweep && ex.sweep.k > 0);
-    FI.hx = Hj.x; FI.hz = Hj.z; FI.crouch = crouch; FI.quiet = o.quiet; FI.engage = strode ? Math.abs(step) : Math.max(Eb, Math.abs(step)); FI.pat = strode ? this.deskFeet(step, sc) : pat; FI.turn = list.length ? st.turn * Eb : 0; FI.heading = th;
+    FI.hx = Hj.x; FI.hz = Hj.z; FI.crouch = crouch; FI.quiet = o.quiet; FI.engage = strode ? Math.abs(step) : Math.max(Eb, Math.abs(step)); FI.pat = strode ? this.deskFeet(step, sc, ex) : pat; FI.turn = list.length ? st.turn * Eb : 0; FI.heading = th;
     FI.kneel = st.kneelK; FI.carried = carried; FI.vx = vx; FI.vz = vz; FI.left = (ex && ex.left) || 0; FI.low = (ex && ex.sweep && ex.sweep.k) || 0; FI.to = to; FI.maxStride = maxStride; FI.pin = pinned ? FI.pinAt : null; FI.stumpsZ = PITCH.battingStumpsZ;
     if (pinned) { FI.pinAt.z = cr.z; FI.pinAt.k = cr.pin; }
     const F = this.feet.update(dt, FI, this._fo || (this._fo = Footwork.outObject()));
@@ -567,7 +536,7 @@ export class PlayerBodyView {
     const o = this._ways || (this._ways = { L: 0, R: 0, kL: 0, kR: 0 }), W = this._way1 || (this._way1 = { L: 0, R: 0 });
     let lc = 0, ls = 0, rc = 0, rs = 0;
     for (let i = on ? -1 : 0; i < list.length; i++) {
-      const c = i < 0 ? on : list[i], w = elbowWays(c.name, c.u, W), k = c.w * engage * (on && i >= 0 ? 1 - on.w : 1); if (!w) continue;
+      const c = i < 0 ? on : list[i], w = elbowWays(c.name, c.u, W, true), k = c.w * engage * (on && i >= 0 ? 1 - on.w : 1); if (!w) continue;
       lc += Math.cos(w.L) * k; ls += Math.sin(w.L) * k; rc += Math.cos(w.R) * k; rs += Math.sin(w.R) * k;
     }
     o.L = Math.atan2(ls, lc); o.R = Math.atan2(rs, rc); o.kL = hyp(lc, ls); o.kR = hyp(rc, rs);
@@ -575,16 +544,18 @@ export class PlayerBodyView {
   }
 
   // On a monitor: the strokes the bat is seen to play as far as it has shown (k 0..1), the rest what he goes to that ball with.
-  deskWeights(w, k, step, sweep) {
-    const o = this._deskW || (this._deskW = new Array(FAMILIES.length).fill(0)), s = sweep ? sweep.k : 0, f = (1 - s) * (1 + step) / 2, S = s && (sweep.reverse ? 'reverse_sweep' : sweep.slog ? 'slog_sweep' : 'sweep');
-    for (let i = 0; i < o.length; i++) { const n = FAMILIES[i]; o[i] = w[i] * k + (1 - k) * (n === 'straight_drive' ? f : n === 'back_defence' ? 1 - s - f : n === S ? s : 0); }
+  deskWeights(w, k, step, sweep, X) {
+    const o = this._deskW || (this._deskW = new Array(FAMILIES.length).fill(0)), s = sweep ? sweep.k : 0, a = (1 - s) * (X.flat || 0), f = (1 - s - a) * (1 + step) / 2, S = s && (sweep.reverse ? 'reverse_sweep' : sweep.slog ? 'slog_sweep' : 'sweep');
+    for (let i = 0; i < o.length; i++) { const n = FAMILIES[i]; o[i] = w[i] * k + (1 - k) * (n === 'straight_drive' ? f : n === 'back_defence' ? 1 - s - a - f : n === S ? s : n === 'pull' ? a * (1 - X.cut) : n === 'square_cut' ? a * X.cut : 0); }
     return o;
   }
 
   // On a monitor, before the bat has said which stroke it is: the feet of a stride to a full ball (step > 0) or back to a short one.
-  deskFeet(step, sc) {
-    const f = ownFeet(step > 0 ? 'straight_drive' : 'back_foot_punch'), p = this._dpat || (this._dpat = {});
-    p.Lx = f[0] * sc; p.Lz = -f[1] * sc; p.Rx = f[2] * sc; p.Rz = -f[3] * sc; p.yawL = f[4]; p.yawR = 0;
+  // (for a pull or a cut, that one's)
+  deskFeet(step, sc, X) {
+    const f = ownFeet(step > 0 ? 'straight_drive' : 'back_foot_punch'), a = ownFeet('pull'), b = ownFeet('square_cut'), p = this._dpat || (this._dpat = {}), k = X.flat || 0, c = X.cut || 0;
+    const to = (i) => mix(f[i], mix(a[i], b[i], c), k);
+    p.Lx = to(0) * sc; p.Lz = -to(1) * sc; p.Rx = to(2) * sc; p.Rz = -to(3) * sc; p.yawL = to(4); p.yawR = 0;
     return p;
   }
 
@@ -597,7 +568,7 @@ export class PlayerBodyView {
     const axis = _a.subVectors(h.worldPos('head', _b), h.worldPos('spine', _c)).normalize();
     const across = _d.subVectors(h.worldPos('shoulderL', _b), h.worldPos('shoulderR', _c)).projectOnPlane(axis).normalize();
     if (st.shoulders && dt < 0.15) {
-      const prev = _b.fromArray(st.shoulders).applyQuaternion(h.root.quaternion).projectOnPlane(axis).normalize();
+      const prev = fromList(_b, st.shoulders).applyQuaternion(h.root.quaternion).projectOnPlane(axis).normalize();
       const turn = Math.atan2(_c.crossVectors(prev, across).dot(axis), prev.dot(across));
       const correction = clamp(turn, -7.5 * dt, 7.5 * dt) - turn;
       if (Math.abs(correction) > 1e-5) {
@@ -606,7 +577,7 @@ export class PlayerBodyView {
         across.applyQuaternion(_q);
       }
     }
-    st.shoulders = across.applyQuaternion(_q.copy(h.root.quaternion).invert()).toArray(st.shoulders);
+    st.shoulders = toList(across.applyQuaternion(_q.copy(h.root.quaternion).invert()), st.shoulders || [0.5, 0.5, 0.5]);
   }
 
   // The weighted strokes' body (strokes.js: the AI striker's own tables), placed for you: hips, chest and lean as the stroke has

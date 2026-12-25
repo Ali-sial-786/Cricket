@@ -12,7 +12,7 @@
 //                the pads wring round the leg), no knee in the turf, and a
 //                kneeling pad resting on it, not through it.
 import * as THREE from 'three';
-import { nm, SIDES, hyp, angDiff } from './anim.js';
+import { nm, SIDES, hyp, angDiff, fromList, toList } from './anim.js';
 
 export const PAD_KNEE = 0.16;       // the knee joint above the turf with the leg down on its pad (model units)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -114,7 +114,7 @@ export function steadyKnees(h, K, dt, rate, minY, lowY) {
       d.divideScalar(len);
       const prev = K[sd];
       if (prev && dt > 0 && dt < 0.1) {
-        _p.fromArray(prev); _p.addScaledVector(ax, -_p.dot(ax));
+        fromList(_p, prev); _p.addScaledVector(ax, -_p.dot(ax));
         if (_p.lengthSq() > 1e-8) {
           _p.normalize();
           const ang = Math.acos(clamp(_p.dot(d), -1, 1)), m = rate * dt;
@@ -140,6 +140,6 @@ export function steadyKnees(h, K, dt, rate, minY, lowY) {
     }
     // (what it ended as, for the next frame)
     h.worldPos(nm('knee', sd), _d).sub(mid);
-    K[sd] = _d.addScaledVector(ax, -_d.dot(ax)).normalize().toArray(K[sd] || []);     // (last frame's array refilled: no garbage)
+    K[sd] = toList(_d.addScaledVector(ax, -_d.dot(ax)).normalize(), K[sd] || [0.5, 0.5, 0.5]);     // (last frame's array refilled: no garbage)
   }
 }

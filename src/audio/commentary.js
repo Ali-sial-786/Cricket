@@ -82,6 +82,15 @@ const DELIVERY = ['deliv_seam', 'deliv_outswing', 'deliv_off_break', 'deliv_leg_
 const DELIVERY_NAMES = ['fast', 'swing', 'off_spin', 'leg_spin', 'seam', 'outswing', 'inswing', 'slower_ball', 'arm_ball',
   'doosra', 'googly', 'bouncer'];
 const PACE_KINDS = [0, 1, 4, 5, 6, 7, 11];
+// The slow bowlers' lines say which way it turns, or call it a leg-break or an off-break: so which of those recorded fit goes
+// by who bowls it to whom. A slow left-armer (it leaves a right-hander as a leg-break does, but is none); and to a left-hander
+// (aiBowler.js calledAs) the off-spinner, the leg-spinner and the slow left-armer.
+const SPIN_LINES = {
+  deliv_left_spin: /^(big turn|spinning away|tossed up|nice loop)/i,
+  deliv_off_away: /^(off break|big turn|spinning away|tossed up|nice loop)/i,
+  deliv_leg_in: /^(leg break|big turn|ripped|flighted, turning in)/i,
+  deliv_left_in: /^(big turn|tossed up|flighted, turning in|nice loop)/i,
+};
 // Running gags: a chat that sticks its neck out, and what pays it off within PREDICT_BALLS balls.
 const PREDICT = { chat_predict_wicket: 'wicket', chat_predict_six: 'six', chat_praise_batter: 'praise' };
 const PREDICT_BALLS = 3;
@@ -159,7 +168,9 @@ export class Commentary {
         m = await r.json();
       }
       if (!m || typeof m.clips !== 'object') throw new Error('bad manifest');
-      this.manifest = { voices: {}, need: {}, numbers: [], fragments: {}, ...m };
+      const C = m.clips, slow = [...(C.deliv_leg_break || []), ...(C.deliv_off_break || [])], fit = {};
+      for (const k of Object.keys(SPIN_LINES)) { const L = slow.filter((x) => SPIN_LINES[k].test(x[0][1])); if (L.length) fit[k] = L; }
+      this.manifest = { voices: {}, need: {}, numbers: [], fragments: {}, ...m, clips: { ...fit, ...C } };
       return true;
     } catch (e) {
       console.warn('Commentary unavailable', e);
@@ -443,7 +454,7 @@ export class Commentary {
     if (six) {
       if (this.shotName === 'pull') return 'pull';
       if (this.hitSpeed > 42 && this.rng() < 0.6) return 'big';
-      if (Number.isNaN(a)) return '';
+      if (Number.isNaN(a) || this.shotName === 'sweep') return '';      // (off his knee: no short ball, and nobody pulled it)
       if (Math.abs(a) < 25) return 'straight';
       return a < 0 ? 'cover' : 'pull';
     }
@@ -482,6 +493,7 @@ export class Commentary {
       else if (runs === 1) this._speak('single', ctx);
       else if (runs === 2) this._speak('two', ctx);
       else if (runs >= 3) this._speak('three', ctx);
+      else if (ctx.blow) { /* it has hit him in the ribs, on the arm, on the helmet: no line is about that, and one about his shot would be wrong */ }
       else if (this.ducked) this._speak('ducked', ctx);
       else if (this.bouncer && (this.missed || (!['leave', 'block', ''].includes(this.shotName) && !this.edged))) this._speak('beaten_bouncer', ctx);
       else if (overDone) { /* the end-of-over line says it */ }
@@ -514,7 +526,7 @@ export class Commentary {
         if (this.always || this.rng() < 0.4 + 0.6 * this.chattiness) this._speak('end_over_score', { ...score, prio: 2 });
       }
     }
-    if (!this.ballSpoken && !inningsDone) this._maybeChat(ctx);
+    if (!this.ballSpoken && !inningsDone && !ctx.blow) this._maybeChat(ctx);
     // (courtside clears these at the next "release"; cleared here too for games that only send "ball")
     this._newBall();
   }
@@ -878,7 +890,7 @@ class WebAudioVoices {
 
   get ctx() {
     const s = this.sfx;
-    return s && s.enabled !== false && s.ctx && s.master && s.ctx.state !== 'closed' ? s.ctx : null;
+    return s && s.enabled !== false && s.awake !== false && s.ctx && s.master && s.ctx.state !== 'closed' ? s.ctx : null;
   }
 
   _out(c) {

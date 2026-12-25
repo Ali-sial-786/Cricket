@@ -8,7 +8,7 @@
   "leave_late": [
     {"pace":142,"len":4.9,"line":0.39,"aggr":0.23,"seed":1,"charge":0},
     {"pace":80,"len":10.67,"line":0.16,"aggr":0.51,"seed":12,"charge":1},
-    {"pace":92,"len":4.82,"line":0.23,"aggr":0.43,"seed":96,"charge":1},
+    {"pace":138,"len":8.44,"line":0.23,"aggr":0.3,"seed":91,"charge":0},
     {"pace":143,"len":8.92,"line":0.17,"aggr":0.58,"seed":131,"charge":0}
   ],
   "sway": [
@@ -80,8 +80,8 @@
   "charge": [
     {"pace":82,"len":6.91,"line":0.28,"aggr":0.4,"seed":66,"charge":1},
     {"pace":86,"len":6.08,"line":-0.16,"aggr":0.71,"seed":78,"charge":1},
-    {"pace":78,"len":4.41,"line":0.01,"aggr":0.58,"seed":102,"charge":1},
-    {"pace":80,"len":3.99,"line":-0.21,"aggr":0.74,"seed":108,"charge":1}
+    {"pace":78,"len":4.41,"line":0.01,"aggr":0.58,"seed":8,"charge":1},
+    {"pace":80,"len":3.99,"line":-0.21,"aggr":0.74,"seed":2,"charge":1}
   ],
   "back_defence": [
     {"pace":84,"len":6.49,"line":0.06,"aggr":0.56,"seed":72,"charge":1},
@@ -96,7 +96,19 @@
     {"pace":86,"len":8.99,"line":0.48,"aggr":0.91,"seed":318,"charge":1}
   ],
   "charge_beaten": [
-    {"pace":90,"len":5.2,"line":0.23,"aggr":0.95,"seed":4,"charge":1},
-    {"pace":82,"len":6.2,"line":0.16,"aggr":0.95,"seed":27,"charge":1}
+    {"pace":90,"len":5.2,"line":0.23,"aggr":0.95,"seed":44,"charge":1},
+    {"pace":82,"len":6.2,"line":0.16,"aggr":0.95,"seed":104,"charge":1}
+  ],
+  "sweep": [
+    {"pace":88,"len":3.56,"line":-0.12,"aggr":0.61,"seed":43,"charge":0},
+    {"pace":81,"len":3.7,"line":0.26,"aggr":0.79,"seed":35502,"charge":0},
+    {"pace":86,"len":5.16,"line":-0.34,"aggr":0.37,"seed":30983,"charge":0},
+    {"pace":86,"len":4.98,"line":0.27,"aggr":0.92,"seed":2902,"charge":0}
+  ],
+  "slog_sweep": [
+    {"pace":76,"len":3.56,"line":-0.32,"aggr":0.33,"seed":33304,"charge":0},
+    {"pace":81,"len":3.58,"line":0.19,"aggr":0.72,"seed":7887,"charge":0},
+    {"pace":83,"len":4.96,"line":-0.35,"aggr":0.72,"seed":18078,"charge":0},
+    {"pace":88,"len":5.08,"line":0.22,"aggr":0.51,"seed":8110,"charge":0}
   ]
 }

@@ -5,7 +5,8 @@
 //      KHR_parallel_shader_compile, the page stays responsive) with every
 //      material variant there is in the scene at once: the whole scene, the
 //      DRS review (out of the scene until a review), your own body through
-//      your eyes (setGhost, each kind of it) and a fading figure (setFade);
+//      your eyes (setGhost, each kind of it, the bat's and the bowler's) and a
+//      fading figure (setFade);
 //   2. every texture uploaded (renderer.initTexture), a few per frame;
 //   3. one draw of everything into a single pixel, hidden things too, both
 //      levels of detail of every figure and the variants again, so the first
@@ -13,13 +14,15 @@
 //      skeleton textures) happens now: three only finishes a program on its
 //      first draw, and a driver may not compile for real until then.
 //   4. the figures' own first-use work (warmFigures): their collision hulls, how each clip stands on the ground;
-//      and a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js).
+//      a ball of each kind gone through out of sight, so that its code is compiled (game/rehearse.js), and then
+//      some of the game itself, start to finish (game/dressRehearsal.js).
 // Game.prewarm() is the same thing in one synchronous go (tests, the harness).
 import { prewarmFonts, CanvasPanel } from '../ui/panel.js';
 import * as THREE from 'three';
 import { Humanoid, warmHulls } from './humanoid.js';
 import { warmFloors } from './clips.js';
 import { rehearse } from '../game/rehearse.js';
+import { dressRehearsal } from '../game/dressRehearsal.js';
 
 const frame = () => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
 const TEX_KEYS = ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'aoMap', 'lightMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'specularMap'];
@@ -50,9 +53,10 @@ export const ownKinds = () => (onPC() ? ['own', 'cut', 'desk'] : ['own', 'cut'])
 
 // The material variants that only show now and then, switched on for a compile / draw; returns undo().
 export function variants(game, kind = 'own') {
-  const me = game.playerBody && game.playerBody.actor.h, any = Humanoid.all.find((h) => h !== me);
+  const me = game.playerBody && game.playerBody.actor.h, bowl = game.playerBowler && game.playerBowler.h, any = Humanoid.all.find((h) => h !== me && h !== bowl);
   const undo = [];
-  if (me && !me.ghost) { me.setGhost(true, kind === 'desk'); me.cut = kind !== 'own'; me.useMaterial(); undo.push(() => me.setGhost(false)); }
+  // (a monitor never looks out through your bowler's eyes)
+  for (const h of kind === 'desk' ? [me] : [me, bowl]) if (h && !h.ghost) { h.setGhost(true, kind === 'desk'); h.cut = kind !== 'own'; h.useMaterial(); undo.push(() => h.setGhost(false)); }
   if (any && (any.fade ?? 1) === 1) { any.setFade(0.5); undo.push(() => any.setFade(1)); }
   return () => { for (const u of undo) u(); };
 }
@@ -94,8 +98,11 @@ export function warmDraw(game) {
 // What the figures' motion works out on first use, a step at a time (a generator): made while loading, or the
 // first frame of a game stopped for ~0.15 s here (several times that on a headset), and a frame of play with it at
 // each clip's first use. (The tables on a man without pads, whichever figure plays the clip first.)
-export function* warmFigures() {
+export function* warmFigures(game) {
   yield* warmHulls();
+  // (Settings: no body of your own: of your bowler the arm alone)
+  const you = game && game.playerBowler && game.playerBowler.h;
+  if (you) { you.setGhost(true, false, true); you.setGhost(false); yield; }
   const man = Humanoid.all.find((h) => !h.opts.pads && !h.opts.keeper) || Humanoid.all[0];
   if (man) yield* warmFloors(man);
 }
@@ -135,6 +142,15 @@ async function firstUses(game, progress) {
     unshow();
   }
 }
+
+// The small match: on the monitor, in a headset where there is one (a computer with one may play either way).
+function* played(game) {
+  const vr = !!(game.xrSupported && game.xrSupported.vr);
+  if (vr) yield* dressRehearsal(game, { headset: true });
+  if (!vr || onPC()) yield* dressRehearsal(game);
+}
+// Its last works: name, its part of the bar (from, to), about how many steps it is.
+const LAST = [['hulls', 0.9, 0.94, 150, warmFigures], ['balls', 0.94, 0.95, 60, rehearse], ['played', 0.95, 1, 420, played]];
 
 // The whole warm-up, a step at a time. progress(fraction 0..1, label).
 export async function warmUp(game, progress = () => {}) {
@@ -183,13 +199,13 @@ export async function warmUp(game, progress = () => {}) {
   let budget = performance.now();
   for (let i = 0; i < tex.length; i++) {
     r.initTexture(tex[i]);
-    progress(0.6 + 0.3 * (i + 1) / tex.length, 'Uploading the textures');
+    progress(0.6 + 0.2 * (i + 1) / tex.length, 'Uploading the textures');
     if (performance.now() - budget > 12) { await frame(); budget = performance.now(); }
   }
   T.textures = performance.now() - t2; T.textureCount = tex.length;
   // 3. first use of everything: each program a few at a time, then everything (and the variants) at once
   const t3 = performance.now();
-  await firstUses(game, (f) => progress(0.9 + 0.08 * f, 'Warming up'));
+  await firstUses(game, (f) => progress(0.8 + 0.1 * f, 'Warming up'));
   const unvar = variants(game);
   try { await firstUses(game, () => {}); } finally { unvar(); }
   T.firstUse = performance.now() - t3;
@@ -199,11 +215,18 @@ export async function warmUp(game, progress = () => {}) {
   for (const p of CanvasPanel.all) { p.update(); p.flush(); }
   warmDraw(game);
   T.draw = performance.now() - t4;
-  // 4. the figures' own first-use work
+  // 4. the figures' own first-use work, and the game's (a step at a time: the page breathes between them)
   const t5 = performance.now();
-  let t = t5;
-  for (const work of [warmFigures, rehearse]) {
-    try { for (const _ of work()) if (performance.now() - t > 12) { await frame(); t = performance.now(); } } catch (e) { console.warn('warm-up: ' + work.name, e); }
+  let t = t5, last = t5;
+  for (const [name, from, to, steps, work] of LAST) {
+    let i = 0;
+    try {
+      for (const _ of work(game)) {
+        i++;
+        if (performance.now() - t > 12) { progress(from + (to - from) * Math.min(1, i / steps), 'Warming up'); await frame(); t = performance.now(); }
+      }
+    } catch (e) { console.warn('warm-up: ' + name, e); }
+    T[name] = performance.now() - last; last = performance.now();
   }
   T.figures = performance.now() - t5;
   progress(1);

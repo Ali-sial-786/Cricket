@@ -9,7 +9,7 @@
 //   offerHand(a, w, t)         the right hand held out to shake yours
 import * as THREE from 'three';
 import { sstep } from './anim.js';
-import { lookSteady, envelope } from './gestures.js';
+import { lookSteady, envelope, restAt, restTurn } from './gestures.js';
 
 export const TOSS_AT = 0.55;                    // s into the flip that the coin leaves the thumb (ceremony.js launches it then)
 const ARMS = ['shoulderR', 'elbowR', 'handR'];
@@ -77,18 +77,18 @@ const ARMS_LR = ['shoulderL', 'elbowL', 'handL', 'shoulderR', 'elbowR', 'handR']
 const _qs = ARMS_LR.map(() => new THREE.Quaternion()), _h = new THREE.Vector3();
 export function standEasy(a, w) {
   if (w <= 0.001) return;
-  const h = a.h, B = h.bones, sc = h.root.scale.y;
+  const h = a.h, B = h.bones;
   h.addRot('spine', -0.1 * w, 0, 0); h.addRot('chest', -0.05 * w, 0, 0); h.addRot('neck', -0.04 * w, 0, 0);
   for (let i = 0; i < 6; i++) _qs[i].copy(B[ARMS_LR[i]].quaternion);
   h.update();
   a.forward(_f); _l.set(_f.z, 0, -_f.x);
-  h.worldPos('hips', _h);
   for (let k = 0; k < 2; k++) {
     const side = k ? 'R' : 'L', sg = k ? -1 : 1;
-    _t.copy(_h).addScaledVector(_f, 0.2 * sc).addScaledVector(_l, sg * 0.03 * sc).addScaledVector(_u, (0.06 + (k ? -0.015 : 0.015)) * sc);
+    restAt(h, side, 'front', 0, _t);
     h.worldPos(k ? 'shoulderR' : 'shoulderL', _s);
     _p.copy(_s).addScaledVector(_l, sg * 0.45).addScaledVector(_u, -0.4).addScaledVector(_f, -0.15);
     h.ikArm(side, _t, _p);
+    restTurn(h, side, 'front');
   }
   if (w < 1) for (let i = 0; i < 6; i++) { _q.copy(B[ARMS_LR[i]].quaternion); B[ARMS_LR[i]].quaternion.copy(_qs[i]).slerp(_q, w); }
 }

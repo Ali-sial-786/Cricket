@@ -9,11 +9,13 @@ import * as THREE from 'three';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { part, merge } from './util.js';
-import { buildLights } from './lighting.js';
+import { buildLights, aimLights, setLight, lightOf } from './lighting.js';
+import { ShadowPool } from './shadows.js';
 import { buildSky } from './sky.js';
 import { buildGround, SIGHTSCREEN } from './ground.js';
-import { buildStadium } from './stadium.js';
+import { buildStadium, sunVisibility, SUN_BLOCKERS } from './stadium.js';
 import { buildCrowd } from './crowd.js';
+import { buildNight } from './nightShow.js';
 import { freezeStatic } from './drawCost.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -108,30 +110,37 @@ function groundFurniture(rope, faces, frame, screenMap) {
   return mesh;
 }
 
-export function buildEnvironment(scene) {
+// time: the time of day it is built in (lighting.js TIMES).
+export function buildEnvironment(scene, { time = 'day' } = {}) {
+  const L0 = setLight(time);
   const root = new THREE.Group(); root.name = 'environment';
   const stadium = new THREE.Group(); stadium.name = 'stadium';
   const pitchGroup = new THREE.Group(); pitchGroup.name = 'pitch';
   root.add(stadium, pitchGroup);
 
   // ---------------------------------------------------------- light, sky, ground
-  // (render/lighting.js: the one sun; render/sky.js: dome, clouds, skyline;
+  // (render/lighting.js: the light, at any time of day; render/sky.js: dome, clouds, skyline;
   // render/ground.js: turf, pitch and creases, boundary cushion, 30-yard discs.)
-  const { hemi, sun, fill } = buildLights(root, scene);
+  const lights = buildLights(root, scene);
   const skyView = buildSky(stadium, CZ);
   const sky = skyView.sky;
-  const { ground, pitchMesh, rope } = buildGround(stadium, pitchGroup);
+  const field = buildGround(stadium, pitchGroup, L0), { ground, pitchMesh, rope } = field;
   pitchGroup.userData.pitchMesh = pitchMesh;
 
   // ---------------------------------------------------------- stadium + crowd
   // The bowl, roofs, pavilion, towers, screen frame, boards and the crowd
-  // live in stadium.js / crowd.js, lit from the lights above.
+  // live in stadium.js / crowd.js, lit by the same light.
   const bowlRoot = new THREE.Group(); bowlRoot.position.z = CZ; stadium.add(bowlRoot);
-  const lit = { hemi, dirs: [sun, fill].map((l) => ({ dir: l.position.clone().sub(l.target.position).normalize(), color: l.color.clone().multiplyScalar(l.intensity) })) };
-  const bowl = buildStadium(bowlRoot, lit);
-  const crowd = buildCrowd(bowl.spots, { blocks: bowl.blocks, lights: lit, maxCount: CONFIG.render.crowdMax });
+  const bowl = buildStadium(bowlRoot, L0);
+  const crowd = buildCrowd(bowl.spots, { blocks: bowl.blocks, light: L0, sunSeen: sunVisibility, maxCount: CONFIG.render.crowdMax });
   bowlRoot.add(crowd);
   const screenPos = bowl.screenPos.clone().setZ(bowl.screenPos.z + CZ);
+  // What there is after dark (nightShow.js), on the stands' own frame: over some seats, on the masts' heads, along the roofs' edge.
+  const S = SUN_BLOCKERS, night = buildNight(bowlRoot, {
+    centreZ: CZ, people: crowd.children, house: (k) => { bowl.house(k); crowd.userData.uniforms.uHouse.value = k; },
+    masts: S.towers.map((t) => ({ x: t.cx * 0.99, y: t.H + 8.4, z: t.cz * 0.99 })),
+    lips: [326, 338, 350, 10, 18, 56, 74, 106, 124, 148, 166, 194, 212, 262, 281, 300].map((a) => ({ x: Math.sin(a * Math.PI / 180) * (S.roof.rF + 0.6), y: S.roof.yF + 0.4, z: Math.cos(a * Math.PI / 180) * (S.roof.rF + 0.6) })),
+  });
 
   // ---------------------------------------------------------- sightscreens
   // Black for a white ball, but a real structure: a lit, slatted face (dark
@@ -149,7 +158,11 @@ export function buildEnvironment(scene) {
     if (dir > 0) face.rotateY(Math.PI);                       // face the pitch
     faces.push(face.translate(0, SB + SH / 2, z));
     const back = z + dir * 0.18;                              // behind the face
-    ss.push(part(new THREE.BoxGeometry(SW, SH, 0.3), 0x3a4049, [0, SB + SH / 2, back]));
+    // (open toward the pitch: that side of it lay 3 cm behind the face, which from the far, high cameras is
+    // nearer than the depth buffer can tell apart -- half the face went dark and flickered)
+    const slab = new THREE.BoxGeometry(SW, SH, 0.3), I = Array.from(slab.index.array);
+    I.splice(dir > 0 ? 30 : 24, 6); slab.setIndex(I);
+    ss.push(part(slab, 0x3a4049, [0, SB + SH / 2, back]));
     // Frame: top, bottom and side rails, standing a little proud of the face.
     const fz = z - dir * 0.06, rail = 0x9ba3ac;
     ss.push(part(new THREE.BoxGeometry(SW + 0.7, 0.4, 0.26), rail, [0, SB + SH + 0.14, fz]));
@@ -157,9 +170,9 @@ export function buildEnvironment(scene) {
     for (const sx of [-1, 1]) ss.push(part(new THREE.BoxGeometry(0.36, SH + 0.7, 0.26), rail, [sx * (SW / 2 + 0.17), SB + SH / 2, fz]));
     // Its shadow on the turf: a dark band at its foot, darkest right under it (it stands in it).
     ss.push(part(new THREE.BoxGeometry(SW + 1.6, 0.02, 1.4), 0x26331f, [0, 0.012, z - dir * 0.55]));
-    ss.push(part(new THREE.BoxGeometry(SW + 3.0, 0.02, 1.2), 0x33452a, [0, 0.01, z - dir * 1.6]));
+    ss.push(part(new THREE.BoxGeometry(SW + 3.0, 0.02, 0.95), 0x33452a, [0, 0.01, z - dir * 1.725]));      // (side by side, not one on the other)
     // A cap along the top.
-    ss.push(part(new THREE.BoxGeometry(SW + 0.8, 0.12, 0.9), 0x2b3038, [0, SB + SH + 0.3, back]));
+    ss.push(part(new THREE.BoxGeometry(SW + 0.8, 0.12, 0.9), 0x2b3038, [0, SB + SH + 0.4, back]));
     // Posts, back braces and wheeled bogies.
     for (const x of [-12.4, -6.2, 0, 6.2, 12.4]) {
       ss.push(part(new THREE.BoxGeometry(0.22, SB + SH + 0.4, 0.22), 0x6b737d, [x, (SB + SH + 0.4) / 2, back + dir * 0.28]));
@@ -171,20 +184,79 @@ export function buildEnvironment(scene) {
   }
   stadium.add(groundFurniture(rope, faces, merge(ss), ssTex));
 
+  night.show(L0);
   scene.add(root);
   // Nothing built here moves (the crowd and the LED boards move in their shaders; MR moves
   // the rig, not this): matrices once, not every frame (drawCost.js). Things added later
   // (the stumps, the machine, the scoreboard) keep their own updates.
   freezeStatic(root);
+  // The time of day changes in two parts (game/daylight.js decides when). prepare(key): everything that has the light painted or baked
+  // into it worked out again on the processor, work(ms) a little a frame, while the graphics chip goes on drawing the copies it has:
+  // the stands and the crowd per vertex, in steps of a fraction of a millisecond, then what is painted (the ground's and the skyline's
+  // canvases: single strokes there take several, so `painting` says whether this is a moment for them). show(key): the new ones sent,
+  // the lights, the sky and the haze with them, all in one frame (a dark one).
+  let held = L0.key, making = null;               // (what the processor's copies are lit by, and what is being made)
+  const PAINT = {};
+  function* make(L) { yield* bowl.prepare(L); yield* crowd.userData.prepare(L); yield PAINT; yield* skyView.prepare(L); yield* field.prepare(L); }
+  const culled = [];
   const env = {
     root, stadium, pitchGroup, crowd, sky, ground,
+    time: L0.key,
+    prepare(key) {
+      key = lightOf(key).key;
+      if (making ? making.key === key : held === key) return;
+      held = null; making = { key, it: make(lightOf(key)), painting: false };
+    },
+    // Some of it, for about ms: true while there is more to do (now).
+    work(ms, painting = true) {
+      if (!making || (making.painting && !painting)) return false;
+      const t = performance.now();
+      do {
+        const r = making.it.next();
+        if (r.done) { held = making.key; making = null; return false; }
+        if (r.value === PAINT) { making.painting = true; if (!painting) return false; }
+      } while (performance.now() - t < ms);
+      return true;
+    },
+    ready(key) { return held === lightOf(key).key; },
+    nearly(key) { return env.ready(key) || (!!making && making.painting && making.key === lightOf(key).key); },      // (all but the painting)
+    show(key) {
+      const L = lightOf(key);
+      if (env.time === L.key) return false;
+      env.prepare(L.key); env.work(Infinity);
+      setLight(L.key); env.time = L.key;
+      aimLights(lights, scene);
+      for (const part of [skyView, bowl, crowd.userData, field, night]) part.show(L);
+      ShadowPool.relight();
+      return true;
+    },
+    get haze() { return lightOf(env.time).haze; },          // (what the sky is cleared to: main.js, game/daylight.js)
+    // Everything in the ground drawn for a frame, also what is behind you: what is new goes to the graphics chip now, in the dark,
+    // and not when you turn round.
+    drawAll(on) {
+      if (on) { env.drawAll(false); root.traverse((o) => { if (o.isMesh && o.frustumCulled) { o.frustumCulled = false; culled.push(o); } }); } else { for (const o of culled) o.frustumCulled = true; culled.length = 0; }
+    },
     screen: { pos: screenPos, look: new THREE.Vector3(0, screenPos.y - 5, CZ) },
     // The stadium screen's panel (ui.js), placed: drawn with the LED boards (stadium.js).
     adoptScreen(panel) { stadium.add(panel.mesh); bowl.adoptScreen(panel); },
     update(dt, t) {
       bowl.update(t);
       skyView.update(t);
+      field.update(dt);
+      night.update(dt);
     },
+    // What kind of pitch it is, as it looks (game/pitches.js pitchLook). now: at once.
+    setPitch: (look, now) => field.setPitch(look, now),
+    night,
+    // A big moment ('six' 'four' 'wicket' 'win' and more: nightShow.js), fans: the colours of the side it is for (teams.js), at: where the ball
+    // went. The boards say so all round the ground, and after dark there is something in the sky.
+    moment(kind, fans, at = null) {
+      const word = { six: 'SIX', four: 'FOUR', wicket: 'WICKET', win: 'WINNERS' }[kind];
+      if (fans) { night.colours(fans.a[0], fans.b[0]); if (word) bowl.message(word, fans.a[0], fans.b[0], kind === 'win' ? 12 : 5.5); }
+      night.moment(kind, at);
+    },
+    // Nothing of a game left on the ground: the boards' ads, the stands in their seats, an empty night sky.
+    quiet() { bowl.message(null); crowd.userData.still(); night.clear(); },
     // The crowd's visual reaction (game.crowdReact): boundaries spread from where the ball went.
     crowdReact(kind, strength, ballPos) {
       const ang = ballPos && Math.hypot(ballPos.x, ballPos.z - CZ) > 40 ? Math.atan2(ballPos.x, ballPos.z - CZ) : null;

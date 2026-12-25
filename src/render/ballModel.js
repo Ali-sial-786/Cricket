@@ -4,6 +4,7 @@
 // The seam lies in the mesh's local XZ plane (normal +Y) - where the physics
 // and the bowling code (bowling.js seam quaternion) put it.
 import * as THREE from 'three';
+import { flipAreas } from './mirror.js';
 
 // Latitudes (deg), dense across the seam so its ridge is real geometry.
 const LATS = [-90, -72, -56, -41, -28, -17, -9, -4.4, -2.2, 0, 2.2, 4.4, 9, 17, 28, 41, 56, 72, 90];
@@ -51,6 +52,7 @@ const KINDS = {
   white: { leather: '#f3efe4', shade: 'rgba(120,108,88,', stitch: '#2c3036', stitchHi: 'rgba(160,170,180,0.55)', quarter: 'rgba(150,140,120,0.5)', seamBed: '#e2dccd', scuff: [0.86, 0.84, 0.79] },
   red: { leather: '#8f1d18', shade: 'rgba(40,6,4,', stitch: '#efe6d2', stitchHi: 'rgba(255,255,255,0.6)', quarter: 'rgba(60,10,8,0.6)', seamBed: '#7a1612', scuff: [0.55, 0.30, 0.26] },
 };
+const STAMPS = [[0.5, 38, 76, 36], [0.25, -36, 53, 26]];          // the maker's stamps: u, latitude, half their width and height (px)
 const _maps = {};
 function ballMaps(kind) {
   if (_maps[kind]) return _maps[kind];
@@ -115,8 +117,8 @@ function ballMaps(kind) {
     // foil worn through in flecks
     for (let i = 0; i < 70; i++) { g.fillStyle = K.leather; g.fillRect(cx + (rnd() - 0.5) * R * 3.6 * sx, cy + (rnd() - 0.5) * R * 2, 1.5, 1.5); }
   };
-  stamp(0.5, 38, true);
-  stamp(0.25, -36, false);
+  stamp(STAMPS[0][0], STAMPS[0][1], true);
+  stamp(STAMPS[1][0], STAMPS[1][1], false);
   // Relief map: G = the scuffed half (south), patchy.
   const img = h.getImageData(0, 0, 512, 256), d = img.data;
   for (let y = 0; y < 256; y++) for (let x = 0; x < 512; x++) {
@@ -128,6 +130,7 @@ function ballMaps(kind) {
   }
   h.putImageData(img, 0, 0);
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  flipAreas(map, STAMPS.map(([u, lat, w, h]) => [u * Wc - w, Math.round(V(lat)) - h, 2 * w, 2 * h]));                     // (the stamps read in a left-hander's game too: mirror.js)
   const relief = new THREE.CanvasTexture(b); relief.anisotropy = 2;
   return (_maps[kind] = { map, relief, scuff: K.scuff });
 }

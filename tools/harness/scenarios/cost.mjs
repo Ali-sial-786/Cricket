@@ -19,7 +19,7 @@
 // Output: `COST {json}` (medians, means, p25/p75 of each metric; digest; ms resolution of the clock).
 // Compare mode prints a table: base and build (mean over runs of each run's mean / median), the delta,
 // and the run-to-run spread (max - min over runs) of each side, and whether each side's digests agree.
-// env: QUALITY=high, SEED=1, WARM=300, FRAMES=960, RUNS=3 (compare), WIDTH/HEIGHT (default 640x360), HZ=72.
+// env: QUALITY=high, SEED=1, WARM=300, FRAMES=960, RUNS=3 (compare), WIDTH/HEIGHT (default 640x360), HZ=72, TIME (day, evening, night).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +38,7 @@ export default async function ({ page, log, errors }) {
   await page.evaluate(installSmoke, 1);
   await page.evaluate(async () => { window.__THREE = await import('three'); });
   await page.evaluate(installCost);
-  await page.evaluate(() => { const g = window.__game; g.startSession('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); });
+  await page.evaluate((t) => { const g = window.__game; if (t) g.settings.time = t; g.startSession('chase'); if (g.ui.menuOpen) g.ui.closeMenu(); }, process.env.TIME || '');
   for (let k = 0; k < warm; k += 120) await page.evaluate(({ n, hz }) => window.__cost.run(n, hz, false), { n: Math.min(120, warm - k), hz });
   for (let k = 0; k < frames; k += 120) await page.evaluate(({ n, hz }) => window.__cost.run(n, hz, true), { n: Math.min(120, frames - k), hz });
   const res = await page.evaluate(() => window.__cost.result());

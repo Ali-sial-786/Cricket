@@ -64,6 +64,7 @@
     h2 { margin: 4px 0 0; font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text3); }
     .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; list-style: none; }
     .controls li { padding: 10px 11px; border-radius: 11px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); font-size: 13px; line-height: 1.35; color: var(--text2); }
+    .controls .wide { grid-column: 1 / -1; }
     .controls b { display: block; margin-bottom: 2px; font-size: 13.5px; color: var(--text); }
     kbd { display: inline-block; min-width: 1.1em; padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(255,201,60,0.45); background: #1f3050; font: 700 12px var(--font); color: #ffe08a; text-align: center; }
     .help-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -99,7 +100,7 @@
       <text x="254" y="42.5" text-anchor="middle" font-family="system-ui, 'Segoe UI', Roboto, Arial, sans-serif" font-weight="900" font-size="30" fill="#10141c">VR</text>
       <rect x="0" y="58" width="290" height="3" fill="#f3f6fb" opacity="0.9"/><rect x="52" y="54" width="3" height="7" fill="#f3f6fb" opacity="0.9"/>
     </svg>
-    <p class="tagline">Original cricket for Meta Quest 3 / 3S. Bat, bowl, chase a target or play a short match in a full stadium. Hold the right controller like a bat handle.</p>
+    <p class="tagline">Original cricket for Meta Quest 3 / 3S. Bat, bowl, chase a target or play a short match in a full stadium. Hold a controller like a bat handle, right- or left-handed.</p>
     <div class="btns">
       <button id="enter-vr" class="primary" disabled>Checking VR…</button>
       <button id="enter-mr" class="secondary" disabled>Checking MR…</button>
@@ -113,13 +114,15 @@
       <li><b>Run</b><kbd>X</kbd> run · <kbd>Y</kbd> go back · left trigger to dive.</li>
       <li><b>Bowl</b>Hold grip to run in, hold trigger, bowl overarm and let go.</li>
       <li><b>Menu</b>Click the left stick. Point and pull the trigger to select.</li>
+      <li class="wide"><b>Left-handed?</b>Say so on the bat calibration page. Every button is then on the other controller.</li>
     </ul>
     <div class="help-head">
       <h2>Desktop debug mode</h2>
       <button id="toggle-help" class="ghost" type="button">Show / hide keys</button>
     </div>
     <div id="help">
-      <p><b>Batting</b> — move the <kbd>mouse</kbd> up to lift the bat, flick down to swing; left/right aims (off / leg side).
+      <p><b>Batting</b> — move the <kbd>mouse</kbd> up to lift the bat, flick down to swing; left/right aims the shot. Hold the left button as you swing: in the air.
+      Short ball: bat up and swing to pull it, or to cut it with the pointer over to the off side. <kbd>S</kbd> sweep ·
       <kbd>Space</kbd> next ball · <kbd>Esc</kbd>/<kbd>M</kbd> menu (click to select) · <kbd>C</kbd> camera · <kbd>T</kbd> ball trail.</p>
       <p><b>Bowling</b> — <kbd>1</kbd>–<kbd>4</kbd> bowler · <kbd>Z</kbd>/<kbd>X</kbd> next / previous delivery · <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> move the target ·
       hold <kbd>R</kbd> to run in, then hold the left button, sweep the mouse top→bottom (overarm) and release near mid-screen ·

@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import { font, rr } from '../ui/theme.js';
 import { oneFont } from '../ui/oneFont.js';
 import { Humanoid } from '../render/humanoid.js';
+import { flipPlane } from '../render/mirror.js';
 import { headForward, yawOfForward, wrapAngle } from './calibration.js';
 import { Vec3, hypot2, hypot3 } from '../physics/math.js';
 import { PITCH } from '../physics/pitch.js';
@@ -111,6 +112,21 @@ export class Replay {
     }
   }
 
+  // The ball turned off the batter at t, at p, and went on at v -- found a frame or a few later (batting.js: the bat gets its go
+  // first): the frames recorded since have it going on through him. Put right, so that what is shown is the ball hitting him.
+  // (off one part of him into another: it left him for good at q, `took` s after p)
+  struck(t, p, v, took = 0, q = p) {
+    if (this.active || !this.buf) return;
+    if (this.marks.release != null && this.marks.pad == null) this.marks.pad = t;
+    const B = this.buf;
+    for (let i = this.count - 1; i >= 0 && this.count - i < 12 && this.timeAt(i) > t; i--) {
+      const o = this.slotAt(i) * this.stride + 7, d = this.timeAt(i) - t - took, k = d < 0 ? 1 + d / took : 1, f = d < 0 ? 0 : d;
+      B[o] = p.x + (q.x - p.x) * k + v.x * f; B[o + 1] = p.y + (q.y - p.y) * k + v.y * f; B[o + 2] = p.z + (q.z - p.z) * k + v.z * f;
+    }
+    const k = this.keyHead; this.keyHead = (k + 1) % KEYS;
+    this.keyT[k] = t; this.keyP[k * 3] = p.x; this.keyP[k * 3 + 1] = p.y; this.keyP[k * 3 + 2] = p.z;
+  }
+
   // While the ball is live (game.recordForReplay): the field's moments the
   // director reads (read only: Fielding's own state).
   observe(ses, t) {
@@ -131,6 +147,7 @@ export class Replay {
   note(res, outcome) {
     const m = this.marks;
     if (m.release == null || !res) return;
+    m.part = res.part || (this.g.session && this.g.session.struck) || null;       // (where it hit the batter: struck.js)
     m.res = { kind: res.kind, runs: res.runs, closeCall: res.closeCall, margin: res.margin, padded: !!res.padded, backInTime: !!res.backInTime, shyMissed: !!res.shyMissed, overthrows: res.overthrows || 0 };
     m.out = { wicket: outcome ? outcome.wicket : null, boundary: outcome ? outcome.boundary || 0 : 0 };
   }
@@ -221,7 +238,7 @@ export class Replay {
     }
     // (the ball that ends an innings or the match: the winning runs, the last wicket, the last ball)
     const ses = this.g && this.g.session, last = !!(ses && ses.innings && ses.innings.complete);
-    return classify({ res: r, wicket: o.wicket, boundary: o.boundary, review: m.review != null, edge: !!m.edge, behind, nearMiss, batGap, headGap, safe, saved, last,
+    return classify({ res: r, wicket: o.wicket, boundary: o.boundary, review: m.review != null, edge: !!m.edge, behind, nearMiss, batGap, headGap, safe, saved, last, part: m.part,
       dropped: m.dropT != null, dive: m.diveT != null, direct: !!m.direct, overthrow: m.overthrow != null, brk: m.break != null });
   }
 
@@ -836,20 +853,23 @@ export class ViewFade {
     scene.add(m);
     this.left = 0; this.sec = 1;
     this.outSec = 0; this.outT = 0;
+    this.held = 0;                  // (frames it stays black, whatever it was doing, which waits: the ground's light changes, daylight.js)
   }
-  cut(sec = FADE_IN) { this.sec = sec; this.left = sec; this.outSec = 0; }
+  // In from dark over `sec` real seconds, after `hold` frames that stay black (there is work to do that nobody should see).
+  cut(sec = FADE_IN, hold = 0) { this.sec = sec; this.left = sec; this.outSec = 0; if (hold > this.held) this.held = hold; }
   // The other way: from where it is now to dark over `sec` real seconds, and
   // dark it stays until cut() brings the view back in (a skip to the next
   // ball: everyone is put in place while it is dark).
   fadeOut(sec) { const a = this.level; this.outSec = sec; this.outT = a * sec; }
   get fadingOut() { return this.outSec > 0; }
-  get dark() { return this.outSec > 0 && this.outT >= this.outSec; }
-  get level() { if (this.outSec > 0) return Math.min(1, this.outT / this.outSec); return this.left > 0 ? this.left / this.sec : 0; }
+  get dark() { return this.held > 0 || (this.outSec > 0 && this.outT >= this.outSec); }
+  get level() { if (this.held > 0) return 1; if (this.outSec > 0) return Math.min(1, this.outT / this.outSec); return this.left > 0 ? this.left / this.sec : 0; }
   update(eye, dt) {
     const m = this.mesh, a = this.level;
     m.visible = a > 0.01;
     if (m.visible) m.material.uniforms.uOpacity.value = a * a * (3 - 2 * a);
-    if (this.outSec > 0) this.outT = Math.min(this.outSec, this.outT + dt);
+    if (this.held > 0) this.held--;
+    else if (this.outSec > 0) this.outT = Math.min(this.outSec, this.outT + dt);
     else if (this.left > 0) this.left = Math.max(0, this.left - dt);
   }
 }
@@ -900,7 +920,7 @@ function buildLabel() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.21, h = w * 120 / 576;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  const m = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(w, h)), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
   m.userData = { canvas: c, ctx: oneFont(c.getContext('2d', { willReadFrequently: false })), tex, w, h };     // (redrawn in play: on the GPU, like the panels)
   m.renderOrder = 22;
   m.frustumCulled = false;
@@ -953,7 +973,7 @@ function buildSlowTag() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const w = 0.13, h = w * 60 / 320;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
+  const m = new THREE.Mesh(flipPlane(new THREE.PlaneGeometry(w, h)), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
   m.userData = { w, h };
   m.renderOrder = 22;
   m.frustumCulled = false;

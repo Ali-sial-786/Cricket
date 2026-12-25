@@ -22,10 +22,10 @@ import { athleteRig, KNUCKLE } from './humanoid.js';
 // the thumb +y. The hand's own frame (built below): x along the hand (wrist to fingertips), y out of the
 // palm, z = x cross y (to the thumb).
 export const HOLD = { x: 0, y: 0.02, z: -0.06 };    // catching.js CatchRun.hold(): the ball in one hand (grip space)
-export const CURL = { open: 0.36, rest: 0.3, one: 1, two: 0.5 };   // (open: ready, the fingers a little curled -- a catcher's hands, not flat blades, REVIEW14 #10)
+export const CURL = { open: 0.36, rest: 0.3, one: 1, two: 0.5, rod: 2.55 };   // (open: ready, the fingers a little curled -- a catcher's hands, not flat blades, REVIEW14 #10)
 const RB = 0.036;                                   // the ball's radius (CONFIG.ball.radius)
 const BEND_K = 1 / (RB + 0.015), BEND_L = 0.065, BEND_Y = 0.028;   // the fingers' bend at curl 1 (1/m), how far it runs, its centre-line
-const THUMB = { y: 0.01, z: 0.04, k: 1.0 };          // the thumb's turn across the palm: its axis (along the hand) and rad at curl 1
+const THUMB = { y: 0.01, z: 0.04, k: 1.0, max: 1.3 };          // the thumb's turn across the palm: its axis (along the hand), rad at curl 1, and the most (round a rod it closes over the fingers)
 const PULL_N = 0.14, PULL_T = 0.04;                 // m a hand may be drawn toward the ball it cups: along its palm's normal, across it
 const FORE = 0.3, FADE = [0.2, 0.1];                  // m of forearm kept behind the wrist joint (to the elbow), and where it fades out
 const ARM_BEND = 0.65;                                // rad the forearm is turned down from the hand's line, with no elbow to aim at (the desktop)
@@ -121,7 +121,7 @@ export function curlPoint(x, y, z, c, out) {
     x = KNUCKLE + sn / k + e * cs - m * sn; y = BEND_Y + (1 - cs) / k + e * sn + m * cs;
   }
   if (tw > 0) {
-    const psi = c * THUMB.k * tw, cs = Math.cos(psi), sn = Math.sin(psi), dy = y - THUMB.y, dz = z - THUMB.z;
+    const psi = Math.min(c * THUMB.k, THUMB.max) * tw, cs = Math.cos(psi), sn = Math.sin(psi), dy = y - THUMB.y, dz = z - THUMB.z;
     y = THUMB.y + dy * cs + dz * sn; z = THUMB.z - dy * sn + dz * cs;
   }
   return out.set(x, y, z);
@@ -175,7 +175,7 @@ function handMaterial(curl, arm, fade, ball, band) {
         float cc = cos(cth), csn = sin(cth);
         objectNormal.xy = vec2(objectNormal.x * cc - objectNormal.y * csn, objectNormal.x * csn + objectNormal.y * cc);
         float tw = cs_ > 0.0 ? 0.0 : smoothstep(0.035, 0.055, position.z) * smoothstep(0.0, 0.05, position.x);
-        float psi = uCurl * ${f(THUMB.k)} * tw, pc = cos(psi), ps = sin(psi);
+        float psi = min(uCurl * ${f(THUMB.k)}, ${f(THUMB.max)}) * tw, pc = cos(psi), ps = sin(psi);
         objectNormal.yz = vec2(objectNormal.y * pc + objectNormal.z * ps, -objectNormal.y * ps + objectNormal.z * pc);`)
       .replace('#include <begin_vertex>', `
         vec3 transformed = vec3(position);
@@ -241,12 +241,12 @@ function handMaterial(curl, arm, fade, ball, band) {
         #define RE_Direct RE_Direct_Hand
         #define RE_IndirectDiffuse RE_IndirectDiffuse_Hand`);
   };
-  mat.customProgramCacheKey = () => 'catchHand5' + (fade ? 'f' : 'o');
+  mat.customProgramCacheKey = () => 'catchHand6' + (fade ? 'f' : 'o');
   return mat;
 }
 
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _n = new THREE.Vector3();
-const _m = new THREE.Matrix4(), _s = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _qa = new THREE.Quaternion();
+const _m = new THREE.Matrix4(), _s = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 const _x = new THREE.Vector3(-1, 0, 0), _zAx = new THREE.Vector3(0, 0, 1);
 const TURN_MAX = 0.9;                                 // rad: how far a palm turns toward the ball at the ready
 
@@ -260,6 +260,8 @@ export class CatchHands {
     this.b2 = nestle(geo, CURL.two, new THREE.Vector3());        // ... and cupped in two
     // The hand placed so the ball held in it is at HOLD.
     const off = this.b1.clone().applyQuaternion(toGrip).multiplyScalar(-1).add(new THREE.Vector3(HOLD.x, HOLD.y, HOLD.z));
+    // (a rod gripped, CURL.rod: its middle at the centre of the fingers' bend; grip space, the right hand's)
+    this.rod = new THREE.Vector3(KNUCKLE, BEND_Y + 1 / (CURL.rod * BEND_K), 0).applyQuaternion(toGrip).add(off);
     this.ballW = { value: new THREE.Vector4() };                   // (the ball, world: see handMaterial)
     this.band = { value: new THREE.Color(0.9, 0.89, 0.86) };      // (the sweatbands' colour: your team's trim, setSkin)
     this.hands = [0, 1].map((i) => {
@@ -294,16 +296,29 @@ export class CatchHands {
     for (const h of this.hands) { h.grip.visible = false; h.curl.value = CURL.open; h.target = CURL.open; }
   }
 
+  // The drawn hand i (0 left, 1 right) closed round an upright rod at p (world), by w (0 on your controller .. 1 on
+  // the rod): q is the holder's frame (x to the right, y up the rod), so its thumb is up the rod and its fingers go
+  // round the far side -- however you hold the controller (trophy.js; after update(), which puts it back there).
+  grip(i, p, q, w, headPose) {
+    const h = this.hands[i], g = h.grip;
+    if (!this.visible || !g.visible || w <= 0) return;
+    g.quaternion.slerp(_qb.copy(q), w);
+    _w.copy(this.rod); if (!i) _w.x = -_w.x;
+    g.position.lerp(_v.copy(p).sub(_w.applyQuaternion(g.quaternion)), w);
+    h.tw *= 1 - w; h.turn.quaternion.setFromAxisAngle(_zAx, h.tw);
+    if (headPose) this.aimForearm(h, i ? 1 : -1, headPose);
+  }
+
   // dt: s; input: the InputManager (xr: its left / right grip poses); run: the CatchRun (or null);
   // desk: the desktop hand's point {x, y, z} and the head's quaternion (not in XR).
   update(dt, input, run, desk, headQ) {
     this.visible = true;
-    const held = run && run.held, two = held && run.two && run.cupped !== false;
+    const held = run && run.held, two = held && run.two && run.cupped !== false, grip = run && run.grip;       // (grip: [left, right], round something else: the cup, trophy.js)
     { const b = held ? run.holdPos : run && run.g && run.g.world && run.g.world.ball ? run.g.world.ball.pos : null;
       if (b) this.ballW.value.set(b.x, b.y, b.z, 1); else this.ballW.value.w = 0; }
     for (let i = 0; i < 2; i++) {
       const h = this.hands[i], side = i ? 'right' : 'left', g = h.grip;
-      h.target = !held ? CURL.open : two ? CURL.two : (held === side || held === 'mouse') ? CURL.one : CURL.rest;
+      h.target = grip ? (grip[i] ? CURL.rod : CURL.open) : !held ? CURL.open : two ? CURL.two : (held === side || held === 'mouse') ? CURL.one : CURL.rest;
       // (closing fast, the take; opening slower)
       const delta = h.target - h.curl.value;
       h.curl.value += Math.abs(delta) < 0.001 ? delta : delta * -Math.expm1(-dt / (delta > 0 ? 0.016 : 0.075));
