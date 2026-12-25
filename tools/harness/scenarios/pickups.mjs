@@ -56,13 +56,14 @@ export default async function ({ page, log, outDir, errors }) {
         if (k % 2) continue;
         // (the cameras go along with him, always looking the same way)
         if (!cams || tg == null) { const q = Math.atan2(-f.pos.x, -10 - f.pos.z), D = close ? 2.6 : 3.8; cams = { side: [Math.cos(q) * D, 1.1, -Math.sin(q) * D], front: [Math.sin(q) * D, 1.25, Math.cos(q) * D], back: [-Math.sin(q) * D, 1.6, -Math.cos(q) * D], eye: null }; }
+        const hud = [g.ui.menu, g.ui.hud, g.ui.promptPanel, g.ui.hintPanel, g.ui.card, g.fieldMap && g.fieldMap.panel].filter((q) => q && q.mesh).map((q) => q.mesh).concat([g.ballFinder && g.ballFinder.arrowRoot, g.ballFinder && g.ballFinder.halo].filter(Boolean)), was = hud.map((q) => q.visible); hud.forEach((q) => { q.visible = false; });
         window.__draw(true); const A = g.fieldView.actors[fi], cx = A.h.root.position.x, cz = A.h.root.position.z, pics = [];
         for (const v of views) {
           const c = cams[v];
           if (c) window.__cam(cx + c[0], c[1], cz + c[2], cx, 0.85, cz, close ? 42 : 36); else window.__cam(0.3, 1.65, -0.6, cx, 0.9, cz, 2 * Math.atan(1.35 / Math.hypot(cx, cz)) * 57.3);
           const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').drawImage(g.renderer.domElement, 0, 0, W, H); pics.push(cv);
         }
-        window.__draw(false); shots.push({ t, pics });
+        window.__draw(false); hud.forEach((q, j) => { q.visible = was[j]; }); shots.push({ t, pics });
       }
       window.__camOff && window.__camOff();
       if (tg == null) return { why: 'nobody got it', n: shots.length };

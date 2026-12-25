@@ -35,8 +35,21 @@ export function keys(k, t) {
   return k[k.length - 1][1];
 }
 
-// Stride length (one full cycle = two steps) for a given speed (m/s).
-export const strideFor = (speed) => 1.25 + 0.3 * speed;
+// The same without a stop at every key: it goes through them, and stands only where it turns back (monotone cubic, Fritsch and Carlson).
+export function flow(k, t) {
+  const n = k.length - 1;
+  if (t <= k[0][0]) return k[0][1];
+  if (t >= k[n][0]) return k[n][1];
+  let i = 1;
+  while (t > k[i][0]) i++;
+  const a = k[i - 1], b = k[i], h = b[0] - a[0], s = (t - a[0]) / h, r = 1 - s;
+  return r * r * ((1 + 2 * s) * a[1] + s * h * through(k, i - 1)) + s * s * ((3 - 2 * s) * b[1] - r * h * through(k, i));
+}
+function through(k, i) {
+  if (i === 0 || i === k.length - 1) return 0;
+  const a = k[i - 1], b = k[i], c = k[i + 1], h0 = b[0] - a[0], h1 = c[0] - b[0], d0 = (b[1] - a[1]) / h0, d1 = (c[1] - b[1]) / h1;
+  return d0 * d1 > 0 ? 3 * (h0 + h1) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1) : 0;
+}
 
 // ------------------------------------------------------------- base poses
 export function poseIdle(h, t, amt = 1) {
@@ -56,38 +69,6 @@ export function poseIdle(h, t, amt = 1) {
   h.rot('kneeR', 0.05 + 0.07 * Math.max(0, -ws), 0, 0);
   h.rot('ankleL', -0.05, 0, 0);
   h.rot('ankleR', -0.05, 0, 0);
-}
-
-// Walk ↔ run blended by speed. phase in radians.
-export function poseLocomotion(h, phase, speed, lean = 0) {
-  if (speed < 0.05) return;
-  const run = sstep(2.2, 4.6, speed);
-  const go = Math.min(1, speed / 1.0);
-  const s = Math.sin(phase), c = Math.cos(phase);
-  const A = (0.36 + 0.52 * run) * go;
-  const kB = (0.06 + 0.22 * run) * go;
-  const kS = (0.5 + 1.25 * run) * go;
-  const thL = -A * s, thR = A * s;
-  const kL = kB + kS * Math.pow(Math.max(0, c), 1.4);
-  const kR = kB + kS * Math.pow(Math.max(0, -c), 1.4);
-  h.rot('hipL', thL, 0, 0.03);
-  h.rot('hipR', thR, 0, -0.03);
-  h.rot('kneeL', kL, 0, 0);
-  h.rot('kneeR', kR, 0, 0);
-  h.rot('ankleL', -(thL + kL) * 0.7 + 0.15 * run * Math.max(0, -s), 0, 0);
-  h.rot('ankleR', -(thR + kR) * 0.7 + 0.15 * run * Math.max(0, s), 0, 0);
-  const bob = (0.025 + 0.03 * run) * go * (0.5 - 0.5 * Math.cos(2 * phase));
-  h.bones.hips.position.y = h.hipsRest.y - 0.035 * run * go - (0.03 * go - bob);
-  h.rot('hips', 0, -0.13 * s * go, 0);
-  h.rot('spine', 0.05 + 0.17 * run * go + lean, 0.06 * s * go, 0);
-  h.rot('chest', 0.02 * run, 0.16 * s * go, 0);
-  const B = (0.32 + 0.55 * run) * go;
-  h.rot('shoulderL', B * s, 0, 0.08 + 0.05 * run);
-  h.rot('shoulderR', -B * s, 0, -0.08 - 0.05 * run);
-  h.rot('elbowL', -(0.25 + 1.2 * run) - 0.2 * run * Math.max(0, -s), 0, 0);
-  h.rot('elbowR', -(0.25 + 1.2 * run) - 0.2 * run * Math.max(0, s), 0, 0);
-  h.rot('neck', -0.05 * run, -0.1 * s * go, 0);
-  h.rot('head', -0.08 * run, 0, 0);
 }
 
 // Feet planted at world targets via leg IK; feet kept flat along `yaw`.

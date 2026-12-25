@@ -3,7 +3,8 @@
 // (the TV square). Between signals the hands are clasped behind the back.
 import * as THREE from 'three';
 import { Actor } from './actors.js';
-import { plantFeet, keys, sstep, nm, SIDE_SG, hyp } from './anim.js';
+import { GOING } from './gait.js';
+import { plantFeet, sstep, nm, SIDE_SG, hyp } from './anim.js';
 import { hash01, envelope, live, lookSteady, restAt, restTurn } from './gestures.js';
 import { clipsReady } from './clips.js';
 import { poseEvery } from './humanoid.js';
@@ -106,11 +107,10 @@ class UmpireActor extends Actor {
     const h = this.h;
     h.reset();
     // Walking to his place (the other side of the stumps, out of your way) or standing.
-    const walking = this.speed > 0.25;
-    if (walking) { this.gait(dt); this.locomote(now); } else this.idle(now);
-    const s = this.sig;
-    this.poseKey = walking ? 'move' : s ? s.type : 'idle';
-    this.apply();
+    this.gait(dt);
+    this.onFeet(now);
+    const walking = this.G.on > 0.5, s = this.sig;
+    this.poseKey = !walking && s ? s.type : 'idle';
     // The delivery: as the bowler runs in, his weight goes onto one foot and back, and he settles; at the
     // release he is down a little, knees soft, leaning in, still; then up again once it has gone by.
     if (!walking && !this.still && (this.crouchNow(dt) > 0.001 || (this.dlvT >= 0 && this.relT < 0))) this.watchStance();
@@ -143,6 +143,7 @@ class UmpireActor extends Actor {
     const nu = this.nodAt != null ? now - this.nodAt : -1;
     if (nu > 0 && nu < 0.9) { const k = Math.sin(Math.PI * 2 * nu / 0.45) * (1 - sstep(0.5, 0.9, nu)) * sstep(0, 0.08, nu); h.addRot('neck', 0.15 * k, 0, 0); h.addRot('head', 0.1 * k, 0, 0); }
     if (!this.far) this.smooth(dt);
+    this.feet(dt, GOING);
     h.syncShadow();
     this.posed(now);
   }

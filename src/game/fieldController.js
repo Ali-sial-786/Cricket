@@ -19,6 +19,7 @@ import { FieldRead } from './gaps.js';
 import { SQUADS } from './squad.js';
 import { other } from './hands.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
+import { ballOnItsWay } from './pickup.js';
 import { shapeNow, inHisWay } from './struck.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
@@ -796,8 +797,8 @@ export class FieldController {
       } else if (L.throw && t < L.throw.tStart) {
         const i = L.fielders.indexOf(L.throw.f);
         const a = L.throw.f.action;
-        const picked = !a || a.type !== 'pickup' || t - a.t0 > a.dur * 0.5;
-        if (picked) g.fieldView.handPos(i, _w); else _w.copy(o.pos).setY(0.04);
+        // (on its way until his hand is on it: pickup.js)
+        if (!a || a.type !== 'pickup' || t >= a.t0 + a.lag) g.fieldView.ballHandPos(i, _w); else ballOnItsWay(a, t - a.t0, _w);
       } else if (L.lob && L.lob.released && L.lobFrom) {
         // The ball tossed back: from his hand, the difference fading out along the lob.
         const lb = L.lob, i = L.fielders.indexOf(L.lobFrom);

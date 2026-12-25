@@ -14,6 +14,7 @@
 
 import { Vec3, clamp, makeRng, hypot2 as hyp, distGT, distGE, distLT } from '../physics/math.js';
 import { PITCH, groundDistance } from '../physics/pitch.js';
+import { PICK, pickup, meeting, chasing } from './pickup.js';
 import { predict } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
 import { fieldAt, assign } from './fields.js';
@@ -89,7 +90,7 @@ export function steerAround(px, pz, gx, gz, o, out = { x: 0, z: 0 }) {
   out.x = Math.sin(t); out.z = Math.cos(t);
   return out;
 }
-const _goal = new Vec3(), _dir = { x: 0, z: 0 };
+const _goal = new Vec3(), _dir = { x: 0, z: 0 }, _meet = { t: -0.5, x: 0.5, y: 0.5, z: 0.5 };
 const _circ = { x: 0, z: 0, r: 0, set(x, z, r) { this.x = x; this.z = z; this.r = r; return this; } };
 // f's feet out of the circle (ox, oz, r), straight away from its middle.
 // (The test small enough to be inlined at every call in separate(): a call
@@ -212,6 +213,7 @@ const BOUNDARY_NEAR = 22;     // m: men this close to where a boundary went over
 const KEEPER_UP_FRONT = 5;    // m in front of the stumps: as far as a keeper standing up (and his slip) come after a hit ball
 const RELEASE_SET = 4;       // m: a fielder this close to his mark at the release stops and gets set
 const BRAKE = 13;            // m/s^2 pulling up
+const ROPE_ROOM = 0.7;       // m short of the rope: as far as a man runs on with the ball in his hand
 // Under a catch (planChase's take, moveOne, update): a man with the time runs to where the ball will come
 // down to his hands, pulls up smoothly, gets still and waits for it; one without it runs through it as before.
 const TAKE_Y = 1.4;          // m: the ball taken at about the chest / chin by a man standing under it
@@ -256,7 +258,7 @@ export class Fielding {
     // whole life of the object, so the per-frame code that reads it stays fast)
     this.keepOut = undefined; this.obstacles = undefined; this.lobTarget = undefined; this.lobFrom = undefined;
     this.keeperUp = undefined; this.keeperHow = undefined; this.attack = undefined; this.pendingRuns = undefined;
-    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this.hitEnd = null; this._states = null; this.nStatic = -1; this.nowT = 0;
+    this.lastThrower = undefined; this.huddle = undefined; this.hitPending = undefined; this.hitEnd = null; this._states = null; this.nStatic = -1; this.nowT = 0; this.ballNow = null;
     // (every field a fielder ever has, from the start and in this order: one
     // shape for all eleven, so the per-frame loops over them stay monomorphic)
     this.fielders = FIELD.map((f) => ({
@@ -272,7 +274,7 @@ export class Fielding {
       ballAim: new Vec3(),       // (his target while he goes after a loose ball: re-aimed every frame, so kept)
       speed: 0,
       playerControlled: false, prevDist: Infinity, action: null, leap: null, out: false, runIn: null, coverEnd: null, backEnd: null,
-      coverSide: 0, noGatherUntil: 0, stopTried: false, prevStop: Infinity, _way: null,
+      coverSide: 0, noGatherUntil: 0, stopTried: false, prevStop: Infinity, _way: null, slow: 0.5,       // (slow: how hard he pulls up with the ball in his hand)
       huddleUntil: null, huddleCenter: false, huddleAt: null, huddleInner: undefined, huddleMood: null,
     }));
     // The field set (fields.js), and which of its places each of the nine men (fielders 1 to 9) has.
@@ -1182,7 +1184,7 @@ export class Fielding {
     const tvx = ux * want, tvz = uz * want;
     const dvx = tvx - f.vel.x, dvz = tvz - f.vel.z, dv = hyp(dvx, dvz);
     const sp0 = hyp(f.vel.x, f.vel.z);
-    const acc = (!goal ? BRAKE * 1.5 : want < sp0 - 0.05 ? BRAKE : dv > sp0 * 0.6 && sp0 > 1.5 ? F.fielderAccel * 1.6 : F.fielderAccel) * dt;
+    const acc = (!goal ? (f.state === 'throwing' ? f.slow : BRAKE * 1.5) : want < sp0 - 0.05 ? BRAKE : dv > sp0 * 0.6 && sp0 > 1.5 ? F.fielderAccel * 1.6 : F.fielderAccel) * dt;
     if (dv > acc) { f.vel.x += dvx / dv * acc; f.vel.z += dvz / dv * acc; } else { f.vel.x = tvx; f.vel.z = tvz; }
     let vx = f.vel.x, vz = f.vel.z;
     f.speed = hyp(vx, vz);
@@ -1192,7 +1194,8 @@ export class Fielding {
     const taking = f.action && f.action.type === 'take';
     const aiming = this.throw && this.throw.f === f && !this.throw.released;
     const tk = f.state === 'chase' && f.speed < UNDER_TURN_V && d < UNDER_TURN_D ? this.underTake(f) : null;
-    if (aiming) f.face = Math.atan2(this.throw.to.x - f.pos.x, this.throw.to.z - f.pos.z);      // (picking up, turning to throw)
+    // (picking it up he still faces the way he runs; then he turns to throw)
+    if (aiming) { const a = f.action; if (!a || a.type !== 'pickup' || _step[1] >= a.t0 + a.turn) f.face = Math.atan2(this.throw.to.x - f.pos.x, this.throw.to.z - f.pos.z); }
     else if (tk) f.face = tk.face;               // (pulling up under a catch: turning to face back up its line as he slows)
     // (the keeper going across for a ball -- and in his take, leap or dive at the end of it -- stays square to
     // the pitch: turned to his way across as he pulled up, his dive went along the pitch, head first, legs up)
@@ -1207,7 +1210,10 @@ export class Fielding {
       else f.face = live ? Math.atan2(watch.x - f.pos.x, watch.z - f.pos.z) : this.restFace(f);
     }
     const turn = (f.speed > 3 ? 7.5 : urgent || f.action ? 6.5 : 4.2) * dt;
-    f.yaw += clamp(angDiff(f.yaw, f.face), -turn, turn);
+    let da = angDiff(f.yaw, f.face);
+    // (chasing it: round by his left, his throwing arm comes round behind him)
+    if (aiming && this.throw.left) { if (Math.abs(da) < 1) this.throw.left = false; else if (da < 0) da += 2 * Math.PI; }
+    f.yaw += clamp(da, -turn, turn);
   }
 
   // dt step. ball = live BallState (physics), world provides removeBall().
@@ -1217,7 +1223,7 @@ export class Fielding {
     // going (he speeds up, turns and pulls up at a body's pace: no instant
     // starts, stops or changes of direction), and a facing that turns toward
     // the way he is going, or, standing, toward what he is watching.
-    this.nowT = t;
+    this.nowT = t; this.ballNow = ball;
     if (this.hurry > 0) this.hurry = Math.max(0, this.hurry - dt);
     if (this.dead && this.started) this.goHome(dt, t);
     const watch = ball ? ball.pos : this.ballOverride ? this.ballOverride.pos : null;
@@ -1396,9 +1402,25 @@ export class Fielding {
       else break;
     }
     this.pendingRuns = runs;
-    f.action = { type: 'pickup', t0: t, dur: Math.max(0.3, tStart - t - 0.47), ball: new Vec3(ball.pos.x, 0.04, ball.pos.z) };
-    f.face = Math.atan2(th.to.x - f.pos.x, th.to.z - f.pos.z);
+    const act = f.action = pickup(f, ball, th.to, Math.max(0.3, tStart - t - THROW.windup), (x, z, ux, uz) => this.roomAhead(f, ux, uz));
+    act.t0 = t; f.slow = act.slow;
+    th.left = act.left && angDiff(f.yaw, Math.atan2(th.to.x - f.pos.x, th.to.z - f.pos.z)) < -2.3;
     if (world) world.removeBall();
+  }
+
+  // m he can run straight on (ux, uz) before he is over the rope, in the player's space, or in anybody's or anything's way.
+  roomAhead(f, ux, uz) {
+    const R = this.cfg.field.boundaryRadius - ROPE_ROOM, px = f.pos.x, pz = f.pos.z - PITCH.centerZ, b = px * ux + pz * uz, c = px * px + pz * pz - R * R;
+    let m = c < 0 ? Math.sqrt(b * b - c) - b : 0;
+    const way = (o, r) => {
+      const ox = o.x - f.pos.x, oz = o.z - f.pos.z, along = ox * ux + oz * uz, off = r * r - (ox * ox + oz * oz - along * along);
+      if (along > 0 && off > 0) m = Math.min(m, Math.max(0, along - Math.sqrt(off)));
+    };
+    if (this.keepOut) way(this.keepOut, (this.keepOut.path ?? this.keepOut.r) + 0.1);
+    for (const o of this.obstacles || []) way(o, (o.r ?? 0.8) + 0.2);
+    for (const s of STUMPS) way(s, STUMP_CLEAR + 0.3);
+    for (const o of this.fielders) if (o !== f && !(o.bowler && (!this.bowlerFields || !o.out))) way(o.pos, 0.9 + (o.keeper ? KEEPER_PADS : 0));
+    return m;
   }
 
   // The batters as a thrower sees them: null (both in their ground), or how
@@ -1800,13 +1822,20 @@ export class Fielding {
   // For rendering.
   // (the same objects every call, refilled: read them before the next call)
   states() {
-    const F = this.fielders, S = this._states || (this._states = F.map(() => ({ x: 0, z: 0, face: 0, speed: 0, hidden: false, state: 'set', action: null, leap: null, crouch: false, await: false, armsUp: false, huddle: 0, under: -1, ux: 0, uy: 0, uz: 0 })));
+    const F = this.fielders, S = this._states || (this._states = F.map(() => ({ x: 0, z: 0, face: 0, speed: 0, hidden: false, state: 'set', action: null, leap: null, crouch: false, await: false, armsUp: false, huddle: 0, under: -1, ux: 0, uy: 0, uz: 0, meet: -0.5, mx: 0.5, my: 0.5, mz: 0.5, chasing: false })));
     for (let i = 0; i < F.length; i++) {
       const f = F[i], s = S[i];
       s.x = f.pos.x; s.z = f.pos.z; s.face = f.yaw; s.speed = f.speed;
       s.hidden = f.bowler && (!this.bowlerFields || !f.out);      // (out: the fielding figure is standing in for the AI bowler's own)
       s.state = f.state; s.action = f.action; s.leap = f.leap;
       s.crouch = f.state === 'set' && (f.keeper || f.close);
+      // (going for a ball on the ground that is about to be his: s until it is at his hand (-1: not), and where; pickup.js)
+      s.meet = -1;
+      const lb = this.ballNow;
+      if (lb && !this.fielded && !f.action && !f.playerControlled && (f.state === 'chase' || f.state === 'gather') && lb.pos.y < 1.2 && !airborne(lb) && distLT(lb.pos.x - f.pos.x, lb.pos.z - f.pos.z, 12)) {
+        const turn = chasing(f, 0, STUMPS_Z[this.nearerEnd(f.pos.x, f.pos.z)]), m = meeting(f, lb, turn, _meet);
+        if (m.t >= 0 && m.t < PICK.watch) { s.meet = m.t; s.mx = m.x; s.my = m.y; s.mz = m.z; s.chasing = turn; }
+      }
       // over the stumps, waiting for the throw: gloves up, a little crouched
       s.await = f.state === 'stumps' && !!f.target && distLT(f.pos.x - f.target.x, f.pos.z - f.target.z, 0.5) && !this.dead;
       s.armsUp = f.state === 'celebrate';

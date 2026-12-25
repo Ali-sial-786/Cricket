@@ -93,7 +93,7 @@ const _q = new THREE.Quaternion(), _hq = new THREE.Quaternion(), _e = new THREE.
 const FIST = [0.075, 0.025];       // m: the middle of a closed hand from its wrist joint, along it and out of the palm
 const HAND_LEN = 0.19, WRIST_Y = 0.04;   // m: wrist joint to fingertips; the wrist's own thickness
 const EYES = [0.11, 0.1];          // m: your eyes above and in front of your head's joint
-const LEAN = 0.08, SAG = 0.05;     // rad: how far forward a run's trunk leans; m his head may ride lower than yours on the run (a run bobs, your headset does not)
+const LEAN = 0.08, SAG = 0.04;     // rad: how far forward a run's trunk leans; m his head may ride lower than yours on the run (a run bobs, your headset does not)
 const TRUNK = 0.66, SHOULDER = [0.182, -0.184, 0.006];   // m (model units): hips to the head's joint; that joint to a shoulder (across, up, ahead)
 const REACH = 0.545, TURN = [0.06, 0.12], TURN_MOST = [1.4, 0.4], TURN_RATE = 9;   // m an arm reaches before its shoulder goes with it (model units); what turning and tipping the shoulders 1 rad costs against it (m); the most (rad); rad/s
 const STANCE = [[0.14, 0.04], [-0.14, 0]];   // m: where you stand, left foot and right (to your left, ahead)
@@ -117,7 +117,7 @@ export class PlayerBowlerActor extends Actor {
     this.prev = null;
     this.held = false; this.grip = 0;             // the ball is in your hand; how far your fingers are round it (0..1)
     this.foot = [0, 1].map(() => ({ p: new THREE.Vector3(), a: 0, p0: new THREE.Vector3(), a0: 0, k: 1 }));
-    this.down = false;                            // (the feet stand where they are put, on)
+    this.down = false; this.onMove = 0;           // (the feet stand where they are put, on; how much he is on the move, 0..1)
     this.wrist = [new THREE.Vector3(), new THREE.Vector3()]; this.turn = new THREE.Vector2();      // where your wrists are, left and right; the shoulders' turn and tip (rad)
     this._gframe = 0; this._gdt = 1 / 72; this._tw = undefined; this._eb = undefined;
   }
@@ -154,10 +154,9 @@ export class PlayerBowlerActor extends Actor {
     h.setGrip(this.grip);
     this.restArms();
     h.reset();
-    if (go) this.locomote(t); else this.idle(t);
-    this.poseKey = go ? 'go' : 'stand';
-    this.apply();
-    this.smooth(dt, 0.25);
+    this.onFeet(t);
+    this.poseKey = 'own';
+    this.smooth(dt, 0.25); this._fn = this._n;
     if (right) this.wristAt('R', right, xr, dz, this.wrist[1]);
     if (left) this.wristAt('L', left, xr, dz, this.wrist[0]);
     this.underHead(J, go, dt, xr ? _p.set(0, 0, -9).applyQuaternion(_q.set(head.q.x, head.q.y, head.q.z, head.q.w)).add(head.p) : look, !!left, !!right);
@@ -175,7 +174,7 @@ export class PlayerBowlerActor extends Actor {
     h.update();
     for (let i = 0; i < 2; i++) { const s = i ? 'R' : 'L'; h.worldPos(nm('ankle', s), _ank[i]); B[nm('ankle', s)].getWorldQuaternion(_anq[i]); }
     // (down low: a third of the way by bending over, the rest in the knees)
-    const lean = Math.max(go ? LEAN : 0, Math.acos(clamp(1 - Math.max(0, STAND_J * sc - J.y) / (3 * TRUNK * sc), 0.5, 1)));
+    const on = sstep(0, 1, this.onMove = clamp(this.onMove + (go ? dt : -dt) / 0.2, 0, 1)), lean = Math.max(LEAN * on, Math.acos(clamp(1 - Math.max(0, STAND_J * sc - J.y) / (3 * TRUNK * sc), 0.5, 1)));
     this.shoulders(J, lean, dt, hasL, hasR);
     B.hips.quaternion.slerp(_q.setFromEuler(_e.set(lean / 2, 0.35 * T.x, 0, 'YXZ')), 0.6);
     B.chest.getWorldQuaternion(_hq).slerp(_tq.setFromEuler(_e.set(lean, this.heading + T.x, T.y, 'YXZ')), 0.85);
@@ -183,7 +182,7 @@ export class PlayerBowlerActor extends Actor {
     if (look) h.lookAt(look, 1);
     h.update(); h.worldPos('head', _a);
     const up = J.y - _a.y, dx = J.x - _a.x, dz = J.z - _a.z;
-    B.hips.position.y += (go ? Math.max(Math.min(up, 0), Math.min(up - SAG, 0.16)) : clamp(up, -0.55, 0.14)) / sc;
+    B.hips.position.y += (Math.max(Math.min(up, 0), Math.min(up - SAG, 0.16)) * on + clamp(up, -0.55, 0.14) * (1 - on)) / sc;
     h.root.position.x += dx; h.root.position.z += dz;
     if (!go) return;
     h.update();

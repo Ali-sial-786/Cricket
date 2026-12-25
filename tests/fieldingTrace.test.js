@@ -30,17 +30,20 @@
 // Seeds 2 and 5 once more when the keeper standing up, and his slip, stopped getting to an edge 2 m away in the 0.15 s
 // it takes to react (fielding.js catchReach: as far as their hands get in the time). The same outcomes but for one edge
 // between the two of them (seed 2, ball 10), which slip now has, not the keeper; the takes come a few frames later.
+// All six once more when fielders began to pick the ball up on the run (fielding.js gather, pickup.js): he takes it in his
+// stride and runs on into his throw, where he used to stop dead over it. Every outcome is the same (40 passages, 560 balls,
+// the old code against the new); a passage is up to 37 frames longer or shorter.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
-  [{ seed: 1, balls: 14 }, '7021fd2c', 12181],
-  [{ seed: 2, balls: 14, spinner: true }, '9ab844f0', 11808],
-  [{ seed: 3, balls: 14, bowlerFields: false }, '6ebeb24c', 12050],
-  [{ seed: 4, balls: 14, greedy: 2 }, '4ef602ad', 12316],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '02b23fef', 12486],
-  [{ seed: 6, balls: 14, greedy: 3 }, 'aa820f7c', 13155],
+  [{ seed: 1, balls: 14 }, '86e40a02', 12218],
+  [{ seed: 2, balls: 14, spinner: true }, '4a757fa6', 11810],
+  [{ seed: 3, balls: 14, bowlerFields: false }, '80b33466', 12042],
+  [{ seed: 4, balls: 14, greedy: 2 }, '94b57228', 12305],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '0f470bfb', 12477],
+  [{ seed: 6, balls: 14, greedy: 3 }, 'd5360778', 13161],
 ];
 
 for (const [opts, digest, frames] of CASES) {
