@@ -215,6 +215,9 @@ export const CONFIG = {
     fielderSpeed: 6.5,       // m/s top speed
     fielderAccel: 7.5,
     fielderReaction: 0.40,   // s
+    softReaction: 0.42,      // s: … to a soft one that will stop in front of them all, …
+    softSpeed: 6.0,          // … and how fast (m/s) he comes in for it from up to softNear m away: under control, not flat out …
+    softNear: 12, softMore: 0.1,        // … and so much quicker for every metre more (a quick single is on)
     keeperReaction: 0.15,
     reach: 1.0,              // m: pick up radius
     diveReach: 2.1,          // m: a catch or a stop at full stretch
@@ -224,11 +227,12 @@ export const CONFIG = {
     throwSpeed: 27,          // m/s
     pickupTime: 0.78,         // gather + wind-up before the throw leaves the hand
     stretchPickupExtra: 0.45,// s extra when the stop was a stretch/dive
-    runFirst: 3.4,           // s to complete the first run
+    runFirst: 3.1,           // s to complete the first run, from standing
     runNext: 2.9,            // s for each additional run
     setOff: 0.42,            // s after he has hit it before an AI striker is off: he finishes the shot first …
     setOffSoft: 0.3,         // … a block or a push is soon done
-    runSafetyMargin: 0.35,
+    runSafetyMargin: -0.05,  // s to spare an ordinary batter wants (planRuns: a timid one more, a bold one less)
+    runMisjudge: 1.3,        // s: how far out he can be about it, at the most (nearly always much less)
     diveFrom: 4.2,           // m from the crease at which a held dive launches
     diveSpeed: 7.6,          // m/s through the air…
     diveSlide: 7.0,          // …then slowing by this much a second along the ground (never below 2.5 m/s)

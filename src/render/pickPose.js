@@ -12,7 +12,7 @@ import { applyClip, clipInfo, clipsReady } from './clips.js';
 import { strideOf, RUN_FROM, GOING, STAND, PUT } from './gait.js';
 import { THROW } from '../game/throwing.js';
 import { PICK } from '../game/pickup.js';
-import { foot, print, leave, past, far, stood, air, under, spot as _p, HEEL } from './footfall.js';
+import { foot, print, leave, past, far, stood, air, under, heelUp, spot as _p, HEEL } from './footfall.js';
 
 const TAU = Math.PI * 2, LEAD = THROW.windup, NEAR = PICK.near;
 export const BEFORE = 1.2;            // s before his hand is on it that his strides begin to be timed for it
@@ -151,6 +151,8 @@ function goingIn(a, P, dt, t, u) {
         if (F.on) { L.tw = F.yaw + L.ew; L.tx = F.x + L.ex + sin(L.tw) * HEEL * sc; L.tz = F.z + L.ez + cos(L.tw) * HEEL * sc; } else { L.tx = x; L.tz = z; L.tw = yaw; }
       } else if (!F.on) { const k = Math.exp(-14 * dt); L.ex *= k; L.ez *= k; L.ew *= k; }
       L.on = F.on; F.px += L.ex; F.pz += L.ez; F.to += L.ew;
+      // (his hips lower, and further on over it, than his stride has them: up on his toe, not his shin further over than an ankle bends)
+      if (F.on) { const p = heelUp(h, n, F.px, F.pz, F.to, F.pt); if (p > F.pt) { F.py += sc * (under(h, p) - under(h, F.pt)); F.pt = p; } }
       // (his hips are lower: his foot comes through lower under them)
       if (!F.on) { const y = max(h.worldPos(n ? 'hipR' : 'hipL', _a).y - 0.38 * sc, sc * (under(h, F.pt) + 0.012)); if (F.py > y) F.py += (y - F.py) * sstep(0, 0.12, P.w); }
     }

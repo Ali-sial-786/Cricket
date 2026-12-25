@@ -7,7 +7,7 @@
 //     the end a fielder throws to
 import * as THREE from 'three';
 import { Fielding, STUMP_CLEAR } from './fielding.js';
-import { planRuns, planMoreRuns } from './running.js';
+import { planRuns, planMoreRuns, underThrow } from './running.js';
 import { EYE_CLEAR, FIELD_CLEAR, FAST_CLEAR } from './playerSpace.js';
 import { overthrowRuns } from './throwing.js';
 import { Vec3, clamp, smoothstep as sstep, hypot2, hypot3 } from '../physics/math.js';
@@ -670,12 +670,11 @@ export class FieldController {
         if (this.aiRunsLeft > 0 && t >= this.goAt && !r.running && r.call()) this.aiRunsLeft--;
         const th = L.throw;
         if (th && r.running) {
-          // Will they make it? If clearly not (and still early in the run), turn back; near the line, dive.
-          const F = CONFIG.field;
-          const need = r.remaining * F.runNext;
-          if (!r.goingBack && r.remaining > 0.62 && t + need > th.tArrive + 0.1 && !this.turnedBack && g.rng() < 0.75) { r.turnBack(); this.turnedBack = true; this.aiRunsLeft = 0; }
-          // Touch and go at the end the throw is coming to: dive for it.
-          if (th.released && t + r.remaining * F.runNext > th.tArrive - 0.3) { r.diveEnd = th.end; r.dive(t); }
+          // Will they make it? If clearly not (and still early in the run), they turn back, or one time in four go through with it; touch and go at
+          // the end the throw is coming to: he dives.
+          const see = underThrow(r, t, th);
+          if (see === 'back' && !this.turnedBack) { this.turnedBack = true; if (g.rng() < 0.75) { r.turnBack(); this.aiRunsLeft = 0; } }
+          if (see === 'dive') { r.diveEnd = th.end; r.dive(t); }
         }
       }
     }

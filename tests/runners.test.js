@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
 import { CONFIG } from '../src/config.js';
 import { Fielding } from '../src/game/fielding.js';
-import { Runs, planRuns } from '../src/game/running.js';
+import { Runs, planRuns, underThrow } from '../src/game/running.js';
 import { RunMotion, RUN } from '../src/render/runMotion.js';
 
 let THREE = null;
@@ -22,7 +22,8 @@ const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // 0 there is none); back, no, four, out: sent back, called for another and sent back at once, over the rope, run out, that many s in.
 const CASES = {
   'a single': { again: 0, T: 5 }, 'two': { n: 2, T: 8 }, 'one, perhaps another': { again: 1, T: 6 },
-  'called again at the line': { n: 2, again: 1, wait: 0.15, T: 8 }, 'called again as he gets up': { n: 2, again: 1, wait: 0.7, T: 8.5 },
+  'called again at the line': { n: 2, again: 1, wait: 0.15, T: 8.5 }, 'called again as he gets up': { n: 2, again: 1, wait: 0.7, T: 9 }, 'called again, standing': { n: 2, again: 1, wait: 1.3, T: 10 },
+  'called back, run through': { n: 2, again: 0, wait: 0.25, T: 10 },
   'sent back': { again: 0, back: 1.1, T: 5 }, 'sent back at once': { again: 0, back: 0.5, T: 4 }, 'sent back half way': { again: 0, back: 1.4, T: 5.5 },
   'sent back as he slides in': { again: 0, back: 2.7, T: 7 }, 'no second': { again: 1, no: 3.6, T: 7 }, 'over the rope': { four: 1.2, T: 9 }, 'run out': { out: 2.3, T: 5 },
 };
@@ -75,7 +76,7 @@ test('the men who run a run: no faster and no harder than a batter goes, home wh
 });
 
 test('the bat is run in along the turf and over the line in the moment the game says he is in, and stays down until he is', () => {
-  for (const name of ['a single', 'two', 'one, perhaps another', 'called again at the line', 'called again as he gets up']) {
+  for (const name of ['a single', 'two', 'one, perhaps another', 'called again at the line', 'called again as he gets up', 'called again, standing', 'called back, run through']) {
     const r = new Runs(), M = [new RunMotion(), new RunMotion()]; let crossed = 0, was = 9;
     r.begin(0, STRIKER, NON); r.call();
     M[0].begin(STRIKER.x, STRIKER.z, 0, 0, r.state(true)); M[1].begin(NON.x, NON.z, 0, Math.PI, r.state(false));
@@ -114,11 +115,11 @@ function passages(yours, balls, seed) {
     for (let k = 0; k < 72 * 14; k++) {
       t += DT; world.advanceTo(t); for (const e of world.drainEvents()) if (e.type === 'boundary') L.onBoundary(e);
       L.keepOut = ko; r.update(0); L.update(DT, t, world.ball.active ? world.ball : null, world); L.events.length = 0;
-      const th = L.throw, need = r.remaining * F.runNext;
+      const th = L.throw, see = th && r.running ? underThrow(r, t, th) : null;
       if (left > 0 && t >= goAt && !r.running && (r.completed === 0 || stood >= wait) && r.call()) { left--; stood = 0; } else if (!r.running) stood += DT;
       if (th && r.running) {
-        if (!yours && !r.goingBack && r.remaining > 0.62 && t + need > th.tArrive + 0.1 && !sent && rng() < 0.75) back();
-        if (th.released && t + need > th.tArrive - 0.3 && rng() < (yours ? 0.02 : 1)) { r.diveEnd = th.end; r.dive(t); }
+        if (!yours && see === 'back' && !sent && rng() < 0.75) back();
+        if (see === 'dive' && rng() < (yours ? 0.02 : 1)) { r.diveEnd = th.end; r.dive(t); }
       }
       if (turnAt != null && !sent && r.running && r.p % 1 >= turnAt) back();
       r.again = yours ? (th && th.released && !L.throwArrived ? 0 : 1) : left > 0 ? 2 : 0; r.due = th && !L.throwArrived ? th.tArrive - t : Infinity;

@@ -15,6 +15,7 @@
 import { Vec3, clamp, makeRng, hypot2 as hyp, distGT, distGE, distLT } from '../physics/math.js';
 import { PITCH, groundDistance } from '../physics/pitch.js';
 import { PICK, pickup, meeting, chasing, easeIn } from './pickup.js';
+import { DIVE, divePlan, down, passing, wideOf, stopped, misfield } from './diving.js';
 import { predict } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
 import { fieldAt, assign } from './fields.js';
@@ -198,6 +199,9 @@ const pooledObs = (i) => _obsPool[i] || (_obsPool[i] = { x: 0, z: 0, r: 0, keepR
 const ARRIVE = 0.05;         // m: there
 const BACKPEDAL = 3.0;       // m: closer to his mark than this, a fielder steps back to it still facing in ...
 const STEP_BACK = 1.7;       // m/s: ... at this
+const KEEPERS_OWN = 4;       // m from the batting stumps
+const BACK_OFF = 5;          // m
+const DIVE_FACING = 0.8;     // s of a dive after a ball on the ground that his front stays where it was
 const LOOKS_FOR_IT = 0.55;   // s after he has put a catch down that he can have the ball again; ...
 const UP_AGAIN = 1.1;        // ... if he dived for it (the figure is on its feet again)
 const HEARS = 34;            // m: the ball this near him, his figure hears when it will be at his hand
@@ -330,6 +334,9 @@ export class Fielding {
     this.hitT = null;
     this.boundaryT = null;
     this.plan = null;
+    this.dive = null;                                // who goes full length for it, or null (planDive: { f, t, x, z })
+    this.stop = null;                                // ... and the dive itself, once he is off his feet (tryStop)
+    this.fumbled = false;                            // (a ball goes wrong once at the most: misfields)
     this.outcome = null;
     this.fielded = false;
     this.caught = false;
@@ -370,7 +377,7 @@ export class Fielding {
   // Next delivery: clear the ball's outcome but let fielders jog back to
   // their marks instead of teleporting.
   newBall() {
-    this.hitT = null; this.boundaryT = null; this.plan = null; this.outcome = null; this.fielded = false; this.caught = false;
+    this.hitT = null; this.boundaryT = null; this.plan = null; this.dive = null; this.stop = null; this.fumbled = false; this.outcome = null; this.fielded = false; this.caught = false;
     this.boundary = null; this.boundaryAt = null; this.hitEnd = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false; this.putDown = -1;
     this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = this.offHim = false; this.fetchT0 = null;
     this.throwArrived = null;
@@ -590,8 +597,8 @@ export class Fielding {
   }
 
   // Time for a fielder to cover `dist` metres from standing (with accel).
-  runTime(dist, reaction) {
-    const v = this.cfg.field.fielderSpeed, a = this.cfg.field.fielderAccel;
+  runTime(dist, reaction, v = this.cfg.field.fielderSpeed) {
+    const a = this.cfg.field.fielderAccel;
     const dAcc = (v * v) / (2 * a);
     const t = dist <= dAcc ? Math.sqrt((2 * dist) / a) : v / a + (dist - dAcc) / v;
     return reaction + t;
@@ -607,6 +614,8 @@ export class Fielding {
     this.hitT = t;
     this.started = true; this.dead = false;
     this.byes = byes; this.offHim = byes && offHim;
+    this.stop = null; this.fumbled = false;
+    for (const f of this.fielders) f.stopTried = false;
     if (byes) this.keeperHold = false;               // (his shy at the stumps has missed: the ball is loose)
     this.boundaryT = pred.boundary ? pred.boundary.t : null;
     const best = this.planChase(pred, t, { byes, offHim });
@@ -620,7 +629,9 @@ export class Fielding {
         const d = hyp(end.x - f.home.x, end.z - f.home.z);
         if (d < nd) { nd = d; n = f; }
       }
-      if (n && nd < 40) { n.state = 'backup'; n.target = new Vec3(end.x, 0, end.z); }
+      // (where it will lie, somebody else picks it up: he comes no nearer than BACK_OFF)
+      const k = best && best.dead ? clamp(BACK_OFF / Math.max(1e-3, nd), 0, 1) : 0;
+      if (n && nd < 40) { n.state = 'backup'; n.target = new Vec3(end.x + (n.home.x - end.x) * k, 0, end.z + (n.home.z - end.z) * k); }
     }
     // A ball that has been hit never reaches the keeper: no leap or dive for it.
     const k = this.fielders[0];
@@ -638,7 +649,8 @@ export class Fielding {
   // count from t0) after it; with nobody, the nearest man toward where it
   // crosses the rope. ground: the ball can no longer be caught (an
   // overthrow); exclude: a man who cannot go (he has just thrown it).
-  planChase(pred, t0, { byes = false, offHim = false, ground = false, exclude = null, react: extra = 0 } = {}) {
+  // diver: who goes full length for it on its way (planDive), if anybody does: worked out here unless it is given.
+  planChase(pred, t0, { byes = false, offHim = false, ground = false, exclude = null, react: extra = 0, diver = null } = {}) {
     const F = this.cfg.field;
     let best = null;
     const samples = pred.samples;
@@ -675,6 +687,26 @@ export class Fielding {
         }
       }
     }
+    // A ball that will stop short of them all: whoever can be there first goes for it at once, at a run.
+    const e = samples[samples.length - 1];
+    if (!best && !pred.boundary && e && e.vx * e.vx + e.vz * e.vz < 0.1) {
+      for (let fi = 0; fi < this.fielders.length; fi++) {
+        const f = this.fielders[fi];
+        if ((f.bowler && !this.bowlerFields) || (byes && !offHim && f.keeper && !ground) || f === exclude || f.playerControlled) continue;
+        if ((f.keeper || f.cordon) && !ground && e.z < STUMPS_Z.batting - KEEPER_UP_FRONT) continue;       // (he is wanted at the stumps: the ring's, or the bowler's)
+        const d = hyp(e.x - f.pos.x, e.z - f.pos.z), react = (f.keeper || f.close ? F.keeperReaction : F.softReaction) + (byes && !ground ? 0.25 : 0) + (f.state === 'backstop' ? -0.15 : extra);
+        const pace = clamp(F.softSpeed + (d - F.softNear) * F.softMore, F.softSpeed, F.fielderSpeed), there = this.runTime(Math.max(0, d - F.reach), react, pace);
+        if (!best || there < best.t) best = { fi, t: there, x: e.x, y: e.y, z: e.z, airborne: false, slack: 9, dist: d, si: samples.length - 1, take: null, dead: true, pace };
+      }
+      // (one that will lie beside the stumps: he goes up to them as for any ball, and picks it up from there; nobody else comes in over them, in his way)
+      if (best && this.fielders[best.fi].keeper && !ground && hyp(e.x, e.z - STUMPS_Z.batting) < KEEPERS_OWN) best = null;
+    }
+    // A dive gets there (long) before anybody can on his feet: he goes for it, and the chase goes on behind him in case it beats him.
+    if (!diver && !ground && !(best && (best.airborne || best.dead))) {
+      diver = this.planDive(samples, best ? best.t : Infinity, boundaryT, byes);
+      if (diver && best && this.fielders[best.fi] === diver.f) return this.planChase(pred, t0, { byes, offHim, exclude: diver.f, react: extra, diver });
+    }
+    this.dive = diver;
     this.plan = best;
     this.planT0 = t0;
     // (whoever was after the ball under an older plan leaves it to the new man)
@@ -696,10 +728,21 @@ export class Fielding {
     } else if (pred.boundary) {
       const p = pred.boundary.pos;
       let n = null, nd = Infinity;
-      for (const f of this.fielders) { if ((f.bowler && !this.bowlerFields) || f === exclude || f.playerControlled) continue; const d = hyp(p.x - f.pos.x, p.z - f.pos.z); if (d < nd) { nd = d; n = f; } }
+      for (const f of this.fielders) { if ((f.bowler && !this.bowlerFields) || f === exclude || f.playerControlled || (diver && f === diver.f)) continue; const d = hyp(p.x - f.pos.x, p.z - f.pos.z); if (d < nd) { nd = d; n = f; } }
       if (n) { n.state = 'chase'; n.target = new Vec3(p.x, 0, p.z); n.coverEnd = null; n.backEnd = null; }
     }
+    if (diver) {
+      // (he runs to where he will take off: a dive short of its line)
+      const f = diver.f, dx = diver.x - f.pos.x, dz = diver.z - f.pos.z, d = Math.max(1e-3, hyp(dx, dz)), k = Math.max(0, d - DIVE.reach + 0.35) / d;
+      f.state = 'chase'; f.target = new Vec3(f.pos.x + dx * k, 0, f.pos.z + dz * k); f.coverEnd = null; f.backEnd = null;
+    }
     return best;
+  }
+  // Who gets to it with a dive, sooner than `soonest` (s: anybody, on his feet) and before it is over the rope (diving.js divePlan). The keeper has his own
+  // (keeperTrack); at the stumps nobody goes full length into a batter.
+  planDive(samples, soonest, till, byes) {
+    const F = this.cfg.field, men = this.fielders.filter((f) => !f.keeper && !(f.bowler && !this.bowlerFields) && !f.playerControlled && !(this.keeperUp && f.cordon));
+    return divePlan(samples, men, (d, f) => this.runTime(d, (f.close ? F.keeperReaction : DIVE.react) + (byes ? 0.25 : 0)), soonest, till);
   }
 
   // Where a ball still in the air from samples[i0] comes down through TAKE_Y (or, flatter, the lowest it is
@@ -1133,6 +1176,8 @@ export class Fielding {
     else if (f.state === 'return') goal = f.home;
     else if (f.state === 'throwing' && f.runIn) goal = f.runIn;           // (running the ball in)
     if (f.state === 'backup') maxV *= 0.7;
+    const soft = f.state === 'chase' && this.plan !== null && this.plan.dead === true && FF[this.plan.fi] === f;       // (in to a ball that will have stopped)
+    if (soft) maxV = this.plan.pace;
     if (f.state === 'walkin') maxV = 1.6;
     if (f.state === 'huddle') maxV = f.huddleInner ? HUDDLE_JOG : 3.2;
     if (f.keeper && f.state === 'gather' && this.fetchT0 != null) maxV = 3.5;       // (walking up to a dead ball: brisk, no sprint)
@@ -1152,7 +1197,8 @@ export class Fielding {
         maxV = d > 14 ? F.fielderSpeed : d > 5 ? 4.6 : d > BACKPEDAL ? 3.4 : STEP_BACK;
         if (this.hurry > 0) maxV = Math.max(maxV, Math.min(F.fielderSpeed, d / Math.max(0.4, this.hurry - 0.6)));
       }
-      const react = f.keeper || f.close ? F.keeperReaction : F.fielderReaction;
+      const goes = this.dive !== null && this.dive.f === f && f.state === 'chase';        // (he will go full length for it)
+      const react = f.keeper || f.close ? F.keeperReaction : soft ? F.softReaction : goes ? DIVE.react : F.fielderReaction;
       const moving = this.hitT == null || t - this.hitT > react || f.state === 'return' || f.state === 'gather';
       if (d > ARRIVE && moving) {
         // Round the player, the umpires, the batters, the stumps and the other fielders.
@@ -1206,7 +1252,9 @@ export class Fielding {
     const aiming = this.throw && this.throw.f === f && !this.throw.released;
     const tk = f.state === 'chase' && f.speed < UNDER_TURN_V && d < UNDER_TURN_D ? this.underTake(f) : null;
     // (picking it up he still faces the way he runs; then he turns to throw)
-    if (aiming) { const a = f.action; if (!a || a.type !== 'pickup' || _step[1] >= a.t0 + a.turn) f.face = Math.atan2(this.throw.to.x - f.pos.x, this.throw.to.z - f.pos.z); }
+    const D = f.action !== null && f.action.stop === true && _step[1] < f.action.t0 + DIVE_FACING;       // (down after a ball: he turns when he is up)
+    if (D) f.face = f.action.yaw;
+    else if (aiming) { const a = f.action; if (!a || a.type !== 'pickup' || _step[1] >= a.t0 + a.turn) f.face = Math.atan2(this.throw.to.x - f.pos.x, this.throw.to.z - f.pos.z); }
     else if (tk) f.face = tk.face;               // (pulling up under a catch: turning to face back up its line as he slows)
     // (the keeper going across for a ball -- and in his take, leap or dive at the end of it -- stays square to
     // the pitch: turned to his way across as he pulled up, his dive went along the pitch, head first, legs up)
@@ -1253,6 +1301,7 @@ export class Fielding {
     if (this.fielded) return this.updateThrow(dt, t, world);
 
     // Interaction with the live ball.
+    if (this.stop !== null && !this.stop.done && t >= this.stop.at && this.endStop(ball, t, world)) return;
     const p = this.plan;
     for (let i = 0; i < this.fielders.length; i++) {
       const f = this.fielders[i];
@@ -1260,8 +1309,8 @@ export class Fielding {
       if (f.playerControlled) continue;                  // the player is taking this one
       if (f.state !== 'chase' && f.state !== 'backup' && f.state !== 'gather' && f.state !== 'set' && f.state !== 'stumps' && f.state !== 'walkin' && f.state !== 'return' && f.state !== 'backstop') continue;
       const dxz = hyp(ball.pos.x - f.pos.x, ball.pos.z - f.pos.z);
-      // A throw getting past him (an overthrow): he dives across to stop it.
-      if (ball.thrown && this.tryStop(f, ball, dxz, t, world)) return;
+      // Getting past him within a dive: the one that goes for it (planDive) or is there on his feet, or a throw gone astray (an overthrow), whoever it passes.
+      if (ball.thrown || (this.dive !== null && this.dive.f === f) || (p && p.fi === i && !p.airborne && !p.dead)) this.tryStop(f, ball, dxz, t);
       if (f.noGatherUntil > t) continue;                 // (it has just left his hands / gone past him)
       const airborne = ball.batted && ball.bouncesSinceBat === 0;
       // (it has already beaten him -- until it has all but stopped: then it is his to pick up like anyone's)
@@ -1300,12 +1349,13 @@ export class Fielding {
           continue;
         }
       } else if (dxz < F.reach + this.reachIn(f, ball) && ball.pos.y < 1.0 && ball.bounces !== this.putDown) {      // (a catch put down: not before it is on the turf)
+        if (!this.fumbled && !ball.thrown && !f.keeper && this.misfields(f, ball, t)) continue;
         this.gather(f, ball, t, world);
         return;
       }
     }
-    // Ball stopped with nobody on it (or chaser re-targets a slow ball).
-    if (ball.stopped || (this.dropped && ball.vel.length() < 8)) {
+    // Ball stopped with nobody on it (or chaser re-targets a slow ball); a man already on his way to it has it.
+    if ((ball.stopped && !(p && p.dead && this.fielders[p.fi].state === 'chase')) || (this.dropped && ball.vel.length() < 8)) {
       let n = null, nd = Infinity;
       for (const f of this.fielders) { if (f.bowler && !this.bowlerFields) continue; const d = hyp(ball.pos.x - f.pos.x, ball.pos.z - f.pos.z); if (d < nd) { nd = d; n = f; } }
       if (n) { n.state = 'gather'; n.target = n.ballAim.set(ball.pos.x, 0, ball.pos.z); }
@@ -1340,31 +1390,70 @@ export class Fielding {
     return d < kr ? kr - d + 0.15 : 0;
   }
 
-  // A thrown ball going past within a dive (and below the knee): he goes
-  // full length for it as it passes him. Returns true if he stops it.
-  tryStop(f, ball, dxz, t, world) {
-    const F = this.cfg.field;
-    const prev = f.prevStop ?? Infinity;
-    f.prevStop = dxz;
-    if (f.stopTried || f === (this.lastThrower || null) || dxz >= F.diveReach || dxz < F.reach * 0.6 || ball.pos.y > 0.7) return false;
-    const sp = hyp(ball.vel.x, ball.vel.z);
-    if (sp < 3 || dxz <= prev) return false;          // (still coming: he waits for it; slow: he walks to it)
+  // A ball along the ground going past him within a dive: he is off his feet in time to be at full stretch as it gets there (diving.js); endStop
+  // then says what comes of it. The ball goes on its way till then.
+  tryStop(f, ball, dxz, t) {
+    if (f.stopTried || this.stop !== null && !this.stop.done || f === (this.lastThrower || null) || dxz > 14 || f.noGatherUntil > t) return;
+    const v = hyp(ball.vel.x, ball.vel.z);
+    if (v < (ball.thrown ? 3 : DIVE.slow - 1.5) || !down(ball)) return;
+    const P = passing(f, ball);
+    if (!P) return;                                   // (still coming: he waits for it)
     f.stopTried = true;
-    const p = clamp(0.85 - 0.4 * (dxz - F.reach) / (F.diveReach - F.reach), 0.4, 0.85) * Math.min(1.1, this.throwSkill);
-    const dx = ball.pos.x - f.pos.x, dz = ball.pos.z - f.pos.z, d = Math.max(1e-3, dxz);
-    const lx = dx * Math.cos(f.yaw) - dz * Math.sin(f.yaw);
-    const dive = { type: 'catch', t0: t, success: false, dive: true, side: lx >= 0 ? 1 : -1, dir: { x: dx / d, z: dz / d }, lunge: Math.max(0, dxz - 0.35), target: new Vec3(ball.pos.x, Math.max(0.1, ball.pos.y), ball.pos.z) };
-    if (this.rng() >= p) {
-      // (it beats the dive: he is on the ground, it goes on, and someone else goes after it)
-      f.action = dive; f.state = 'set'; f.noGatherUntil = t + 1.0;
-      if (world) this.planChase(predict(ball, { maxTime: 8, h: 1 / 240 }), t, { ground: true, exclude: f });
-      this.events.push({ type: 'loose', t });
-      return false;
+    if (P.d < (v > DIVE.hot ? DIVE.wide : DIVE.near) || P.d > DIVE.despair || wideOf(f, ball) < DIVE.wide || P.y > DIVE.high || this.roomAhead(f, P.dx, P.dz) < P.d - DIVE.body + 0.4) return;
+    // (on his side across its line, his front to where it comes from)
+    const lx = P.dz * ball.vel.x - P.dx * ball.vel.z >= 0 ? 1 : -1, yaw = Math.atan2(P.dx, P.dz) - lx * Math.PI / 2;
+    const act = f.action = { type: 'catch', t0: t, success: false, dive: true, stop: true, held: false, yaw, side: lx, dir: { x: P.dx, z: P.dz }, lunge: Math.max(0, P.d - DIVE.body), target: new Vec3(P.x, Math.max(0.05, P.y), P.z) };
+    f.noGatherUntil = t + DIVE.lead + DIVE.down;
+    this.stop = { f, at: t + DIVE.lead, got: stopped(P.d, v, this.throwSkill, this.rng), act, dx: P.dx, dz: P.dz, done: false };
+  }
+  // He is at full stretch and the ball is there: in his hands (-> true), off them, or past him.
+  endStop(ball, t, world) {
+    const S = this.stop, f = S.f, T = this.tally;
+    S.done = true;
+    T.dives = (T.dives || 0) + 1;
+    if (S.got === 2) {
+      T.stops = (T.stops || 0) + 1;
+      this.gather(f, ball, t, world);
+      f.action = S.act; S.act.held = true;            // (down full length; up, then the throw)
+      this.throw.tStart += DIVE.up; this.throw.tPick += DIVE.up; this.throw.hurried = true;
+      this.events.push({ type: 'stop', t, f });
+      return true;
     }
-    this.tally.stops = (this.tally.stops || 0) + 1;
-    this.gather(f, ball, t, world);
-    f.action = dive;                                 // (down full length; up, then the throw)
-    this.throw.tStart += 0.75; this.throw.tPick += 0.75; this.throw.hurried = true;
+    if (f.state === 'chase') { f.state = 'set'; f.target = null; }
+    const thrown = ball.thrown;
+    if (S.got === 1) {
+      // A hand to it: most of the pace is off it, and it runs away from him -- at the rope back in, flicked up to whoever is coming.
+      const v = hyp(ball.vel.x, ball.vel.z), rope = groundDistance(ball.pos.x, ball.pos.z) > this.cfg.field.boundaryRadius - DIVE.room, k = 0.3 + 0.7 * this.rng();
+      let x = ball.vel.x / v + S.dx * k, z = ball.vel.z / v + S.dz * k, u = v * (0.22 + 0.22 * this.rng());
+      if (rope) { const a = Math.atan2(-ball.pos.x, PITCH.centerZ - ball.pos.z) + (this.rng() - 0.5); x = Math.sin(a); z = Math.cos(a); u = 2.5 + 2.5 * this.rng(); }
+      const l = Math.max(1e-3, hyp(x, z));
+      ball.vel.set(x / l * u, 0.5 + this.rng(), z / l * u); ball.rolling = false; ball.stopped = false;
+      T.touches = (T.touches || 0) + 1;
+      this.events.push({ type: 'loose', t, f, touch: true, rope });
+    } else if (thrown) this.events.push({ type: 'loose', t });
+    else { this.events.push({ type: 'beaten', t, f }); return false; }       // (whoever is behind him has been on his way all along)
+    this.goAfter(ball, t, f);
+    return false;
+  }
+  // The ball goes another way than it did: whoever gets to it now (but for `not`).
+  goAfter(ball, t, not = null) {
+    const pred = predict(ball, { maxTime: 8, h: 1 / 240 });
+    this.boundaryT = pred.boundary ? t + pred.boundary.t - (this.hitT ?? t) : null;
+    return this.planChase(pred, t, { ground: true, exclude: not, react: -0.1 });
+  }
+  // A ball straight to him goes wrong as well, now and then: true if it has.
+  misfields(f, ball, t) {
+    const v = hyp(ball.vel.x - f.vel.x, ball.vel.z - f.vel.z), m = misfield(v, ball.pos.y > 0.3 ? 1 : 0, this.throwSkill, this.rng);
+    this.fumbled = true;                              // (once a ball is enough: no second look at it)
+    if (!m) return false;
+    this.tally.misfields = (this.tally.misfields || 0) + 1;
+    const b = ball.vel, w = (this.rng() - 0.5) * (m === 2 ? 0.4 : 2.4), c = Math.cos(w), s = Math.sin(w), bv = Math.max(1e-3, hyp(b.x, b.z));
+    const u = m === 2 ? bv * (0.55 + 0.25 * this.rng()) : 1.4 + 1.4 * this.rng(), x = b.x / bv, z = b.z / bv;
+    b.set((x * c + z * s) * u, m === 2 ? 0.3 : 0.7 + 0.8 * this.rng(), (z * c - x * s) * u); ball.rolling = false; ball.stopped = false;
+    f.action = { type: 'misfield', t0: t, how: m, ball: { x: ball.pos.x, y: ball.pos.y, z: ball.pos.z } };
+    f.noGatherUntil = t + (m === 2 ? 1.1 : LOOKS_FOR_IT);
+    this.goAfter(ball, t, m === 2 ? f : null);
+    this.events.push({ type: 'misfield', t, f, how: m });
     return true;
   }
 
@@ -1405,12 +1494,12 @@ export class Fielding {
     this.ballOverride = { pos: from.clone() };
     this.decide(t);
     const th = this.throw;
-    // (legacy: runs completed before the ball gets back)
+    // (legacy: runs completed, with a third of a second to spare, before the ball gets back)
     const hitT = this.hitT;
     let runs = 0;
     while (runs < 3) {
-      const tRun = hitT + F.runFirst + runs * F.runNext;
-      if (tRun + F.runSafetyMargin <= th.tArrive) runs++;
+      const tRun = hitT + F.setOff + F.runFirst + runs * F.runNext;
+      if (tRun + 0.35 <= th.tArrive) runs++;
       else break;
     }
     this.pendingRuns = runs;
@@ -1716,7 +1805,7 @@ export class Fielding {
     if (!p) return Infinity;
     if (p.airborne && !this.byes) return 0;         // a catch is on: don't run
     const d = Math.min(hyp(p.x, p.z), hyp(p.x, p.z - PITCH.bowlingStumpsZ));
-    return p.t + F.pickupTime + d / F.throwSpeed;
+    return p.t + F.pickupTime + d / throwSpeedFor(d, 'gloves', F.throwSpeed);
   }
 
   // Is the ball clearly on its way to the rope? (A boundary is predicted and
@@ -1871,14 +1960,6 @@ export class Fielding {
     return S;
   }
 
-  // Runs completed so far (for a live readout while the ball is in play).
-  runsSoFar(t) {
-    if (this.hitT == null) return 0;
-    const F = this.cfg.field;
-    const el = t - this.hitT;
-    if (el < F.runFirst) return 0;
-    return Math.min(3, 1 + Math.floor((el - F.runFirst) / F.runNext));
-  }
 }
 
 
