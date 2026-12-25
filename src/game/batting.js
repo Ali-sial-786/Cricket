@@ -47,6 +47,7 @@ import { MIRROR, said } from './hands.js';
 import { pitchLine, wearOf } from './pitches.js';
 import { opened, called, callText, plus, boardOf, mapGate, mapGone, cleared } from './challengePlay.js';
 import { noteBall, noteShot } from './matchCharts.js';
+import { noteKind, toldOf } from './bowlerMind.js';
 
 const KMH = (v) => Math.round(msToKmh(v));
 const _hand = new THREE.Vector3();
@@ -423,6 +424,7 @@ export class BattingSession {
       lines.push(`${next.bowler} — ${next.bowlerLabel}`);
       g.say('over', { style: next.spinner ? 'SPIN' : next.bowlerType === 'swing' ? 'SWING' : 'FAST', balls: this.innings ? this.innings.ballsLeft : 6 });
     }
+    if (next.seen) lines.push(next.seen);                          // (what they have noticed of you: bowlerMind.js)
     if (this.fieldNews) { lines.push(this.fieldNews); this.fieldNews = null; }
     if (freeHit) { lines.push('FREE HIT — you can only be run out'); g.umpires.signal('freehit', g.clock); }
     if (this.aiBowler) g.ui.setHud({ sub: this.aiBowler.describe(next) });
@@ -798,7 +800,7 @@ export class BattingSession {
     const lines = !h ? [w.fix] : nets ? [w.fix || (swung && h.load != null && h.load < HALF_LIFT ? 'Lift the bat higher for more power' : batWork(h, read.v)), shotNumbers(h)] : [shotNumbers(h)];
     if (this.stats[read.when] != null) this.stats[read.when]++;
     this.shot = { read, what: w.what, lines };
-    if (this.logged) this.noteTiming(this.logged);
+    if (this.logged) { this.noteTiming(this.logged); this.tellPlan(); }
     const tip = nets ? this.coach.see(faultOf(read, edge), !!h && read.spot === 'middle') : '';
     if (tip) { this.shot.tip = tipOf(tip, g.input.xr); g.sample('chime', { gain: 0.3 }); }
     g.ui.setHud({ shot: this.shot });
@@ -807,6 +809,13 @@ export class BattingSession {
 
   // How it was timed and where it met the bat, on this ball's line in the innings (the charts of the result page; kept with the game).
   noteTiming(ball) { noteShot(ball, this.shot && this.shot.read); }
+
+  // Beaten by the last ball of a set-up: told what it was (bowlerMind.js), on the shot card if there is one.
+  tellPlan() {
+    const how = toldOf(this.logged), t = how ? `Set up: ${how}` : '';
+    if (t && this.shot) this.shot.tip = t;
+    return t;
+  }
 
   netsHitResult(b) {
     const h = this.hit;
@@ -1049,6 +1058,7 @@ export class BattingSession {
       const r = this.innings.record(outcome);
       overDone = r.overDone;
       this.logged = this.innings.log[this.innings.log.length - 1]; this.noteTiming(this.logged); noteBall(this.logged, this.firstBounce, this.path, d.paceKmh);
+      noteKind(this.logged, s, this.ballInfo && this.ballInfo.x);
       if (overDone && !this.challenge) big += '  · over';
       if (r.card) {
         for (const m of r.card.milestones) { g.ui.prompt(`${m.name} reaches ${m.runs}!`, 2.5, '#ffd34d'); g.crowdReact('milestone'); g.cheer(0.5); }
@@ -1078,7 +1088,8 @@ export class BattingSession {
     // (one that did not come up as it should: a worn pitch)
     const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';
     // (what you did to it is on the shot card, readSwing: here only where there is none)
-    const detail = this.newBatter ? `New batter in: ${this.newBatter}` : res.plumb ? 'LBW, in a match' : odd;      // (nets: struck.js)
+    const setUp = this.innings ? this.tellPlan() : '';
+    const detail = setUp || (this.newBatter ? `New batter in: ${this.newBatter}` : res.plumb ? 'LBW, in a match' : odd);      // (nets: struck.js)
     g.ui.setHud({ big, bigColor: color, last: ballText, detail: detail || (this.hit && !this.shot && !this.swingOn ? shotNumbers(this.hit)[0] : '') });
     if (told) { /* (the challenge's card) */ }
     else if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);

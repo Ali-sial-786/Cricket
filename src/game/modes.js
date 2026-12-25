@@ -132,7 +132,7 @@ function chaseSession(game, saved = null) {
   const inn = saved ? saved.inn : new Innings({ balls: overs * 6, wickets: wicketsForOvers(overs), target, batting: 'player', card: homeCard() });
   return on(strip(pitch, 0.5, 0.5), restore(bat(game, {
     kind: 'chase', title: `Run Chase · ${target} off ${overs * 6}`, innings: inn,
-    bowler: 'ai', aiBowler: new AIBowler(diff, game.rng, AWAY.team), fielders: new FieldController(game),
+    bowler: 'ai', aiBowler: new AIBowler(diff, game.rng, AWAY.team).think(), fielders: new FieldController(game),
     onDone: (i) => {
       const r = i.chaseResult;
       const info = {
@@ -322,7 +322,7 @@ function matchInnings(game, youBat, first, saved = null) {
     });
   };
   if (youBat) {
-    const ai = new AIBowler(s.difficulty, game.rng, AWAY.team);
+    const ai = new AIBowler(s.difficulty, game.rng, AWAY.team).think();
     if (so && !saved) { M.soBowler = superBowler(ai.attack, M.main.home.card, M.soBowler); ai.plan = [M.soBowler]; ai.planFor = 1; }
     return on(half, restore(bat(game, { kind: 'match', title: first ? `${what} · chase ${target}` : so ? `${what} · you bat first` : `${what} · 1st innings (you bat)`, innings: inn, bowler: 'ai', aiBowler: ai, fielders: new FieldController(game), onDone }), saved), M.time, !!first || so);
   }
