@@ -759,6 +759,7 @@ export class UI {
           const gx = s.guardX;
           const guardName = gx < -0.08 ? 'leg' : gx < -0.02 ? 'mid-leg' : gx < 0.03 ? 'middle' : 'mid-off';
           add('step', 'guard', 'Guard', 'Where you take your stance on the crease', { value: `${guardName} ${gx >= 0 ? '+' : ''}${Math.round(gx * 100)}cm`, dec: () => g.actions.setting('guardX', -0.03, -0.2, 0.15), inc: () => g.actions.setting('guardX', 0.03, -0.2, 0.15) });
+          add('tog', 'calls', 'Partner’s calls', 'Yes, no or wait: he tells you whether there is a run in it', { on: s.partnerCalls !== false, fn: () => g.actions.toggle('partnerCalls') });
           add('tog', 'sweepDrop', 'Sweep view drop', 'Holding sweep lowers your view to a kneeling sweeper’s', { on: s.sweepDrop !== false, fn: () => g.actions.toggle('sweepDrop') });
         } else if (tab === 'bowling') {
           add('cyc', 'bowlArm', 'You bowl', 'Left-arm: the ball in your left hand, over the wicket from the other side', { value: s.bowlArm === 'left' ? 'left-arm' : 'right-arm', fn: () => g.actions.hand('bowlArm') });

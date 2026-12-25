@@ -20,7 +20,7 @@ export const SWELL = {
   six: [1, 0.5], four: [0.75, 0.35], wicketFor: [1, 0.55], wicketAgainst: [0.35, -0.3], milestone: [0.8, 0.4],
   win: [1, 0.6], lose: [0.25, -0.3], boundaryAgainst: [0.3, 0], dropped: [0.45, 0.1], close: [0.4, 0.12],
   edge: [0.35, 0.08], beaten: [0.25, 0.05], skied: [0.55, 0.1], appeal: [0.4, 0.05], single: [0.12, 0.02],
-  dot: [0.05, 0], miss: [0.15, 0], lastOver: [0.3, 0.2],
+  dot: [0.05, 0], miss: [0.15, 0], lastOver: [0.3, 0.2], stop: [0.3, 0.06],
 };
 
 export class CrowdMood {

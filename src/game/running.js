@@ -19,7 +19,7 @@ const START = (() => { let s = 0; for (let i = 0; i < 1000; i++) s += 0.001 / (0
 
 // Lanes either side of the pitch, and how wide of the player's head a runner passes.
 const LANE = 0.85;
-const STILL = 0.6;           // s
+export const STILL = 0.6;           // s
 const ROUND = 0.3;           // s
 const LIE = 0.3;             // s a diver lies where he stopped before he starts to get up (then CONFIG.field.getUp - LIE to get up)
 const DIVE_PUSH = 20;        // m/s^2: the push into a dive, up to the dive's speed

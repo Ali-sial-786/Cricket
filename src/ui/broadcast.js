@@ -301,11 +301,13 @@ export function drawPromptCard(g, W, H, text, color, kind) {
     g.fillStyle = color; g.fillRect(6, 8, 10, H - 16);
     g.restore();
     rr(g, 6, 8, W - 12, H - 16, 22); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 2; g.stroke();
-    const r = fitText(g, text, { maxW: W - 80, maxH: H - 44, size: 44, min: 22, weight: 800, wrap: true });
+    // (kind 'call': your partner's yes or no, larger -- there is no time to read it -- and whose it is over it)
+    const call = kind === 'call', r = fitText(g, text, { maxW: W - 80, maxH: H - (call ? 76 : 44), size: call ? 68 : 44, min: 22, weight: call ? 900 : 800, wrap: !call });
     if (!r.fits) reportOverflow(N, text, r.width, W - 80);
+    if (call) caps(g, 'YOUR PARTNER', W / 2 + 6, 36, 24, 'rgba(255,255,255,0.78)', { align: 'center', maxW: W - 80, track: 0.1 });
     g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const h = r.size + (r.lines.length - 1) * r.lh;
-    r.lines.forEach((ln, i) => g.fillText(ln, W / 2 + 6, H / 2 - h / 2 + r.size / 2 + i * r.lh + 1));
+    const h = r.size + (r.lines.length - 1) * r.lh, y = H / 2 - h / 2 + r.size / 2 + (call ? 17 : 1);
+    r.lines.forEach((ln, i) => g.fillText(ln, W / 2 + 6, y + i * r.lh));
     return;
   }
   const k = H * 0.2;

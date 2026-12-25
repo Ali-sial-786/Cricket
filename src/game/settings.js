@@ -55,6 +55,7 @@ export function defaultSettings() {
     ownBody: true,                 // see a faint body (legs, feet) when you look down
     sweepDrop: true,               // holding the sweep button lowers your view to a kneeling sweeper's
     ballFinder: true,              // arrow / halo / landing ring to find the ball after a hit
+    partnerCalls: true,            // you bat: your partner calls yes, no or wait (partner.js)
     replay: 'highlights',          // highlights (wickets, boundaries, close calls) | every (every ball) | off
     replayV: 2,
     ceremonies: 'on',              // on | short (cards only) | off: the intro, toss, wicket, innings-break and result beats (ceremony.js)
