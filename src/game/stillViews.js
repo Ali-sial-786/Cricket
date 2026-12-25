@@ -27,6 +27,7 @@ export const STILL = {
   // (you play sitting down); nobody and no ball nearer than this
   far: [4.9, 5.6, 6.4], up: 1.7, low: 1.5, clear: 1.5, ball: 2.2,
   man: [4.4, 5.0, 5.8, 6.8], crease: [5.6, 6.6, 8.0],      // (the same from the man who takes it, and square of a crease)
+  round: [40, -40, 52, -52, 28, -28, 70, -70, 95, -95, 120, -120], by: 2.6,     // degrees round from his front, the best first; m: on his way to it he comes no nearer
   // degrees: how far off the middle the batter may stand; what is in front of you without turning your head, and what is in the picture
   // at all (a Quest 3S shows about 48 either way); and the bowler's hand, which may be further to the side
   off: 18, easy: 26, seen: 44, hand: 36,

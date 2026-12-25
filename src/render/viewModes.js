@@ -399,8 +399,9 @@ const HIDDEN_LAYER = 7;
 export class NearCull {
   constructor() { this.hidden = new Map(); }
   // humans: Humanoid list; extras(h) -> extra objects that go with a figure (its bat).
-  // keepExtras: leave the bats drawn (replays through a batter's eyes).
-  update(eye, humans, radius = 0.6, keepExtras = false) {
+  // keepExtras: leave the bats drawn (replays through a batter's eyes). playing: ... nor is the man you are out in the field
+  // (h.you, fieldController.asYou), wherever a dive or a step has him; the replay shows him.
+  update(eye, humans, radius = 0.6, keepExtras = false, playing = false) {
     if (eye) Humanoid.eye = eye;                  // (where your eyes are: the pose LOD's distances)
     for (let i = 0; i < humans.length; i++) {              // (every frame: no iterator)
       const h = humans[i];
@@ -408,7 +409,7 @@ export class NearCull {
       if (h.root.visible && eye && !h.ghost) {
         h.bones.neck.getWorldPosition(_a);
         const dx = _a.x - eye.x, dz = _a.z - eye.z, dy = _a.y - eye.y;
-        near = dx * dx + dz * dz < radius * radius && dy > -0.9 && dy < 0.5;
+        near = (dx * dx + dz * dz < radius * radius && dy > -0.9 && dy < 0.5) || (playing && h.you === true);
       }
       const key = near ? (keepExtras ? 1 : 2) : 0;
       if (key !== (this.hidden.get(h) || 0)) {

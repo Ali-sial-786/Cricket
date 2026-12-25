@@ -67,8 +67,6 @@ export class Replay {
     this.active = false;
     this.pending = null;                               // (a replay due: { at })
     this.job0 = null;                                  // (its plan under way: ready())
-    this.vignette = buildVignette();
-    game.scene.add(this.vignette);
     this.fade = new ViewFade(game.scene);
     this.label = buildLabel();
     game.scene.add(this.label);
@@ -173,7 +171,7 @@ export class Replay {
     const hp = g.input.headPose;
     B[o++] = hp.p.x; B[o++] = hp.p.y; B[o++] = hp.p.z; B[o++] = hp.q.x; B[o++] = hp.q.y; B[o++] = hp.q.z; B[o++] = hp.q.w;
     const bm = g.ballView.mesh;
-    o = put(B, o, bm.position, bm.quaternion); B[o++] = bm.scale.x; B[o++] = g.ballView.visible ? (g.ballView.trailGrowing ? 2 : 1) : 0;   // (2: its trail growing)
+    o = put(B, o, g.tapeBall || bm.position, bm.quaternion); B[o++] = bm.scale.x; B[o++] = g.ballView.visible ? (g.ballView.trailGrowing ? 2 : 1) : 0;   // (2: its trail growing)
     // Your bat: not when a runner in your kit has taken over (he carries his own;
     // yours would stand on its own at the crease where you are).
     o = put(B, o, g.batMesh.position, g.batMesh.quaternion); B[o++] = g.batMesh.visible && g.batReplayVisible !== false ? 1 : 0;
@@ -375,6 +373,7 @@ export class Replay {
     for (let k = 0; k < this.humans.length; k++, o += this.hStride) {
       if (B[o] < 0.5) continue;
       const x = B[o + 1], y = B[o + 2], z = B[o + 3], s = B[o + 8] || 1;
+      if (!Number.isFinite(x + y + z)) continue;         // (nowhere: a view kept clear of him would be nowhere too)
       out.push({ k, a: { x, y: y + 1.85 * s, z }, b: { x, y: y + 0.95 * s, z }, c: { x, y: y + 0.05, z } });
     }
     return out;
@@ -521,7 +520,6 @@ export class Replay {
     g.batMesh.visible = s.bat.v; g.batMesh.position.copy(s.bat.p); g.batMesh.quaternion.copy(s.bat.q);
     g.ballView.setVisible(s.ball.v); g.ballView.mesh.position.copy(s.ball.p); g.ballView.mesh.quaternion.copy(s.ball.q); g.ballView.mesh.scale.setScalar(s.ball.s);
     this.pieces.forEach((m, i) => { m.position.copy(s.pieces[i][0]); m.quaternion.copy(s.pieces[i][1]); });
-    this.vignette.visible = false;
     this.findBall(-1);                                  // (the trail and the ball as play draws them)
     this.label.visible = false;
     this.slowTag.visible = false;
@@ -798,12 +796,10 @@ export class Replay {
   // How the camera moved in the replay that is playing (or the last one; set logCamera first).
   camStats() { return pathStats(this.camLog || []); }
 
-  // The vignette in front of your eyes (after the eye pose is known), the label and the slow-motion tag in their places; the
+  // The label and the slow-motion tag in their places (after the eye pose is known); the
   // fade needs no pose (it covers the whole view, in clip space). Called every frame, replay or not.
   placeOverlays(eye, dt) {
     this.fade.update(eye, dt);
-    const v = this.vignette;
-    if (v.visible) { v.position.copy(eye.p); v.quaternion.copy(eye.q); }
     const L = this.label, T = this.slowTag;
     if (L.visible && this.active) {
       // Up for LABEL_SECS, then gone (it would sit over the replayed run-up); the skip still works.
@@ -896,32 +892,6 @@ function lerpTo(B, a, b, k, pos, quat) {
   _q.set(B[a + 3], B[a + 4], B[a + 5], B[a + 6]); _q2.set(B[b + 3], B[b + 4], B[b + 5], B[b + 6]);
   quat.slerpQuaternions(_q, _q2, k);
 }
-
-// A head-locked dark ring with a clear centre (dims the edges of your view
-// while a replay camera moves you).
-function buildVignette() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const x = c.getContext('2d');
-  // clear out to ~32° from the centre of the view, dark by ~58° (the plane is
-  // 4.2 m wide, 1 m away: far enough that both eyes see the same ring; at
-  // 0.12 m each eye saw it ~15° toward the other, its dark edge 20° from the
-  // centre on the outer side of each eye)
-  const gr = x.createRadialGradient(128, 128, 0, 128, 128, 128);
-  gr.addColorStop(0, 'rgba(0,0,0,0)');
-  gr.addColorStop(0.3, 'rgba(0,0,0,0)');
-  gr.addColorStop(0.78, 'rgba(0,0,0,1)');
-  gr.addColorStop(1, 'rgba(0,0,0,1)');
-  x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(c);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.5 / 0.12, 0.5 / 0.12), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, opacity: 0 }));
-  m.geometry.translate(0, 0, -1.0);
-  m.renderOrder = 20;
-  m.frustumCulled = false;
-  m.visible = false;
-  return m;
-}
-
 
 // The "REPLAY · take" tag with the skip control under it. Sized for the headset: 0.21 m at 0.6 m
 // (~20 degrees), a canvas px ~0.56 eye px, its text 40 px (a 16 px cap in the eye; REVIEW13 #13).

@@ -170,6 +170,12 @@ export class InputManager {
   // ones (after the rig moved: crease stick, charging, turning, recentering),
   // so the bat and your figure are posed this frame from where the rig is now,
   // not a frame behind it. Velocities and history are left as recorded.
+  // (a monitor's head is its camera, put somewhere else since)
+  headAtCamera() {
+    this.camera.matrixWorld.decompose(_p, _q, _s);
+    this.headPose.p.set(_p.x, _p.y, _p.z); this.headPose.q.set(_q.x, _q.y, _q.z, _q.w);
+    this.headRef.copy(this.headPose);
+  }
   refreshHeadWorld() {
     if (this.mode !== 'xr') return;
     this.rig.updateMatrixWorld(true);
@@ -334,6 +340,7 @@ export class DesktopControls {
     this.keys = new Set();
     this.pressedKeys = new Set();
     this.mode = 'bat';             // 'bat' | 'bowl' | 'menu'
+    this.walks = false;            // you are on your feet, running to a catch: W A S D as well as the arrows (game.takeToLegs)
     this.batHand = new Vec3(-0.12, 1.02, -1.15);
     this.ballY = SWEPT.ballY;      // how high the ball will be where a sweep meets it (batting.js, at the release)
     this.stride = { near: 1, step: 0, home: 0, wait: 1 };   // how far your batter is on his way to the ball (game/stride.js; batting.js, every frame)
@@ -399,8 +406,9 @@ export class DesktopControls {
     L.buttons.a.set(this.held('Space') || this.held('Enter'));                              // X: next ball / RUN
     L.buttons.b.set(this.held('KeyV'));                                                     // Y: dive
     L.buttons.stick.set(this.held('Escape') || this.held('KeyM'));                          // stick click: menu
-    L.stick.x = ((this.held('ArrowRight') ? 1 : 0) - (this.held('ArrowLeft') ? 1 : 0)) * (MIRROR.on ? -1 : 1);
-    L.stick.y = (this.held('ArrowDown') ? 1 : 0) - (this.held('ArrowUp') ? 1 : 0);
+    const K = this.walks;
+    L.stick.x = ((this.held('ArrowRight') || (K && this.held('KeyD')) ? 1 : 0) - (this.held('ArrowLeft') || (K && this.held('KeyA')) ? 1 : 0)) * (MIRROR.on ? -1 : 1);
+    L.stick.y = (this.held('ArrowDown') || (K && this.held('KeyS')) ? 1 : 0) - (this.held('ArrowUp') || (K && this.held('KeyW')) ? 1 : 0);
     R.buttons.a.set(this.held('KeyZ'));
     R.buttons.b.set(this.held('KeyX'));
     R.buttons.trigger.set((this.mouseDown && this.mode === 'bowl') || (this.mode === 'bat' && this.held('ShiftLeft')));  // bowl / come down the pitch

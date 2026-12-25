@@ -583,7 +583,7 @@ function* stillRecipe(story, tier, m, tape, maxTakes = 0) {
     const at = m.cross ?? dead, c = chaseShot(tape, at);
     if (c) { c.sh.still = true; view(c.name, c.sh, at, lead(at), Math.min(last, at + h + 0.3)); return out(key, at); }
   } else if (man != null) {
-    const cs = catchShot(tape, man, Math.max(hit + 0.05, lead(man)), story === 'safe' ? 6 : 4, true);
+    const cs = catchShot(tape, man, Math.max(hit + 0.05, lead(man)), story === 'safe' ? 6 : 4, true, then(man));
     if (cs) { cs.still = cs.onGrass = true; view(FIELDER[story], cs, man, lead(man), then(man)); return out(key, man); }
   } else if (kb != null) {
     const end = m.brkEnd || 'batting', sz = end === 'batting' ? Z_BAT : Z_BOWL, dir = end === 'batting' ? 1 : -1, cs = creaseShot(tape, sz - dir * POP, sz, kb, true);
@@ -679,7 +679,9 @@ function nearestFigure(tape, t, p, r) {
 // is caught), 1.3 m up, three-quarter on (25-55° off the line the ball comes in
 // on, from his front), clear of everybody over the shot, the ball never within
 // 2.5 m of it, nobody between it and him, not on the pitch. null: no catcher.
-function catchShot(tape, ct, from, r = 4, still = false) {
+// still: a view that does not go along with him: what it looks at is half way from where he has it to where he is at `until` (a man
+// at full stretch slides on after it, three metres and more), from where he is seen running to it, and does not come running by you.
+function catchShot(tape, ct, from, r = 4, still = false, until = ct) {
   const B = ballAt(tape, ct), near = nearestFigure(tape, ct, B, r);
   if (!near && r > 4) return null;                                                       // (a fielder's moment with no fielder)
   const who = near || { k: -1, x: B.x, z: B.z };   // (nobody there: on the ball)
@@ -687,13 +689,17 @@ function catchShot(tape, ct, from, r = 4, still = false) {
   let wx = q.x - P.x, wz = q.z - P.z, wl = hypot2(wx, wz);
   if (wl < 0.5) { wx = -P.x; wz = Z_BAT - POP - P.z; wl = hypot2(wx, wz) || 1; }      // (straight down onto him: his front is the batter)
   wx /= wl; wz /= wl;
+  const o = { x: 0, y: 0, z: 0 }, E = still && near && tape.figure && tape.figure(who.k, until, o) ? { x: o.x, z: o.z } : who;
+  P.x = (who.x + E.x) / 2; P.z = (who.z + E.z) / 2;
+  const his = [];
+  if (E !== who) for (let t = Math.max(from, ct - 1.1); t <= until; t += 0.1) if (tape.figure(who.k, t, o)) his.push({ x: o.x, z: o.z, run: t < ct - 0.05 });
   const path = [], bodies = [];
   for (let t = Math.max(from, ct - 1.6); t <= ct + 0.4; t += 0.04) { const o = { x: 0, y: 0, z: 0 }; if (tape.ball(t, o)) path.push(o); }
   for (const t of [Math.max(from, ct - 1.6), ct - 0.8, ct, ct + 0.6]) for (const b of tape.bodies(t)) bodies.push(b);
   const atCt = tape.bodies(ct);
   let best = null, n = 0;
   const up = still ? STILL.up : 1.3, clear = still ? STILL.ball : 2.5;
-  for (const d of still ? STILL.man : [5.5, 5.0, 6.5, 7.5]) for (const a of [40, -40, 52, -52, 28, -28]) {   // (nearest first: in the headset a man at 6.5 m is ~16° tall, at 5.5 m ~19°)
+  for (const d of still ? STILL.man : [5.5, 5.0, 6.5, 7.5]) for (const a of still ? STILL.round : [40, -40, 52, -52, 28, -28]) {   // (nearest first: in the headset a man at 6.5 m is ~16° tall, at 5.5 m ~19°)
     const c = Math.cos(a * D2R), sn = Math.sin(a * D2R), dx = wx * c - wz * sn, dz = wx * sn + wz * c;
     const pos = { x: P.x + dx * d, y: up, z: P.z + dz * d };
     if (hypot2(pos.x, pos.z - CZ) > DIRECTOR.rim + 2.5) continue;
@@ -702,10 +708,22 @@ function catchShot(tape, ct, from, r = 4, still = false) {
     for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < clear) { bad += 5 + (clear - e); break; } }
     for (const b of bodies) if (nearBody(pos, b, DIRECTOR.checks.clear + 0.05)) { bad += 3; break; }
     for (const b of atCt) if (b.k !== who.k && blocksSight(pos, P, b)) bad += 1;
+    if (his.length) {
+      const mid = Math.atan2(P.x - pos.x, P.z - pos.z);
+      let near = Infinity, out = 0, all = 0;
+      for (const h of his) {
+        near = Math.min(near, hypot2(h.x - pos.x, h.z - pos.z));
+        if (h.run) { all++; if (Math.abs(wrap(Math.atan2(h.x - pos.x, h.z - pos.z) - mid)) > STILL.seen * D2R) out++; }
+      }
+      if (near < STILL.by) bad += 3 + STILL.by - near;
+      if (all) bad += out / all;
+    }
     if (!best || bad < best.bad) best = { bad, pos };
   }
   if (!best) return null;
-  return { kind: 'catch', canon: 'catch', fov: DIRECTOR.fov.line, pos: best.pos, who: who.k, face: P };
+  if (!still) return { kind: 'catch', canon: 'catch', fov: DIRECTOR.fov.line, pos: best.pos, who: who.k, face: P };
+  const c = best.pos, b0 = Math.atan2(who.x - c.x, who.z - c.z), half = wrap(Math.atan2(E.x - c.x, E.z - c.z) - b0) / 2, d = hypot2(P.x - c.x, P.z - c.z);
+  return { kind: 'catch', canon: 'catch', fov: DIRECTOR.fov.line, pos: c, who: who.k, face: { x: c.x + Math.sin(b0 + half) * d, y: P.y, z: c.z + Math.cos(b0 + half) * d }, slack: clamp(18 * D2R - Math.abs(half), 0, 10 * D2R) };
 }
 
 // The first tape time in [t0, t1] at which the ball (drawn) satisfies pred.
@@ -941,7 +959,7 @@ function* layout(R, tape, lim) {
       const bodies = [];
       for (let j = 0; j <= 3; j++) for (const b of tape.bodies(T[i0] + (T[i1] - T[i0]) * j / 3)) bodies.push(b);
       sh.pos = keepClear({ ...sh.pos }, bodies);
-      if (sh.still) { const S = []; for (let i = i0; i <= i1; i += 9) if (tape.ball(T[i], o)) S.push({ x: o.x, z: o.z }); sh.aim = faceFrom(sh.pos, S, Math.atan2(sh.face.x - sh.pos.x, sh.face.z - sh.pos.z), (sh.kind === 'catch' ? 10 : 0) * D2R).yaw; }
+      if (sh.still) { const S = []; for (let i = i0; i <= i1; i += 9) if (tape.ball(T[i], o)) S.push({ x: o.x, z: o.z }); sh.aim = faceFrom(sh.pos, S, Math.atan2(sh.face.x - sh.pos.x, sh.face.z - sh.pos.z), sh.slack || 0).yaw; }
     }
   }
   yield;

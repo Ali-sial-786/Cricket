@@ -213,6 +213,30 @@ pixels by default (`W`, `H`, `FOV`). ~2 min.
 
 Kinds `stop` and `dive` are a ball stopped at full stretch and a diving catch.
 
+`WATCH=1`: no pictures; every frame of each replay with a head that moves a little, and a line per view: how long it is up, how far
+and how fast it turned or slid by itself (0.0 degrees and 0.00 m, or something is wrong: DECISIONS.md, RV1), where the ball was in it.
+
+## room.mjs, recentre.mjs
+
+    XR=1 [HAND=left] [ONLY=enter,meta] node tools/harness/run.mjs tools/harness/scenarios/recentre.mjs <out>
+
+`room.mjs` puts a room round the emulated headset: a play area, where you stand in it, walking about in it, tracking lost and found, and the
+Meta button held (told to the page early, late or not at all). `recentre.mjs` puts your place right every way there is, from everywhere, whatever the
+game is doing (`enter`, `grip`, `lose`, `menu`, `meta`, `replay`, `catch`, `bowl`): the crease under you, the bowler in front of you, in the
+room. Ends `RECENTRE: all ok errors 0`; a line with `FAIL` is what must not be.
+
+## catches.mjs
+
+    XR=1 [HAND=left] [DRILL=mixed,lives,rope] [LEVEL=hard] node tools/harness/run.mjs tools/harness/scenarios/catches.mjs <out>
+    XR=1 DRILL=match HITS='1:0:9:3.4;4:2.6:0:1.2' SHOTS=1 node tools/harness/run.mjs tools/harness/scenarios/catches.mjs <out>
+
+Catches run to by a script that does what people do: a moment to find the ball, the stick (without `XR=1` the keys) to where the arrow
+says, never quite straight, hands up for it, full length when it is told to. A line a ball: how far it was, how far and how fast he ran, how long he
+was under it, how slow time went, what came of it; then the card's numbers. `DRILL=match`: hit to a man of yours in a match you bowl in
+(`HITS`: which man from the nearest, m across, m past him, s in the air), with the replay after it. `SHOTS=1`: pictures (`PICS=3,5` of
+which balls; `EVERY` frames apart in a replay), and at the end what was *first made ready in play*: anything but noughts belongs in the
+pre-warm (DECISIONS.md, P8). `MISS=1` hands kept down, `LATE=0.6` slower off the mark, `STAND=1` *Run to your catches* off.
+
 ## dives.mjs, pickups.mjs
 
     KINDS=mid-off:2.2:20,mid-on:-2.4:16:beaten VIEWS=side,front AT=-0.15,0,0.2,0.45,1,1.6 node tools/harness/run.mjs tools/harness/scenarios/dives.mjs <out>

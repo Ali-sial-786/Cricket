@@ -42,14 +42,15 @@ export class BallFinder {
     ring.visible = false;
     this.ring = ring;
     scene.add(ring);
+    this.green = false;
     this.frame = null;          // on a monitor: [across, up], the tangents of half the picture's angles
     this.t = 0;
   }
 
   hide() { this.arrowRoot.visible = false; this.halo.visible = false; this.ring.visible = false; }
 
-  // eye: {p, q}; ball: Vector3 or null; landing: {x, z} or null; ring: {scale, alpha} -- a skier's
-  // ring (catching.js), sized and faded by the caller, instead of the pulsing landing ring.
+  // eye: {p, q}; ball: Vector3 or null; landing: {x, z} or null; ring: {scale, alpha, under} -- a skier's
+  // ring (catching.js), sized and faded by the caller (green once you are under it), instead of the pulsing landing ring.
   update(dt, eye, ball, landing, ring = null) {
     this.t += dt;
     if (!ball && !ring) { this.hide(); return; }
@@ -86,7 +87,8 @@ export class BallFinder {
     this.ring.visible = !!landing;
     if (!landing) return;
     this.ring.position.set(landing.x, 0.03, landing.z);
-    const M = this.ring.material;
+    const M = this.ring.material, green = !!ring && ring.under === true;
+    if (green !== this.green) { this.green = green; if (green) M.color.setRGB(0.18, 1.6, 7); else M.color.setRGB(1, 1, 1); }      // (its amber times that)
     if (ring) {
       this.ring.scale.setScalar(ring.scale);
       if (M.opacity !== ring.alpha) M.opacity = ring.alpha;

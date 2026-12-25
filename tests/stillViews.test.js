@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STILL, faceFrom, standBy } from '../src/game/stillViews.js';
-import { takeOK, segsLength } from '../src/game/replayDirector.js';
+import { direct, takeOK, segsLength } from '../src/game/replayDirector.js';
 import { nearestOnBody } from '../src/game/replayFraming.js';
 import { gazeToward, heading, yawOfForward, headForward } from '../src/game/calibration.js';
 import { Vec3, Quat, hypot2, hypot3 } from '../src/physics/math.js';
@@ -77,6 +77,32 @@ test('the second: in place a second before what it is about, that near its middl
     assert.ok(bearing(F[0], at.x, at.z) <= 20, `${story}: what it is about ${bearing(F[0], at.x, at.z).toFixed(0)} degrees off the middle`);
   }
   for (const k of ['bowled', 'lbw', 'caught', 'dropped', 'dive', 'runout', 'stumped', 'four']) assert.ok(got.has(k), `${k}: never a second view`);
+});
+
+test('a catch at full length: he is in the picture as he runs to it, as he has it and where he slides to after it, and never comes running by you', () => {
+  let n = 0, left = 0, seen = 0, all = 0;
+  for (const [v, at] of [[[9, 17, -14], 3.1], [[-14, 15, 6], 2.7], [[3, 19, -20], 3.5], [[-16, 14, -12], 2.6], [[13, 9, -3], 1.6]]) for (let a = 0; a < 360; a += 45) {
+    const { pts, catcher } = caughtAt(v, at), ux = Math.sin(a * D2R), uz = Math.cos(a * D2R), tc = T0 + 0.6 + at;
+    // (seven metres a second to it, a dive the last half second, and three metres along the grass)
+    const where = (t) => { const s = t - tc, d = s < 0 ? s * 7 : s < 1 ? 5.4 * s - 2.7 * s * s : 2.7; return { x: catcher.x + ux * d, z: catcher.z + uz * d }; };
+    const tape = tapeOf(pts), men = tape.bodies(0), body = (t) => { const w = where(t); return { k: 3, a: { x: w.x, y: 1.6, z: w.z }, b: { x: w.x, y: 0.9, z: w.z }, c: { x: w.x, y: 0.05, z: w.z } }; };
+    tape.bodies = (t) => [...men.map((b) => ({ k: b.k, a: { ...b.a }, b: { ...b.b }, c: { ...b.c } })), body(t)];
+    const fig = tape.figure; tape.figure = (k, t, o) => { if (k !== 3) return fig(k, t, o); const w = where(t); o.x = w.x; o.y = 0; o.z = w.z; return true; };
+    const p = direct({ story: 'caught', tier: 'wicket', m: { release: T0, arrive: T0 + 0.6, hit: T0 + 0.6, cross: null, caught: tc, dead: tc }, tape, xr: true });
+    n++;
+    if (p.takes.length < 2) { left++; continue; }
+    const F = walk(p, tape).filter((f) => f.shot === p.takes[1].shot);
+    let run = 0, out = 0;
+    for (const f of F) {
+      const w = where(f.t), off = bearing(f, w.x, w.z);
+      assert.ok(hypot2(w.x - f.x, w.z - f.z) > 2, `${v} ${a}: ${hypot2(w.x - f.x, w.z - f.z).toFixed(1)} m from you`);
+      if (f.t >= tc) assert.ok(off < 24, `${v} ${a}: ${off.toFixed(0)} degrees off the middle ${(f.t - tc).toFixed(2)} s after it`);
+      else { run++; if (off > STILL.seen) out++; }
+    }
+    all += run; seen += run - out;
+  }
+  assert.ok(left <= n * 0.05, `${left} of ${n} without it`);
+  assert.ok(seen > all * 0.9, `on the way to it in the picture ${(100 * seen / all).toFixed(0)}% of the time`);
 });
 
 test('faceFrom: everything in view where it can be, what matters most never further off the middle than told; standBy goes nowhere near a keeper up at the stumps', () => {

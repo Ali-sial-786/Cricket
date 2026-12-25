@@ -285,7 +285,7 @@ export class Fielding {
       target: null,
       ballAim: new Vec3(),       // (his target while he goes after a loose ball: re-aimed every frame, so kept)
       speed: 0,
-      playerControlled: false, prevDist: Infinity, action: null, leap: null, out: false, runIn: null, coverEnd: null, backEnd: null,
+      playerControlled: false, you: false, prevDist: Infinity, action: null, leap: null, out: false, runIn: null, coverEnd: null, backEnd: null,       // (you: he goes where you go -- fieldController.asYou)
       coverSide: 0, noGatherUntil: 0, stopTried: false, prevStop: Infinity, _way: null, slow: 0.5,       // (slow: how hard he pulls up with the ball in his hand)
       huddleUntil: null, huddleCenter: false, huddleAt: null, huddleInner: undefined, huddleMood: null,
     }));
@@ -364,7 +364,7 @@ export class Fielding {
     this.hurry = 0;              // s left for everyone to be back on his mark (0: no hurry)
     this.deadFor = 0;            // s since the ball went dead
     for (const f of this.fielders) {
-      f.playerControlled = false;
+      f.playerControlled = f.you = false;
       f.pos.copy(f.home); f.vel.set(0, 0, 0); f.state = 'set'; f.target = null; f.speed = 0; f.prevDist = Infinity;
       f.action = null; f.leap = null; f.out = false; f.runIn = null; f.coverEnd = null; f.backEnd = null; f.noGatherUntil = 0;
       f.huddleUntil = null; f.huddleCenter = false;
@@ -389,7 +389,7 @@ export class Fielding {
     this.cover = { batting: null, bowling: null }; this.backer = null; this.overthrow = null; this.events = []; this.planT0 = null; this.lob = null; this.hitPending = null;
     this.dead = true;
     for (const f of this.fielders) {
-      f.playerControlled = false;
+      f.playerControlled = f.you = false;
       f.prevDist = Infinity; f.action = null; f.leap = null; f.runIn = null; f.coverEnd = null; f.backEnd = null; f.noGatherUntil = 0;
       f.huddleUntil = null; f.huddleCenter = false;
       // Nobody is ever put back on his mark: whoever is away from it runs back
@@ -1175,6 +1175,7 @@ export class Fielding {
   moveOne(f, watch) {
     const F = this.cfg.field, FF = this.fielders, dt = _step[0], t = _step[1];
     if (f.action !== null && f.action.lead > 0 && t < doneAt(f.action)) { this.diving(f, f.action, watch); return; }
+    if (f.you) return;
     let goal = null, maxV = F.sprintSpeed;
     if (f.state === 'chase' || f.state === 'backup' || f.state === 'stumps' || f.state === 'gather' || f.state === 'walkin' || f.state === 'backstop' || f.state === 'huddle') goal = f.target;
     else if (f.state === 'return') goal = f.home;
@@ -1546,7 +1547,7 @@ export class Fielding {
     if (world) world.removeBall();
   }
 
-  // m he can run straight on (ux, uz) before he is over the rope, in the player's space, or in anybody's or anything's way.
+  // m he can run straight on (ux, uz) before he is over the rope, in the player's space (but if he is the player), or in anybody's or anything's way.
   roomAhead(f, ux, uz, clear = 0) {
     const R = this.cfg.field.boundaryRadius - ROPE_ROOM, px = f.pos.x, pz = f.pos.z - PITCH.centerZ, b = px * ux + pz * uz, c = px * px + pz * pz - R * R;
     let m = c < 0 ? Math.sqrt(b * b - c) - b : 0;
@@ -1554,7 +1555,7 @@ export class Fielding {
       const ox = o.x - f.pos.x, oz = o.z - f.pos.z, along = ox * ux + oz * uz, off = r * r - (ox * ox + oz * oz - along * along);
       if (along > 0 && off > 0) m = Math.min(m, Math.max(0, along - Math.sqrt(off)));
     };
-    if (this.keepOut) way(this.keepOut, Math.max(clear, (this.keepOut.path ?? this.keepOut.r) + 0.1));
+    if (this.keepOut && !f.you) way(this.keepOut, Math.max(clear, (this.keepOut.path ?? this.keepOut.r) + 0.1));
     for (const o of this.obstacles || []) way(o, (o.r ?? 0.8) + 0.2);
     for (const s of STUMPS) way(s, STUMP_CLEAR + 0.3);
     for (const o of this.fielders) if (o !== f && !(o.bowler && (!this.bowlerFields || !o.out))) way(o.pos, 0.9 + (o.keeper ? KEEPER_PADS : 0));
@@ -1865,8 +1866,16 @@ export class Fielding {
     f.state = 'celebrate';
     f.action = { type: 'catch', t0: -10, success: true, dive: false, side: 1, dir: { x: 0, z: 1 }, lunge: 0, target: null };
   }
+  // Your catch, and you never got near it: down safe (or a catch for a man behind you), and whoever is first to it goes.
+  playerMissed(f, ball, t) {
+    f.playerControlled = f.you = false; f.state = 'set'; f.target = null;
+    this.message = 'Safe';
+    const pred = predict(ball, { maxTime: 8, h: 1 / 240 });
+    this.boundaryT = pred.boundary ? t + pred.boundary.t - (this.hitT ?? t) : null;
+    this.planChase(pred, t, { ground: ball.bouncesSinceBat > 0, react: -0.1 });
+  }
   playerDropped(f, ball) {
-    f.playerControlled = false;
+    f.playerControlled = f.you = false;
     f.state = 'gather';
     f.target = new Vec3(ball.pos.x + ball.vel.x * 0.6, 0, ball.pos.z + ball.vel.z * 0.6);
     this.message = 'Dropped!';
@@ -1894,7 +1903,7 @@ export class Fielding {
         const d = hyp(dx, dz);
         if (d >= need || d < 1e-6) continue;
         // The one doing something (catching, holding the ball) stays put.
-        const fixedA = a.playerControlled || !!a.action, fixedB = b.playerControlled || !!b.action;
+        const fixedA = a.playerControlled || a.you || !!a.action, fixedB = b.playerControlled || b.you || !!b.action;
         if (fixedA && fixedB) continue;
         const amt = (need - d) / (fixedA || fixedB ? 1 : 2);
         const ux = dx / d, uz = dz / d;
@@ -1927,7 +1936,7 @@ export class Fielding {
   }
 
   // Nobody shoves him (separate()): the player's own man, the AI bowler while his own figure is the body.
-  unpushed(f) { return f.playerControlled || (f.bowler && (!this.bowlerFields || !f.out)); }
+  unpushed(f) { return f.playerControlled || f.you || (f.bowler && (!this.bowlerFields || !f.out)); }
 
   // A movement goal moved out of the player's space and out of the stumps.
   clearGoal(goal, f, ko) {
@@ -1947,7 +1956,7 @@ export class Fielding {
     this.throwArrived = null; this.overthrow = null; this.events = [];
     this.dead = true; this.hurry = 0;
     for (const f of this.fielders) {
-      f.playerControlled = false; f.out = false;
+      f.playerControlled = f.you = f.out = false;
       f.pos.copy(f.home); f.vel.set(0, 0, 0); f.state = 'set'; f.target = null; f.speed = 0; f.prevDist = Infinity;
       f.action = null; f.leap = null; f.runIn = null; f.coverEnd = null; f.backEnd = null; f.huddleUntil = null; f.huddleCenter = false;
       f.face = f.yaw = this.restFace(f);

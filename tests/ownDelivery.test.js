@@ -94,6 +94,26 @@ test('the ball still in his hand at the crease: he pulls up and stands', { skip 
   }
 });
 
+// (The match the game plays to itself while it loads has long frames: his back and his front foot were due in one and the same, and
+// nothing divided by nothing is nowhere -- where he then stayed: a replay of a ball you had bowled was shown from nowhere as well.)
+test('frames that take a quarter of a second: he is always somewhere', { skip }, async () => {
+  const { V } = await load();
+  let n = 0;
+  for (const kind of KINDS) for (const long of [0.12, 0.25, 0.4]) for (let from = -0.7; from < 0.05; from += 0.05) {
+    const B = new V.PlayerBowlerActor(new THREE.Scene()), T = runTrack({ kind, rel: 0.05, hz: 72, eye: 1.66 * B.h.root.scale.y }); let dt = 0; B.visible = true;
+    for (const e of T) {
+      dt += e.dt;
+      if (e.u < from - 0.6 || (e.u > from && e.u < from + long)) { if (e.u < from) dt = 0; continue; }
+      B.run = e.run; B.hold(e.held); B.update(dt, e.t, e.head, e.right, e.left, null, true, 0); dt = 0;
+      if (e.u > 0.8) break;
+    }
+    B.h.update(); n++;
+    for (const b of B.h.boneList) { const p = b.getWorldPosition(V3()); assert.ok(Number.isFinite(p.x + p.y + p.z), `${kind}, no frame for ${long} s from ${from.toFixed(2)} s before the stop: his ${b.name} is nowhere`); }
+    assert.ok(B.h.worldPos('head', V3()).distanceTo(B._neck) < 0.2, `${kind}, ${long} s from ${from.toFixed(2)}: his head by yours`);
+  }
+  assert.ok(n > 150);
+});
+
 test('on a monitor the arms are his: over as the ball goes, run in or from a stand, and the mouse has the ball\'s arm the short way round', { skip }, async () => {
   const { V, CONFIG } = await load(), X = new THREE.Vector3(1, 0, 0), swing = CONFIG.bowling.armSwing;
   // (a mouse, the button down, drawn up and swung over: src/xr/input.js bowlPose)
