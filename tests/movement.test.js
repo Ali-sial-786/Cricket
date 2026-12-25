@@ -164,6 +164,25 @@ test('the non-striker\'s bat: leaning on it, walking, standing and leaning again
   assert.ok(worstBat < 0.08, `the bat jumped ${worstBat.toFixed(3)} m in a frame`);
 });
 
+test('the non-striker changes his mind in the middle of it: leaning for a frame between two walks, his bat still on its way', { skip }, async () => {
+  const { actors, scene } = await load(), look = new THREE.Vector3(0.5, 1.3, -30), dt = 1 / 60;
+  // (leaning, off, back on it for a frame, off again: the way over began anew with nothing in his hand, and that stopped the game)
+  for (const plan of [[7, 6, 1, 2], [4, 3, 1, 1, 1, 30], [20, 1, 1, 1, 1, 1, 40], [9, 5, 2, 5, 2, 40]]) {
+    const a = new actors.BatterActor(scene, { team: 'home', seed: 23 }); a.place(-1.35, -19, 1.07); a.phase = 0; a.idleOff = 11;
+    let t = 0, prev = null;
+    plan.forEach((n, i) => {
+      for (let k = 0; k < n; k++) {
+        t += dt;
+        if (i % 2) { a.speed = 1.4; a.pos.z += a.speed * dt; a.updateMoving(dt, t, null); } else { a.speed = 0; a.updateLeaning(dt, t, look); }
+        const p = a.bat.position, q = a.bat.quaternion;
+        assert.ok([p.x, p.y, p.z, q.x, q.y, q.z, q.w].every(Number.isFinite), `${plan}: lost at ${i}/${k}`);
+        if (prev) assert.ok(p.distanceTo(prev) < 0.12, `${plan}: the bat jumped ${p.distanceTo(prev).toFixed(3)} m at ${i}/${k}`);
+        prev = p.clone();
+      }
+    });
+  }
+});
+
 test('a dive for the crease lands: the body on the turf, never held off it by the ground guard, and up again; his fist stays round the handle', { skip }, async () => {
   const { actors, scene } = await load();
   const a = new actors.BatterActor(scene, { team: 'home', seed: 3 });

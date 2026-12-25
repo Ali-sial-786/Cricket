@@ -83,12 +83,12 @@ export class XRSessionManager {
       this.wireViewportScale();
       // System recenter (long-press Meta button) resets the reference space.
       const ref = r.xr.getReferenceSpace();
-      if (ref && ref.addEventListener) ref.addEventListener('reset', () => { this.area = null; if (this.onReset) this.onReset(); });
+      if (ref && ref.addEventListener) ref.addEventListener('reset', () => { this.forgetArea(); if (this.onReset) this.onReset(); });
       // The Roomscale play area, where the headset shares it (none with a Stationary boundary).
-      this.bounded = null; this.area = null; this.areaT = 0;
+      this.bounded = null; this.forgetArea();
       session.requestReferenceSpace('bounded-floor').then((sp) => {
         this.bounded = sp;
-        if (sp.addEventListener) sp.addEventListener('reset', () => { this.area = null; });
+        if (sp.addEventListener) sp.addEventListener('reset', () => this.forgetArea());
       }).catch(() => { /* not offered */ });
       session.addEventListener('select', () => { if (this.onSelect) this.onSelect(); });
       session.addEventListener('visibilitychange', () => { if (this.onVisibility) this.onVisibility(session.visibilityState); });
@@ -184,13 +184,17 @@ export class XRSessionManager {
     }
   }
 
+  // The space all poses are in has moved, or is about to (the Meta button held): where the play area is in it is asked again, at once and a few
+  // times more -- the word of it can be some frames ahead of the poses.
+  forgetArea() { this.area = null; this.areaKey = null; this.areaT = -1e9; this.areaSoon = performance.now() + 2500; }
+
   // { poly, spot: { x, z, room } } in the local-floor space, or null; worked out
   // again every 2 s (the play area can be redrawn mid-session).
   playArea(frame) {
     const b = this.bounded;
     if (!b || !frame || !b.boundsGeometry || b.boundsGeometry.length < 3) return null;
     const now = performance.now();
-    if (now - this.areaT < 2000) return this.area;
+    if (now - this.areaT < (now < this.areaSoon ? 200 : 2000)) return this.area;
     this.areaT = now;
     try {
       const pose = frame.getPose(b, this.renderer.xr.getReferenceSpace());

@@ -379,6 +379,47 @@ export const CONFIG = {
     bodyTop: 0.22,           // m below your eyes (the top of your chest) ... comes off you: grab it again, or it is down
     jugglePop: 2.2,          // m/s up off your arm
     returnReach: 0.9,        // m from your head: a ball coming back at you in the air off your own bowling is your catch
+    // The slow motion by how far you are from it: as above while it is a long way to go, a little quicker the nearer you are
+    // (game/catchMove.js slowFor). near: there already -- [a skier on its way down, its last moments, a close one].
+    near: { easy: [0.9, 0.42, 0.26], medium: [0.95, 0.48, 0.3], hard: [1.0, 0.55, 0.34] },
+    farSky: 8, farTake: 2.5,     // m still to go that are a long way: under a skier; in its last moments, and for a close one
+    // You run to it yourself (game/catchMove.js; Settings -> Run to your catches): from the fielder's own place, or as much nearer
+    // as it takes for the chance to be a fair one.
+    run: {
+      speed: 7.0,            // m/s flat out, whichever way you look (on the game's clock: slowed with everything else)
+      ease: 0.2,             // s (real) to be going that fast, and to pull up
+      dead: 0.18,            // the stick, off its middle
+      look: { easy: 1.0, medium: 0.8, hard: 0.65 },        // s (real) to find it in the sky before you need to be off ...
+      spare: { easy: 0.45, medium: 0.32, hard: 0.2 },      // ... and s (game) in hand once you are there ...
+      hands: 0.15,           // ... a close one: this ...
+      eff: 0.9,              // ... at this much of your speed (nobody runs quite straight)
+      most: 18,              // m: never further than this
+      least: 0.6,            // m: nearer than this and you are there
+      deskTurn: 1.2,         // rad/s: on a monitor the arrow keys come round after the view this fast while they are held (it follows the ball)
+      deskBend: 0.6,         // rad: ... and eight ways to go are too few to find it by, whatever the level: bend this much at least
+      desk: 1.15,            // m: a monitor's hand, out at arm's length till the ball is nearer
+      slowest: 0.6,          // a skier with no time to spare: down to this time scale first, then you start nearer
+      flat: 0.5, flatAt: 0.45,   // a flat one you have to run for: this time scale on the way, and a close one's for the last this-many s
+      bend: { easy: 0.9, medium: 0.65, hard: 0 },          // rad: the stick this near the way to it goes straight there
+      brake: 15,             // m/s²: ... and pulls up as you get there (0 rad: neither)
+      under: 0.8,            // m from its line: you are under it
+      clear: 0.75,           // m round the stumps, an umpire, a batter: you go round them
+      // Full length (either trigger, or A, X, Y): off your feet for one that you will not get to on them.
+      dive: {
+        secs: [0.28, 0.6],   // s (game) through the air
+        low: 0.6,            // m: how high a skier is as you get to it (a flat one: wherever you get to it best, between ...
+        flat: [0.35, 1.7],   // ... these)
+        leap: 5, carry: 0.7,       // m/s off your feet from standing, and this much of your run on top (7 m/s: 9.9)
+        rope: 0.55,          // m nearer the rope than on your feet
+        short: 0.45,         // m: your eyes end this far from it ...
+        eyes: 0.32, floor: 0.5,    // ... this much above it, and never lower than that
+        early: 1.0,          // s (game) before the ball is there: no sooner than this
+        least: 0.95,         // m: nearer than this you need no dive ...
+        arm: 0.55,           // ... nor for one this much further off than you can run
+        down: 0.24,          // s (game) from there to the grass
+        slide: 13, lies: 0.35, rise: 0.8,      // m/s² along the grass; s down; s (real) to get up
+      },
+    },
   },
 
   match: {

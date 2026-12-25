@@ -169,6 +169,8 @@ export const HINTS = {
   bowl:     { hand: 'R', button: 'trigger', label: 'BOWL', sub: 'hold, swing, let go', key: 'Mouse', how: 'hold, sweep, let go' },
   runIn:    { hand: 'R', button: 'grip', label: 'RUN IN', sub: 'hold grip', key: 'R' },
   delivery: { hand: 'R', button: 'ab', label: 'DELIVERY', sub: 'A next · B back', key: 'Z / X' },
+  runTo:    { hand: 'L', button: 'stick', label: 'RUN TO IT', sub: 'left stick', key: 'W A S D', how: 'W A S D or arrows' },
+  fullLength: { hand: 'R', button: 'trigger', label: 'DIVE', sub: 'trigger, A, X or Y', key: 'Space', how: 'Space or click' },
   look:     { hand: 'R', button: 'stickX', label: 'LOOK', sub: 'right stick ◂ ▸', key: '' },
   // The mouse's bat only (input.js: LOFT, CROSS); the headset's hands do these for real.
   loft:     { hand: 'R', button: 'trigger', label: 'IN THE AIR', sub: '', key: 'Mouse', how: 'swing, button held' },

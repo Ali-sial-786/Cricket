@@ -8,7 +8,8 @@
 import * as THREE from 'three';
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+// (a and b may be the same moment: it steps there -- never 0 / 0, which nothing that is worked out from it gets over)
+export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a || 1e-9), 0, 1); return t * t * (3 - 2 * t); };
 export const mix = (a, b, t) => a + (b - a) * t;
 // The turn from a to b (rad), the short way round.
 export const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };

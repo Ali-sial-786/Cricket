@@ -37,6 +37,8 @@ export function defaultSettings() {
     aimV: 3,
     bowlByFeel: false,             // false: pick the delivery with A / B; true: the wrist action decides it
     runUp: true,                   // run in to bowl (hold right grip / left trigger); false: bowl from the crease
+    runCatch: true,                // you run to your catches yourself (catchMove.js); false: you are stood where they come down
+    runShade: true,                // ... with the edges of your view a little darker as you go (render/tunnel.js)
     turn: 'smooth',                // right stick turns you: smooth (continuous) | snap | off
     turnV: 2,
     trail: true,

@@ -23,7 +23,7 @@ tested without a headset.
 * **Full match rules:** bowled, caught, LBW (DRS with Snicko, Hot Spot and ball tracking, 2 reviews per side per
   innings), stumped and run out; wides, no-balls and free
   hits; a third umpire for close run-outs and stumpings (your bat grounded behind the line counts, even after
-  coming down the pitch); manual running; player-taken catches in slow motion;
+  coming down the pitch); manual running; catches you run to and take yourself;
   two-voice commentary.
 * **First person throughout:** you see the game through the batter's eyes when you bat and the bowler's (or the
   catching fielder's) when you field. There are no broadcast cameras in the headset.
@@ -41,6 +41,7 @@ tested without a headset.
 | Bowl an Over | Defend a total off 6 balls against the AI batters with a full field. |
 | Match | Coin toss (call heads or tails; the winner chooses to bat or bowl), then one innings each: 1 to 20 overs a side (Settings → Overs; 5 overs and 5 wickets by default, all ten wickets from ten overs). Level at the end: a super over. Named batters and bowlers, with a scorecard on the HUD, the big screen and the result page; and charts of the runs, the shots, where the balls pitched and your timing (*Charts*, on the result page and in the menu during a game). |
 | Crease Cup | Eight teams, two groups: three group games, a semi-final and the final. Win it and the cup is yours to pick up and hold over your head. |
+| Catching | Balls hit to you, and you run to them: ring catches, high skiers, steeplers, on the rope, or a mix of ten; or *Three lives*, which goes on until you have put three down. Points for how far you ran, a dive, one hand, and how many in a row; stars and your best for each. |
 | Challenges | Twelve short tasks with a bronze, silver and gold medal each: five with the bat (strokes through a gate, sixes, the last over, the new ball, spin on a dust bowl), four with the ball (a mat to land it on, the tail, their openers, a web of spin) and three in the field. |
 | Mixed reality nets | Passthrough. Place the stumps on your real floor; the pitch runs off into the room. |
 
@@ -117,7 +118,16 @@ play* page and the monitor's words (off side, leg side) say it your way round.
 | — | **No-ball:** the AI bowler oversteps now and then. One run, the ball is bowled again and the next one is a **free hit** (you can only be run out). |
 | **Left trigger**, once the ball is dead | **Skip to the next ball**: the rest of the result, the replay and everyone walking back are skipped. The view dims for a quarter of a second, everyone is put in place (fielders on their marks, the batters at their ends with a new batter in after a wicket, the stumps back up), and as it clears the bowler sets off from his mark (the machine starts its countdown). A new bowler or a free hit gets its card for 1 s first. Not during an appeal, a review or the third umpire, not with a menu open, and never past the end of an innings (that goes straight to its result). It takes a fresh press: a trigger still held from a dive does not skip. |
 | **Left stick click** | Menu (also **Y** between balls). |
-| Hold **left grip** 1 s | Recenter: puts you back on your mark wherever you are looking (the pitch keeps its direction in your room). Menu → **Face this way** re-aims the pitch to where you look. |
+| Hold **left grip** (1.2 s, that hand off the bat) | Recenter: see *Your place in the room* below. |
+
+### Your place in the room
+
+* **Recenter** puts the crease (or your bowling mark) under your feet and the pitch straight ahead of where you are looking. Three
+  ways: **menu → Recenter**, which counts to three while an arrow on the grass turns with you, so look where you want to
+  play; **hold the left grip** until the arrow is full (let go sooner and nothing happens); or **hold the Meta button**,
+  as in any app.
+* **Your boundary** is shown on the grass as you get near it, and for a moment after every recenter. A **yellow ring** marks the
+  spot with the most room: step into it and the crease comes with you.
 
 ### Bowling (right controller is your bowling hand)
 * **Appeal yourself:** your fielders go up for the obvious shouts. When they keep quiet — the batter was hit on
@@ -174,12 +184,21 @@ play* page and the monitor's words (off side, leg side) say it your way round.
 The **right stick** turns you (left / right) in one continuous motion, the same as turning your body: push it
 further to turn faster; your figure turns with you. (Settings → **Turn with the stick**: smooth / snap 30° per
 flick / off.) **Click the right stick** to face down the pitch again; the
-view also faces forward by itself before each ball, on recenter, catches and replays.
+view also faces forward by itself before each ball, on recenter and for catches.
 
 ### Fielding
 
-* **Catches:** when a catch comes your way, time slows and you become the fielder. Reach out and get a hand to
-  the ball. No button.
+* **Catches:** when a catch comes your way, time slows and you become the fielder. **Run to it with the left stick**: the way
+  you push, from the way you look. An arrow low in your view shows the way and how many metres it is, a ring on the
+  grass where it comes down; near enough is good enough (less so on *Hard*), and you pull up under it. Then get a hand to
+  the ball, no button; both hands together are safer. Too far? When the arrow turns into **DIVE!**, press **either trigger** (or A, X or Y) and
+  you go full length. Time is slowest while you have a long way to go and a little quicker the nearer you are.
+  Settings → Bowling → *Run to your catches* off: you are stood where the ball comes down, as it used to be. The edges of your view darken a
+  little while you run (Settings → View & comfort → *Shade while you run*).
+* **Catching** (menu) is the same as a game of its own: ten points a catch, more for a long run, a dive, one hand, the rope or
+  one over your shoulder; twice as much from three in a row, three times from six, four times from ten; the last ball of
+  a set is **golden** and counts double. *Three lives* has no end to its balls, a golden one every five, and gives a life back for ten in a row.
+  The balls get further away as you go, and as quick as you are off the mark.
 * **Dives and stops:** a fielder goes full length for a ball on its way past him, along the ground or in the air. How far
   and how hard it is hit decides whether he has it, gets a hand to it or misses it. Now and then one goes through a man who
   was right behind it: look up, there may be another run in it.
@@ -240,7 +259,10 @@ view also faces forward by itself before each ball, on recenter, catches and rep
   replay: every wicket and boundary, every catch held or put down, every appeal given or not, every run-out or
   stumping chance, edges anywhere, a play-and-miss within 25 cm of the stumps or 10 cm of the edge, a bouncer past
   the helmet, a lofted shot that comes down near a fielder, a hard hit stopped in the deep, overthrows, and the
-  ball that wins the match or ends an innings. A replay is one or two whole takes, each one continuous shot from a
+  ball that wins the match or ends an innings. **In the headset** you are stood on the grass a few metres from the batter and see
+  the whole ball from there: the bowler letting it go, bat on ball in slow motion, and the ball going away from you, a six
+  all the way into the crowd. A wicket, a catch, a stop, a run-out or a four somebody chased has one more place, where that happened. Nothing in the
+  picture moves by itself, only as you turn your head, and it comes up the way you are looking. **On a monitor** a replay is one or two whole takes, each one continuous shot from a
   fixed spot that turns gently to follow the ball. **Take 1, always**, is from the bowler's end, just behind the
   stumps on the bowling arm's side: from the last stride at real speed, 0.6 s of slow motion round the moment at
   the bat (or the stumps, the pad), and a beat after; for a boundary it follows the ball away for 1.2 s more,
@@ -255,8 +277,7 @@ view also faces forward by itself before each ball, on recenter, catches and rep
   which still follows the ball away), an appeal that went to a decision always in full, and one other
   close call an over (take 1 only), reviews aside. *Every ball* gives every ball at least take 1. Between takes
   the view dips to dark and back (0.08 s); skipping skips the whole replay. After an appeal, a DRS review or the third umpire, the
-  replay comes after the verdict; the result banner comes back once the replay is over. In the headset the play is
-  where you face when you bat, wherever you happened to be looking when it started. A small *REPLAY* label shows
+  replay comes after the verdict; the result banner comes back once the replay is over. A small *REPLAY* label shows
   for the first 1.5 s. Your **off-hand trigger** (the hand without the bat or the ball: the left one) skips it at
   any moment and goes straight on to the next ball (see *Skip to the next ball* above); that press does nothing
   else; no other button stops it, and the menu only pauses it. **Right B** between balls (`X` on a monitor) shows
@@ -284,7 +305,9 @@ Open the page in any WebGL2 browser without a headset. The page starts on the me
 | Mouse move | Up lifts the bat (backlift), a fast flick down swings it. Left/right moves your hands and turns the swing plane (right = off side). | Arm angle of a virtual overarm action |
 | Left button | Hold it as you swing (from well up): the ball goes in the air | Hold to grip the ball, sweep top → bottom, release near mid-screen (after running in) |
 | Mouse, to a short ball | With the bat lifted the same flick pulls it. With the pointer over to the off side it cuts a ball outside off stump. Further across sends it squarer. | — |
-| Mouse, a catch | — | The picture turns to the ball by itself; your hand is where the pointer is: put it on the ball as it gets to you |
+| `W` `A` `S` `D` or arrows, a catch | — | Run to it, the way the arrow points; the picture turns to the ball by itself |
+| Mouse, a catch | — | Your hand is where the pointer is: put it on the ball as it gets to you |
+| `Space` or click, a catch | — | Full length for it, when it says *DIVE!* |
 | `Space` / `Enter` | Next ball · call a run | — |
 | `Shift` (hold) | Come down the pitch, bat and all: you meet the ball up to 1.6 m earlier, so swing sooner | — |
 | `S` | Sweep (hold): down on the back knee, and the same flick of the mouse brings the bat round level, at the height of the ball, out in front of the pad. With the pointer well over to the right as you lift the bat it goes the other way: a reverse sweep. | — |

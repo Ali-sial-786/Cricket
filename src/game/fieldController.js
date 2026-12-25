@@ -20,10 +20,12 @@ import { FieldRead } from './gaps.js';
 import { SQUADS } from './squad.js';
 import { other } from './hands.js';
 import { chooseCatch, planFrom, CatchRun } from './catching.js';
+import { planRun } from './catchMove.js';
+import { DIVE, dive as goFullLength, landing, doneAt } from './diving.js';
 import { ballOnItsWay } from './pickup.js';
 import { shapeNow, inHisWay } from './struck.js';
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _g = new THREE.Vector3(), _lob = new THREE.Vector3(), _at = { x: 0.5, z: 0.5 };
 // A kept circle {x, z, r, soft} from pool[i], refilled.
 function circle(pool, i, x, z, r, soft) {
   const o = pool[i] || (pool[i] = { x: 0, z: 0, r: 0, soft: false });
@@ -95,6 +97,12 @@ const DEAD_BALL_REACH = 4.0;    // m in front of the stumps: an unhit ball that 
 const PAST_HIM = 0.03;          // s: a ball that passes close to the batter is taken to have missed him this much later
 const DEAD_BALL_SPEED = 0.8;    // m/s: ...once it is barely rolling
 const CALLED = { kind: 'call' };
+const RUN_HINTS = [HINTS.runTo, HINTS.fullLength];
+// The call as you are off to a catch: which way it is from where you start, looking at the ball.
+const toldToRun = (s) => {
+  const x = s.stand.x - s.start.x, z = s.stand.z - s.start.z, on = (x * s.face.x + z * s.face.z) / (hypot2(x, z) || 1);
+  return `${s.kind === 'sky' ? 'SKIER!' : 'CATCH IT!'}  ${s.rope ? 'Run round, inside the rope' : on > 0.6 ? 'Run in to it' : on < -0.5 ? 'It is over your head: run back' : 'Run to it'}`;
+};
 const LOOK = 0.4;               // s your partner takes to see what a misfield, a dropped catch or an overthrow is worth
 
 export class FieldController {
@@ -116,6 +124,7 @@ export class FieldController {
     this.partner = new Partner();              // (you bat: he calls)
     this.pred = null;
     this.restoreViewAt = 0;
+    this.youAre = -1;                          // (the fielder you are out there at a catch: asYou)
   }
   get runs() { return this.game.runs; }
 
@@ -130,6 +139,7 @@ export class FieldController {
   }
   exit() {
     const g = this.game;
+    this.beHim(-1);
     g.fieldView.show(false);
     g.ui.fieldMap.hide();
     g.ballOverride = null;
@@ -204,6 +214,7 @@ export class FieldController {
   // Next ball: whoever is still away from his place keeps going there (nobody is put anywhere).
   reset() {
     if (this.game.viewOverride && !this.game.viewOverride.scene) this.endCatchView(true);      // (whatever became of a catch: you are back for the next ball)
+    this.beHim(-1);
     this.logic.newBall();
     this.pendingBreak = null;
     this.droppedTold = false;
@@ -327,9 +338,9 @@ export class FieldController {
   // ...with you at that catch by now: yours still if it comes to where you stand; else that chance is gone, and you are
   // back where you were.
   turned(on) {
-    const g = this.game, spec = this.comesTo(on.spec.stand);
+    const g = this.game, hp = g.input.headPose.p, stand = on.spec.legs ? { x: hp.x, z: hp.z } : on.spec.stand, spec = this.comesTo(stand);
     if (!spec) { this.endCatchView(true); g.ui.prompt('Off the batter: no catch', 1.4, '#ffb347'); return; }
-    spec.tStart = 0; spec.stand = on.spec.stand;
+    spec.tStart = 0; spec.stand = stand;
     this.catch = { f: on.f, fi: on.fi, state: 'pending', spec, run: new CatchRun(g, spec, this.logic.hitT, { there: true }), tStart: this.logic.hitT, tArrive: this.logic.hitT + spec.tArrive };
     on.f.playerControlled = true;
   }
@@ -362,16 +373,18 @@ export class FieldController {
     const bat = g.batterView && g.batterView.actor ? g.batterView.actor.pos : null;
     // (a chance that cannot be a fair one -- too soon, out of reach of a standing player, or somewhere he
     // could not have got to -- is his own: he takes it, or not, at his catchSkill)
-    const spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY(), skyUp: g.input.xr ? null : CONFIG.catching.deskUp });
+    let spec = chooseCatch(this.pred.samples, { ...planFrom(L), bat, eyeY: this.eyeY(), skyUp: g.input.xr ? null : CONFIG.catching.deskUp });
     if (!spec) return;
     // (his pads or his body in its way: you go when it is past him -- it may come off them, and be planned afresh)
-    const met = inHisWay(shapeNow(g, false), this.pred.samples);
-    if (met) spec.tStart = Math.max(spec.tStart, met + PAST_HIM);
-    this.catch = { f: L.fielders[p.fi], fi: p.fi, state: 'pending', spec, run: new CatchRun(g, spec, L.hitT), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
-    const f = this.catch.f;
+    const f = L.fielders[p.fi], met = inHisWay(shapeNow(g, false), this.pred.samples), past = met ? met + PAST_HIM : 0;
+    // (you run to it, from where he is: catchMove.js; Settings -> Run to your catches off: you are stood there)
+    if (g.legs && g.settings.runCatch !== false) { spec.path = this.pred.samples; spec = planRun(spec, f.pos, { level: g.settings.difficulty, after: past }); }
+    else if (met) spec.tStart = Math.max(spec.tStart, past);
+    this.catch = { f, fi: p.fi, state: 'pending', spec, run: new CatchRun(g, spec, L.hitT), tStart: L.hitT + spec.tStart, tArrive: L.hitT + spec.tArrive };
     f.playerControlled = true;
-    // (he sets off for where you will stand -- what the replay shows -- and is you from the cut)
-    if (spec.kind === 'sky') { f.state = 'chase'; f.target = new Vec3(spec.stand.x, 0, spec.stand.z); }
+    // (he sets off for where you will be -- what the replay shows -- and is you from the cut)
+    const to = spec.legs ? spec.start : spec.stand;
+    if (spec.kind === 'sky') { f.state = 'chase'; f.target = new Vec3(to.x, 0, to.z); }
   }
   // Caught and bowled: off your bowling, the ball back at you in the air, within C.returnReach of your head
   // (where you are: no cut -- on a monitor's other cameras to your own eyes), sooner than anyone else could take it.
@@ -399,31 +412,37 @@ export class FieldController {
   eyeY() { const g = this.game; return g.input && g.input.xr ? clamp(g.standEye ?? g.input.headRef.p.y, 1.2, 1.95) : 1.62; }
 
   updateCatch(t) {
-    const g = this.game, c = this.catch, b = g.world.ball, L = this.logic;
+    const g = this.game, c = this.catch, b = g.world.ball, L = this.logic, hp = g.input.headPose.p;
     if (!c || c.state === 'done') return;
     let r;
     if (c.state === 'pending') {
       if (t < c.tStart) return;
       c.state = 'live';
-      c.f.pos.set(c.spec.stand.x, 0, c.spec.stand.z);
-      c.f.speed = 0; c.f.vel.set(0, 0, 0); c.f.state = 'set'; c.f.target = null;
+      const s = c.spec, at = s.legs ? s.start : s.stand, x = c.f.pos.x, z = c.f.pos.z;
+      if (c.ret) { c.f.pos.set(at.x, 0, at.z); c.f.speed = 0; c.f.vel.set(0, 0, 0); c.f.state = 'set'; c.f.target = null; }
       r = c.run.update(t, b);                       // (the cut, the marker, the time scale)
-      const s = c.spec;
+      if (!c.ret) { c.f.state = 'chase'; c.f.target = null; this.makeUp(c, x - at.x, z - at.z, t, c.tArrive - 0.35); }
       // (the call is short: it sits under the middle of your view, where the ball is once you are watching it)
-      g.ui.prompt(c.ret ? 'CAUGHT AND BOWLED?  Hands!' : s.rope ? 'ON THE ROPE!  Take it inside' : s.over ? 'OVER YOUR SHOULDER!  Find it' : s.kind === 'sky' ? 'SKIER!  Watch it all the way down' : s.low ? 'LOW!  Get down to it' : 'CATCH IT!  Get a hand to the ball', s.kind === 'sky' ? 1.6 : 0.9, '#ffd34d', { gaze: true });
+      g.ui.prompt(c.ret ? 'CAUGHT AND BOWLED?  Hands!' : s.gap > 0 ? toldToRun(s) : s.rope ? 'ON THE ROPE!  Take it inside' : s.over ? 'OVER YOUR SHOULDER!  Find it' : s.kind === 'sky' ? 'SKIER!  Watch it all the way down' : s.low ? 'LOW!  Get down to it' : 'CATCH IT!  Get a hand to the ball', s.kind === 'sky' ? 1.6 : 0.9, '#ffd34d', { gaze: true });
+      if (s.gap > 0) g.hint(RUN_HINTS, 2.2);
       g.say('catch_chance', { time: c.tArrive - L.hitT });
     } else if (c.state === 'live') r = c.run.update(t, b);
+    if (c.run.dived != null && !c.went) { c.went = true; c.dive = this.fullLength(c, t); }
     if (!r) return;
     if (r === 'caught') {
       const h = c.run.hold();
       L.playerCaught(c.f);
-      c.f.action = { type: 'catch', t0: t - 0.2, success: true, dive: false, side: 1, dir: { x: -c.spec.dir.x, z: -c.spec.dir.z }, lunge: 0, target: new Vec3(h.x, h.y, h.z) };
+      c.at = t;
+      if (c.dive) { c.f.action = c.dive; c.dive.success = c.dive.held = true; }
+      else c.f.action = { type: 'catch', t0: t - 0.2, success: true, dive: false, side: 1, dir: { x: -c.spec.dir.x, z: -c.spec.dir.z }, lunge: 0, target: new Vec3(h.x, h.y, h.z) };
       L.ballOverride = { pos: new Vec3(h.x, h.y, h.z), hand: h };
       // A great catch (one-handed, juggled, on the rope): the commentator's and the crowd's moment.
       if (c.run.great) g.say('catch_chance', { time: 0 });
       g.cheer(c.run.great ? 1 : 0.8);
     } else if (b.active) {
-      L.playerDropped(c.f, b);
+      if (c.dive) c.dive.till = DIVE.stays;
+      if (c.run.safe) { L.playerMissed(c.f, b, t); g.crowdReact('close'); } else L.playerDropped(c.f, b);
+      if (c.dive) c.f.noGatherUntil = doneAt(c.dive);
       // Put down: the batters (who held back while it was in the air) now run what they can get.
       const runs = this.runs;
       if (!this.playerBatting && runs.active && !runs.closed && !c.ret) {
@@ -435,13 +454,51 @@ export class FieldController {
     this.finishCatch(r === 'caught');
   }
 
+  // ---- the man you are out there: he goes where you go, as you go -- in the replay; you never see him (viewModes.js NearCull).
+  beHim(i) {
+    if (i === this.youAre) return;
+    const L = this.logic, A = this.game.fieldView ? this.game.fieldView.actors : null, tell = (k, on) => { if (k < 0) return; L.fielders[k].you = on; if (A && A[k] && A[k].h) A[k].h.you = on; };
+    tell(this.youAre, false); tell(i, true);
+    this.youAre = i;
+  }
+  // He is (ox, oz) from you: made up by `by`, at a steady pace.
+  makeUp(c, ox, oz, t, by) { c.ox = ox; c.oz = oz; c.from = t; c.by = Math.max(t + 0.3, by); }
+  asYou(dt, t) {
+    const g = this.game, c = this.catch, on = !!c && !c.ret && (c.state === 'live' || (c.state === 'done' && c.success && !!g.viewOverride));
+    this.beHim(on ? c.fi : -1);
+    if (!on || dt < 1e-5) return;
+    const f = c.f, hp = g.input.headPose.p;
+    if (c.dive) {
+      // (full length he goes his own way: diving.js; and is with you again once he is up)
+      if (t < doneAt(c.dive)) return;
+      c.dive = null; this.makeUp(c, f.pos.x - hp.x, f.pos.z - hp.z, t, t + 1);
+    }
+    const k = clamp((c.by - t) / (c.by - c.from), 0, 1), x = hp.x + c.ox * k, z = hp.z + c.oz * k, e = Math.min(1, dt * 12);
+    f.vel.x += ((x - f.pos.x) / dt - f.vel.x) * e; f.vel.z += ((z - f.pos.z) / dt - f.vel.z) * e;
+    f.pos.x = x; f.pos.z = z; f.speed = hypot2(f.vel.x, f.vel.z);
+    // (the way he runs; pulling up under it, back up its line)
+    f.face = f.speed > 2 ? Math.atan2(f.vel.x, f.vel.z) : Math.atan2(-c.spec.dir.x, -c.spec.dir.z);
+    const d = f.face - f.yaw;
+    f.yaw += clamp(Math.atan2(Math.sin(d), Math.cos(d)), -8 * dt, 8 * dt);
+  }
+  // You have gone full length for it, and so does he, for the same ball (diving.js): the dive, or null.
+  fullLength(c, t) {
+    const g = this.game, f = c.f, Q = c.run.low, T = g.legs.air.T;
+    landing(f, T, _at);
+    const x = Q.x - _at.x, z = Q.z - _at.z, d = hypot2(x, z);
+    const A = goFullLength(f, { T, d, x: Q.x, y: Q.y, z: Q.z, dx: d > 1e-3 ? x / d : 0, dz: d > 1e-3 ? z / d : 1, lx: _at.x, lz: _at.z }, t, g.world.ball, DIVE.holds, Math.max(0.6, this.logic.roomAhead(f, d > 1e-3 ? x / d : 0, d > 1e-3 ? z / d : 1) - 0.45));
+    if (A) f.action = A;
+    return A;
+  }
+
   finishCatch(success) {
     const g = this.game, c = this.catch;
     c.state = 'done';
     c.success = success;
-    g.ui.prompt(success ? (c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!') : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : '#ff9f43', { gaze: true });
+    const safe = c.run.safe, how = success ? c.run.how() : '';
+    g.ui.prompt(success ? `${c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}${how ? `\n${how}` : ''}` : safe ? 'It falls safe' : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : safe ? '#ffd34d' : '#ff9f43', { gaze: true });
     this.restoreViewAt = c.run.view ? (g.clock || 0) + (success ? 1.6 : 0.7) : 0;
-    if (!success) g.say('drop');
+    if (!success && !safe) g.say('drop');
   }
 
   endCatchView(force = false) {
@@ -541,7 +598,7 @@ export class FieldController {
   playerSpot() {
     const g = this.game, s = g.session;
     if (!g.input) return null;
-    if (g.input.xr || !s) return g.input.headPose ? g.input.headPose.p : null;
+    if (g.input.xr || !s || (g.viewOverride && !g.viewOverride.scene)) return g.input.headPose ? g.input.headPose.p : null;       // (out in the field for a catch: there)
     if (s.isBowling && g.bowlerHead) return g.bowlerHead().p;
     if (s.body) return s.body();
     return g.input.headPose ? g.input.headPose.p : null;
@@ -658,6 +715,7 @@ export class FieldController {
     L.update(dt, t, b.active ? b : null, w);
     this.updateCatch(t);
     this.endCatchView();
+    this.asYou(dt, t);
 
     // The keeper moves with the line of a ball that has not been hit, and
     // takes it only if he can physically reach it. If he can't, it runs away
@@ -778,15 +836,12 @@ export class FieldController {
 
     const ballPos = b.active ? _v.set(b.pos.x, b.pos.y, b.pos.z) : (g.ballOverride ? _v.copy(g.ballOverride.pos) : null);
     const states = L.states();
-    // (the fielder you are catching as: he is you out there -- where your head is, facing your way -- so the
-    // replay has a catcher, but never drawn round your head (game.nearCull); not drawn at all if you are
-    // down low, out of that cull's reach)
+    // (the fielder you are catching as, under it: his hands come up to where it will come down)
     const cc = this.catch;
-    if (cc && !cc.ret && (cc.state === 'live' || (cc.state === 'done' && g.viewOverride))) {
-      const st = states[cc.fi], hp = g.input.headPose.p;
-      st.x = hp.x; st.z = hp.z;
-      if (cc.state === 'live') st.face = Math.atan2(cc.spec.face.x, cc.spec.face.z);
-      st.hidden = Math.abs(hp.y - 1.5) > 0.4;
+    if (this.youAre >= 0) {
+      const st = states[this.youAre], s = cc.spec;
+      st.under = cc.state === 'live' && hypot2(s.x - st.x, s.z - st.z) < 2.5 ? Math.max(0, cc.tArrive - t) : -1;
+      st.ux = s.x; st.uy = s.y; st.uz = s.z;
     }
     if (cc && cc.run && cc.run.held && L.ballOverride && L.ballOverride.hand) cc.run.hold();      // (the ball in the hand that caught it)
     // (everyone else whose body a lunging fielder must not go into)
@@ -805,6 +860,13 @@ export class FieldController {
     vc.t = t; vc.ball = ballPos; vc.live = !L.dead && L.hitT != null; vc.delivering = ready; vc.cam = g.input.headPose.p; vc.others = others;
     g.fieldView.update(dt, states, vc);
     g.particles.pollDives(states, t);                    // (grass flecks where a fielder dives)
+    // The ball you hold out there is in his hand in the replay, whatever you do with yours.
+    g.tapeBall = null;
+    if (this.youAre >= 0 && cc.success && L.ballOverride && L.ballOverride.hand) {
+      const h = L.ballOverride.hand, k = sstep(0, 0.3, t - cc.at), a = cc.f.action, T = this._tape || (this._tape = new THREE.Vector3());
+      if (a && !(a.lead > 0) && t - a.t0 < 0.3) g.fieldView.glovesPos(this.youAre, T); else g.fieldView.ballHandPos(this.youAre, T);
+      g.tapeBall = T.set(h.x + (T.x - h.x) * k, h.y + (T.y - h.y) * k, h.z + (T.z - h.z) * k);
+    }
 
     // Stumps broken by a glove: they fly when the hand gets there.
     if (this.pendingBreak && t >= this.pendingBreak.t) {

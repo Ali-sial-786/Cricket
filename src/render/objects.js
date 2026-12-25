@@ -84,6 +84,8 @@ export class BallView {
   }
   placeShadow(pos) { placeBallShadow(this.shadow, pos, CONFIG.ball.radius); }
   clearTrail() { this.trail.clear(); }
+  // The golden ball of catching practice (catchGame.js): worth double.
+  setGold(on) { const m = this.mesh.material; m.color.setHex(on ? 0xffbf2a : 0xffffff); m.emissive.setHex(on ? 0x5a3a00 : 0x1c1c1c); }
   // 0 new .. 1 very old: the rough half's scuffing and loss of shine.
   setWear(k) { this.mesh.material.userData.wear.value = Math.max(0, Math.min(1, k)); }
   get trailOn() { return this.trail.count > 0; }

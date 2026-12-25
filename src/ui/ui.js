@@ -8,6 +8,7 @@ import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, dr
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { playerBowler, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
 import { said } from '../game/hands.js';
+import { headYaw } from '../game/calibration.js';
 import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
 import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
 import { GAME_TIMES, TIME_PICKS } from '../game/timeOfDay.js';
@@ -26,7 +27,7 @@ import { TEAMS as SIDES } from '../game/teams.js';
 import { FieldMap } from './fieldMap.js';
 import { drawShot } from './shotCard.js';
 import { FIELDS, YOUR_FIELDS } from '../game/fields.js';
-import { DRILLS as CATCH_DRILLS, LEVELS as CATCH_LEVELS, SET_BALLS as CATCH_SET } from '../game/catchPractice.js';
+import { catchingPage, drawCatchBody } from './catchPage.js';
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const signed = (v, d = 2) => (v > 0 ? '+' : '') + v.toFixed(d);
@@ -169,6 +170,10 @@ export class UI {
     this.card.mesh.renderOrder = 10;
     this.scene.add(this.card.mesh);
     this.cardData = null;
+    // The count while your place is put (game.js askWay): over the darkened ground, no card behind it.
+    this.wayPanel = new CanvasPanel({ width: 0.95, height: 0.56, ppm: 640, name: 'way', bg: null, interactive: false });
+    this.wayPanel.mesh.visible = false; this.wayPanel.mesh.renderOrder = 42; this.wayPanel.mesh.material.depthTest = false;
+    this.scene.add(this.wayPanel.mesh);
     this._pt = new THREE.Vector3(); this._pq = new THREE.Quaternion(); this._pf = new THREE.Vector3(); this._fdt = 0;
     this.clock = 0;
     this.hudOn = true;           // the HUD panel is wanted (a review board takes its place for a while)
@@ -227,13 +232,13 @@ export class UI {
 
   // A call on the stadium screen for STING_SECS (the scoreboard comes back after).
   screenSting(kind, text) {
-    const t = String(text).replace(/!+$/, '');
+    const t = String(text).replace(/!+$/, '');      // ('\n': a call and, under it, what there was to it)
     let word, sub = null;
     if (kind === 'four' || kind === 'six') {
       word = kind === 'six' ? 'SIX' : 'FOUR';
       if (/BYES/i.test(t)) sub = 'BYES';
       else { const st = matchState(this.game); if (st) sub = `${st.team.short}  ${st.runs}/${st.wkts}  ·  ${st.overs} OV`; }
-    } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t; }
+    } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t.replace('\n', '  '); }
     else if (kind === 'notout') { word = 'NOT OUT'; sub = /^NOT OUT$/i.test(t) ? null : t; }
     else if (kind === 'review') { word = 'DECISION PENDING'; sub = t.replace(/…|\.\.\./g, ''); }
     else if (kind === 'milestone') {
@@ -392,7 +397,8 @@ export class UI {
     panel.update();
   }
 
-  get menuOpen() { return this.menu.mesh.visible; }
+  // (the count of Recenter too: the menu, with its card out of the way)
+  get menuOpen() { return this.menu.mesh.visible || !!(this.game.place && this.game.place.counting); }
 
   // Place the HUD next to the pitch for the current end.
   // oz: the bowling run-up offset (the board comes with you to your mark).
@@ -436,6 +442,7 @@ export class UI {
 
   openMenu(page = 'main') {
     this.page = page;
+    if (this.game.place) this.game.place.stop();
     if (!this.menu.mesh.visible) this.menu.renew();
     this.placeMenu();
     this.menu.mesh.visible = true;
@@ -483,6 +490,32 @@ export class UI {
   // In VR, whenever the world has moved under you while a menu is open (a recentre, Face this way, a session
   // starting or ending, a scene's vantage, a stick turn), it is put in front of you again: centred on your
   // head as it is now, never left where the old world had it (REVIEW15 #2). A compare of three numbers a frame.
+  // The count as your place is put: the number, and what to do while it runs (render/roomMarks.js has the arrow on the grass).
+  countWay(n, end) {
+    const P = this.wayPanel;
+    P.set([{ type: 'custom', draw: (g) => {
+      const x = P.W / 2; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const line = (text, y, size, weight, color, rim) => {
+        g.font = font(weight, size); g.fillStyle = 'rgba(6,10,18,0.8)';
+        for (let k = 0; k < 8; k++) g.fillText(text, x + rim * Math.cos(k * Math.PI / 4), y + rim * Math.sin(k * Math.PI / 4));
+        g.fillStyle = color; g.fillText(text, x, y);
+      };
+      line(end === 'bowling' ? 'Stand at your mark' : 'Stand where you want to bat', 34, 33, 800, C.text, 3);
+      line(end === 'bowling' ? 'and look where the batter should be' : 'and look where the bowler should be', 80, 33, 800, C.accentHi, 3);
+      line(String(n), 210, 170, 900, C.accent, 6);
+    } }], '');
+  }
+  placeWay() {
+    const g = this.game, m = this.wayPanel.mesh, on = !!(g.place && g.place.counting && g.countN), was = m.visible;
+    m.visible = on;
+    if (!on) return;
+    const h = g.input.headPose, a = headYaw(h.q), d = 1.6;
+    this._pt.set(h.p.x - Math.sin(a) * d, h.p.y - 0.06, h.p.z - Math.cos(a) * d);
+    if (was) m.position.lerp(this._pt, Math.min(1, (g.realDt || 0) * 14)); else m.position.copy(this._pt);
+    m.lookAt(h.p.x, h.p.y, h.p.z);
+    this.wayPanel.update();
+  }
+
   keepMenuInFront() {
     const A = this._menuAt, rig = this.game.rig;
     if (!A || !A.rig || !rig || !this.game.input.xr || this.compact() || (this.game.replay && this.game.replay.active)) return;     // (a replay's moving camera: not chased)
@@ -491,6 +524,7 @@ export class UI {
   compact() { return this.page === 'result' && !!(this.game.resultInfo && this.game.resultInfo.compact); }
 
   closeMenu() {
+    if (this.game.place) this.game.place.stop();
     this.pendingPick = null;
     this.menu.mesh.visible = false;
     this.chart.visible = false;
@@ -534,7 +568,7 @@ export class UI {
       });
       label(PW / 2, PH * 0.29, 'Before you play', { align: 'center', size: 48, bold: true, weight: 900, color: C.text });
       label(PW / 2, PH * 0.4,
-        'Clear at least 2.5 × 2.5 m — you will swing hard. Use a\nRoomscale boundary (Quest Settings › Boundary), as big as you can.\nA yellow ring marks the roomiest spot: step into it if you can.\nKeep pets/people away. Wrist strap on. No walking needed.',
+        'Clear at least 2.5 × 2.5 m — you will swing hard. Use a\nRoomscale boundary (Quest Settings › Boundary), as big as you can.\nA yellow ring marks the roomiest spot: step into it if you can.\nThen look where you want the bowler: this card comes with you.\nKeep pets/people away. Wrist strap on. No walking needed.',
         { align: 'center', size: 30, color: C.text2 });
       btn('ok', { x: PW * 0.3, y: PH * 0.76, w: PW * 0.4, h: 84 }, 'My space is clear', () => g.actions.safetyOk(), { variant: 'primary', icon: 'check', size: 32 });
       P.set(W, '');
@@ -574,15 +608,15 @@ export class UI {
       P.set(W, '');
     } else if (this.page === 'main') {
       const playing = !!g.session;
-      // Header: the wordmark; Recenter / Face this way on the right.
+      // Header: the wordmark; Recenter (which way you face, too) on the right.
       custom((c) => {
         drawWordmark(c, M + 8, 50, 44);
         c.fillStyle = hgrad(c, M, PW - M, 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.02)'); c.fillRect(M, 94, CW, 2);
         caps(c, 'PLAY', M + 4, 116, 21, C.text3);
         caps(c, 'MORE', M + 4, 434, 21, C.text3);
       });
-      btn('realign', { x: PW - M - 224, y: 22, w: 224, h: 56 }, 'Face this way', () => g.actions.realign(), { icon: 'face', size: 23 });
-      btn('recenter', { x: PW - M - 224 - 12 - 180, y: 22, w: 180, h: 56 }, 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 23 });
+      const xr = g.input.xr, rw = xr ? 396 : 200;
+      btn('recenter', { x: PW - M - rw, y: 22, w: rw, h: 56 }, xr ? 'Recenter · face this way' : 'Recenter', () => g.actions.recenter(), { icon: 'recenter', size: 24 });
       // Play modes: big cards -- the practice (four) over the games (four) -- and the rows under them,
       // all on one four-column grid (every edge shared: REVIEW13 #18).
       const G = 14, colW = (CW - 3 * G) / 4, colX = (c) => M + c * (colW + G), span = (c0, n) => ({ x: colX(c0), w: n * colW + (n - 1) * G });
@@ -674,11 +708,13 @@ export class UI {
           { icon: 'stumps', title: 'THE CREASE', text: 'Land behind the popping crease, or it is a no-ball.' },
         ]],
         ['Fielding', 'glove', [
-          { hand: 'both', title: 'CATCH', text: 'Time slows and you are the fielder: get a hand to the ball. No button.' },
-          { hand: 'R', button: 'a', title: 'TO KEEPER', text: 'Once a fielder has it, A throws to the keeper.' },
-          { hand: 'R', button: 'b', title: "BOWLER'S END", text: "B throws to the bowler's end. Beat the batter home: run out." },
-          { icon: 'glove', title: 'STUMPING', text: 'Bowl slow and they come down the pitch: beat the bat and the keeper stumps them.' },
+          { hand: 'L', button: 'stick', title: 'RUN TO IT', text: 'Ball in the air? Left stick: run under it yourself.' },
+          { hand: 'both', title: 'CATCH', text: 'Time slows. Get a hand to it; both are safer.' },
+          { hand: 'R', button: 'trigger', title: 'DIVE', text: 'Too far? Either trigger: full length for it.' },
+          { hand: 'R', button: 'ab', title: 'THROW IN', text: 'A fielder has it: A to the keeper, B to the other end.' },
+          { icon: 'glove', title: 'STUMPING', text: 'Bowl slow, beat the bat: the keeper stumps them.' },
           { hand: 'R', button: 'a', title: 'REVIEW', text: 'Turned-down LBW? A reviews it.' },
+          { hand: 'L', button: 'a', title: 'YOUR FIELD', text: 'At your mark, X changes where your fielders stand.' },
           { hand: 'L', button: 'click', title: 'MENU', text: 'Click the left stick: the menu (play pauses).' },
         ]],
         ['Games', 'trophy', [
@@ -704,18 +740,7 @@ export class UI {
       hint('Buttons are for the Touch controllers · the page beside the pitch says the desktop keys');
       P.set(W, '');
     } else if (this.page === 'catching') {
-      // Catching practice: the drills, as cards; the level is the game's difficulty (Settings).
-      header('Catching practice', 'catch', () => this.go('main'));
-      const lv = s.difficulty, rad = Math.round(CATCH_LEVELS[lv].radius * CONFIG.catching.handRadius * CONFIG.catching.oneHand * 100);     // (one hand's reach)
-      const ch = 150, y0 = 118;
-      const R = (i) => (i === 0 ? { x: M, y: y0, w: CW, h: 120 } : { x: M + ((i - 1) % 2) * ((CW - 14) / 2 + 14), y: y0 + 134 + Math.floor((i - 1) / 2) * (ch - 30 + 14), w: (CW - 14) / 2, h: ch - 30 });
-      const cur = g.session && g.session.kind === 'catching' ? g.session.drill : null;
-      Object.keys(CATCH_DRILLS).forEach((k, i) => {
-        const d = CATCH_DRILLS[k];
-        btn('drill-' + k, R(i), d.name, () => g.actions.catching(k), { variant: 'card', icon: i === 0 ? 'catch' : 'ball', sub: d.sub, size: 26, subSize: 20, tag: cur === k ? 'IN PLAY' : '' });   // (the practice cards' sizes: clear of the icon on a 120 high card)
-      });
-      label(PW / 2, y0 + 134 + 2 * (ch - 30 + 14) + 26, `${CATCH_SET} balls a set · level: ${lv} (Settings) · hand reach ${rad} cm · two hands are safer`, { align: 'center', size: 23, color: C.text2, maxW: CW });
-      hint(g.input.xr ? said('You stand where the ball is going: no walking, just reach · Y: menu') : 'Mouse: your hand · Esc: menu');
+      catchingPage(this, { P, M, CW, PW, PH, btn, tog, label, custom, header, hint });
       P.set(W, '');
     } else if (this.page === 'machine' || this.page === 'netbowler') {
       (this.page === 'machine' ? machinePage : netBowlerPage)(this, { P, M, CW, PW, PH, btn, step, tog, label, custom, header, hint });
@@ -766,12 +791,14 @@ export class UI {
           add('step', 'pace', 'Bowl pace', 'Speed your arm action turns into', { value: `×${s.paceMultiplier.toFixed(2)}`, dec: () => g.actions.setting('paceMultiplier', -0.1, 1.0, 5), inc: () => g.actions.setting('paceMultiplier', 0.1, 1.0, 5) });
           add('tog', 'marker', 'Aim marker', said('The ball pitches on the target (left stick moves it). Off: where you throw it', s.bowlArm === 'left'), { on: s.aimMarker, fn: () => g.actions.toggle('aimMarker') });
           add('tog', 'runup', 'Run-up', 'Run in to bowl; off: bowl from the crease', { on: s.runUp, fn: () => g.actions.toggle('runUp') });
+          add('tog', 'runCatch', 'Run to your catches', said('You run to the ball yourself (left stick), and dive for it. Off: you are stood where it comes down', s.batHand === 'left'), { on: s.runCatch !== false, fn: () => g.actions.toggle('runCatch') });
           add('cyc', 'feel', 'Deliveries', 'Choose them, or let your wrist decide', { value: s.bowlByFeel ? 'by wrist action' : said('pick with A/B', s.bowlArm === 'left'), fn: () => g.actions.toggle('bowlByFeel') });
           add('cyc', 'relcal', 'Calibrate release', 'Bowl a few balls to learn your release', { value: 'start', fn: () => g.actions.bowlCalib() });
         } else if (tab === 'view') {
           add('step', 'view', 'View', 'Where you see the game from', { value: VIEW_NAMES[s.view] || s.view, dec: () => g.actions.cycle('view', VIEWS, -1), inc: () => g.actions.cycle('view', VIEWS, 1), vw: 300 });
           add('tog', 'body', 'Own body', 'A faint body when you look down', { on: s.ownBody, fn: () => g.actions.toggle('ownBody') });
           add('cyc', 'turn', 'Turn with the stick', 'The bat hand’s stick turns you: smooth, snap, or off (turn for real)', { value: s.turn, fn: () => g.actions.cycle('turn', TURNS, 1) });
+          add('tog', 'runShade', 'Shade while you run', 'The edges of your view darken a little as you run to a catch: easier on the stomach', { on: s.runShade !== false, fn: () => g.actions.toggle('runShade') });
           add('step', 'quality', 'Graphics', 'Auto keeps the frame rate; or fix a level', { value: qualityName(g, s.quality), dec: () => g.actions.cycle('quality', QUALITY_NAMES, -1), inc: () => g.actions.cycle('quality', QUALITY_NAMES, 1), vw: 300 });
           add('step', 'sharpness', 'Sharpness', 'Standard is the headset\'s full resolution. From your next time in VR', { value: sharpName(g, s.sharpness), dec: () => g.actions.cycle('sharpness', SHARPNESS_NAMES, -1), inc: () => g.actions.cycle('sharpness', SHARPNESS_NAMES, 1), vw: 300 });
           add('tog', 'perfPanel', 'Performance panel', perfLine(g), { on: s.debugFrames, fn: () => g.actions.toggle('debugFrames') });
@@ -1022,7 +1049,7 @@ export class UI {
 
   // ---------------------------------------------------------------- pointer
   updatePointer(input) {
-    if (!this.menuOpen) { this.laser.visible = false; this.dot.visible = false; return; }
+    if (!this.menu.mesh.visible) { this.laser.visible = false; this.dot.visible = false; this.hoverHit = null; return; }
     const has = input.pointerRay(this._o, this._d);
     if (!has) return;
     this.ray.set(this._o, this._d);
@@ -1131,7 +1158,8 @@ export class UI {
   update() {
     this.updatePrompt(this.game.realDt || 0.016);
     if (this.menu.pressed && this.clock >= this.pressUntil) this.menu.release();
-    if (this.menuOpen) this.keepMenuInFront();
+    if (this.menu.mesh.visible) this.keepMenuInFront();
+    this.placeWay();
     this.menu.update();
     // The HUD panel: between balls only (not while a delivery is on, not in a replay).
     const g = this.game, replay = !!(g.replay && g.replay.active);
@@ -1216,88 +1244,6 @@ function drawHud(g, W, H, d, st) {
     r.lines.slice(0, n).forEach((ln, i) => g.fillText(ln, M, y + r.size / 2 + i * r.lh));
     y += r.size + (n - 1) * r.lh + 9;
   }
-}
-
-// The catching practice card's body (REVIEW13 #12): a tile per kind of ball (its pictogram, the
-// tally, a dot per ball), then the set's numbers, then every ball in order. info: catchPractice.js
-// finishSet's `catching`. Every line >= 22 px (the menu panel: ~1.1 eye px a canvas px).
-function drawCatchBody(c, rect, info) {
-  const { x, y, w, h } = rect, kinds = info.kinds || [];
-  const n = Math.max(1, kinds.length), gap = 14, tw = (w - gap * (n - 1)) / n, th = Math.min(186, h * 0.5);
-  kinds.forEach((k, i) => {
-    const tx = x + i * (tw + gap), all = k.caught === k.n;
-    surface(c, tx, y, tw, th, 16, { top: '#1b2a46', bottom: '#132039', lift: false });
-    c.fillStyle = all ? C.primary : k.caught ? C.accent : C.wicket; c.fillRect(tx, y + 14, 5, th - 28);
-    drawKindIcon(c, k.kind, tx + 54, y + 52, 72, all ? C.primaryHi : C.accent);
-    c.textAlign = 'left'; c.textBaseline = 'middle';
-    c.fillStyle = all ? C.primaryHi : C.text;
-    fillFit(c, `${k.caught}/${k.n}`, tx + 102, y + 54, tw - 114, 900, 56, 34, 'menu');
-    caps(c, k.name, tx + 20, y + 112, 22, C.text2, { maxW: tw - 32, track: 0.03 });
-    // a dot per ball of this kind: caught (green), juggled and held (gold), put down (red ring)
-    const r = Math.min(14, (tw - 40) / (k.balls.length * 2.6)), dy = y + th - 30;
-    k.balls.forEach((b, j) => {
-      const cx = tx + 20 + r + j * r * 2.6;
-      c.beginPath(); c.arc(cx, dy, r, 0, Math.PI * 2);
-      if (b === 'd') { c.strokeStyle = C.wicket; c.lineWidth = 4; c.stroke(); }
-      else { c.fillStyle = b === 'j' ? C.accent : C.primary; c.fill(); }
-    });
-  });
-  // The numbers: best streak this set, your best (this drill, this level), two-handed, juggled.
-  const sy = y + th + 18, sh = 92;
-  const stats = [['BEST STREAK', String(info.bestRun), 'this set'], ['YOUR BEST', String(info.best), info.level], ['TWO HANDS', String(info.two), `of ${info.caught}`], ['JUGGLED', String(info.juggled), 'held']];
-  const sw = (w - gap * 3) / 4;
-  stats.forEach(([k, v, sub], i) => {
-    const sx = x + i * (sw + gap);
-    rr(c, sx, sy, sw, sh, 14); c.fillStyle = 'rgba(255,255,255,0.06)'; c.fill();
-    const best = i === 0 && info.bestRun && info.bestRun >= info.best;
-    caps(c, k, sx + 18, sy + 24, 22, best ? C.accent : C.text3, { maxW: sw - 36, track: 0.04 });
-    c.textAlign = 'left'; c.fillStyle = best ? C.accentHi : C.text;
-    fillFit(c, v, sx + 18, sy + 64, 70, 900, 44, 26, 'menu');
-    c.font = font(900, 44); const vw = Math.min(70, c.measureText(v).width);
-    c.fillStyle = C.text3; fillFit(c, sub, sx + 18 + vw + 12, sy + 66, sw - 48 - vw, 500, 22, 22, 'menu');
-  });
-  // Every ball in order: its number in a dot, green caught / gold juggled / red down.
-  const by = sy + sh + 20, log = info.log || [];
-  if (log.length && by + 40 <= y + h) {
-    const lw = caps(c, 'BALL BY BALL', x + 4, by + 22, 22, C.text3, { track: 0.04 });
-    const R = Math.min(21, (w - lw - 40) / (log.length * 2.35));
-    log.forEach((l, i) => {
-      const cx = x + lw + 28 + R + i * R * 2.35;
-      c.beginPath(); c.arc(cx, by + 22, R, 0, Math.PI * 2);
-      c.fillStyle = l.ok ? (l.juggled ? C.accent : C.primary) : 'rgba(255,77,94,0.22)'; c.fill();
-      if (!l.ok) { c.strokeStyle = C.wicket; c.lineWidth = 3; c.stroke(); }
-      c.fillStyle = l.ok ? '#08140f' : '#ffd6da'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = font(900, Math.round(R * 1.05)); c.fillText(String(i + 1), cx, by + 23);
-    });
-  }
-}
-// A small pictogram of a kind of catch, centred on (cx, cy), s across.
-function drawKindIcon(c, kind, cx, cy, s, col) {
-  const k = s / 74;
-  c.save(); c.translate(cx, cy); c.scale(k, k);
-  c.beginPath(); c.arc(0, 0, 37, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,0.06)'; c.fill();
-  c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 3.5; c.lineCap = 'round';
-  const ball = (bx, by) => { c.beginPath(); c.arc(bx, by, 6.5, 0, Math.PI * 2); c.fillStyle = '#f4f1ea'; c.fill(); c.fillStyle = col; };
-  if (kind === 'ring') {
-    c.setLineDash([6, 5]); c.beginPath(); c.ellipse(0, 12, 26, 11, 0, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
-    c.beginPath(); c.arc(0, 12, 3, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.moveTo(-30, -22); c.quadraticCurveTo(-10, -24, 0, 4); c.stroke();
-    ball(0, 4);
-  } else if (kind === 'deep') {
-    c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-30, 24); c.quadraticCurveTo(-4, -62, 22, 8); c.stroke(); c.setLineDash([]);
-    c.beginPath(); c.moveTo(14, 24); c.lineTo(30, 24); c.stroke();
-    ball(22, 8);
-  } else if (kind === 'steepler') {
-    c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-8, 26); c.bezierCurveTo(-10, -44, 10, -44, 6, 14); c.stroke(); c.setLineDash([]);
-    c.beginPath(); c.moveTo(-6, -20); c.lineTo(0, -28); c.lineTo(6, -20); c.stroke();
-    ball(6, 14);
-  } else {
-    // the rope: a thick line, the ball just inside it
-    c.lineWidth = 6; c.beginPath(); c.moveTo(-30, 24); c.quadraticCurveTo(0, 18, 30, 24); c.stroke();
-    c.lineWidth = 3.5; c.setLineDash([5, 5]); c.beginPath(); c.moveTo(-28, -24); c.quadraticCurveTo(12, -40, 10, 8); c.stroke(); c.setLineDash([]);
-    ball(10, 8);
-  }
-  c.restore();
 }
 
 // How to play: one action -- the controller with its button lit (two for a

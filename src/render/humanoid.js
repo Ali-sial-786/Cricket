@@ -2117,7 +2117,7 @@ export class Humanoid {
     // shape, so the per-frame code that reads and writes them stays monomorphic and boxes nothing)
     this.guardLift = 0; this.lowBone = -1; this.ghost = this.ghostDesk = this.ghostArm = false; this.fade = 1;
     this.arms = [1, 1];                           // (how far each arm is lengthened, left and right: setArms)
-    this.replayVisible = undefined; this.lodNear = undefined; this.watched = false; this.extras = null;
+    this.replayVisible = undefined; this.you = false; this.lodNear = undefined; this.watched = false; this.extras = null;
     this._hullGeo = null; this._hull = null; this._low = 0.5; this._lowV = -1; this._lowB = -1; this._lowOut = 0.5;
     this._clipRig = null; this._shotLeg = null; this._lieIdx = null; this._kneeIdx = null; this._diveIdx = null; this._shinIx = null;
     u.uGloved.value = gloves ? 1 : 0;

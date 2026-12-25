@@ -10,7 +10,7 @@ import { Scorecard } from '../src/game/scorecard.js';
 test('stingKind: the big calls get stings, everything else a plain card', () => {
   const cases = {
     'FOUR!': 'four', 'FOUR BYES!': 'four', 'SIX!': 'six',
-    'BOWLED!': 'wicket', 'CAUGHT — Cover!': 'wicket', 'RUN OUT! (3.9 m short)': 'wicket', 'OUT — LBW': 'wicket', 'OUT!': 'wicket', 'STUMPED!': 'wicket', 'DECISION: OUT': 'wicket',
+    'BOWLED!': 'wicket', 'CAUGHT — Cover!': 'wicket', 'CAUGHT!\n9 m run': 'wicket', 'WHAT A CATCH!\n11 m run · full length': 'wicket', 'RUN OUT! (3.9 m short)': 'wicket', 'OUT — LBW': 'wicket', 'OUT!': 'wicket', 'STUMPED!': 'wicket', 'DECISION: OUT': 'wicket',
     'NOT OUT': 'notout', 'NOT OUT — back in time!': 'notout', 'DECISION: NOT OUT': 'notout',
     'THIRD UMPIRE…': 'review', 'You review the decision': 'review', 'The batter reviews': 'review',
     'J. Carter reaches 50!': 'milestone',

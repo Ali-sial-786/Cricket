@@ -7,8 +7,9 @@
 //                 .skyHang s or more, or taken beyond the inner ring): you are put there early -- at its
 //                 peak or while it is still climbing -- and watch it come down out of the sky at nearly
 //                 normal speed, the slow motion deepening only in its last moments.
-//   CatchRun      the chance itself, live: the view put where you stand (you never walk: only arms and a
-//                 lean), the time scale, the markers, your hands against the ball (two hands a little more
+//   CatchRun      the chance itself, live: the view put where you stand -- or where you start from, one you
+//                 run to yourself (spec.legs: catchMove.js; Settings -> Run to your catches) --, the time
+//                 scale, the markers, your hands against the ball (two hands a little more
 //                 forgiving than one; the wrist / forearm just outside the hand pops it up: a fumble, with
 //                 a moment to grab it again), the buzz of the take scaled by the ball's pace, the ball kept
 //                 in the hand that caught it.
@@ -16,6 +17,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { clamp, hypot2 } from '../physics/math.js';
 import { groundDistance } from '../physics/pitch.js';
+import { slowFor, comesDown } from './catchMove.js';
 
 // Closest distance from point (px, py, pz) to the segment a -> b (the ball's path this frame).
 export function segDist(ax, ay, az, bx, by, bz, px, py, pz) {
@@ -274,6 +276,8 @@ export function sampleAt(samples, t) {
 // ------------------------------------------------------------------ the chance, live
 const _f = new THREE.Vector3(), _q = new THREE.Quaternion();
 const SIDES = ['left', 'right'];
+const HAD_A_HAND = 0.5;            // m: a ball no hand of yours came this near was never yours to drop
+const CUT_IN = 0.18;               // s the view comes in over, out there
 
 export class CatchRun {
   // spec: from chooseCatch (its times from hitT); opts: { radius: x CONFIG.catching.handRadius,
@@ -281,7 +285,7 @@ export class CatchRun {
   constructor(game, spec, hitT, { radius = 1, view = true, there = false } = {}) {
     this.g = game; this.spec = spec; this.hitT = hitT;
     this.tArrive = hitT + spec.tArrive; this.tStart = hitT + spec.tStart;
-    this.radius = radius; this.view = view; this.there = there;
+    this.radius = radius; this.view = view; this.placed = there;
     this.state = 'pending';
     this.prev = null;                 // the ball where it was last frame {x, y, z}
     this.fumbleT = null;              // a fumble: when it popped up (a second grab until fumbleT + C.juggle)
@@ -290,15 +294,29 @@ export class CatchRun {
     this.holdPos = new THREE.Vector3();
     this.result = null;
     this.great = false;
+    // Running to it: m still to go, whether you are under it (and since when), m you have run; when you went full length for it, and whether that is
+    // what it takes just now; where you would meet it so; how near it a hand of yours has been.
+    const s = spec, D = CONFIG.catching.run.dive;
+    this.go = s.legs ? s.gap : 1e-9; this.under = false; this.ran = 1e-9; this.nearest = 1e9;
+    this.there = null; this.dived = null; this.diveNow = false;
+    this._low = { t: 0.5, x: 0.5, y: 0.5, z: 0.5 };
+    this._ring = { x: s.x + 1e-9, z: s.z + 1e-9 };
+    this.low = s.legs && s.path ? comesDown(s.path, s.tStart, D.low, this._low) : null;
   }
   get sky() { return this.spec.kind === 'sky'; }
+  get level() { return this.g.settings.difficulty; }
 
   // The chance starts: the view goes to where you stand, the marker, the time scale, the prompt.
   begin() {
-    const g = this.g, s = this.spec, C = CONFIG.catching;
+    const g = this.g, s = this.spec, C = CONFIG.catching, at = s.legs ? s.start : s.stand;
     this.state = 'live';
-    if (this.view && !this.there) g.beginViewOverride(s.stand.x, s.stand.z, s.face.x, s.face.z);
-    g.timeScaleTarget = this.sky ? C.skyScale : (s.scale || C.slowMo);
+    if (this.view && !this.placed) {
+      g.beginViewOverride(at.x, at.z, s.face.x, s.face.z);
+      if (s.legs) g.takeToLegs();
+      if (g.input.xr && g.replay && g.replay.fade) g.replay.fade.cut(CUT_IN);      // (a breath of dark, not a jump)
+    }
+    this.ran = s.legs ? -g.legs.ran : 0;
+    g.timeScaleTarget = s.legs ? slowFor(s, s.tArrive - s.tStart, s.gap, this.level) : this.sky ? C.skyScale : (s.scale || C.slowMo);
     if (this.view) g.timeScale = g.timeScaleTarget;    // (the view cuts: straight into it -- the time you have is all slowed)
     if (!this.sky) {
       this.placeMark();
@@ -320,10 +338,11 @@ export class CatchRun {
   // as big there as your hand's reach is round the catch point. (A take at eye height or above: under it.)
   placeMark() {
     const g = this.g, s = this.spec, I = g.input, m = g.catchMarker, C = CONFIG.catching;
-    const e = I && I.xr && I.headPose ? I.headPose.p : { x: s.stand.x, y: 1.62, z: s.stand.z };
+    const e = I && (I.xr || s.legs) && I.headPose ? I.headPose.p : { x: s.stand.x, y: 1.62, z: s.stand.z };
     const drop = e.y - s.y;
     if (drop < 0.15) { m.position.set(s.x, 0.012, s.z); m.scale.setScalar(1); return; }
-    const k = Math.min(e.y / drop, 6), x = e.x + (s.x - e.x) * k, z = e.z + (s.z - e.z) * k;
+    // (a way off yet: on the turf under it, for you to run to)
+    const k = 1 + (Math.min(e.y / drop, 6) - 1) * (s.legs ? 1 - clamp((this.go - 0.5) / 1.5, 0, 1) : 1), x = e.x + (s.x - e.x) * k, z = e.z + (s.z - e.z) * k;
     m.position.set(x, 0.012, z);
     // (0.36 m: the ring's radius at scale 1)
     m.scale.setScalar(clamp(C.handRadius * this.radius * k / 0.36, 0.8, 3));
@@ -365,8 +384,9 @@ export class CatchRun {
     const g = this.g, C = CONFIG.catching;
     if (this.state === 'pending') { if (t < this.tStart) return null; this.begin(); }
     if (this.state !== 'live') return null;
+    if (this.spec.legs) this.onFoot(t);
     // The slow motion deepens only in the last moments of a skier.
-    if (this.sky && this.fumbleT == null) g.timeScaleTarget = t > this.tArrive - C.deepAt ? C.deepScale : C.skyScale;
+    else if (this.sky && this.fumbleT == null) g.timeScaleTarget = t > this.tArrive - C.deepAt ? C.deepScale : C.skyScale;
     // (the close catch's mark on the turf: brighter, pulsing faster, as the ball gets to you)
     if (!this.sky && g.catchMarker.visible) {
       const u = clamp((t - this.tStart) / Math.max(0.05, this.tArrive - this.tStart), 0, 1);
@@ -396,6 +416,7 @@ export class CatchRun {
       this.fumble(ball, t, H[best].side, H[best].p);
     }
     this.closing = bd;
+    if (bd < this.nearest) this.nearest = bd;
     P.x = b.x; P.y = b.y; P.z = b.z;
     // (after a fumble, down as soon as that is clear -- no hanging about in slow motion: past the top of
     // its pop with no hand near it, or falling below your lowest hand)
@@ -405,10 +426,43 @@ export class CatchRun {
       if (H.n) { low = Infinity; for (let i = 0; i < H.n; i++) low = Math.min(low, H[i].p.y); }
       gone = bd > C.juggleNear || b.y < Math.min(low - 0.2, 0.9) || b.y < 0.3;
     }
-    const late = gone || (this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + 0.3);
+    // (on your feet you can still have a flat one a little further on along its way)
+    const late = gone || (this.fumbleT != null ? t > this.fumbleT + C.juggle : t > this.tArrive + (this.spec.legs && !this.sky ? 0.8 : 0.3));
     if (ball.bouncesSinceBat > 0 || late) this.finish('dropped');
     return this.result;
   }
+
+  // ---- on your own legs (game.runToIt moves you, before your head and hands are read)
+  // How far it still is, and what that makes of the slow motion; under it, a tick in your hands.
+  onFoot(t) {
+    const g = this.g, s = this.spec, C = CONFIG.catching, p = g.input.headPose.p, off = hypot2(p.x - s.x, p.z - s.z), was = this.under;
+    this.go = Math.max(0, off - C.standOff);
+    this.under = off < C.run.under + (was ? 0.2 : 0);
+    if (this.under && !was && s.gap > 0) { if (this.there == null) this.there = t; this.pulse('left', 0.35, 30); this.pulse('right', 0.35, 30); }
+    if (this.fumbleT == null) g.timeScaleTarget = slowFor(s, this.tArrive - t, this.go, this.level);
+    // (a flat one: where you would get to it best from here)
+    if (!this.sky && s.path && this.dived == null) this.low = g.legs.meet(s.path, t - this.hitT, p, this._low);
+    const Q = this.low;
+    this.diveNow = !!Q && this.fumbleT == null && g.legs.wants(Q, this.hitT + Q.t - t, p);
+  }
+  // Where to run to, as you look `yaw` just now (catchMove.js way).
+  way(t, yaw, out) { return this.g.legs.way(this.spec, this.low, this.tArrive - t, this.g.input.headPose.p, yaw, out); }
+  // Full length for it, now. False: there is no need, or it is too soon.
+  dive(t) {
+    const g = this.g, Q = this.low, p = g.input.headPose.p;
+    if (this.state !== 'live' || !Q || !g.legs.dive(Q, this.hitT + Q.t - t, p, p.y)) return false;
+    this.dived = t;
+    this.pulse('left', 0.5, 45); this.pulse('right', 0.5, 45);
+    return true;
+  }
+  // What there was to it, in a few words ('' : nothing out of the ordinary).
+  how() {
+    const run = this.ran >= 5 ? `${Math.round(this.ran)} m run` : '', dive = this.dived != null ? 'full length' : '', one = !this.two && this.held ? 'one hand' : '';
+    const s = [run, dive, one].filter(Boolean).join(' · ');
+    return s && s[0].toUpperCase() + s.slice(1);
+  }
+  // Put down, or never yours to have? (One you never got under, nor a hand near, came down safe.)
+  get safe() { return this.result === 'dropped' && !!this.spec.legs && this.fumbleT == null && this.there == null && this.nearest > HAD_A_HAND; }
 
   // Your body this frame (the ball's path P -> b): through the line down from your head, between your
   // knees and the top of your chest, within C.bodyR.
@@ -443,8 +497,10 @@ export class CatchRun {
 
   take(side, two, ball, t) {
     const g = this.g, sp = ball.vel.length();
+    if (side === 'mouse') two = true;             // (a mouse is all the hands there are: nothing out of the ordinary)
     this.held = side; this.two = two;
-    this.great = !two || this.fumbleT != null || !!this.spec.rope;
+    const far = this.spec.legs && this.ran + g.legs.ran > 10;
+    this.great = !two || this.fumbleT != null || !!this.spec.rope || this.dived != null || far;
     g.world.removeBall();
     // The buzz of the take: harder and longer for a ball that is really travelling.
     const k = clamp(0.35 + sp / 45, 0.35, 1), ms = Math.round(clamp(35 + sp * 1.6, 35, 110));
@@ -462,8 +518,10 @@ export class CatchRun {
 
   finish(result) {
     const g = this.g;
+    if (this.spec.legs) this.ran = this.state === 'live' ? Math.max(0, this.ran + g.legs.ran) : 0;
     this.state = 'done';
     this.result = result;
+    this.diveNow = false;
     g.timeScaleTarget = 1;
     g.catchMarker.visible = false;
     if (g.ropeMarker) g.ropeMarker.visible = false;
@@ -475,11 +533,20 @@ export class CatchRun {
   ring(t, out) {
     const g = this.g, s = this.spec;
     if (!this.sky || this.state !== 'live' || g.settings.ballFinder === false) return null;
-    const u = clamp((this.tArrive - t) / Math.max(0.3, this.tArrive - this.tStart), 0, 1);   // 1 at the cut .. 0 at the take
-    const fadeFrom = { easy: 0, medium: 0.25, hard: 0.55 }[g.settings.difficulty] ?? 0.25;
-    out.x = s.x; out.z = s.z;
-    out.scale = 0.3 + 0.9 * u;
-    out.alpha = fadeFrom > 0 ? clamp((u - fadeFrom * 0.5) / (fadeFrom * 0.5), 0, 1) : 1;
+    // (one to go full length for: it goes on to where that is)
+    const R = this._ring, to = s.legs && this.low && g.legs.long ? this.low : s, k = Math.min(1, (g.realDt || 0) * 5);
+    R.x += (to.x - R.x) * k; R.z += (to.z - R.z) * k;
+    out.x = R.x; out.z = R.z;
+    out.scale = 0.3 + 0.9 * this.time(t);
+    out.alpha = this.shows(t);
+    out.under = this.under;
     return out.alpha > 0.01 ? out : null;
+  }
+  // The time there still is: 1 at the cut .. 0 at the take.
+  time(t) { return clamp((this.tArrive - t) / Math.max(0.3, this.tArrive - this.tStart), 0, 1); }
+  // How much of the help there is just now (the ring, the way to it): the better you are, the sooner you are on your own.
+  shows(t) {
+    const from = { easy: 0, medium: 0.25, hard: 0.55 }[this.g.settings.difficulty] ?? 0.25;
+    return from > 0 ? clamp((this.time(t) - from * 0.5) / (from * 0.5), 0, 1) : 1;
   }
 }

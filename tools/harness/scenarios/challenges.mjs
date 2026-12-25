@@ -65,10 +65,19 @@ function install({ every, miss, skip, again }) {
     if (s.run.canRelease && s.holding && !gone) { sweep -= 5 / HZ; if (sweep <= at) { D.mouseDown = false; gone = true; } }
     D.ny = Math.max(-1, sweep);
   };
-  // The hand: where the ball will be there to take, as the mouse points at it.
+  // The hand: where the ball will be there to take, as the mouse points at it. One you run to: the keys to where the arrow says, full length
+  // when it is told to, and the hand at the ball.
   const hand = (s) => {
-    const c = s.run && s.run.spec; if (!c) return;
-    const v = g.camera.position.clone().set(c.x + off[0], c.y + off[1], c.z).project(g.camera);
+    const r = s.run, c = r && r.spec; if (!c) return;
+    const p = g.camera.position, b = g.world.ball.pos, runs = !!c.legs && r.state === 'live', press = (k, on) => (on ? D.keys.add(k) : D.keys.delete(k));
+    let X = 0, Y = 0;
+    if (runs) {
+      const to = r.way(g.simTime, g.deskYaw, { x: 0, z: 0 }), dx = to.x - p.x, dz = to.z - p.z, a = Math.round((Math.atan2(-dx, -dz) - g.deskYaw) / (Math.PI / 4)) * (Math.PI / 4);
+      if (Math.hypot(dx, dz) > 0.3) { X = -Math.sin(a); Y = Math.cos(a); }
+    }
+    press('KeyW', Y > 0.3); press('KeyS', Y < -0.3); press('KeyD', X > 0.3); press('KeyA', X < -0.3); press('Space', runs && r.diveNow);
+    const v = p.clone(); if (runs) v.set(b.x + off[0], b.y + off[1], b.z); else v.set(c.x + off[0], c.y + off[1], c.z);
+    v.project(g.camera);
     D.nx = Math.max(-1, Math.min(1, v.x)); D.ny = Math.max(-1, Math.min(1, v.y));
   };
   const frame = () => {
