@@ -57,8 +57,9 @@ export class SwingRecord {
   }
 
   // t: the game's clock (the ball's); rt: the real one (your hands'); pose { p, q }: the bat; ball { x, y, z } or null once it
-  // is hit or dead; head { x, z }: what your bat's speed is measured against (walking down the pitch is no swing).
-  add(t, rt, pose, ball, head = null) {
+  // is hit or dead; head { x, z }: what your bat's speed is measured against (walking down the pitch is no swing); vel { x, y, z }
+  // m/s: how fast the middle of it is swung, where that is known better than from where it is seen (a monitor: input.js swingVel).
+  add(t, rt, pose, ball, head = null, vel = null) {
     let i = this.n;
     const last = i ? this.s[i - 1] : null;
     if (last && (t < last.t || rt <= last.rt)) return;
@@ -74,7 +75,7 @@ export class SwingRecord {
     e.v = e.into = 0;
     if (i > 0) {
       const a = this.s[i - 1], dt = Math.max(1e-4, rt - a.rt);
-      _v.x = (e.mx - a.mx) / dt; _v.y = (e.my - a.my) / dt; _v.z = (e.mz - a.mz) / dt;
+      if (vel) { _v.x = vel.x; _v.y = vel.y; _v.z = vel.z; } else { _v.x = (e.mx - a.mx) / dt; _v.y = (e.my - a.my) / dt; _v.z = (e.mz - a.mz) / dt; }
       e.v = hypot3(_v.x, _v.y, _v.z); e.into = intoSpeed(_v);
     }
   }

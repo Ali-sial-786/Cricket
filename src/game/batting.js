@@ -33,7 +33,7 @@ import { isShort, strideTo } from './stride.js';
 import { CROSS } from '../xr/input.js';
 import { BatGeometry } from '../physics/bat.js';
 
-const _fw = new Vec3(), _toe = new Vec3(), _lever = new Vec3(), _bv = new Vec3(), _mid = new Vec3();
+const _fw = new Vec3(), _toe = new Vec3(), _lever = new Vec3(), _bv = new Vec3(), _mid = new Vec3(), _sv = { x: 0, y: 0, z: 0 };
 let _sweetY = null;               // the middle of the (visible) bat, along its +Y from your hand
 const UNHIT_DEAD = 6;           // s of game time after the release: a ball nobody hit and nobody is doing anything with is dead
 const ATTACK_DEAD = 2.5;         // s after the keeper's attack was due: dead ball, whatever became of it
@@ -586,7 +586,7 @@ export class BattingSession {
 
   release(t) {
     const g = this.game, d = this.delivery, s = this.settingsUsed;
-    g.world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: d.seamDeg });
+    g.world.launch({ pos: d.releasePos, vel: d.vel, spin: d.spin, swing: d.swing, seamDeg: d.seamDeg, seamRandomScale: this.sure ? 0 : 1 });        // (sure: to the millimetre, lessonPlay.js)
     g.ballOverride = null;
     if (this.field) this.field.released();
     g.ballView.setVisible(true);
@@ -805,7 +805,7 @@ export class BattingSession {
     const g = this.game, b = g.world.ball, now = g.realNow ?? g.clock;
     const coming = b.active && !b.batted && !b.padded && !b.thrown && (this.state === 'live' || this.state === 'review');
     if (coming && b.pos.z < -7) return;
-    if (g.input.right.connected) this.swing.add(t, now, g.playerBatProvider.curr.pose, coming && b.pos.z < 1.2 ? b.pos : null, g.input.xr ? g.input.headPose.p : this.body());
+    if (g.input.right.connected) this.swing.add(t, now, g.playerBatProvider.curr.pose, coming && b.pos.z < 1.2 ? b.pos : null, g.input.xr ? g.input.headPose.p : this.body(), g.input.xr ? null : g.input.desktop.swingVel(_sv));
     if (this.swingDue == null) { if (this.hit || !coming || b.pos.z > 0) this.swingDue = now + TIMING.after + 0.03; }
     else if (now >= this.swingDue) { this.swingOn = false; this.readSwing(); }
   }
@@ -1099,14 +1099,15 @@ export class BattingSession {
     // (a challenge: what this ball is worth)
     const C = this.challenge, inn = this.innings, H = this.hit, own = !!(outcome.wicket || outcome.boundary) && !!inn;
     const won = C && C.ball({ kind: res.kind, hit: !!H, edge: !!H && H.edge, quality: H ? H.quality : 0, carry: H ? H.carry : 0, six: outcome.boundary === 6, left: res.kind === 'left', struck: this.struck || res.padded, beaten: res.kind === 'beaten',
-      runs: outcome.runs, boundary: outcome.boundary, wicket: outcome.wicket, extra: outcome.wide || outcome.noBall, total: inn ? inn.runs : 0, wickets: inn ? inn.wickets : 0 });
+      runs: outcome.runs, boundary: outcome.boundary, wicket: outcome.wicket, extra: outcome.wide || outcome.noBall, total: inn ? inn.runs : 0, wickets: inn ? inn.wickets : 0,
+      read: this.shot && this.shot.read, launch: H ? H.launch : 0, exit: H ? H.exit : 0, off: H ? shotAngle(H.dir) * 180 / Math.PI : 0 });       // (a lesson: how you played it, lessons.js)
     if (won) {
-      const said = callText(C, won);
+      const said = C.said ? C.said(won) : callText(C, won);
       if (!inn) { big = said; color = won.color; } else if (said && won.pts) big += ` · ${plus(won.pts)}`;
       if (C.machine) g.marks.light(won.mark);
-      if (C.id === 'gate') mapGone(g, C, won);
+      if (C.id === 'gate' || (C.said && C.gate)) mapGone(g, C, won);
     }
-    const told = won && called(g, C, won, { own });
+    const told = won && (this.callBall ? this.callBall(won) : called(g, C, won, { own }));
     if (this.hit && res.kind === 'hit' && this.hit.carry > this.stats.bestCarry) this.stats.bestCarry = this.hit.carry;
     // (one that did not come up as it should: a worn pitch)
     const odd = this.kept < 0.9 ? 'That one kept low' : this.kept > 1.07 ? 'That one climbed' : '';

@@ -31,9 +31,10 @@ class Shape {
   }
 }
 
-// The gate and its lane, as for a ball straight back past the bowler (-z), about the place you meet the ball.
-function gateShape() {
-  const S = new Shape(), H = GATE.half * DEG, R = GATE.r, N = 10;
+// The gate and its lane, as for a ball straight back past the bowler (-z), about the place you meet the ball. half: how wide it is
+// to either side, degrees (a lesson's lane is as wide as its shot asks for: lessons.js).
+function gateShape(half = GATE.half) {
+  const S = new Shape(), H = half * DEG, R = GATE.r, N = 10;
   const at = (r, a, alpha, y = GROUND) => [Math.sin(a) * r, y, -Math.cos(a) * r, alpha];
   // The lane: faint at your feet, more and more of it toward the gate; a line along each side.
   const rs = [LANE_FROM, 7, 14, 22, R], fill = (r) => 0.05 + 0.2 * (r / R), edge = (r) => (r <= LANE_FROM ? 0 : 0.75);
@@ -44,7 +45,7 @@ function gateShape() {
   }
   // Arrows along it, each as large to the eye as the one before (further off they are longer: seen from low down).
   for (let r = 4.4; r < R - 4; r *= 1.42) {
-    const w = H * 0.42, d = 0.16 * r * Math.min(2.2, r / 6), t = 0.45 * d, y = GROUND + 0.008, al = 0.7;
+    const w = Math.min(H, GATE.half * DEG) * 0.42, d = 0.16 * r * Math.min(2.2, r / 6), t = 0.45 * d, y = GROUND + 0.008, al = 0.7;
     for (const s of [-1, 1]) S.quad(at(r + d, 0, al, y), at(r + d + t, 0, al, y), at(r + t, s * w, al, y), at(r, s * w, al, y));
   }
   // The posts and the bar, along the circle; the faint sheet between them.
@@ -76,12 +77,14 @@ export class ChallengeMarks {
     this.matMesh = matShape().mesh(this.mat3, 2);
     this.gateMesh.name = 'challengeGate'; this.matMesh.name = 'challengeMat';
     scene.add(this.gateMesh, this.matMesh);
-    this.lit = 0; this.mark = 0;
+    this.lit = 0; this.mark = 0; this.half = GATE.half;
   }
-  // The gate of the next ball (challenges.js GATES), or null: none.
+  // The gate of the next ball (challenges.js GATES; with a half of its own: a lesson's lane), or null: none.
   gate(g) {
     this.rest(); this.matMesh.visible = false; this.gateMesh.visible = !!g;
     if (!g) return;
+    const half = g.half || GATE.half, at = this.gateMesh.geometry.attributes.position;
+    if (half !== this.half) { this.half = half; at.array.set(gateShape(half).p); at.needsUpdate = true; }
     this.gateMesh.position.set(GATE.x, 0, GATE.z); this.gateMesh.rotation.y = -g.off * DEG; this.gateMesh.updateMatrix();
   }
   // The mat, its middle at x, z on the pitch.

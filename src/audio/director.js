@@ -225,7 +225,7 @@ export class AudioDirector {
     s.listen(g.eye.p, g.eye.q);
     if (ses && (ses.state === 'runup' || ses.state === 'cue')) this.readyRelease(ses);
     s.setDuck(g.commentary && g.commentary.speaking() ? MIX.duck.crowd : 1);
-    const nets = !!ses && (ses.kind === 'nets' || ses.kind === 'bowlnets');
+    const nets = !!ses && (ses.kind === 'nets' || ses.kind === 'bowlnets' || ses.kind === 'lesson');
     const cu = this._cu || (this._cu = {});
     cu.active = play && !replay; cu.present = !g.mr; cu.practice = nets; cu.menu = !play || !!(g.ui && g.ui.menuOpen); cu.situation = g.commentary && g.commentary.situation;
     this.crowd.update(dt, cu);

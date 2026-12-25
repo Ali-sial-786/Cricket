@@ -68,7 +68,7 @@ const G = new BatGeometry(), X = new Vec3(1, 0, 0);
 function face({ down = 1, met = null, innings = null, offered = true, balls = 1 } = {}) {
   const ball = new BallState(), hud = {}, chimes = [];
   const g = {
-    world: { ball }, input: { xr: null, right: { connected: true, buttons: { squeeze: { pressed: false } } }, desktop: { aim: 0 } }, playerBatProvider: { curr: { pose: new Pose() } },
+    world: { ball }, input: { xr: null, right: { connected: true, buttons: { squeeze: { pressed: false } } }, desktop: { aim: 0, swingVel: () => null } }, playerBatProvider: { curr: { pose: new Pose() } },
     ui: { setHud(p) { Object.assign(hud, p); }, prompt() {}, setBoard() {} }, say() {}, cheer() {}, crowdReact() {}, sample(n) { chimes.push(n); }, settings: { machine: { paceKmh: 130, length: 6.5, line: 0 } }, rng: () => 0.5, realNow: 0, clock: 0, contacts: { events: [] },
   };
   const s = new BattingSession(g, { kind: innings ? 'chase' : 'nets', innings });

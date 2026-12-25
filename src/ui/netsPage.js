@@ -1,5 +1,5 @@
 // The nets on the menu: who bowls at you there. A tab each: the machine and how it is set, a real bowler and what you ask him
-// for (game/netBowler.js). The green button at the foot goes in, or back in.
+// for (game/netBowler.js), and the batting lessons (lessonsPage.js). The green button at the foot goes in, or back in.
 import { C } from './theme.js';
 import { fillFit } from './panel.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
@@ -11,7 +11,7 @@ import { TEAMS } from '../game/teams.js';
 const fmt1 = (v) => v.toFixed(1), signed = (v, d = 2) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(d)}`;
 // (~: near it, not on it)
 const nearest = (list, key, v) => { const p = list.reduce((a, q) => (Math.abs(q[key] - v) < Math.abs(a[key] - v) ? q : a)); return Math.abs(p[key] - v) < 0.02 ? p.name : `${p.name}~`; };
-export const NET_TABS = [['machine', 'Bowling machine', 'machine'], ['netbowler', 'A bowler', 'ball']];
+export const NET_TABS = [['machine', 'Bowling machine', 'machine'], ['netbowler', 'A bowler', 'ball'], ['lessons', 'Lessons', 'bat']];
 // The page of the one who bowls there now.
 export const netsPageOf = (s) => (netsOf(s.nets).by === 'machine' ? 'machine' : 'netbowler');
 // ... and he in a few words, for the card on the main page.

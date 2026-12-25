@@ -19,6 +19,7 @@ import { SQUADS } from '../game/squad.js';
 import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } from './clubPages.js';
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
 import { challengesPage, drawChallengeBody } from './challengePage.js';
+import { lessonsPage, drawLessonBody } from './lessonsPage.js';
 import { chartsPage, hasCharts } from './chartsPage.js';
 import { machinePage, netBowlerPage, netsPageOf, netsLine } from './netsPage.js';
 import { TEAMS as SIDES } from '../game/teams.js';
@@ -591,8 +592,8 @@ export class UI {
       // (whom you meet: known before you start)
       const foe = SIDES[S.rival(s.team, s.rival)];
       const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 26, subSize: i < 4 ? 20 : 22,     // (one title size for every tile: REVIEW14 #8)
-        tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
-      mode(0, 'nets', 'Nets: Batting', netsLine(s), 'bat', () => this.go(netsPageOf(s)));
+        tag: cur === id || (id === 'nets' && cur === 'lesson') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
+      mode(0, 'nets', 'Nets: Batting', cur === 'lesson' ? 'A lesson' : netsLine(s), 'bat', () => this.go(cur === 'lesson' ? 'lessons' : netsPageOf(s)));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
       mode(3, 'challenge', 'Challenges', 'Win the medals', 'medal', () => this.go('challenges'));
@@ -606,9 +607,9 @@ export class UI {
       const fw = (CW - 4 * 12) / 5, five = (i) => ({ x: M + i * (fw + 12), y: sy, w: fw, h: sh });
       btn('howto', five(0), 'How to play', () => this.go('howto'), { active: !s.seenHowTo, size: 23 });
       btn('teams', five(1), `Teams · ${s.team}`, () => this.go('teams'), { size: 23 });
-      // (a game going on has its charts; the machine is for the nets)
+      // (a game going on has its charts; else the batting coach: lessonsPage.js)
       if (playing && hasCharts(g, false)) btn('charts', five(2), 'Charts', () => { this.chartsFrom = 'main'; this.go('charts'); }, { size: 23, icon: 'chart' });
-      else btn('machine', five(2), 'Ball machine', () => this.go('machine'), { size: 23 });
+      else btn('lessons', five(2), 'Lessons', () => this.go('lessons'), { size: 23 });
       btn('records', five(3), 'Records', () => this.go('records'), { size: 23 });
       btn('settings', five(4), 'Settings', () => this.go('settings'), { size: 23 });
       // Primary row: back into the game, or mixed reality.
@@ -640,6 +641,9 @@ export class UI {
       P.set(W, '');
     } else if (this.page === 'challenges') {
       challengesPage(this, { P, M, CW, PW, PH, btn, step, label, custom, header, hint });
+      P.set(W, '');
+    } else if (this.page === 'lessons') {
+      lessonsPage(this, { P, M, CW, PW, PH, btn, step, label, custom, header, hint });
       P.set(W, '');
     } else if (this.page === 'howto') {
       const tab = this.howTab || 0;
@@ -879,7 +883,7 @@ export class UI {
       const ses = g.session, pair = r.innings || null, view = pair ? this.resView || 0 : 0;
       const inn = pair ? (view ? pair[view - 1] : null) : ses && ses.innings && ses.innings.card ? ses.innings : null;
       const color = r.color || C.accent;
-      const sub = !pair && (inn || r.catching || r.challenge) ? lines[0] : null;
+      const sub = !pair && (inn || r.catching || r.challenge || r.lesson) ? lines[0] : null;
       const cta = lines.filter((l) => /^Now /.test(l)).join(' ');
       // Result banner.
       custom((c) => {
@@ -900,10 +904,11 @@ export class UI {
       });
       const bodyTop = sub ? 158 : 138, btnY = PH - 98;
       // (under it: what comes next, or the player of the match, the cup, the milestones of this game)
-      const feet = cta || view || r.choices || r.challenge ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
+      const feet = cta || view || r.choices || r.challenge || r.lesson ? [] : footLines(r, r.toss || r.catching ? [] : g.season.fresh);
       const foot = cta ? 52 : feet.length ? 10 + feet.length * FOOT : 16;
       const body = { x: M + 4, y: bodyTop, w: CW - 8, h: btnY - bodyTop - foot };
       if (r.challenge) custom((c) => drawChallengeBody(c, body, r.challenge));
+      else if (r.lesson) custom((c) => drawLessonBody(c, body, r.lesson));
       else if (r.catching) custom((c) => drawCatchBody(c, body, r.catching));
       else if (r.toss && !inn) custom((c) => drawTossBody(c, body, r, lines));
       else if (pair && !view) custom((c) => drawMatchCard(c, body, { pair, win: r.winner, superOver: r.superOver }));
@@ -924,6 +929,13 @@ export class UI {
         btn('again', at(0), 'Again', () => g.actions.again(), { active: true, variant: 'primary', icon: 'refresh', size: 30 });
         btn('nextch', at(1), 'Next one', () => g.actions.challenge(n.next), { icon: 'next', size: 27 });
         btn('allch', at(2), 'Challenges', () => { this.chTab = null; g.actions.page('challenges'); }, { icon: 'medal', size: 27 });
+        btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 27 });
+      } else if (r.lesson) {
+        // A lesson: the same again (with the bat first), the next stroke, all of them, the menu. (the green one: what makes sense now)
+        const n = r.lesson, at = four(), on = n.stars >= 2;
+        btn('again', at(0), 'Again', () => g.actions.lesson(n.id, true), { active: !on, variant: on ? '' : 'primary', icon: 'refresh', size: 30 });
+        btn('nextle', at(1), n.nextName, () => g.actions.lesson(n.next), { active: on, variant: on ? 'primary' : '', icon: 'next', size: 25 });
+        btn('allle', at(2), 'All lessons', () => g.actions.page('lessons'), { icon: 'bat', size: 27 });
         btn('menu', at(3), 'Main menu', () => g.actions.quit(), { icon: 'home', size: 27 });
       } else if (pair) {
         // A match: again (or on to the cup), its scorecards one after the other, its charts, the menu.

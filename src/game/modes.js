@@ -20,6 +20,8 @@ import { pitchOf, timeOf } from './cup.js';
 import { GAME_TIMES, timeFor, lightAt, timeLine, airLine, batFirst } from './timeOfDay.js';
 import { CHALLENGES, MEDALS, Challenge, bestOf } from './challenges.js';
 import { finished } from './challengePlay.js';
+import { LESSONS, LESSON_ORDER, STARS, Lesson, lessonBest } from './lessons.js';
+import { LessonSession, lessonOver } from './lessonPlay.js';
 
 const DEFEND = { easy: 14, medium: 12, hard: 10 };
 const PART_TIMER = 3;                 // the place in the eleven of a batter who bowls a bit (theirAttack)
@@ -28,7 +30,7 @@ const homeCard = () => new Scorecard(HOME.batters, { team: HOME.name });
 const awayCard = () => new Scorecard(AWAY.batters, { team: AWAY.name });
 const fieldForBowling = (game) => new FieldController(game, { bowlerFields: false, playerBatting: false });
 // The sessions' classes (a test plays the flow with stand-ins).
-export const SESSIONS = { Batting: BattingSession, Bowling: BowlingSession };
+export const SESSIONS = { Batting: BattingSession, Bowling: BowlingSession, Lesson: LessonSession };
 const bat = (game, o) => holdSession(game, new SESSIONS.Batting(game, o));
 const bowl = (game, o) => holdSession(game, new SESSIONS.Bowling(game, o));
 
@@ -116,6 +118,9 @@ export function createSession(game, kind) {
     case 'challenge':       // a set task with a medal (challenges.js): the one picked on its page
       return challengeSession(game, game.challengePick);
 
+    case 'lesson':          // a batting lesson (lessons.js): the one picked on its page
+      return lessonSession(game, game.lessonPick);
+
     case 'catching':        // Catching practice (catchPractice.js): the drill picked on its menu page
       return new CatchPractice(game, { drill: game.catchDrill || 'mixed' });
 
@@ -174,7 +179,14 @@ function challengeSession(game, id) {
 }
 // Its title card: what it is about, and what the medals take.
 const introOf = (c) => ({ tag: `CHALLENGE · ${c.level.toUpperCase()}`, title: c.def.name.toUpperCase(), sub: c.def.task, color: MEDALS[3].color, chips: [1, 2, 3].map((m) => [MEDALS[m].name, c.def.goals[m - 1]]) });
-// Whom you face in one: 'quick' their fast bowlers, 'spin' their spinners, 'death' the one who bowls the last over.
+// A batting lesson, at the machine on a good pitch. pick: { id, again: you have watched it already: twice with the bat, then your own six }.
+function lessonSession(game, pick) {
+  const level = game.settings.difficulty, id = pick && LESSONS[pick.id] ? pick.id : LESSON_ORDER[0], again = !!(pick && pick.again);
+  const l = new Lesson(id, { level, best: game.season ? lessonBest(game.season.lessons, id, level) : null, ...(again ? { from: 'ghost', withBat: 2 } : {}) });
+  return on(strip('balanced'), holdSession(game, new SESSIONS.Lesson(game, { lesson: l, title: `Lesson · ${l.def.name}`, onDone: () => lessonOver(game, l) })), netsTime(game));
+}
+const lessonIntro = (l) => ({ tag: `BATTING LESSON · ${l.level.toUpperCase()}`, title: l.def.name.toUpperCase(), sub: l.def.task, color: MEDALS[3].color, chips: ['One star', 'Two stars', 'Three stars'].map((w, i) => [w, STARS[i]]) });
+// Whom you face in a challenge: 'quick' their fast bowlers, 'spin' their spinners, 'death' the one who bowls the last over.
 function theirAttack(game, who) {
   const ai = new AIBowler(game.settings.difficulty, game.rng, AWAY.team);
   if (who === 'death') { ai.plan = [superBowler(ai.attack, { bowlers: [] })]; ai.planFor = 1; return ai; }
@@ -227,6 +239,12 @@ export function startWithIntro(game, kind) {
     const session = createSession(game, kind);
     dawn(game, lightOf(session));
     C.play('challenge', { ...introOf(session.challenge), begin: () => game.startSessionObj(session) });
+    return;
+  }
+  if (kind === 'lesson') {
+    const session = createSession(game, kind);
+    dawn(game, lightOf(session));
+    C.play('challenge', { ...lessonIntro(session.lesson), begin: () => game.startSessionObj(session) });
     return;
   }
   if (kind === 'nets' || kind === 'bowlnets') {
