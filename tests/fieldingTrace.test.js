@@ -30,20 +30,23 @@
 // Seeds 2 and 5 once more when the keeper standing up, and his slip, stopped getting to an edge 2 m away in the 0.15 s
 // it takes to react (fielding.js catchReach: as far as their hands get in the time). The same outcomes but for one edge
 // between the two of them (seed 2, ball 10), which slip now has, not the keeper; the takes come a few frames later.
-// All six once more when fielders began to pick the ball up on the run (fielding.js gather, pickup.js): he takes it in his
-// stride and runs on into his throw, where he used to stop dead over it. Every outcome is the same (40 passages, 560 balls,
-// the old code against the new); a passage is up to 37 frames longer or shorter.
+// All six once more when fielders began to pick the ball up on the run (fielding.js gather, pickup.js): easing up as he gets
+// to it he takes it in his stride and runs on into his throw, where he used to stop dead over it; and with it three things that
+// were wrong: a catch put down is on the turf before anybody has it (he used to have it again out of the air, 0.2 s later), a man
+// who has dived in vain gets up before he goes after it, and a keeper after a ball turns and runs, instead of going backwards.
+// 60 passages (840 balls), the old code against the new: 816 balls the same, 61 catches each, 1275 runs and 1282. In these six the
+// outcomes are the same up to an overthrow in the last one (ball 6), after which its luck is another.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { playPassage } from './fieldTrace.js';
 
 const CASES = [
-  [{ seed: 1, balls: 14 }, '86e40a02', 12218],
-  [{ seed: 2, balls: 14, spinner: true }, '4a757fa6', 11810],
-  [{ seed: 3, balls: 14, bowlerFields: false }, '80b33466', 12042],
-  [{ seed: 4, balls: 14, greedy: 2 }, '94b57228', 12305],
-  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, '0f470bfb', 12477],
-  [{ seed: 6, balls: 14, greedy: 3 }, 'd5360778', 13161],
+  [{ seed: 1, balls: 14 }, 'f8b7d7a4', 12313],
+  [{ seed: 2, balls: 14, spinner: true }, '5fa1453f', 11821],
+  [{ seed: 3, balls: 14, bowlerFields: false }, '69472b35', 12045],
+  [{ seed: 4, balls: 14, greedy: 2 }, 'c5e07313', 12309],
+  [{ seed: 5, balls: 14, spinner: true, bowlerFields: false, greedy: 1 }, 'faf6b779', 12564],
+  [{ seed: 6, balls: 14, greedy: 3 }, '696b2ca1', 13767],
 ];
 
 for (const [opts, digest, frames] of CASES) {

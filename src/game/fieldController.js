@@ -815,7 +815,7 @@ export class FieldController {
         // ago), not from the logic's point in his chest: the difference fades out along the flight.
         const th = L.throw;
         if (th && th.released && t < th.tArrive) {
-          if (!th.handFrom) { th.handFrom = new THREE.Vector3(); g.fieldView.handPos(L.fielders.indexOf(th.f), th.handFrom); }
+          if (!th.handFrom) { th.handFrom = new THREE.Vector3(); g.fieldView.ballHandPos(L.fielders.indexOf(th.f), th.handFrom); }
           const k = 1 - clamp((t - th.tStart) / Math.max(1e-3, th.tArrive - th.tStart), 0, 1);
           _w.x += (th.handFrom.x - th.from.x) * k; _w.y += (th.handFrom.y - th.from.y) * k; _w.z += (th.handFrom.z - th.from.z) * k;
           // ... and arrives in the receiver's gloves wherever he has got to (not at a

@@ -354,8 +354,9 @@ export class FieldView {
   // Where a ball held in the right hand sits (in the palm / in the glove).
   ballHandPos(i, out) {
     const a = this.actors[i];
+    if (!a.keeper) return a.h.gripBall(out, 'R');          // (in his fingers as they close on it, pickPose.js; else at his palm)
     a.handPos(out, 'R');
-    if (a.keeper) out.y -= 0.02;
+    out.y -= 0.02;
     return out;
   }
   handsApart(i) {

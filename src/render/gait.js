@@ -13,7 +13,7 @@
 // figure); no matrices are read, nothing is made anew.
 const TAU = Math.PI * 2, D = Math.PI / 180;
 // What a figure's feet are doing (Actor.feet, actors.js).
-export const FREE = 0, STAND = 1, HOLD = 2, GOING = 3, LEAVING = 4;
+export const FREE = 0, STAND = 1, HOLD = 2, GOING = 3, LEAVING = 4, PUT = 5;
 const { sqrt, sin, cos, acos, atan2, min, max, abs } = Math;
 
 // By speed (m/s). s: m a stride (two steps). d: how much of it each foot is down. hip: m, the hip joints' height (the mean at a walk; as

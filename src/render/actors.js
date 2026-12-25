@@ -24,7 +24,7 @@ import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
 import { posePick } from './pickPose.js';
-import { poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING } from './gait.js';
+import { poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
 import { poseRun } from './runPose.js';
 import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT, SORE } from './gestures.js';
 
@@ -227,12 +227,13 @@ export class Actor {
   //          foot at a time; standing still, the last few cm too, so that he comes to rest as his stance is;
   //   HOLD:  held where they came down, up to a leg's reach (the authored throw, whose planted feet slide);
   //   FREE:  as the pose has them (a dive, a leap);
-  //   LEAVING: the one down in his stride stays there, the other as the pose has it (off into a bowler's bound).
+  //   LEAVING: the one down in his stride stays there, the other as the pose has it (off into a bowler's bound);
+  //   PUT:   where the pose has said they are to be (their p..: steps worked out ahead, pickPose.js; on: down).
   // A foot the pose lifts off the turf is let go, and comes down where the pose brings it. Whatever moves the place for a foot from one
   // frame to the next (he turns to go backwards; into a dive, out of a throw, in his stride), it goes over there from where it is (shown).
   // put: into his stride's place even where the pose is his stride's own (it is laid over with something else).
   feet(dt, mode, put = false) {
-    const h = this.h, G = this.G, sc = h.root.scale.y, floor = h.ankleHeight * sc, A = G.feet, was = G.mode, going = mode === GOING && G.on > 0 && G.go;       // (pulling up he is standing, as far as his feet go)
+    const h = this.h, G = this.G, sc = h.root.scale.y, floor = h.ankleHeight * sc, A = G.feet, was = G.mode, stride = mode === GOING && G.on > 0, going = stride && G.go, pull = stride && !going;       // (pulling up he is standing, as far as his feet go)
     if (mode === GOING && !going) mode = STAND;
     const jump = G.jump || was !== mode;
     G.mode = mode; G.jump = false; this._fn = this._n;
@@ -253,13 +254,18 @@ export class Actor {
       if (put) for (let n = 0; n < 2; n++) this.foot(n, A[n]);
       return;
     }
+    if (mode === PUT) {
+      for (let n = 0; n < 2; n++) { const F = A[n]; F.held = false; F.st = -1; F.ox = F.oz = F.ow = 0; this.shown(F, dt, jump, F.px, F.py, F.pz, F.to, F.pt); this.foot(n, F); }
+      G.cut = false;
+      return;
+    }
     // (stopped, or into another pose, in his stride: the foot that was down stays there)
-    if (was === GOING && mode !== LEAVING) for (let n = 0; n < 2; n++) { const F = A[n]; if (F.on && F.e >= 1 && !F.held) { F.held = true; F.hw = F.yaw; F.hx = F.x + Math.sin(F.yaw) * HEEL * sc; F.hz = F.z + Math.cos(F.yaw) * HEEL * sc; F.st = -1; } F.on = false; }
+    if ((was === GOING || was === PUT) && mode !== LEAVING) for (let n = 0; n < 2; n++) { const F = A[n]; if (F.on && F.e >= 1 && !F.held) { F.held = true; F.hw = F.yaw; F.hx = F.x + Math.sin(F.yaw) * HEEL * sc; F.hz = F.z + Math.cos(F.yaw) * HEEL * sc; F.st = -1; } F.on = false; }
     h.update();
     for (let n = 0; n < 2; n++) {
       const F = A[n], o = A[1 - n], an = n ? 'ankleR' : 'ankleL', a = h.worldPos(an, _lkA), e = h.bones[an].matrixWorld.elements, yaw = solePoints(e), pitch = solePitch(e, yaw), up = a.y - floor;
       // (pulling up, his pose is on its way from his stride to his stance, his feet are to go where that will have them)
-      const pull = mode === STAND && G.on > 0, X = pull ? F.tx - G.vx * G.ahead : a.x, Z = pull ? F.tz - G.vz * G.ahead : a.z, Y = pull ? F.tw : yaw;
+      const X = pull ? F.tx - G.vx * G.ahead : a.x, Z = pull ? F.tz - G.vz * G.ahead : a.z, Y = pull ? F.tw : yaw;
       let lift = 0, sole = pitch, y = a.y;
       if (mode === LEAVING) {
         F.st = -1; F.ox = F.oz = F.ow = 0;
@@ -554,14 +560,16 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, feet = STAND, up = 0;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, feet = STAND, up = 0, pk = false;
     this._s = s; this._ctx = ctx;
     h.reset();
     const act = s.action;
     const ta = act ? t - act.t0 : 0;
     const clips = clipsReady();
     this.poseKey = act ? act.type : s.state;
-    if (!(this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0) || (act && (act.type === 'keep' || act.type === 'kmiss' || act.type === 'catch'))))) this.kCrouch = null;
+    // (the keeper going across for a delivery, or for an edge: Fielding.keeperTrack, states)
+    const gloves = this.keeper && ((s.state === 'gather' && !!s.leap && !s.leap.done) || (s.state === 'chase' && s.under >= 0 && !act));
+    if (!(gloves || (this.keeper && act && (act.type === 'keep' || act.type === 'kmiss' || act.type === 'catch')))) this.kCrouch = null;
     // The keeper going for a ball that is high or wide: timed so that he is
     // at full stretch as it reaches him (whether or not he gets there).
     const lp = this.keeper && s.leap && s.leap.how !== 'take' ? s.leap : null;
@@ -609,8 +617,8 @@ export class FielderActor extends Actor {
         const tuck = act.success ? sstep(0.18, 0.52, k) : 0;
         this.reachBoth(_e.lerpVectors(act.target, _e, tuck), 0.8 * (1 - sstep(0.48, 0.65, k)));
       }
-    } else if ((!act || act.type === 'pickup') && !this.keeper && posePick(this, dt, t, s)) {
-      feet = FREE;          // (down to a ball on the ground and up with it, on the run: pickPose.js)
+    } else if ((!act || act.type === 'pickup' || act.type === 'throw') && (pk = posePick(this, dt, t, s, fdt)) !== false) {
+      feet = pk;            // (down to a ball on the ground, up with it and the throw, on the run: pickPose.js)
     } else if (act && act.type === 'pickup' && ta < act.dur + 0.05) {
       poseIdle(h, t, 1);
       posePickup(h, ta / act.dur);
@@ -662,7 +670,7 @@ export class FielderActor extends Actor {
         this.palmsAt(this.bent(this.inFront(_e2v.copy(act.target), PALM_AHEAD), sstep(0, 0.1, ta)));
         h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.3).add(_d.set(0, -0.08, 0));
         this.reachBoth(_e.lerpVectors(_e2v, _e, (0.36 * sstep(0, 0.105, ta) + 0.64 * sstep(0.05, 0.36, ta))), 1);
-      } else if (act.target && !act.dive) this.reachBoth(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), 1);
+      } else if (act.target && !act.dive) { const w = 1 - sstep(0.12, 0.5, ta); if (w > 0.001) this.reachBlend(this.palmsAt(this.inFront(_e2v.copy(act.target), PALM_AHEAD)), w); }      // (put down: his hands go down after it)
       else if (act.target) this.reachBoth(act.target, 1);
       else if (ta > 0.15) this.handsToChest();
     } else if (act && act.type === 'break') {
@@ -718,7 +726,7 @@ export class FielderActor extends Actor {
         this.reachBoth(act.target, 1);
         if (rw < 1) ARMS6.forEach((n, i) => { _q.copy(B[n].quaternion); B[n].quaternion.copy(Q[i]).slerp(_q, rw); });
       } else { this.forward(_fwd); poseArms(h, _fwd, 'hips', sstep(0.6, 1.0, ta) * (1 - sstep(1.5, 1.9, ta)), t, this._gs); }
-    } else if (this.keeper && (s.state === 'gather' || (s.state === 'chase' && s.under >= 0 && !act))) {
+    } else if (gloves) {
       // Moving across with the line of the ball: low, on his toes, gloves
       // ready; as it arrives he comes up to its height (a ball at the chest is
       // not taken from a squat). (An edge he goes for as a catch: the same, to where it will reach him.)
@@ -774,17 +782,17 @@ export class FielderActor extends Actor {
     // gets there at a lunge's pace, never in one frame (the keeper's read of
     // the ball can change from a take to a dive, or its reach when the ball
     // arrives), and once the lunge is over what is left is walked off.
-    if (feet !== GOING) this.walkOff(fdt, lunging, offX, offZ);
+    if (feet !== GOING && pk === false) this.walkOff(fdt, lunging, offX, offZ);
     // Reacting to what has happened, or idling between balls; eyes on the ball while it is live.
     const mood = gest ? this.bodyLanguage(t, dt, idleOK && !s.huddle, this.speed > 0.25) : null;
     // The wicket huddle (Fielding.celebrateWicket): high fives in the ring, arms up in the middle, a clap from the deep.
     this._hw = clamp((this._hw || 0) + (s.huddle && gest && this.speed < 0.8 ? 1 : -1) * dt / 0.35, 0, 1);
     if (s.huddle) this._hkind = s.huddle === 4 ? (this.seed % 2 ? 'head' : 'hips') : s.huddle === 2 ? 'clap' : s.huddle === 3 || this.seed % 3 === 0 ? 'arms' : 'highfive';
     if (this._hw > 0.001 && this._hkind) poseArms(h, this.forward(_fwd), this._hkind, this._hw, t + this.idleOff, this._gs);
-    this.watch(ctx.ball, dt, mood);
+    this.watch(pk !== false && this._pk.eyes ? this._pk.look : ctx.ball, dt, mood);
     if (up > 0.001) h.addRot('head', -0.3 * up, 0, 0);          // (under a skier: the head back, past what a glance gives, to keep it in sight)
     this.smooth(dt, 0.18, true, fdt);  // (far ones too: a change of pose snapping in one frame shows even at 50 m)
-    this.feet(dt, feet);                           // (on the pose shown: a cross-fade would slide them)
+    this.feet(dt, feet, pk !== false && this._pk.put);             // (on the pose shown: a cross-fade would slide them)
     if (!this._keying) h.syncShadow();             // (a pose LOD keypose: guarded and shadowed as the pose shown, lodShow)
     this.posed(t);
   }
@@ -877,7 +885,7 @@ export class FielderActor extends Actor {
   }
   // Calm enough for the pose LOD: nothing to do with the ball, no reaction, standing or on his way at a jog.
   calm(s, ctx) {
-    return !s.action && !s.leap && !s.await && !s.huddle && !s.armsUp && !s.ceremony && CALM_STATES[s.state] === 1 && s.speed < ANIM_LOD.calmSpeed
+    return !s.action && !s.leap && !(s.meet >= 0) && !s.await && !s.huddle && !s.armsUp && !s.ceremony && CALM_STATES[s.state] === 1 && s.speed < ANIM_LOD.calmSpeed
       && !(this.keeper && (ctx.ball || ctx.delivering)) && this._moodW < 0.01 && this._hw < 0.001;
   }
   // Full length in a dive (k as poseDive): the trunk down on the turf, not

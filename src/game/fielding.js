@@ -14,7 +14,7 @@
 
 import { Vec3, clamp, makeRng, hypot2 as hyp, distGT, distGE, distLT } from '../physics/math.js';
 import { PITCH, groundDistance } from '../physics/pitch.js';
-import { PICK, pickup, meeting, chasing } from './pickup.js';
+import { PICK, pickup, meeting, chasing, easeIn } from './pickup.js';
 import { predict } from '../physics/trajectory.js';
 import { CONFIG } from '../config.js';
 import { fieldAt, assign } from './fields.js';
@@ -196,7 +196,11 @@ const _step = new Float64Array(6);      // (Fielding.update -> moveOne -> driveO
 const _obs = [], _obsPool = [], _koObs = { x: 0, z: 0, r: 0, keepRight: false };
 const pooledObs = (i) => _obsPool[i] || (_obsPool[i] = { x: 0, z: 0, r: 0, keepRight: false });
 const ARRIVE = 0.05;         // m: there
-const BACKPEDAL = 3.0;       // m: closer to his mark than this, a fielder steps back to it still facing in
+const BACKPEDAL = 3.0;       // m: closer to his mark than this, a fielder steps back to it still facing in ...
+const STEP_BACK = 1.7;       // m/s: ... at this
+const LOOKS_FOR_IT = 0.55;   // s after he has put a catch down that he can have the ball again; ...
+const UP_AGAIN = 1.1;        // ... if he dived for it (the figure is on its feet again)
+const HEARS = 34;            // m: the ball this near him, his figure hears when it will be at his hand
 const FETCH_REACH = 0.85;     // m: a dead ball the keeper walks up to is picked up from this close
 const FETCH_GIVEUP = 3.0;     // s: ...or this long after he set off for it (round the batter, the stumps)
 const SELF_RUN = 3.2;
@@ -333,7 +337,7 @@ export class Fielding {
     this.throw = null;
     this.ballOverride = null;
     this.message = '';
-    this.dropped = false;
+    this.dropped = false; this.putDown = -1;
     this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = this.offHim = false; this.fetchT0 = null;
     this.throwArrived = null;
     this.bowlEndReceiver = null;
@@ -367,7 +371,7 @@ export class Fielding {
   // their marks instead of teleporting.
   newBall() {
     this.hitT = null; this.boundaryT = null; this.plan = null; this.outcome = null; this.fielded = false; this.caught = false;
-    this.boundary = null; this.boundaryAt = null; this.hitEnd = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false;
+    this.boundary = null; this.boundaryAt = null; this.hitEnd = null; this.throw = null; this.ballOverride = null; this.message = ''; this.dropped = false; this.putDown = -1;
     this.keeperHold = false; this.keeperMissed = null; this.keeperTookAt = null; this.shy = null; this.byes = this.offHim = false; this.fetchT0 = null;
     this.throwArrived = null;
     this.cover = { batting: null, bowling: null }; this.backer = null; this.overthrow = null; this.events = []; this.planT0 = null; this.lob = null; this.hitPending = null;
@@ -718,6 +722,10 @@ export class Fielding {
     // (facing back up its line: the way it comes from)
     const face = hv > 0.5 ? Math.atan2(-ux, -uz) : Math.atan2(-sx, -sz);
     return { t: s.t, x: s.x, y: s.y, z: s.z, sx, sz, face };
+  }
+  // A ball he is after to pick up: on the ground, or off the bounce (not one he goes to catch, nor a delivery on its way to the keeper).
+  isFielding(f, ball) {
+    return !!ball && (f.state === 'chase' || f.state === 'gather') && !f.playerControlled && (!f.keeper || (this.hitT != null && !gloves(f))) && !(airborne(ball) && (!this.plan || this.plan.airborne));
   }
   // The man under a catch he has judged (planChase's take), or null.
   underTake(f) {
@@ -1129,6 +1137,7 @@ export class Fielding {
     if (f.state === 'huddle') maxV = f.huddleInner ? HUDDLE_JOG : 3.2;
     if (f.keeper && f.state === 'gather' && this.fetchT0 != null) maxV = 3.5;       // (walking up to a dead ball: brisk, no sprint)
     if (f.state === 'throwing') maxV = 5.0;
+    const A = f.action; if (A && A.type === 'catch' && A.dive && !A.success && t - A.t0 < UP_AGAIN - 0.1) goal = null;       // (dived for it in vain: he has to get up first)
     const urgent = f.state === 'chase' || f.state === 'gather' || f.state === 'backup' || f.state === 'stumps' || f.state === 'backstop';
     let want = 0, ux = 0, uz = 0, d = 0;
     if (goal && f.state === 'stumps' && f.coverEnd) goal = this.coverWay(f, goal);
@@ -1140,7 +1149,7 @@ export class Fielding {
       d = hyp(dx, dz);
       if (f.state === 'return') {
         // Back to his mark: a jog; a run when it is a long way or the bowler is waiting.
-        maxV = d > 14 ? F.fielderSpeed : d > 5 ? 4.6 : 3.4;
+        maxV = d > 14 ? F.fielderSpeed : d > 5 ? 4.6 : d > BACKPEDAL ? 3.4 : STEP_BACK;
         if (this.hurry > 0) maxV = Math.max(maxV, Math.min(F.fielderSpeed, d / Math.max(0.4, this.hurry - 0.6)));
       }
       const react = f.keeper || f.close ? F.keeperReaction : F.fielderReaction;
@@ -1163,9 +1172,11 @@ export class Fielding {
         // (under a catch he has judged: there in time and still, if he can)
         const tk = f.state === 'chase' ? this.underTake(f) : null;
         if (tk) want = this.underPace(f, tk, d, t, maxV);
+        // (a ball on the ground: easing up to a pace he can pick it up at)
+        else if (this.isFielding(f, this.ballNow)) want = easeIn(f, this.ballNow, want, chasing(f, 0, STUMPS_Z[this.nearerEnd(f.pos.x, f.pos.z)]));
         // Turn before he goes: facing well away from where he is heading
         // he only shuffles round, then sets off (no running backwards).
-        const sidestep = (f.keeper && f.state === 'gather') || (f.state === 'return' && d < BACKPEDAL) || (tk && d < UNDER_TURN_D);
+        const sidestep = gloves(f) || (f.state === 'return' && d < BACKPEDAL) || (tk && d < UNDER_TURN_D);
         if (!sidestep) {
           const err = Math.abs(angDiff(f.yaw, Math.atan2(ux, uz)));
           if (f.speed < 2.5) want *= clamp(1.15 - err / 1.6, urgent ? 0.3 : 0.12, 1);
@@ -1199,7 +1210,7 @@ export class Fielding {
     else if (tk) f.face = tk.face;               // (pulling up under a catch: turning to face back up its line as he slows)
     // (the keeper going across for a ball -- and in his take, leap or dive at the end of it -- stays square to
     // the pitch: turned to his way across as he pulled up, his dive went along the pitch, head first, legs up)
-    else if (f.speed > 0.7 && !(f.keeper && (f.state === 'gather' || keeperAct(f))) && !(f.state === 'return' && d < BACKPEDAL) && !taking && f.state !== 'throwing') f.face = Math.atan2(f.vel.x, f.vel.z);
+    else if (f.speed > 0.7 && !gloves(f) && !keeperAct(f, _step[1]) && !(f.state === 'return' && d < BACKPEDAL) && !taking && f.state !== 'throwing') f.face = Math.atan2(f.vel.x, f.vel.z);
     // setting off for somewhere well away: he turns to face where he is going first (else, slow, he would stay facing in and only shuffle)
     else if (want > 0 && f.speed <= 0.7 && !f.action && (f.state === 'return' || f.state === 'walkin') && d >= BACKPEDAL) f.face = Math.atan2(ux, uz);
     else if (!f.action && f.state !== 'celebrate' && f.state !== 'throwing' && f.speed <= 0.7) {
@@ -1285,9 +1296,10 @@ export class Fielding {
           this.dropped = true;
           ball.vel.scale(0.35);
           ball.bouncesSinceBat = 1; // no longer catchable
+          this.putDown = ball.bounces; f.noGatherUntil = t + (f.action.dive ? UP_AGAIN : LOOKS_FOR_IT);
           continue;
         }
-      } else if (dxz < F.reach + this.reachIn(f, ball) && ball.pos.y < 1.0) {
+      } else if (dxz < F.reach + this.reachIn(f, ball) && ball.pos.y < 1.0 && ball.bounces !== this.putDown) {      // (a catch put down: not before it is on the turf)
         this.gather(f, ball, t, world);
         return;
       }
@@ -1403,7 +1415,7 @@ export class Fielding {
     }
     this.pendingRuns = runs;
     const act = f.action = pickup(f, ball, th.to, Math.max(0.3, tStart - t - THROW.windup), (x, z, ux, uz) => this.roomAhead(f, ux, uz));
-    act.t0 = t; f.slow = act.slow;
+    act.t0 = t; act.to = th.to; f.slow = act.slow;
     th.left = act.left && angDiff(f.yaw, Math.atan2(th.to.x - f.pos.x, th.to.z - f.pos.z)) < -2.3;
     if (world) world.removeBall();
   }
@@ -1450,6 +1462,7 @@ export class Fielding {
     if (d.end !== th.end) { th.end = d.end; this.setReceiverSide(d.end, f.pos.x); }
     th.kind = d.kind; th.bounce = d.bounce; th.wait = d.wait;
     th.to = d.kind === 'direct' ? stumpsAim(d.end) : glovesPoint(d.end);
+    if (f.action && f.action.type === 'pickup') f.action.to = th.to;             // (which way he turns with it)
     const dd = hyp(th.to.x - f.pos.x, th.to.z - f.pos.z);
     th.tArrive = th.tStart + dd / throwSpeedFor(dd, d.kind, F.throwSpeed);
     // (someone backs up behind the end it is going to, unless he is right there himself)
@@ -1533,7 +1546,7 @@ export class Fielding {
           } else {
             th.anim = true;
             f.runIn = null;
-            f.action = { type: 'throw', t0: th.tStart - THROW.windup };
+            f.action = { type: 'throw', t0: th.tStart - THROW.windup, to: th.to };
           }
         }
       }
@@ -1734,6 +1747,7 @@ export class Fielding {
     this.message = 'Dropped!';
     this.dropped = true;
     ball.bouncesSinceBat = Math.max(1, ball.bouncesSinceBat);
+    this.putDown = ball.bounces; f.noGatherUntil = this.nowT + LOOKS_FOR_IT;
   }
 
   // Two fielders never stand inside each other (nor inside an umpire).
@@ -1832,9 +1846,11 @@ export class Fielding {
       // (going for a ball on the ground that is about to be his: s until it is at his hand (-1: not), and where; pickup.js)
       s.meet = -1;
       const lb = this.ballNow;
-      if (lb && !this.fielded && !f.action && !f.playerControlled && (f.state === 'chase' || f.state === 'gather') && lb.pos.y < 1.2 && !airborne(lb) && distLT(lb.pos.x - f.pos.x, lb.pos.z - f.pos.z, 12)) {
-        const turn = chasing(f, 0, STUMPS_Z[this.nearerEnd(f.pos.x, f.pos.z)]), m = meeting(f, lb, turn, _meet);
-        if (m.t >= 0 && m.t < PICK.watch) { s.meet = m.t; s.mx = m.x; s.my = m.y; s.mz = m.z; s.chasing = turn; }
+      // (a catch he has put down is over by then)
+      const A = f.action, over = A && A.type === 'catch' && !A.success && this.nowT > A.t0 + (A.dive ? UP_AGAIN : LOOKS_FOR_IT) - 0.05;
+      if (!this.fielded && (!A || over) && this.isFielding(f, lb) && distLT(lb.pos.x - f.pos.x, lb.pos.z - f.pos.z, HEARS)) {
+        const m = meeting(f, lb, _meet);
+        if (m.t >= 0 && m.t < PICK.watch && m.y < 1.3) { s.meet = m.t; s.mx = m.x; s.my = m.y; s.mz = m.z; s.chasing = chasing(f, 0, STUMPS_Z[this.nearerEnd(f.pos.x, f.pos.z)]); if (over) s.action = null; }
       }
       // over the stumps, waiting for the throw: gloves up, a little crouched
       s.await = f.state === 'stumps' && !!f.target && distLT(f.pos.x - f.target.x, f.pos.z - f.target.z, 0.5) && !this.dead;
@@ -1845,7 +1861,7 @@ export class Fielding {
       if (tk) { s.ux = tk.x; s.uy = tk.y; s.uz = tk.z; }
       // (the keeper going for a catch -- an edge -- that he has no time to judge: when and where it reaches him,
       // for his gloves; the figure rises with it out of his crouch as for a ball he gathers)
-      else if (f.keeper && f.state === 'chase' && this.plan && this.plan.airborne && this.plan.fi === i && !this.fielded && !this.dropped) {
+      else if (f.keeper && f.state === 'chase' && this.plan && this.plan.airborne && this.plan.fi === i && !this.fielded && !this.dropped && lb && airborne(lb)) {
         const p = this.plan;
         s.under = Math.max(0, (this.planT0 ?? this.nowT) + p.t - this.nowT); s.ux = p.x; s.uy = p.y; s.uz = p.z;
       }
@@ -1868,5 +1884,7 @@ export class Fielding {
 
 function airborne(ball) { return ball.batted && ball.bouncesSinceBat === 0; }
 // The keeper's take, or the ball that has beaten him (he went for it), still under way.
-function keeperAct(f) { const a = f.action; return !!a && (a.type === 'keep' || a.type === 'kmiss'); }
+function keeperAct(f, t) { const a = f.action; return !!a && (a.type === 'keep' || (a.type === 'kmiss' && t < a.t0 + 1.3)); }
+// The keeper going across for a delivery on its way to him (keeperTrack): square to the pitch, low, his gloves ready.
+function gloves(f) { const L = f.leap; return f.keeper && f.state === 'gather' && !!L && !L.done; }
 
