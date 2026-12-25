@@ -1,6 +1,21 @@
 # Progress
 
-_Last updated after round seven: dives and stops in the field, tight runs, a partner who calls._
+_Last updated after the round you asked for from your own headset: replays that stand still, recentring that works, catches you run to._
+
+## In your headset: replays, your place, catches (done)
+- **Replays stand still.** In the headset you are put on the grass near the batter and see the whole ball from there; a wicket, a catch or
+  a run-out has one more place. Nothing in the picture moves but by your own head. (They used to be three views in a few seconds,
+  one of them turning after the ball.)
+- **Your place in the room.** Recenter (a count of three, with an arrow on the grass), the left grip held and the Meta button held do
+  one and the same thing now: the crease under you, the pitch the way you look. The edge of your play area is shown on the grass
+  when you are near it, a yellow ring where there is most room.
+- **You run to your catches**, in a match and in Catching practice: the left stick, full length with a trigger, slow motion that is a
+  little quicker the nearer you are. Catching practice has points, a streak that multiplies them, a golden ball, *Three lives*, stars
+  and your best for each drill (DECISIONS.md, RV / YP / CG, P41).
+- Found on the way, and in the game since before: the second view of a replay of a ball you had bowled was nowhere, and you stood
+  inside the catcher in the replay of your own catch.
+- **Not tried on a real Quest from here**: whether running feels right to your stomach, and the Meta button on your own headset, are the
+  first things to look at (TESTING.md, 19).
 
 ## Two more rounds (six and seven, done)
 - **Round 6: bowlers who think, and somebody to teach you.** At medium and hard the other side goes by what it has seen of you,
@@ -387,6 +402,7 @@ Decisions BH1-BH4 in DECISIONS.md; `tests/bowlingHand.test.js`, driven by the sc
   within a stroke is judged by eye. Your own bat is where your controller is: hold it inside your body and the figure's
   bat is there too.
 - A batter's dive for the line is still a slide along the turf, as before. Fielders do not dive to stop a ball along the ground.
+- Running to a catch, the shade round the edges of the view and the recentring were tried in the emulated headset only.
 - Your own bowling figure's front foot lands about 30 cm behind the line, and with the run-up switched off it bowls standing.
 - Installing the game and starting it without the internet were tried in a desktop Chromium, not on a Quest.
 - You can bat left-handed; the computer's sides have no left-handed batters.

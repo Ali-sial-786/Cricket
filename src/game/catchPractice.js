@@ -416,8 +416,8 @@ export class CatchPractice {
     // (the run it took, not a lap of the ground)
     const r = S.ball({ ok, kind: b.kind, ran: s.legs ? Math.min(run.ran, s.gap + 1.5) : 0, one: ok && !run.two, dive: run.dived != null, rope: s.rope, over: !!b.over, again: juggled });
     if (ok) {
-      const did = r.said.join(', '), more = r.gained ? 'A LIFE BACK!' : r.up ? `${S.streak} in a row: x${S.times} from here` : did;
-      if (!C || !called(g, C, won, { own: true })) g.ui.prompt(`${run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}  ${C ? `${C.score} of ${C.n}${did ? ` · ${did}` : ''}` : `+${r.points}${more ? ` · ${more}` : ''}`}`, 2, '#7dff8a', { gaze: true, kind: 'catch' });
+      const did = r.said.join(' · '), more = r.gained ? 'A LIFE BACK!' : r.up ? `${S.streak} in a row: x${S.times} from here` : did;
+      if (!C || !called(g, C, won, { own: true })) g.ui.prompt(`${run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}\n${C ? `${C.score} of ${C.n}${did ? ` · ${did}` : ''}` : `+${r.points}${more ? ` · ${more}` : ''}`}`, 2, '#7dff8a', { gaze: true, kind: 'catch' });
       g.cheer(run.great ? 0.9 : 0.6);
       if (!C && (r.up || r.golden || r.gained)) g.sample('chime', { gain: 0.45 });
     } else {

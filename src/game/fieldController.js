@@ -496,7 +496,7 @@ export class FieldController {
     c.state = 'done';
     c.success = success;
     const safe = c.run.safe, how = success ? c.run.how() : '';
-    g.ui.prompt(success ? `${c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}${how ? `  ${how}` : ''}` : safe ? 'It falls safe' : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : safe ? '#ffd34d' : '#ff9f43', { gaze: true });
+    g.ui.prompt(success ? `${c.run.great ? 'WHAT A CATCH!' : 'CAUGHT!'}${how ? `\n${how}` : ''}` : safe ? 'It falls safe' : c.run.fumbleT != null ? 'Put down…' : 'Dropped…', 1.6, success ? '#7dff8a' : safe ? '#ffd34d' : '#ff9f43', { gaze: true });
     this.restoreViewAt = c.run.view ? (g.clock || 0) + (success ? 1.6 : 0.7) : 0;
     if (!success && !safe) g.say('drop');
   }

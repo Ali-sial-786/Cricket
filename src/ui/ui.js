@@ -232,13 +232,13 @@ export class UI {
 
   // A call on the stadium screen for STING_SECS (the scoreboard comes back after).
   screenSting(kind, text) {
-    const t = String(text).replace(/!+$/, '');
+    const t = String(text).replace(/!+$/, '');      // ('\n': a call and, under it, what there was to it)
     let word, sub = null;
     if (kind === 'four' || kind === 'six') {
       word = kind === 'six' ? 'SIX' : 'FOUR';
       if (/BYES/i.test(t)) sub = 'BYES';
       else { const st = matchState(this.game); if (st) sub = `${st.team.short}  ${st.runs}/${st.wkts}  ·  ${st.overs} OV`; }
-    } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t; }
+    } else if (kind === 'wicket') { word = /^OUT$/i.test(t) ? 'OUT' : 'WICKET'; sub = /^OUT$/i.test(t) ? 'THIRD UMPIRE' : t.replace('\n', '  '); }
     else if (kind === 'notout') { word = 'NOT OUT'; sub = /^NOT OUT$/i.test(t) ? null : t; }
     else if (kind === 'review') { word = 'DECISION PENDING'; sub = t.replace(/…|\.\.\./g, ''); }
     else if (kind === 'milestone') {

@@ -458,7 +458,7 @@ export class CatchRun {
   // What there was to it, in a few words ('' : nothing out of the ordinary).
   how() {
     const run = this.ran >= 5 ? `${Math.round(this.ran)} m run` : '', dive = this.dived != null ? 'full length' : '', one = !this.two && this.held ? 'one hand' : '';
-    const s = [run, dive, one].filter(Boolean).join(', ');
+    const s = [run, dive, one].filter(Boolean).join(' · ');
     return s && s[0].toUpperCase() + s.slice(1);
   }
   // Put down, or never yours to have? (One you never got under, nor a hand near, came down safe.)

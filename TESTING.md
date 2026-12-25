@@ -1,6 +1,6 @@
 # On-headset test checklist (Quest 3S)
 
-About 45 minutes. Each item says what to try and **what to report back**. Report numbers where
+About 45 minutes; what is newest is section 19. Each item says what to try and **what to report back**. Report numbers where
 asked: they map straight onto constants in `src/config.js`.
 
 Setup: open the GitHub Pages URL in the Quest Browser. Wear the wrist straps and clear 2 × 2 m. Set a
@@ -26,7 +26,8 @@ Setup: open the GitHub Pages URL in the Quest Browser. Wear the wrist straps and
 - [ ] Follow the calibration prompt: stance, look at the bowler, bat hanging straight down with the face
       toward the bowler, then press **A**. Use the left stick to tilt the bat until it feels right, then press **A** to save.
   - **Report:** whether the bat lines up with your hand afterwards, and the angle you settled on (shown in degrees).
-- [ ] Hold the left grip for 1 s. The world recenters so you are at the crease, facing the bowler.
+- [ ] Hold the left grip, that hand off the bat, until the arrow on the grass is full (1.2 s). You are at the crease, the bowler
+      straight ahead of where you were looking.
   - **Report:** whether you end up in a sensible guard position. If not, say which way it is off.
     Knobs: `settings.guardX`, `BAT_HEAD` in `game.js`.
 - [ ] Is the bat length and weight right, and is your hand at a natural point on the handle?
@@ -194,14 +195,13 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
   - **Report:** whether the camera position works (`view.behindBatting` / `behindBowling`), whether you can still
     time the ball, and whether your player copies you believably.
 - [ ] **Replays:** bat and bowl a few balls each, including a leave, a single, a four, a six, a catch, a bowled
-      and a run-out. With *highlights* (the default) the leave and the single get no replay; the others do, cut
-      from angles that suit them (behind the arm, down the stumps' line, side-on at the crease, a tracking spot),
-      with slow motion through the key moment. Right B between balls shows the last ball again.
-  - **Report:** above all, comfort: any sickness from the cuts (the view dips to dark and back) or from the view
-    turning to follow the ball on tracking shots (at most 60°/s, edges dimmed while it turns); whether you can see
-    the story (the ball near the middle of the view, the catch, the stumps breaking, the foot and the line, the six
-    landing and the crowd); whether any angle puts you somewhere odd (too high, inside someone, too close to the
-    ball); whether the **left (off-hand) trigger** skips it at once and does nothing else (it must not start your
+      and a run-out. With *highlights* (the default) the leave and the single get no replay; the others do: you stand a
+      few metres from the batter and see the whole ball from there, slowed at the bat; a wicket, a catch or a run-out from
+      one more place. Right B between balls shows the last ball again.
+  - **Report:** above all, comfort: nothing in the picture should move but when you turn your head. Whether you can see
+    the story without looking round for it (the ball let go, bat on ball, the catch, the stumps breaking, the six
+    landing in the crowd); whether you ever stand somewhere odd (inside someone, too close to the ball); whether the **left
+    (off-hand) trigger** skips it at once and does nothing else (it must not start your
     run-up), and whether any other button stops it (none should; the menu pauses it).
 - [ ] **Text during the run-up:** batting in nets, a chase and a match, and bowling: from the moment the bowler sets
       off (the machine's countdown, your own run-up) until the ball reaches the batter there should be nothing in
@@ -225,8 +225,7 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
 - [ ] **Ball finder:** hit some balls in the air behind you or high. **Report:** whether the arrow, halo and
       landing ring help you find it quickly, and whether they get in the way.
 - [ ] **Stick:** point your left controller somewhere and push the stick forward. You should move that way.
-- [ ] **Recenter:** walk away from your mark, look somewhere else, hold the left grip. You should be put back on
-      your mark with the pitch still pointing the same way in your room. Then try Menu → *Face this way*.
+- [ ] **Recenter:** see section 19.
 - [ ] **Stumping:** come down the pitch (trigger), miss a ball, then reach back and put the bat down behind the
       line. **Report:** whether you are given not out when the bat is down behind the line.
 - [ ] **Players:** watch the umpire, non-striker and bowler for a few overs (over and round the wicket).
@@ -294,6 +293,19 @@ Bowl a few overs in **Bowl an Over** or a **Match** and watch the batter from yo
 - [ ] Nets, *Lessons*: the straight drive, the cut and the sweep. **Report:** in *With the bat*, whether you could keep your bat on the
       see-through one and whether the ball went where the lane is; your points on your own; whether three stars look possible.
 - [ ] While you watch the stroke played: whether you stand well there, and whether the words stay up long enough.
+
+## 19. Your place, replays, catches you run to (15 min)
+- [ ] Walk to the middle of your room, look the way you want to play and hold the **Meta button** until the view resets. The crease should
+      be under you and the bowler straight ahead. Do it again somewhere else, looking another way, five times or so, in the menu, between
+      balls and in the middle of a ball. **Report:** any time it is not so, and whether the pitch ever takes you over your boundary.
+- [ ] The same with **menu → Recenter** (count of three: look where you want the pitch to go) and with the **left grip** held.
+- [ ] Walk toward the edge of your play area. **Report:** whether the line on the grass is where your boundary really is, and whether the yellow
+      ring is a good place to stand.
+- [ ] **Catching → Mixed**, then **High skiers** and **Three lives**: run with the left stick, eyes on the ball. **Report:** whether you find your way
+      under it without looking down; too much help or too little at your level; whether 7 m/s feels right; whether the time you are given is
+      too long, right or too short, far away and close to; whether you could dive when it said so.
+- [ ] **Report above all** how your stomach takes the running: with *Shade while you run* (Settings → View & comfort) on and off.
+- [ ] Bowl an over or two in a match at easy until one goes up. **Report:** whether it was clear at once that it was yours, and which way to go.
 
 ## What to send back
 1. The numbers above: frame rate, velocity source, bat m/s, exit km/h, hand m/s, elev °, roll rad/s.

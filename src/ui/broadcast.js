@@ -274,7 +274,7 @@ export function stingKind(text) {
   if (/^SIX\b/.test(t)) return 'six';
   if (/^FOUR\b/.test(t)) return 'four';
   if (/NOT OUT/.test(t)) return 'notout';
-  if (/^(OUT(?![-\w])|BOWLED|CAUGHT|STUMPED|RUN OUT|GIVEN OUT|LBW|HIT WICKET|DECISION: OUT)/.test(t)) return 'wicket';
+  if (/^(OUT(?![-\w])|BOWLED|CAUGHT|WHAT A CATCH|STUMPED|RUN OUT|GIVEN OUT|LBW|HIT WICKET|DECISION: OUT)/.test(t)) return 'wicket';
   if (/THIRD UMPIRE|UNDER REVIEW|^YOU REVIEW|^THE .+ REVIEWS$/.test(t)) return 'review';
   if (/REACHES \d+/.test(t)) return 'milestone';
   return 'info';
@@ -325,15 +325,18 @@ export function drawPromptCard(g, W, H, text, color, kind) {
   g.restore();
   drawIcon(g, st.icon, 8 + k * 0.5 + tw / 2, H / 2 - 16, 48, '#ffffff', { weight: 2.4 });
   caps(g, st.tag, 8 + k * 0.5 + tw / 2, H / 2 + 36, 21, 'rgba(255,255,255,0.92)', { align: 'center', maxW: tw - 8, track: 0.04 });
-  // The call itself, leaning forward.
-  const x0 = 8 + tw + k + 18, maxW = W - x0 - k - 22;
-  const r = fitText(g, text, { maxW: maxW * 0.95, maxH: H - 50, size: 66, min: 26, weight: 900, wrap: text.length > 18, lineHeight: 1.05 });
-  if (!r.fits) reportOverflow(N, text, r.width, maxW);
+  // The call itself, leaning forward; under it, smaller, what there was to it (a catch you ran to: a line of its own).
+  const x0 = 8 + tw + k + 18, maxW = W - x0 - k - 22, cut = kind === 'milestone' ? -1 : text.indexOf('\n'), fit = { maxW: maxW * 0.95, weight: 900 };
+  const r = cut > 0 ? fitText(g, text.slice(0, cut), { ...fit, size: 48, min: 28 }) : fitText(g, text, { ...fit, maxH: H - 50, size: 66, min: 26, wrap: text.length > 18, lineHeight: 1.05 });
+  const s = cut > 0 ? fitText(g, text.slice(cut + 1), { ...fit, maxH: H - 60 - r.size, size: 32, min: 22, wrap: true, lineHeight: 1.12 }) : null;
+  if (!r.fits || (s && !s.fits)) reportOverflow(N, text, Math.max(r.width, s ? s.width : 0), maxW);
   g.save();
   g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 6; g.shadowOffsetY = 2;
-  const h = r.size + (r.lines.length - 1) * r.lh;
-  r.lines.forEach((ln, i) => skewText(g, ln, x0 + maxW / 2, H / 2 - h / 2 + r.size / 2 + i * r.lh + 2, 0.12));
+  const block = (b, y) => { g.font = font(900, b.size); b.lines.forEach((ln, i) => skewText(g, ln, x0 + maxW / 2, y + b.size / 2 + i * b.lh + 2, 0.12)); };
+  const h = r.size + (r.lines.length - 1) * r.lh, all = s ? h + 10 + s.size + (s.lines.length - 1) * s.lh : h;
+  block(r, H / 2 - all / 2);
+  if (s) block(s, H / 2 - all / 2 + h + 10);
   g.restore();
 }
 
