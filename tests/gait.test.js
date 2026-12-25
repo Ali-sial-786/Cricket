@@ -28,16 +28,17 @@ function sole(h, side) {
   h.worldPos('ankle' + side, _a); h.bones['ankle' + side].getWorldQuaternion(_q);
   return [at(h.toeLength), at(-M.gait.HEEL)];
 }
-// Watches a figure from frame to frame: how far a foot on the ground goes in one (whichever end of it stays the better), how deep a sole is in
-// the turf, how fast a joint turns, for how long each foot is down, how often one comes down.
+// Watches a figure from frame to frame: how far a foot on the ground goes over it in one (whichever end of it stays the better), how deep a sole
+// is in the turf, how far over it the end that stands on it is, how fast a joint turns, for how long each foot is down, how often one comes down.
 function watch(h, dt) {
-  const W = { slide: 0, low: 9, joint: 0, name: '', down: 0, both: 0, none: 0, falls: 0, n: 0 }; let was = null, wasQ = null;
-  W.frame = (planted, t = 0) => {
+  const W = { slide: 0, low: 9, high: 0, joint: 0, name: '', down: 0, both: 0, none: 0, falls: 0, n: 0 }; let was = null, wasQ = null;
+  W.frame = (planted, t = 0, going = true) => {
     h.update(); const now = [];
     ['L', 'R'].forEach((side, n) => {
       const [toe, heel] = sole(h, side), flat = Math.max(toe.y, heel.y) < 0.006, on = planted(n) || flat;
       W.low = Math.min(W.low, toe.y, heel.y); now.push({ toe, heel, on, p: planted(n) });
-      if (was && was[n].on && on) { const s = Math.min(toe.distanceTo(was[n].toe), heel.distanceTo(was[n].heel)); if (s > W.slide) { W.slide = s; W.slideAt = t; } }
+      if (was && was[n].on && on) { const s = Math.min(Math.hypot(toe.x - was[n].toe.x, toe.z - was[n].toe.z), Math.hypot(heel.x - was[n].heel.x, heel.z - was[n].heel.z)); if (s > W.slide) { W.slide = s; W.slideAt = t; } }
+      if (planted(n) && going) W.high = Math.max(W.high, Math.min(toe.y, heel.y));       // (standing on straight legs he may be a centimetre over it: nobody sees that)
       if (was && planted(n) && !was[n].p) W.falls++;
     });
     const k = now.filter((f) => f.p).length; W.n++; if (k === 2) W.both++; if (!k) W.none++;
@@ -55,17 +56,17 @@ async function go(f, dur, { hz = 72, phase = 0.7, from = 0, Figure = 'FielderAct
     const t = i * dt, [v, om, dir] = f(t); a.speed = v; a.heading += om * dt;
     const d = a.heading + dir; a.pos.x += Math.sin(d) * v * dt; a.pos.z += Math.cos(d) * v * dt;
     a.gait(dt); h.reset(); a.onFeet(10 + t); a.poseKey = 'feet'; a.smooth(dt); a.feet(dt, M.gait.GOING);
-    const G = a.G; if (t >= from) W.frame((n) => { const F = G.feet[n]; return G.on > 0 && G.go ? F.on && F.e >= 1 : F.held; }, t);
+    const G = a.G; if (t >= from) W.frame((n) => { const F = G.feet[n]; return G.on > 0 && G.go ? F.on && F.e >= 1 : F.held; }, t, G.on >= 1 && G.go);
   }
   return W;
 }
 const ramp = (...at) => (t) => { let i = 0; while (i < at.length - 2 && t > at[i + 1][0]) i++; const [t0, v0] = at[i], [t1, v1] = at[i + 1]; return [v0 + (v1 - v0) * Math.max(0, Math.min(1, (t - t0) / (t1 - t0))), 0, 0]; };
-const s = (W, what) => `${what}: a planted foot goes ${(W.slide * 100).toFixed(1)} cm in a frame (${W.slideAt?.toFixed(2)} s), a sole ${(-W.low * 100).toFixed(1)} cm in the turf, ${W.name} turns at ${W.joint.toFixed(0)} rad/s (${W.jointAt?.toFixed(2)} s)`;
+const s = (W, what) => `${what}: a planted foot goes ${(W.slide * 100).toFixed(1)} cm in a frame (${W.slideAt?.toFixed(2)} s), a sole ${(-W.low * 100).toFixed(1)} cm in the turf or ${(W.high * 100).toFixed(1)} over it, ${W.name} turns at ${W.joint.toFixed(0)} rad/s (${W.jointAt?.toFixed(2)} s)`;
 
 test('at a steady pace, from a stroll to a sprint: the foot that is down stays put, steps as people take them, both feet down at a walk, neither at a run', { skip }, async () => {
   for (const v of [0.6, 1, 1.4, 1.9, 2.5, 3.2, 4.6, 6.5, 8]) {
     const W = await go(() => [v, 0, 0], 4, { from: 1 }), rate = W.falls / 3, text = s(W, `${v} m/s`);
-    assert.ok(W.slide < 0.001 && W.low > -0.002 && W.joint < 30, text);
+    assert.ok(W.slide < 0.001 && W.low > -0.002 && W.high < 0.002 && W.joint < 30, text);
     assert.ok(v < 2.1 ? W.both > 0 && W.none === 0 : W.none > 0 && W.both === 0, `${v} m/s: both feet down ${W.both} frames of ${W.n}, neither ${W.none}`);
     // (people: about 1.4 to 2.2 steps a second strolling to striding out, 2.3 to 3.8 jogging to sprinting)
     const [lo, hi] = v < 0.8 ? [1, 1.7] : v < 2.1 ? [1.4, 2.4] : v < 4 ? [2.2, 3.1] : [2.7, 3.9];
@@ -96,7 +97,7 @@ test('setting off, pulling up, turning, going sideways and backwards: no foot sl
   for (const [what, f] of Object.entries(ways)) for (const phase of [0.7, 3.9]) {
     const W = await go(f, 3, { phase }), text = s(W, what);
     // (going one way, then another without turning, he is a stride behind himself for a moment)
-    const odd = what.startsWith('turning round'); assert.ok(W.slide < (odd ? 0.018 : 0.012) && W.low > (odd ? -0.01 : -0.002) && W.joint < (odd ? 40 : 35), text);
+    const odd = what.startsWith('turning round'); assert.ok(W.slide < (odd ? 0.018 : 0.012) && W.low > (odd ? -0.01 : -0.002) && W.high < 0.012 && W.joint < (odd ? 40 : 35), text);
   }
 });
 

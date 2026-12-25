@@ -174,6 +174,7 @@ test('drawn: feet that stand where they are put, joints that do not snap, the ba
         const toe = V().set(0, -0.85, 0).applyQuaternion(bat.quaternion).add(bat.position), hold = h.worldPos('handR', V()).distanceTo(bat.position);
         assert.ok(toe.y > -0.015, `${at}the toe of his bat ${(-toe.y * 100).toFixed(1)} cm in the turf`);
         assert.ok(hold < 0.135, `${at}his wrist ${(hold * 100).toFixed(1)} cm from the bat`);
+        assert.ok(h.guardLift < 0.03, `${at}his ${h.boneList[h.lowBone].name} in the turf: all of him ${(h.guardLift * 100).toFixed(1)} cm off it`);       // (a pad, his shin leaning over a flat foot: up to 7 cm once)
         for (const sd of 'LR') {
           const p = h.worldPos('ankle' + sd, V()), F = s.feet[sd], down = p.y < floor + 0.012;
           assert.ok(p.y > floor - 0.006, `${at}his foot ${((floor - p.y) * 100).toFixed(1)} cm in the turf`);

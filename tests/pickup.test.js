@@ -65,7 +65,7 @@ async function load() {
   globalThis.fetch = async (url) => { const buf = fs.readFileSync(new URL(url)); return { ok: true, status: 200, json: async () => JSON.parse(buf.toString('utf8')), arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }; };
   const root = new URL('../', import.meta.url).href, humanoid = await import('../src/render/humanoid.js'), clips = await import('../src/render/clips.js');
   await humanoid.loadAthlete(root + 'assets/models/'); await clips.loadClips(root + 'assets/anim/');
-  return (M = { actors: await import('../src/render/actors.js'), gait: await import('../src/render/gait.js') });
+  return (M = { actors: await import('../src/render/actors.js'), gait: await import('../src/render/gait.js'), pick: await import('../src/render/pickPose.js') });
 }
 
 // Every ball picked up in a passage: what the game told of the man from 1.3 s before it until 2.2 s after.
@@ -81,8 +81,8 @@ function gathers(opts) {
   return out;
 }
 
-test('a fielder has his hand on the ball, his feet stay where they came down, and no joint jumps, from his way in to the throw', { skip }, async () => {
-  const { actors, gait } = await load(), hands = []; let n = 0, keepers = 0;
+test('a fielder has his hand on the ball, his feet stay where they came down and carry him, and no joint jumps, from his way in to the throw', { skip }, async () => {
+  const { actors, gait, pick } = await load(), hands = [], k = new THREE.Vector3(), q0 = new THREE.Quaternion(), ball = new THREE.Vector3(), its = new THREE.Vector3(); let n = 0, keepers = 0;
   for (const opts of [{ seed: 7 }, { seed: 19 }, { seed: 30 }]) {
     const figure = [false, true].map((keeper) => new actors.FielderActor(new THREE.Scene(), { team: 'away', seed: 5, keeper })), v = new THREE.Vector3();
     for (const c of gathers(opts)) {
@@ -95,6 +95,18 @@ test('a fielder has his hand on the ball, his feet stay where they came down, an
         a.update(dt, F.st[c.fi], { t: F.t, ball: F.ball, delivering: false, cam: null }); h.update();
         if (u < -0.75) continue;
         const mode = a.G.mode;
+        // (nothing of him so far in the turf that all of him has to be lifted out of it; no shin over a flat foot further than an ankle bends)
+        assert.ok(h.guardLift < 0.035, `${id}: ${h.boneList[h.lowBone].name} lifts him ${(h.guardLift * 100).toFixed(1)} cm off the turf, ${u.toFixed(2)} s from his hand on it`);
+        for (const sd of 'LR') {
+          h.worldPos('ankle' + sd, v); if (v.y > (h.ankleHeight + 0.02) * h.root.scale.y) continue;
+          h.worldPos('knee' + sd, k).sub(v).applyQuaternion(h.bones['ankle' + sd].getWorldQuaternion(q0).invert()); const lean = Math.atan2(k.z, k.y) * 57.3;
+          assert.ok(lean < 50, `${id}: his shin leans ${lean.toFixed(0)} deg over a foot flat on the turf, ${u.toFixed(2)} s from his hand on it`);
+        }
+        // the ball he has: over the turf, and into his palm without a jump
+        if (pick.pickedBall(a, ball)) {
+          assert.ok(ball.y > 0.02, `${id}: the ball in his fingers is ${(ball.y * 100).toFixed(1)} cm up, ${u.toFixed(2)} s from his hand on it`);
+          h.bones.handR.worldToLocal(its.copy(ball)); if (a._ball) { const d = its.distanceTo(a._ball) / dt; assert.ok(d < 2, `${id}: the ball goes through his hand at ${d.toFixed(1)} m/s, ${u.toFixed(2)} s from his hand on it`); } (a._ball ||= new THREE.Vector3()).copy(its);
+        } else a._ball = null;
         for (let k = 0; k < 2; k++) {
           h.worldPos(k ? 'ankleR' : 'ankleL', v); const down = v.y < (h.ankleHeight + 0.02) * h.root.scale.y && (mode === gait.STAND || mode === gait.HOLD || a.G.feet[k].on), p = was[k];
           if (down && p) { const d = Math.hypot(v.x - p.x, v.z - p.z); slid += d; assert.ok(d / dt < 2.4, `${id}: a foot on the ground goes at ${(d / dt).toFixed(1)} m/s, ${u.toFixed(2)} s from his hand on it`); }

@@ -12,6 +12,7 @@ import { walkTask, stepWalk, fadeNearHead, bendAround, MERGE_BACK } from './crew
 import { FAST_CLEAR } from '../game/playerSpace.js';
 import { live, lastCrowd, lastBlow, flinch, joyAt } from './gestures.js';
 import { RunMotion } from './runMotion.js';
+import { pickedBall } from './pickPose.js';
 
 // The runner in your kit is not drawn close to your head (you are looking out
 // through his eyes as he sets off / comes home): he fades in as he leaves you
@@ -354,7 +355,8 @@ export class FieldView {
   // Where a ball held in the right hand sits (in the palm / in the glove).
   ballHandPos(i, out) {
     const a = this.actors[i];
-    if (!a.keeper) return a.h.gripBall(out, 'R');          // (in his fingers as they close on it, pickPose.js; else at his palm)
+    if (pickedBall(a, out)) return out;                    // (on its way into his fingers, or his glove)
+    if (!a.keeper) return a.h.gripBall(out, 'R');          // (in his fingers, or at his palm)
     a.handPos(out, 'R');
     out.y -= 0.02;
     return out;

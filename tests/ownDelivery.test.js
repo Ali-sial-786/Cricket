@@ -35,7 +35,7 @@ function sole(h, side, HEEL) {
   const s = h.root.scale.y, a = h.worldPos('ankle' + side, V3()), q = h.bones['ankle' + side].getWorldQuaternion(new THREE.Quaternion());
   return [h.toeLength, -HEEL].map((z) => V3().set(0, -h.ankleHeight, z).applyQuaternion(q).multiplyScalar(s).add(a));
 }
-// One ball, watched: how fast a joint turns, how far a foot that is down goes in a frame, how deep a sole is in the turf, how far his head is off yours, each landing.
+// One ball, watched: how fast a joint turns, how far a foot that is down goes over the turf in a frame, how deep a sole is in the turf, how far his head is off yours, each landing.
 async function bowled(o, set = () => {}) {
   const { V, gait } = await load(), B = new V.PlayerBowlerActor(new THREE.Scene()), h = B.h, sc = h.root.scale.y, hz = o.hz || 72, T = runTrack({ ...o, eye: 1.66 * sc });
   const W = { joint: 0, name: '', slide: 0, low: 9, head: 0, falls: [], arms: [], last: null }; let was = null; B.visible = true;
@@ -49,7 +49,7 @@ async function bowled(o, set = () => {}) {
       feet.forEach((F, n) => {
         const O = was.feet[n], y = Math.min(...F.ends.map((p) => p.y)); W.low = Math.min(W.low, y);
         // (rolling over the toe, or down off the heel: the end that is on the turf is the one that stays)
-        if (F.down && O.down) { const s = Math.min(...F.ends.map((p, i) => p.distanceTo(O.ends[i]))); if (s > W.slide) Object.assign(W, { slide: s, slides: e.u }); }
+        if (F.down && O.down) { const s = Math.min(...F.ends.map((p, i) => Math.hypot(p.x - O.ends[i].x, p.z - O.ends[i].z))); if (s > W.slide) Object.assign(W, { slide: s, slides: e.u }); }
         if (D.on && F.down && !O.down) W.falls.push({ foot: 'LR'[n], u: e.u, z: feet[n].ends.map((p) => p.z), x: h.worldPos('ankle' + 'LR'[n], V3()).x });
       });
     }

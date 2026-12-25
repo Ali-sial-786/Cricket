@@ -3,9 +3,9 @@
 // delivery stride (ownDelivery.js). (Strides as they come: gait.js.)
 import * as THREE from 'three';
 import { sstep, clamp, angDiff } from './anim.js';
-import { HEEL } from './gait.js';
+import { HEEL, leansOver } from './gait.js';
 
-const { sin, cos, min, max, sqrt, abs } = Math, _a = new THREE.Vector3();
+const { sin, cos, min, max, sqrt, abs, acos, atan2 } = Math, _a = new THREE.Vector3();
 export { HEEL };
 // Where a foot is (stood, air): its ankle, the way it points, its sole's pitch (toe down +).
 export const spot = { x: 0.5, y: 0.5, z: 0.5, yaw: 0.5, pitch: 0.5 };
@@ -22,7 +22,26 @@ export function far(h, F, n, sc) {
   const hip = h.worldPos(n ? 'hipR' : 'hipL', _a), x = F.hx + sin(F.w) * HEEL * sc - hip.x, z = F.hz + cos(F.w) * HEEL * sc - hip.z, y = h.ankleHeight * sc - hip.y;
   return sqrt(x * x + y * y + z * z) - 1.02 * sc * (h.bones.kneeL.position.length() + h.bones.ankleL.position.length());
 }
-// A foot on its print: flat, or up over its toe as he goes on over it, and as far as its leg needs. -> spot
+// How far (m of the 1.8 m figure) a sole reaches down from its ankle, at that pitch (toe down +).
+export const under = (h, p) => { const s = sin(p); return cos(p) * h.ankleHeight + (s > 0 ? s * h.toeLength : -s * HEEL); };
+// How far (rad) his shin leans over his sole then, his ankle at (x, y, z), that sole pointing (sy, cy) and pitched p, his hip joint where the pose has it (hip); l1, l2: thigh, shin.
+function leans(hip, x, y, z, sy, cy, p, l1, l2) {
+  x = hip.x - x; y = hip.y - y; z = hip.z - z; const r = min(0.999 * (l1 + l2), sqrt(x * x + y * y + z * z));
+  return atan2(x * sy + z * cy, y) + acos(max(-1, min(1, (l2 * l2 + r * r - l1 * l1) / (2 * l2 * r)))) - p;
+}
+// The pitch of a sole, p or as much more as an ankle needs that bends no further: the heel of a foot that stands with its ankle over (x, z).
+export function heelUp(h, n, x, z, yaw, p) {
+  const sc = h.root.scale.y, hip = h.worldPos(n ? 'hipR' : 'hipL', _a), l1 = sc * h.bones.kneeL.position.length(), l2 = sc * h.bones.ankleL.position.length(), sy = sin(yaw), cy = cos(yaw), from = p;
+  let p0 = p, g0 = 0, want = 0;
+  for (let i = 0; i < 5; i++) {
+    const has = leans(hip, x, sc * under(h, p), z, sy, cy, p, l1, l2);
+    if (i === 0) { want = leansOver(has); if (want === has) break; }
+    const g = has - want, by = i === 0 ? 1.6 : (p - p0) / (g0 - g); if (abs(g) < 4e-3) break;
+    p0 = p; g0 = g; p = max(from, min(1.15, p + g * (by > 0.4 && by < 5 ? by : 1.6))); if (p === p0) break;
+  }
+  return p;
+}
+// A foot on its print: flat, or up over its toe as he goes on over it, as far as its leg needs, and as his shin leans over it further than an ankle bends. -> spot
 export function stood(h, F, n, sc, piv, to, way) {
   const A = h.ankleHeight, toe = h.toeLength, yaw = F.w + angDiff(F.w, to - 0.15) * piv, hip = h.worldPos(n ? 'hipR' : 'hipL', _a), L = 0.985 * sc * (h.bones.kneeL.position.length() + h.bones.ankleL.position.length());
   const tx = F.hx + sin(F.w) * (HEEL + toe) * sc, tz = F.hz + cos(F.w) * (HEEL + toe) * sc;
@@ -35,6 +54,14 @@ export function stood(h, F, n, sc, piv, to, way) {
     if (per > -0.06) break;
     p = max(least, min(1.15, p + over / max(0.12, -per)));
   }
+  const l1 = sc * h.bones.kneeL.position.length(), l2 = sc * h.bones.ankleL.position.length(); let p0 = p, g0 = 0, want = 0;
+  for (let i = 0; i < 5; i++) {
+    const has = leans(hip, spot.x, spot.y, spot.z, sy, cy, p, l1, l2);
+    if (i === 0) { want = leansOver(has); if (want === has) break; }
+    const g = has - want, by = i === 0 ? 1.6 : (p - p0) / (g0 - g); if (abs(g) < 4e-3) break;
+    p0 = p; g0 = g; p = max(p, min(1.15, p + g * (by > 0.4 && by < 5 ? by : 1.6))); if (p === p0) break;
+    const c = cos(p), s = sin(p), b = (c * toe - s * A) * sc; spot.x = tx - sy * b; spot.z = tz - cy * b; spot.y = (c * A + s * toe) * sc;
+  }
   spot.yaw = yaw; spot.pitch = p;
 }
 // A foot on its way, from where it left and as it was going then. -> spot
@@ -43,6 +70,5 @@ export function air(h, F, u, sc) {
   const dx = F.tx - F.sx, dz = F.tz - F.sz, d = sqrt(dx * dx + dz * dz), v = sqrt(F.vx * F.vx + F.vz * F.vz), c = min(1, 2.4 * d / max(1e-3, v * D)), b = sin(Math.PI * q);
   spot.x = h0 * F.sx + h1 * F.vx * c + h2 * F.tx; spot.z = h0 * F.sz + h1 * F.vz * c + h2 * F.tz; spot.yaw = F.sw + angDiff(F.sw, F.tw) * h2;
   spot.pitch = h0 * F.sp + min(1.1, 1.2 * d) * 4 * q * (1 - q) * (1 - q) * 1.2 - 0.12 * sstep(0.6, 0.95, q) * (1 - sstep(0.95, 1, q));
-  const s = sin(spot.pitch), under = (cos(spot.pitch) * h.ankleHeight + (s > 0 ? s * h.toeLength : -s * HEEL)) * sc;
-  spot.y = max(under + 0.015 * sc * min(1, 4 * b), h0 * F.sy + h1 * F.vy * 0.5 + h2 * h.ankleHeight * sc + min(0.2, 0.12 * d) * sc * b);
+  spot.y = max(under(h, spot.pitch) * sc + 0.015 * sc * min(1, 4 * b), h0 * F.sy + h1 * F.vy * 0.5 + h2 * h.ankleHeight * sc + min(0.2, 0.12 * d) * sc * b);
 }

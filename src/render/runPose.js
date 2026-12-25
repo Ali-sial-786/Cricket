@@ -8,7 +8,7 @@
 //     as he goes. The strides before it are timed so that the left foot comes down there.
 // BatterActor.updateRunning (actors.js) calls it.
 import * as THREE from 'three';
-import { HEEL, strideOf, GOING, FREE } from './gait.js';
+import { HEEL, strideOf, leansOver, GOING, FREE } from './gait.js';
 import { keys, sstep, clamp, nm, SIDES, hyp } from './anim.js';
 import { lookSteady, poseArms } from './gestures.js';
 import { BatGeometry } from '../physics/bat.js';
@@ -31,7 +31,7 @@ const B = CONFIG.bat, PALM = 0.075, TOE = PALM + B.handleLength + B.bladeLength 
 const G = new BatGeometry(B);
 
 const _s = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _fw = new THREE.Vector3();
-const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _ax = new THREE.Vector3(1, 0, 0);
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _ax = new THREE.Vector3(1, 0, 0);
 const _armL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.3, 0, 0.85)), _elbL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.15, 0, 0));
 const foot = () => ({ p: new THREE.Vector3(), q: new THREE.Quaternion(), at: new THREE.Vector3(), was: new THREE.Vector3(), w: 0, yaw: 0, step: false });
 // (what is kept from frame to frame: his lean, how far into a turn he is, how low, how far over; his feet; where the bat went down)
@@ -47,7 +47,7 @@ const wrap = (x, near = 0) => x - TAU * Math.round((x - near) / TAU);
 // (by the way round it was put right last frame); through it, by the turn's clock (what it was still out by goes in a few tenths).
 function stride(a, dt, M, S) {
   const up = M.turning && M.up > 0, G = a.G;
-  G.len = 1;
+  G.len = 1; G.turns = M.turning;
   if (up || M.turning && M.c >= PLANT.L.on) {
     const ph = up ? Math.PI * (1 + M.up) : keys(PHASE, M.c);        // (up out of it: the left foot steps in first)
     if (!S.set) { S.set = true; S.out = wrap(a.phase - ph); }
@@ -143,10 +143,31 @@ function legs(a, M, S, low, tip) {
       _t.lerp(F.at, w); _t.y += 0.06 * Math.sin(Math.PI * w);
       _q.slerp(_q2.setFromAxisAngle(_up, F.yaw), w);
     }
-    h.nudgeLeg(sd, _t, _f.set(Math.sin(F.yaw), 0.1, Math.cos(F.yaw)), w);       // (planted: his knee over the foot)
+    _f.set(Math.sin(F.yaw), 0.1, Math.cos(F.yaw));
+    h.nudgeLeg(sd, _t, _f, w);       // (planted: his knee over the foot)
+    if (w > 0 || room < 0.03) overToe(h, sd, w, sc);
     h.setWorldQuat(an, _q);
   }
   h.update();
+}
+
+// A foot on the turf (its ankle at _t, turned _q; its knee over it by w, toward _f): as his shin leans over it further than an ankle bends its heel
+// comes up, its toe where it is.
+function overToe(h, sd, w, sc) {
+  const kn = nm('knee', sd), A = -h.ankleHeight * sc, L = h.toeLength * sc;
+  let p = 0, p0 = 0, g0 = 0, want = 0;
+  _x.set(0, A, L).applyQuaternion(_q).add(_t); _q3.copy(_q);
+  for (let i = 0; i < 5; i++) {
+    h.worldPos(kn, _z).sub(_t).applyQuaternion(_q2.copy(_q).invert());
+    const has = Math.atan2(_z.z, _z.y);
+    if (i === 0) { want = leansOver(has); if (want === has) return; }
+    const g = has - want, sl = i === 0 ? 1.6 : (p - p0) / (g0 - g);
+    if (Math.abs(g) < 0.004) return;
+    p0 = p; g0 = g; p = clamp(p + g * (sl > 0.4 && sl < 5 ? sl : 1.6), 0, 1.1); if (p === p0) return;
+    _q.copy(_q3).multiply(_q2.setFromAxisAngle(_ax, p));
+    _t.copy(_x).sub(_y.set(0, A, L).applyQuaternion(_q));
+    h.nudgeLeg(sd, _t, _f, w);
+  }
 }
 
 // How far below its ankle a foot turned like this (q) reaches: the toe, or the heel (m, before the figure's scale).

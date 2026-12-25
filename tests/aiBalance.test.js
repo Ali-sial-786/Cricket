@@ -223,8 +223,8 @@ test('your catch chances when you bowl (DECISIONS CM5): about one an over in two
   assert.ok(per(h) < per(m), say);
   assert.ok(per(s) >= 0.35, say);
   // (REVIEW17: and not at the cost of the levels -- your arm, the level's own hands, no hurry: medium still out
-  // no more often than every 11.5 balls, his chances still 0.4 an over; two seeds)
-  const arm2 = [7, 11].map((seed) => bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed, aggression: 0.5, auto: false }));
-  const bpw = 2 * N / arm2.reduce((a, c) => a + outs(c), 0);
+  // no more often than every 11.5 balls, his chances still 0.4 an over; four seeds: over twelve it is 0.43-0.44, one seed's anywhere from 0.38 to 0.49)
+  const arm2 = [7, 11, 2, 5].map((seed) => bowlAt({ aim: 'mix', kind: 'fast', difficulty: 'medium', n: N, seed, aggression: 0.5, auto: false }));
+  const bpw = arm2.length * N / arm2.reduce((a, c) => a + outs(c), 0);
   assert.ok(bpw >= 11.5 && per(arm2) >= 0.4, `your arm at medium: a wicket every ${f1(bpw)}, ${per(arm2).toFixed(2)} chances an over`);
 });

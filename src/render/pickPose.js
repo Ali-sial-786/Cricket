@@ -12,7 +12,7 @@ import { applyClip, clipInfo, clipsReady } from './clips.js';
 import { strideOf, RUN_FROM, GOING, STAND, PUT } from './gait.js';
 import { THROW } from '../game/throwing.js';
 import { PICK } from '../game/pickup.js';
-import { foot, print, leave, past, far, stood, air, spot as _p, HEEL } from './footfall.js';
+import { foot, print, leave, past, far, stood, air, under, spot as _p, HEEL } from './footfall.js';
 
 const TAU = Math.PI * 2, LEAD = THROW.windup, NEAR = PICK.near;
 export const BEFORE = 1.2;            // s before his hand is on it that his strides begin to be timed for it
@@ -39,7 +39,7 @@ const K = new Float64Array(NK), _r = { x: 0.5, z: 0.5, v: 0.5 };
 const { sin, cos, abs, min, max, sqrt } = Math;
 
 export const pickState = () => ({ on: false, t: 0.5, pick: 0.5, lead: 1, lr: 0.5, sq: 0.5, from: 0.36, still: false, put: false, planned: false, x: 0.5, y: 0.5, z: 0.5, way: 0.5, ox: 0.5, oz: 0.5, tr: 0.5, slow: 5.5, to: 0.5, turn: 0.5, side: 0.5, far: 20.5,
-  T: new Float64Array(8), m: 0, k: 0, w: 1e-9, wa: 1e-9, grip: 1e-9, got: false, rx: 0.5, rz: 0.5, has: false, feet: [foot(), foot()], snap: null, was: null, look: new THREE.Vector3(), eyes: false });
+  T: new Float64Array(8), m: 0, k: 0, w: 1e-9, wa: 1e-9, grip: 1e-9, got: false, palm: false, rx: 0.5, rz: 0.5, has: false, feet: [foot(), foot()], snap: null, was: null, look: new THREE.Vector3(), eyes: false });
 
 // t: the pose's time; s: the fielder as the game has him; fdt: this frame's. False: not his (or what his feet are to do: Actor.feet). The root is placed too.
 export function posePick(a, dt, t, s, fdt) {
@@ -59,7 +59,7 @@ export function posePick(a, dt, t, s, fdt) {
     if (up) { P.way += clamp(angDiff(P.way, Math.atan2(up.run.x, up.run.z)), -6 * dt, 6 * dt); P.slow = up.slow; P.tr = up.t0 + up.dur + LEAD - P.pick; if (up.to) aim(a, P, up.to); } else if (a.speed > 0.7) P.way = a.heading;
   } else { if (P.has) P.tr = th.t0 + LEAD - P.pick; if (th.to) aim(a, P, th.to); }
   // (he has it, and is off with it: running it in, or to the stumps himself)
-  if (up && t > up.t0 + up.dur + 0.05 && a.speed > 1.8 && a.G.go) return drop(a, P);
+  if (up && t > up.t0 + up.dur + 0.05 && a.speed > 1.8 && a.G.go) return drop(a, P, true);
   const u = t - P.pick;
   if ((up || coming) && !P.planned && (P.w < 0.02 || (P.still && u < -0.1 && a.speed > 0.9))) stride(a, P, t);
   P.lr += clamp(P.lead - P.lr, -6 * dt, 6 * dt); P.sq += clamp((P.still ? 1 : 0) - P.sq, -6 * dt, 6 * dt);
@@ -70,9 +70,9 @@ export function posePick(a, dt, t, s, fdt) {
   return u < ON && !th ? goingIn(a, P, dt, t, u) : withIt(a, P, dt, t, u, ta);
 }
 
-function drop(a, P) {
+function drop(a, P, holds = false) {
   if (P.on) { P.on = false; a.G.len = 1.0001; a._key = '(dropped)'; }
-  if (P.grip > 0) { P.grip = 0; a.h.setGrip(0); }
+  if (P.grip > 0 && !holds) { P.grip = 0; a.h.setGrip(0); }
   return false;
 }
 
@@ -89,7 +89,7 @@ function aim(a, P, to) {
 function begin(a, P, t, s, up, th) {
   const G = a.G, sc = a.h.root.scale.y, v = a.speed;
   P.on = true; P.planned = P.got = false; P.w = P.wa = 1e-9; P.from = 0.36; for (let n = 0; n < 2; n++) { const F = P.feet[n]; F.on = false; F.ex = F.ez = F.ew = 0; }
-  P.grip = 0; P.has = !th; P.still = true; P.turn = 0.5; P.slow = 5.5; P.tr = 1.1;
+  P.grip = 0; P.palm = !!th; P.has = !th; P.still = true; P.turn = 0.5; P.slow = 5.5; P.tr = 1.1;
   P.way = v > 0.5 ? Math.atan2(G.vx || sin(a.heading), G.vz || cos(a.heading)) : a.heading; P.to = a.heading; P.side = SIDE_ON; P.far = 20;
   if (th) { P.pick = t - 1; P.x = a.pos.x; P.y = 1; P.z = a.pos.z; return; }
   P.pick = up ? up.t0 + up.lag : t + s.meet; P.x = up ? up.at.x : s.mx; P.y = up ? up.at.y : s.my; P.z = up ? up.at.z : s.mz;
@@ -152,7 +152,7 @@ function goingIn(a, P, dt, t, u) {
       } else if (!F.on) { const k = Math.exp(-14 * dt); L.ex *= k; L.ez *= k; L.ew *= k; }
       L.on = F.on; F.px += L.ex; F.pz += L.ez; F.to += L.ew;
       // (his hips are lower: his foot comes through lower under them)
-      if (!F.on) { const y = h.worldPos(n ? 'hipR' : 'hipL', _a).y - 0.38 * sc; if (F.py > y) F.py += (y - F.py) * sstep(0, 0.12, P.w); }
+      if (!F.on) { const y = max(h.worldPos(n ? 'hipR' : 'hipL', _a).y - 0.38 * sc, sc * (under(h, F.pt) + 0.012)); if (F.py > y) F.py += (y - F.py) * sstep(0, 0.12, P.w); }
     }
     _f.set(sin(P.way), 0.1, cos(P.way));
     if (P.still) _b.set(F.qx, F.qy, F.qz); else _b.set(F.px, F.py, F.pz);
@@ -217,7 +217,7 @@ function stands(a, P, dt, t, ta) {
   throwing(a, P, ta);
   h.blendFrom(P.snap, 1 - w);
   h.update();
-  P.grip = max(0, P.grip - dt / 0.08); h.setGrip(P.grip);
+  P.grip = max(0, P.grip - dt / 0.08); if (!a.keeper) h.setGrip(P.grip);
   P.put = true;
   if (ta - LEAD < 0.2 && !G.go) { steps(a, P, t, t - P.pick, ta); return PUT; }
   if (w >= 1) P.on = false;
@@ -238,14 +238,22 @@ function trunk(h, x, z, yaw) {
   h.rot('neck', K[10], 0, 0); h.rot('head', K[11], 0, 0);
 }
 
-// The ball from his right wrist, in that hand's own frame (m of the 1.8 m figure): in an open hand, and in his fingers.
-let IN_OPEN = null, IN_GRIP = null;
-function inHand(h, g, out) {
-  if (!IN_GRIP) {
-    const sc = h.root.scale.x; _a.set(0, 0, 1); _n.set(0, 1, 0); h.handTurn('R', _a, _n, _q); _q.invert();
-    IN_GRIP = h.ballPoint(_a, _n, new THREE.Vector3()).divideScalar(sc).applyQuaternion(_q); IN_OPEN = h.handPoint(_a, _n, 0.06, 0, 0, new THREE.Vector3()).divideScalar(sc).applyQuaternion(_q);
+// The ball from his right wrist, in that hand's own frame (m of the 1.8 m figure): at the ends of his open fingers, which are on the turf then, and
+// from there into them as they close; of a keeper's glove, and into its palm. (A ball he has in his hand already, to throw it: from its palm.)
+const PLACES = [null, null];
+function inHand(a, P, out) {
+  const k = a.keeper ? 1 : 0;
+  if (!PLACES[k]) {
+    const h = a.h, x = new THREE.Vector3(0, 0, 1), n = new THREE.Vector3(0, 1, 0), q = h.handTurn('R', x, n, new THREE.Quaternion()).invert(), V = () => new THREE.Vector3(), own = (v) => v.divideScalar(h.root.scale.x).applyQuaternion(q);
+    const palm = own(h.handPoint(x, n, 0.06, 0, 0, V())); PLACES[k] = k ? [own(h.handPoint(x, n, 0.178, 0.045, 0, V())), palm, palm] : [own(h.handPoint(x, n, 0.132, 0.042, 0, V())), own(h.ballPoint(x, n, V())), palm];
   }
-  return out.copy(IN_OPEN).lerp(IN_GRIP, g);
+  return out.copy(PLACES[k][P.palm ? 2 : 0]).lerp(PLACES[k][1], P.grip);
+}
+// Where the ball in his hand is meanwhile (world). False: none of this has him.
+export function pickedBall(a, out) {
+  const P = a._pk, h = a.h; if (!P || !P.on || !P.got) return false;
+  inHand(a, P, out).multiplyScalar(h.root.scale.y).applyQuaternion(h.bones.handR.getWorldQuaternion(_q)).add(h.worldPos('handR', _k));
+  return true;
 }
 
 // His hands: the right one on the ball, fingers down, its palm to where it comes from; then with it up to his chest, the left one
@@ -253,7 +261,7 @@ function inHand(h, g, out) {
 function arms(a, P, u, dt, w, e, up) {
   if (w <= 0.001) return;
   const h = a.h, r = h.root.position, sc = h.root.scale.y, fx = sin(P.way), fz = cos(P.way);
-  P.grip = clamp(P.grip + (u > -0.03 ? dt / 0.09 : -dt / 0.09), 0, a.keeper ? 0 : 1); h.setGrip(P.grip);
+  P.grip = clamp(P.grip + (a.keeper ? (u > 0.03 ? dt / 0.16 : -dt / 0.16) : u > -0.03 ? dt / 0.09 : -dt / 0.09), 0, 1); if (!a.keeper) h.setGrip(P.grip);
   // (the way his chest faces)
   h.update();
   h.bones.chest.getWorldQuaternion(_q3); _f.set(0, 0, 1).applyQuaternion(_q3); _f.y = 0; if (_f.lengthSq() < 0.05) _f.set(fx, 0, fz); _f.normalize();
@@ -263,7 +271,7 @@ function arms(a, P, u, dt, w, e, up) {
   if (u >= 0 && !P.got) { P.got = true; P.rx = r.x - fx * a.speed * u; P.rz = r.z - fz * a.speed * u; }
   const gx = u < 0 ? fx * a.speed * u : r.x - P.rx, gz = u < 0 ? fz * a.speed * u : r.z - P.rz;
   const lift = u < 0 ? 0.1 * sstep(-0.04, -0.3, u) : up;
-  _b.set(P.x + gx, P.y + (a.keeper ? 0.02 : 0) + lift, P.z + gz);
+  _b.set(P.x + gx, P.y + lift, P.z + gz);
   _n.set(_c.x + cx * CHEST.fwd * sc - cz * CHEST.right * sc, _c.y + CHEST.up * sc, _c.z + cz * CHEST.fwd * sc + cx * CHEST.right * sc);
   const ey = e, eh = sstep(0, 1, e), out = 0.1 * sc * sin(Math.PI * e);
   _j.set(mix(_b.x, _n.x, eh) + cx * out, mix(_b.y, _n.y, ey), mix(_b.z, _n.z, eh) + cz * out);
@@ -273,7 +281,7 @@ function arms(a, P, u, dt, w, e, up) {
   h.handTurn('R', _a, _w, _q2);
   _q.slerp(_q2, e);
   h.bones.handR.getWorldQuaternion(_q2); _q2.slerp(_q, w);
-  inHand(h, P.grip, _w).multiplyScalar(sc).applyQuaternion(_q);
+  inHand(a, P, _w).multiplyScalar(sc).applyQuaternion(_q);
   _n.copy(_j).sub(_w);                                                     // (his wrist, then)
   // (further than his arm goes: his body after it)
   const need = w * (1 - e);
@@ -293,7 +301,7 @@ function arms(a, P, u, dt, w, e, up) {
   _a.set(0.62 * cx - 0.5 * cz, 0.6, 0.62 * cz + 0.5 * cx).normalize(); _w.set(-0.62 * cz - 0.45 * cx, 0.35, 0.62 * cx - 0.45 * cz); _w.addScaledVector(_a, -_w.dot(_a)).normalize();
   h.handTurn('L', _a, _w, _q);
   h.handPoint(_a, _w, 0.085, 0.052, 0, _k); _n.copy(_j).sub(_k);
-  const by = P.still ? 0.09 : 0.3, hi = P.still ? 0.1 : 0.34;
+  const by = P.still ? 0.09 : 0.3, hi = P.still ? (a.keeper ? 0.17 : 0.125) : 0.34;
   _a.set(0.3 * fx - 0.12 * fz, -0.94, 0.3 * fz + 0.12 * fx).normalize(); _w.set(0.8 * fx - 0.5 * fz, 0.3, 0.8 * fz + 0.5 * fx); _w.addScaledVector(_a, -_w.dot(_a)).normalize();
   h.handTurn('L', _a, _w, _q2);
   _k.set(_b.x + fz * by * sc, _b.y + hi * sc, _b.z - fx * by * sc).lerp(_n, el);

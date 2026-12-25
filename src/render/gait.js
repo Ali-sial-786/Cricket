@@ -71,11 +71,11 @@ export function strideDown(v) { at(RUNS, v, P); return P[I_D]; }
 // Last shown at (qx, qy, qz; qw, qp: its yaw and pitch), going at (vx ..); its place has jumped (jump; both of them: the gait's own): it goes
 // over to the new one, e of the way there, from (ex ..) off it.
 // cut: nothing to go on from (he was not seen); begin: something else had him up to now, and he goes from where that left his feet.
-const footState = () => ({ on: false, set: false, x: 0.5, z: 0.5, yaw: 0.5, c: 0.5, a: 0.5, k: 0.5, so: 0.5, inn: 0.5, turn: 0.5, px: 0.5, py: 0.5, pz: 0.5, to: 0.5, pt: 0.5,
+const footState = () => ({ on: false, set: false, x: 0.5, z: 0.5, yaw: 0.5, c: 0.5, a: 0.5, k: 0.5, so: 0.5, least: -1.5, inn: 0.5, turn: 0.5, px: 0.5, py: 0.5, pz: 0.5, to: 0.5, pt: 0.5,
   held: false, hx: 0.5, hz: 0.5, hw: 0.5, ox: 1e-9, oz: 1e-9, ow: 1e-9, st: -1.5, dur: 0.25, sx: 0.5, sy: 1e-9, sz: 0.5, sw: 0.5, sp: 1e-9, up: 0.05, tx: 0.5, ty: 0.5, tz: 0.5, tw: 0.5,
   qx: 0.5, qy: 0.5, qz: 0.5, qw: 0.5, qp: 0.5, vx: 1e-9, vy: 1e-9, vz: 1e-9, vw: 1e-9, vp: 1e-9, jump: false, e: 1.0001, ex: 0.5, ey: 0.5, ez: 0.5, ew: 0.5, ep: 0.5 });
 export const gaitState = () => ({ on: 1e-9, arms: 1e-9, run: 1e-9, lean: 1e-9, bank: 1e-9, way: 1e-9, hip: 1e-9, near: 1e-9, k: 1.0001, len: 1.0001, leans: 1.0001, d: 0.501, mid: 0.401, dir: 1, v: 0.5, head: 0.5, x: 0.5, z: 0.5, vx: 0.5, vz: 0.5, turn: 1e-9, ahead: 1e-9,
-  still: 0.5, go: false, set: false, left: false, cut: true, jump: false, begin: false, mode: 0, first: 0, feet: [footState(), footState()] });       // (first: 1 / -1: he is to set off on his left / right foot)
+  still: 0.5, go: false, set: false, left: false, cut: true, jump: false, begin: false, turns: false, mode: 0, first: 0, feet: [footState(), footState()] });       // (first: 1 / -1: he is to set off on his left / right foot; turns, said anew each frame: he is turning round as he goes, never going backwards)
 
 // dt on, at speed v (m/s of the 1.8 m figure, who is sc times that), facing head (rad), at (x, z) metres: his stride's phase, from what it was. (A
 // figure put somewhere else, or not seen for a while: from there.)
@@ -85,7 +85,7 @@ export function moveGait(g, dt, v, head, x, z, phase, sc = 1) {
   if (!(dt > 0)) return phase;
   const turn = wrap(head - g.head), dx = x - g.x, dz = z - g.z, far = sqrt(dx * dx + dz * dz), fresh = !g.set || far > 0.6 + 12 * dt;
   const acc = fresh ? 0 : max(-13, min(13, (v - g.v) / dt)), begin = g.begin && !fresh, was = begin ? min(1, v / 2.5) : g.on, go = v > GO || (v > 0.3 * GO && acc > 0.5);
-  g.begin = false;
+  const turns = g.turns; g.begin = g.turns = false;
   if (fresh) { g.lean = g.bank = g.way = g.vx = g.vz = 0; g.dir = 1; g.cut = true; for (let i = 0; i < 2; i++) { const F = g.feet[i]; F.on = F.set = F.held = false; F.st = -1; F.ox = F.oz = F.ow = 0; } }
   g.go = go;
   g.on = fresh ? (go ? 1 : 0) : toward(was, go ? 1 : 0, dt / (go ? SET_OFF : PULL_UP));
@@ -104,7 +104,7 @@ export function moveGait(g, dt, v, head, x, z, phase, sc = 1) {
     if (v > 0.08 && far > 0.2 * v * dt) {
       let w = wrap(atan2(dx, dz) - head - (g.dir < 0 ? Math.PI : 0));
       // (not if he is coming round to it, though)
-      if (abs(w) - 0.25 * max(0, w < 0 ? -turn : turn) / dt > ROUND) { w = wrap(w - Math.PI); g.dir = -g.dir; g.way = wrap(g.way - Math.PI); if (abs(g.way) > ROUND) g.way = w; flip = true; }
+      if (!turns && abs(w) - 0.25 * max(0, w < 0 ? -turn : turn) / dt > ROUND) { w = wrap(w - Math.PI); g.dir = -g.dir; g.way = wrap(g.way - Math.PI); if (abs(g.way) > ROUND) g.way = w; flip = true; }
       g.way = off || was === 0 ? w : toward(g.way, w, 9 * dt);
     }
   }
@@ -140,7 +140,7 @@ export const ahead = (g, F, sc) => { const w = g.head + g.way + (g.dir < 0 ? Mat
 // How far through its time on the ground a foot is that is a m ahead of him, his stride s m (backwards that runs the other way).
 const through = (a, s, back) => max(back ? 0.4 : 0.08, min(back ? 0.92 : 0.6, (P[I_OUT] + (back ? a : -a)) / (s * P[I_D])));
 function fromHeld(F, down, sc) {
-  F.on = F.set = down && F.held;
+  F.on = F.set = down && F.held; F.least = -1.5;
   if (F.on) { F.yaw = F.hw; F.x = F.hx - sin(F.hw) * HEEL * sc; F.z = F.hz - cos(F.hw) * HEEL * sc; }
 }
 
@@ -181,10 +181,11 @@ function steady(T, i, run) {
 // A leg: the thigh's angle forward, the knee's bend, the sole's pitch, how far the leg is in or out, how far it is turned (rad) -> _s.
 const NS = 5, _s = new Float64Array(NS), _t0 = new Float64Array(NS), _t1 = new Float64Array(NS), _d0 = new Float64Array(3), _d1 = new Float64Array(3);
 // ... with its foot down, u of the way through (0: it comes down, 1: it leaves), the end of the heel at (hx, hz) from the hip joint, which
-// is hy over the turf, the foot turned by yaw. -> m he is short of reaching it.
-function standing(u, hy, hx, hz, yaw) {
+// is hy over the turf, the foot turned by yaw. up: how far (rad) that heel is up already: it does not go down again. -> m he is short of reaching it.
+function standing(u, hy, hx, hz, yaw, up = -1.5) {
   const w = 1 - _run, f0 = 0.1 + 0.05 * w, f1 = 0.3 + 0.22 * w, fx = sin(yaw), fz = cos(yaw);
   let pitch = u < f0 ? P[I_DOWN] * (1 - u / f0) * (1 - u / f0) : u > f1 ? P[I_OFF] * ((min(1, u) - f1) / (1 - f1)) ** (1.6 + 0.4 * w) : 0;
+  if (pitch < up) pitch = up;
   const L = (0.99 - 0.008 * _run) * (B.l1 + B.l2), most = 1.1 + (min(1.1, P[I_OFF] + 0.3) - 1.1) * _run;
   let x = 0, y = 0, z = 0, over = 0;
   // (over the heel, or over the toe: whichever stays put; further up on the toe, as far as he needs to reach it and no more)
@@ -198,10 +199,24 @@ function standing(u, hy, hx, hz, yaw) {
     if (per > -0.06) break;
     pitch = max(least, min(most, pitch + over / max(0.12, -per)));
   }
-  const t = _ht + 0.45 * yaw, ct = cos(t), st = sin(t), x1 = x * ct - z * st, z1 = x * st + z * ct;      // (the leg turned part of the way with its foot)
-  solve(z1, sqrt(x1 * x1 + y * y)); _s[2] = pitch; _s[3] = atan2(x1, y); _s[4] = yaw;
+  // (the leg turned part of the way with its foot; its heel comes up as his shin leans over it further than an ankle bends: setting off he drives off his toes)
+  const t = _ht + 0.45 * yaw, ct = cos(t), st = sin(t), flat = pitch; let x1 = x * ct - z * st, want = 0, p0 = 0, g0 = 0;
+  solve(x * st + z * ct, sqrt(x1 * x1 + y * y));
+  for (let i = 0; i < 4 && pitch < most; i++) {
+    const has = _s[1] - _s[0] - pitch;
+    if (i === 0) { if (has <= BENDS) break; want = leansOver(has); }
+    const g = has - want, sl = i === 0 ? 2 : (pitch - p0) / (g0 - g); if (abs(g) < 2e-3) break;
+    p0 = pitch; g0 = g; pitch = max(flat, min(most, pitch + g * (sl > 0.5 && sl < 6 ? sl : 2))); if (pitch === p0) break;
+    const c = cos(pitch), s = sin(pitch), f = pitch >= 0 ? HEEL + B.toe - c * B.toe + s * B.ankle : c * HEEL + s * B.ankle;
+    x = hx + fx * f; z = hz + fz * f; y = hy - (c * B.ankle + (pitch >= 0 ? s * B.toe : -s * HEEL)); x1 = x * ct - z * st; over = -1;
+    solve(x * st + z * ct, sqrt(x1 * x1 + y * y));
+  }
+  _s[2] = pitch; _s[3] = atan2(x1, y); _s[4] = yaw;
   return over;
 }
+const BENDS = 29 * D, GIVES = 3.5 * D;        // rad a shin leans over its foot before the heel starts to come up; half of what it gives from there on
+// How far (rad) a shin leans over its foot that would lean over it a: no further than an ankle bends (the heel comes up instead).
+export function leansOver(a) { const e = a - BENDS; return e <= 0 ? a : e < 4 * GIVES ? a - e * e / (8 * GIVES) : BENDS + 2 * GIVES; }
 // The thigh and knee that put the ankle z ahead of and y below the hip joint.
 function solve(z, y) {
   const l1 = B.l1, l2 = B.l2, r = min(sqrt(z * z + y * y), (l1 + l2) * 0.9995), at = atan2(z, y);
@@ -288,7 +303,7 @@ export function poseGait(h, g, phase, x, z, head, sc) {
       const u = c / d, al = reach - P[I_S] * d * u, nx = side + sw * al, nz = cw * al - back;
       if (!F.on || !F.set) {
         if (F.set && (F.e < 1 || (g.dir > 0 ? c > 0.2 * d : c < 0.8 * d))) F.jump = true;             // (down before its time)
-        F.on = F.set = true; F.x = x + sc * (nx * ch + nz * sh); F.z = z + sc * (nz * ch - nx * sh); F.yaw = head + fy;
+        F.on = F.set = true; F.x = x + sc * (nx * ch + nz * sh); F.z = z + sc * (nz * ch - nx * sh); F.yaw = head + fy; F.least = -1.5;
       }
       let ex = (F.x - x) / sc, ez = (F.z - z) / sc; const lx = ex * ch - ez * sh, lz = ex * sh + ez * ch;
       ex = lx - nx; ez = lz - nz;
@@ -297,9 +312,9 @@ export function poseGait(h, g, phase, x, z, head, sc) {
         let yr = F.yaw - head; yr -= TAU * Math.round(yr / TAU);
         // (he turns, or goes another way, over it: past what his hip gives, or his leg reaches, he picks it up there and then)
         // (running straight on that is only his toe leaving a moment early, the leg behind him: it swings on from there)
-        if (standing(u, hy + up, lx - jx, lz - jz, yr) > SHORT || abs(yr - g.hip) > TWIST) { on = false; F.jump = g.dir < 0 || under > 0.1 || u < 0.6 || abs(yr - g.hip) > TWIST; }
+        if (standing(u, hy + up, lx - jx, lz - jz, yr, g.dir > 0 ? F.least : -1.5) > SHORT || abs(yr - g.hip) > TWIST) { on = false; F.jump = g.dir < 0 || under > 0.1 || u < 0.6 || abs(yr - g.hip) > TWIST; }
       }
-      if (on) { F.c = c; F.a = _s[0]; F.k = _s[1]; F.so = _s[2]; F.inn = _s[3]; F.turn = _s[4]; }
+      if (on) { F.c = c; F.a = _s[0]; F.k = _s[1]; F.so = F.least = _s[2]; F.inn = _s[3]; F.turn = _s[4]; }
     }
     if (!on) {
       if (F.on && F.e < 1) F.jump = true;

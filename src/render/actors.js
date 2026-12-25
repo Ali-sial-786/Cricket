@@ -24,6 +24,7 @@ import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
 import { posePick } from './pickPose.js';
+import { heelUp, under as underAnkle } from './footfall.js';
 import { HEEL, poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
 import { poseRun } from './runPose.js';
 import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT, SORE } from './gestures.js';
@@ -37,8 +38,6 @@ const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.V
 // Standing (Actor.feet): m, rad a foot is out before he steps with it; no further out than this.
 // The way a foot points and its sole's pitch (toe down +), off its matrix; good past pointing straight down, too.
 const solePoints = (e) => Math.atan2(-e[2], e[0]), solePitch = (e, yaw) => Math.atan2(-e[9], e[8] * Math.sin(yaw) + e[10] * Math.cos(yaw));
-// How far (m of the 1.8 m figure) a sole pitched p (toe down +) reaches down from its ankle.
-const underAnkle = (h, p) => { const s = Math.sin(p); return Math.cos(p) * h.ankleHeight + (s > 0 ? s * h.toeLength : -s * HEEL); };
 const STEP_AT = 0.09, TURN_AT = 0.5, FEET_MOST = 0.35, FEET_TURN = 1.15, BALL = 0.15;
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
@@ -278,7 +277,7 @@ export class Actor {
         const d = hyp(F.ox, F.oz), rest = G.still > 0.5 && (d > 0.004 || Math.abs(F.ow) > 0.02);
         if (mode === STAND && (pull ? o.held : o.st < 0) && (d > STEP_AT * sc || Math.abs(F.ow) > TURN_AT || rest) && !(o.held && hyp(o.ox, o.oz) + 0.17 * Math.abs(o.ow) > d + 0.17 * Math.abs(F.ow) + 0.01)) {      // (the one further out first)
           const far = Math.min(1, Math.max(d / 0.16, Math.abs(F.ow) / 0.6));
-          F.held = false; F.st = 0; F.sx = F.ox; F.sz = F.oz; F.sw = F.ow; F.sy = 0; F.sp = pull ? F.qp : 0; F.dur = (0.2 + 0.08 * far) * (1 - 0.4 * sstep(1.5, 5, Math.abs(G.turn))); F.up = 0.014 + 0.045 * far;
+          F.held = false; F.st = 0; F.sx = F.ox; F.sz = F.oz; F.sw = F.ow; F.sy = 0; F.sp = pull ? F.qp : F.qp - pitch; F.dur = (0.2 + 0.08 * far) * (1 - 0.4 * sstep(1.5, 5, Math.abs(G.turn))); F.up = 0.014 + 0.045 * far;
         } else {
           if (d > FEET_MOST) { const k = FEET_MOST / d; F.ox *= k; F.oz *= k; F.hx = X + F.ox; F.hz = Z + F.oz; }     // (no further than a leg will go: beyond that it drags)
           if (Math.abs(F.ow) > FEET_TURN) {                                                  // (nor further round: then he pivots on the ball of it)
@@ -294,13 +293,14 @@ export class Actor {
       if (F.st >= 0) {
         F.st += dt;
         const q = Math.min(1, F.st / F.dur), k = 1 - q * q * (3 - 2 * q);
-        F.ox = F.sx * k; F.oz = F.sz * k; F.ow = F.sw * k; lift = F.up * sc * Math.sin(Math.PI * q) + F.sy * k; if (pull) sole = F.sp * k;
+        F.ox = F.sx * k; F.oz = F.sz * k; F.ow = F.sw * k; lift = F.up * sc * Math.sin(Math.PI * q) + F.sy * k; sole = F.sp * k + (pull ? 0 : pitch);
         if (q >= 1) { F.st = -1; F.held = true; F.hx = X; F.hz = Z; F.hw = Y; F.ox = F.oz = F.ow = 0; }
       }
       // (the pose may have it in the turf or a little over it, or pulling up toes up: the one he stands on is down, and flat)
       if (mode !== STAND) y += lift;
       else {
-        if (pull && F.held) sole = F.qp * Math.max(0, 1 - 11 * dt);
+        // (down flat, as far as his ankle lets it: behind him, he may be low over it already)
+        if (F.held) { const d = pull ? 1 : hyp(F.ox, F.oz); if (pull) sole = F.qp * Math.max(0, 1 - 11 * dt); if (d > 0.04) sole = mix(sole, heelUp(h, n, X + F.ox, Z + F.oz, Y + F.ow, sole), sstep(0.04, 0.12, d)); }
         const on = sc * underAnkle(h, sole);
         y = pull ? on + lift : F.held ? Math.max(on, G.cut ? on : Math.min(y, F.qy - 0.35 * dt)) : Math.max(y + lift, on);
       }
@@ -325,9 +325,9 @@ export class Actor {
     if (over) {
       const far = hyp(F.ex, F.ez), low = Math.min(y, y + F.ey);
       F.e = Math.min(1, F.e + dt / (0.13 + 0.09 * Math.min(1, Math.max(far / 0.4, Math.abs(F.ew) / 1.2))));
-      const k = 1 - sstep(0, 1, F.e);
+      const k = 1 - sstep(0, 1, F.e), clear = y - sc * underAnkle(h, p);
       x += F.ex * k; z += F.ez * k; q += F.ew * k; p += F.ep * k;
-      const need = Math.min(y, sc * underAnkle(h, p));
+      const need = sc * underAnkle(h, p) + Math.min(0, clear);          // (its toe no lower than where he is going has it)
       y = Math.max(y + F.ey * k, need) + Math.min(0.07 * sc, 0.4 * far) * (1 - sstep(0.12, 0.25, low)) * Math.sin(Math.PI * F.e);
     }
     if (dt > 0) { const r = 1 / dt; F.vx = (x - F.qx) * r; F.vy = (y - F.qy) * r; F.vz = (z - F.qz) * r; F.vw = angDiff(F.qw, q) * r; F.vp = (p - F.qp) * r; }
@@ -2469,8 +2469,10 @@ export class BatterActor extends Actor {
     this.carryOn(dt);
     this.noteArm();
     this._shown = h.snapshot(this._shown || undefined); this._sameShown = false;     // (what is shown: the hand round the handle)
-    h.syncShadow();
+    this.settle();
   }
+  // On the turf, and lifted out of it if any of him is in it: the bat with him.
+  settle() { const h = this.h; h.syncShadow(); if (h.guardLift > 0) this.bat.position.y += h.guardLift; }
   // His right hand, the handle in it, kept off his thigh as that comes through there.
   handOut() {
     const h = this.h, most = (THIGH_R + 0.035) * h.root.scale.y;
@@ -2496,7 +2498,7 @@ export class BatterActor extends Actor {
     poseRun(this, dt, t, M, look, joy);
     this.noteArm();
     this._shown = this.h.snapshot(this._shown || undefined); this._sameShown = false;
-    this.h.syncShadow();
+    this.settle();
   }
 
   // Full-length dive for the crease. dv = { t: s since the launch, down: s
