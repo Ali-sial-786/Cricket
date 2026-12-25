@@ -33,7 +33,7 @@ test('between balls nobody is put anywhere: fielders walk back at a body\'s pace
   });
   f.ballDead();
   f.newBall();
-  const dt = 1 / 60, vmax = CONFIG.field.fielderSpeed;
+  const dt = 1 / 60, vmax = CONFIG.field.sprintSpeed;
   const prev = F.map((p) => ({ x: p.pos.x, z: p.pos.z, yaw: p.yaw }));
   let k = 0;
   for (; k < 60 * 40 && !f.settled(); k++) {

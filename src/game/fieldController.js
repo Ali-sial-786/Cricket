@@ -770,8 +770,8 @@ export class FieldController {
     if (hp) others.push(hp);                             // (nor into you)
     // (ready and crouched while the ball is on its way: not once the keeper has taken it or it has beaten him)
     const ready = this.delivering && !L.keeperHold && !L.keeperMissed;
-    const vc = this._viewCtx || (this._viewCtx = { t: 0, ball: null, delivering: false, cam: null, others: null });
-    vc.t = t; vc.ball = ballPos; vc.delivering = ready; vc.cam = g.input.headPose.p; vc.others = others;
+    const vc = this._viewCtx || (this._viewCtx = { t: 0, ball: null, live: false, delivering: false, cam: null, others: null });
+    vc.t = t; vc.ball = ballPos; vc.live = !L.dead && L.hitT != null; vc.delivering = ready; vc.cam = g.input.headPose.p; vc.others = others;
     g.fieldView.update(dt, states, vc);
     g.particles.pollDives(states, t);                    // (grass flecks where a fielder dives)
 
@@ -791,7 +791,7 @@ export class FieldController {
         const a = L.fielders[o.holder].action;
         // (between both hands only while they are together round it: half-way between two
         // hands still on their way in would be in the chest)
-        const both = a && (a.type === 'keep' || a.type === 'take' || a.type === 'catch') && t - a.t0 < 0.3 && g.fieldView.handsApart(o.holder) < 0.22;
+        const both = a && (a.type === 'keep' || a.type === 'take' || (a.type === 'catch' && !(a.lead > 0))) && t - a.t0 < 0.3 && g.fieldView.handsApart(o.holder) < 0.22;
         if (both) g.fieldView.glovesPos(o.holder, _w); else g.fieldView.ballHandPos(o.holder, _w);
       } else if (L.throw && t < L.throw.tStart) {
         const i = L.fielders.indexOf(L.throw.f);

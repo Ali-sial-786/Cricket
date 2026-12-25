@@ -160,7 +160,7 @@ function closeCatch(samples, land, planT, bat, chest, R, C, ok, up) {
     const hv = hypot2(s.vx, s.vz) || 1, dx = s.vx / hv, dz = s.vz / hv, sx = s.x + dx * C.standOff, sz = s.z + dz * C.standOff;
     if (groundDistance(sx, sz) > R - C.ropeIn) continue;
     if (bat && hypot2(sx - bat.x, sz - bat.z) < gap) continue;
-    if (!canReach(ok, s.x, s.z, s.t, CONFIG.field.diveReach)) continue;     // (his hands at it: at full stretch, as his own catch would be)
+    if (!canReach(ok, s.x, s.z, s.t, C.stretch)) continue;     // (his hands at it: at full stretch, as his own catch would be)
     const score = Math.abs(s.y - chest) + Math.max(0, s.t - pt - 0.5);
     if (!best || score < best.score) best = { s, score, scale, dir: { x: dx, z: dz }, stand: { x: sx, z: sz } };
   }

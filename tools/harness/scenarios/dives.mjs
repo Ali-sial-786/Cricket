@@ -4,13 +4,14 @@
 //
 // KINDS: who, how wide of him it goes (m, + to the batter's right), how fast (m/s off the bat), what comes of it (stop, hand, beaten; catch, drop; left out:
 // as it falls), and for one in the air how high it is as it gets that far (m). AT: s from the moment he goes. VIEWS: side (across the ball's line), front (up the line, from the bat), back, eye (from the batter's eyes, zoomed).
-// One file a kind; a line a kind: how far he stretched, how fast the ball was, when he threw. env: SEED (1), HAND=left, CLOSE=1.
+// One file a kind; a line a kind: how far he stretched, how fast the ball was, when he threw. env: SEED (1), HAND=left, CLOSE=1, PACE=1 (a fast bowler: the keeper and his slip stand back).
 import fs from 'node:fs';
 import path from 'node:path';
 export const [width, height] = (process.env.SIZE || '300x260').split('x').map(Number);
 
 export default async function ({ page, log, outDir, errors }) {
   const E = process.env, kinds = (E.KINDS || 'mid-off:2.2:20,mid-on:-2.4:18:hand').split(','), at = (E.AT || '-0.15,0,0.1,0.2,0.3,0.45,0.7,1.0,1.3,1.6').split(',').map(Number), views = (E.VIEWS || 'side,front').split(',');
+  if (E.PACE) await page.evaluate(async () => { const { AIBowler } = await import('/src/game/aiBowler.js'); AIBowler.prototype.bowlerForOver = function () { return this.attack.find((a) => !a.spinner); }; });
   await page.evaluate(() => {
     const g = window.__game, R = g.renderer, render = R.render;
     g.perf.force('high'); window.__draw = (on) => { R.render = on ? render : () => {}; };
@@ -25,6 +26,7 @@ export default async function ({ page, log, outDir, errors }) {
     W.substep = (t0, t1) => {
       const b = W.ball, F = window.__force;
       if (F && b.active && !b.batted && !b.thrown && b.pos.z > -1.5 && b.vel.z > 0) {
+        if (/keeper|slip|gully/.test(F.who)) b.pos.x = 0.5;       // (past the stumps, not onto them)
         const f = g.session.field.logic.fielders.find((x) => x.name === F.who), dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, -dz) + F.wide / d;
         let up = -0.6;
         if (F.high != null) for (up = 0; up < 20; up += 0.1) {             // (how steeply up, for it to be that high there: with the air's drag)
@@ -51,8 +53,8 @@ export default async function ({ page, log, outDir, errors }) {
       const L = s.field.logic, shots = [], W = innerWidth, H = innerHeight; let near = 99, nearAt = 0, t0 = null, fi = L.fielders.findIndex((f) => f.name === F.who), info = null, cams = null;
       for (let k = 0; k < 700; k++) {
         window.__step(1, 72); const t = g.simTime, S = L.stop, b = g.world.ball, C = t0 == null && L.fielders.find((x) => x.action && x.action.type === 'catch' && x.action.dive && !x.action.stop && x.action.t0 > t - 0.1);
-        if (C) { t0 = C.action.t0; fi = L.fielders.indexOf(C); info = { who: C.name, stretch: +C.action.lunge.toFixed(2), y: +C.action.target.y.toFixed(2), run: +C.speed.toFixed(1), success: C.action.success }; }
-        if (S && t0 == null) { t0 = S.act.t0; fi = L.fielders.indexOf(S.f); if (F.got != null) S.got = F.got; info = { who: S.f.name, stretch: +(S.act.lunge + 1).toFixed(2), ball: +Math.hypot(b.vel.x, b.vel.z).toFixed(1), y: +S.act.target.y.toFixed(2), run: +S.f.speed.toFixed(1), got: S.got }; }
+        if (C) { t0 = C.action.t0; fi = L.fielders.indexOf(C); info = { who: C.name, stretch: +C.action.stretch.toFixed(2), y: +C.action.target.y.toFixed(2), run: +C.speed.toFixed(1), success: C.action.success }; }
+        if (S && t0 == null) { t0 = S.act.t0; fi = L.fielders.indexOf(S.f); if (F.got != null) S.got = F.got; info = { who: S.f.name, stretch: +S.act.stretch.toFixed(2), lead: +S.act.lead.toFixed(2), ball: +Math.hypot(b.vel.x, b.vel.z).toFixed(1), y: +S.act.target.y.toFixed(2), run: +S.f.speed.toFixed(1), got: S.got }; }
         if (t0 != null && t > t0 + at[at.length - 1] + 0.03) break;
         const f = L.fielders[fi], dn = b.active ? Math.hypot(b.pos.x - f.pos.x, b.pos.z - f.pos.z) : 99; if (dn < near) { near = dn; nearAt = b.pos.y; } if (t0 == null && !(b.active && Math.hypot(b.pos.x - f.pos.x, b.pos.z - f.pos.z) < 22)) continue;
         if (k % 2 && t0 == null) continue;

@@ -11,7 +11,7 @@ import { sstep, clamp, mix, nm, angDiff } from './anim.js';
 import { applyClip, clipInfo, clipsReady } from './clips.js';
 import { strideOf, RUN_FROM, GOING, STAND, PUT } from './gait.js';
 import { THROW } from '../game/throwing.js';
-import { PICK } from '../game/pickup.js';
+import { PICK, FUMBLE } from '../game/pickup.js';
 import { foot, print, leave, past, far, stood, air, under, heelUp, spot as _p, HEEL } from './footfall.js';
 
 const TAU = Math.PI * 2, LEAD = THROW.windup, NEAR = PICK.near;
@@ -45,12 +45,13 @@ export const pickState = () => ({ on: false, t: 0.5, pick: 0.5, lead: 1, lr: 0.5
 export function posePick(a, dt, t, s, fdt) {
   const act = s.action, P = a._pk || (a._pk = pickState());
   const up = act && act.type === 'pickup' ? act : null, th = act && act.type === 'throw' ? act : null, ta = th ? t - th.t0 : -1;
-  const coming = !act && s.meet >= 0 && s.meet < BEFORE;
-  if (!clipsReady() || !(up || coming || (th && ta < LEAD + OUT[1]))) return drop(a, P);
+  const coming = !act && s.meet >= 0 && s.meet < BEFORE, lost = P.on && !P.got && act && act.type === 'misfield' ? t - act.t0 : -1;
+  if (!clipsReady() || !(up || coming || (lost >= 0 && lost < FUMBLE) || (th && ta < LEAD + OUT[1]))) return drop(a, P);
   if (P.on && (t < P.t - 1e-4 || t > P.t + 0.3)) P.on = false;
   a.offNow(fdt, false, 0, 0);
   if (!P.on) begin(a, P, t, s, up, th);
   P.t = t;
+  if (lost >= 0) return fumbled(a, P, dt, t, lost);
   // where and when his hand is on it (a little nearer to what is known now, each frame), and which way he goes
   if (up || coming) {
     const pick = up ? up.t0 + up.lag : t + s.meet, x = up ? up.at.x : s.mx, y = up ? up.at.y : s.my, z = up ? up.at.z : s.mz, m = 5 * dt;
@@ -115,18 +116,27 @@ function needs(a, to, go) {
   return n;
 }
 
-// ---- the way in: his own strides, timed, a foot down beside the ball at the end of them; and down to it
-function goingIn(a, P, dt, t, u) {
+// It was at his hand and is gone again, `lost` s ago: he is down over the place still, going on his way, and up out of it after the ball.
+function fumbled(a, P, dt, t, lost) {
+  const v = a.speed;
+  P.x += sin(P.way) * v * dt; P.z += cos(P.way) * v * dt; if (v > 0.7) P.way += clamp(angDiff(P.way, a.heading), -4 * dt, 4 * dt);
+  P.pick = t; P.eyes = false; P.has = true; a.G.len = 1.0001;
+  a.poseKey = 'feet';
+  return goingIn(a, P, dt, t, ON - 0.01, 1 - sstep(0.1, FUMBLE, lost));
+}
+
+// ---- the way in: his own strides, timed, a foot down beside the ball at the end of them; and down to it (much: 1; less, up out of it again: fumbled)
+function goingIn(a, P, dt, t, u, much = 1) {
   const h = a.h, G = a.G, sc = h.root.scale.y, r = h.root.position, left = ON - u, W = P.still ? AT_2 : P.lead ? AT_R : AT_L, fx = sin(P.way), fz = cos(P.way);
   a.onFeet(t);
-  if (!P.still) {
+  if (!P.still && much === 1) {
     const go = toGo(a, P, left);
     // (that one comes down too soon, or not in time, as he is still getting up speed: the other one)
     if (left > 0.1 && off(a, P.lead ? 0 : Math.PI, go) < off(a, P.lead ? Math.PI : 0, go) - 0.3) { P.lead ^= 1; P.from = min(0.36, left); }
     const n = needs(a, P.lead ? Math.PI : 0, go);
     G.len = clamp((go + 0.02) / (n + 0.02), 0.55, 1.3);
   }
-  P.w += clamp(sstep(DOWN, ON, u) - P.w, -4 * dt, 6 * dt); P.wa += clamp(sstep(-0.34, ON, u) - P.wa, -6 * dt, 8 * dt);
+  P.w += clamp(sstep(DOWN, ON, u) * much - P.w, -4 * dt, 6 * dt); P.wa += clamp(sstep(-0.34, ON, u) * much - P.wa, -6 * dt, 8 * dt);
   // (his hips are to be here from where he is, as his hand is on it)
   const vx = fx * a.speed, vz = fz * a.speed, m = 3 * dt, first = P.w <= 1e-6;
   let ox = P.x - fx * W.fwd * sc + fz * W.right * sc - (r.x - vx * u), oz = P.z - fz * W.fwd * sc - fx * W.right * sc - (r.z - vz * u);
@@ -144,7 +154,7 @@ function goingIn(a, P, dt, t, u) {
     const F = G.feet[n], L = P.feet[n]; if (!P.still) {
       const keep = F.on && L.on;
       // (one that is down stays where it came down, and goes to its place by the ball from when it leaves the turf)
-      if (n === P.lead) {
+      if (n === P.lead && much === 1) {
         if (keep) P.from = min(P.from, max(0.05, left));
         const A = n ? AT_R : AT_L, w = sstep(P.from, 0.02, left), x = P.x - fx * A.foot[0] * sc + fz * A.foot[1] * sc, z = P.z - fz * A.foot[0] * sc - fx * A.foot[1] * sc, yaw = P.way + (n ? -0.22 : 0.22);
         if (!keep) { L.ex = (x - F.px) * w; L.ez = (z - F.pz) * w; L.ew = angDiff(F.to, yaw) * w; F.py += (h.ankleHeight * sc - F.py) * w * w; }

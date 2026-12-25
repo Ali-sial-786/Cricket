@@ -27,6 +27,7 @@ export const PICK = {
   late: 0.3,           // s: the longest between having it in reach and his hand on it
   watch: 1.2,          // s before he has it that the figure hears of it (meeting)
 };
+export const FUMBLE = 0.55;   // s he is down over a ball that has just gone through his hands, or out of them (fielding.js fumbles)
 const hyp = (x, y) => Math.sqrt(x * x + y * y), clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // The quickest (m/s) a fielder after a ball on the ground should be going: he could run at `want`. (dir: the way he goes, unit.)

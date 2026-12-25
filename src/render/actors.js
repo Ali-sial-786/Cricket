@@ -24,6 +24,7 @@ import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
 import { posePick } from './pickPose.js';
+import { poseDiving } from './divePose.js';
 import { heelUp, under as underAnkle } from './footfall.js';
 import { HEEL, poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
 import { poseRun } from './runPose.js';
@@ -64,6 +65,7 @@ export class Actor {
     this._n = 0; this._fn = 0;                 // (poses shown, and the last of them that had his feet: gait)
     this.idleOff = Math.random() * 40;         // each figure's idle runs on its own clock
     this.foldArms = 0;                         // chance of standing with the arms folded (idle clip variant)
+    this._live = 0;                            // 0..1: the ball is in play (FielderActor.move): nobody stands with his arms folded
     this.poseKey = '';                         // which kind of pose: a change cross-fades (see smooth())
     this.seed = (opts && opts.seed) || Math.floor(this.idleOff * 1000);
     this._gs = gestureStore();                 // (gestures.js: arms under a gesture, the head's last turn)
@@ -138,10 +140,10 @@ export class Actor {
     if (!clipsReady()) { poseIdle(h, t + this.idleOff, 1); return; }
     const T = t + this.idleOff, slot = Math.floor(T / 9), u = T / 9 - slot;
     const fold = (n) => this.foldArms > 0 && ((Math.sin(n * 91.7 + this.idleOff * 13.1) * 43758.5) % 1 + 1) % 1 < this.foldArms;
-    const a = fold(slot), b = fold(slot + 1);
-    applyClip(h, a ? 'idle_fold_arms' : 'idle', T);
-    if (a !== b && u > 0.88) applyClip(h, b ? 'idle_fold_arms' : 'idle', T, sstep(0.88, 1, u));
-    this.folded = a ? (b ? 1 : 1 - sstep(0.88, 1, u)) : b ? sstep(0.88, 1, u) : 0;     // (no other gesture over folded arms)
+    const a = fold(slot), b = fold(slot + 1), w = (a ? (b ? 1 : 1 - sstep(0.88, 1, u)) : b ? sstep(0.88, 1, u) : 0) * (1 - sstep(0, 1, this._live));     // (... but never with the ball in play)
+    applyClip(h, w > 0.999 ? 'idle_fold_arms' : 'idle', T);
+    if (w > 0.001 && w <= 0.999) applyClip(h, 'idle_fold_arms', T, w);
+    this.folded = w;                                                                    // (no other gesture over folded arms)
   }
   // Body language over the pose (gestures.js): how he reacts to what has just
   // happened (a wicket, a boundary, a play-and-miss, an appeal), or, standing
@@ -560,7 +562,7 @@ export class FielderActor extends Actor {
     this._cam = ctx.cam || null;
     // A dive carries the body off its spot (offX / offZ). When the dive is over
     // the body is not put back: what is left of the offset is walked off.
-    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, feet = STAND, up = 0, pk = false;
+    let offX = 0, offZ = 0, lunging = false, gest = false, idleOK = false, feet = STAND, up = 0, pk = false, dove = false;
     this._s = s; this._ctx = ctx;
     h.reset();
     const act = s.action;
@@ -602,21 +604,8 @@ export class FielderActor extends Actor {
       this.lieDown(k);
       if (k < 0.5) this.reachBoth(_e.set(lp.x, Math.max(0.12, lp.y), this.pos.z - 0.1), 0.6);
       else if (!lp.missed) this.handsToChest();
-    } else if (act && act.type === 'catch' && act.dive && ta < 1.1) {
-      const k = ta / 0.95;
-      poseDive(h, k, act.side);
-      // Slide a little on landing, then brake with the forearm.
-      const lunge = act.lunge * (0.88 * sstep(0, 0.32, k) + 0.12 * sstep(0.19, 0.52, k));
-      offX = act.dir.x * lunge; offZ = act.dir.z * lunge; lunging = true; feet = FREE;
-      this.apply(offX, offZ);
-      h.update(); settle(h);
-      this.lieDown(k);
-      if (act.target && k < 0.65) {
-        h.update();
-        h.worldPos('chest', _e).addScaledVector(this.forward(_fwd), 0.24);
-        const tuck = act.success ? sstep(0.18, 0.52, k) : 0;
-        this.reachBoth(_e.lerpVectors(act.target, _e, tuck), 0.8 * (1 - sstep(0.48, 0.65, k)));
-      }
+    } else if (act && act.lead > 0 && (pk = poseDiving(this, dt, t, s, fdt)) !== false) {
+      feet = pk; pk = false; dove = true;            // (full length for a ball: divePose.js)
     } else if ((!act || act.type === 'pickup' || act.type === 'throw') && (pk = posePick(this, dt, t, s, fdt)) !== false) {
       feet = pk;            // (down to a ball on the ground, up with it and the throw, on the run: pickPose.js)
     } else if (act && act.type === 'pickup' && ta < act.dur + 0.05) {
@@ -782,7 +771,7 @@ export class FielderActor extends Actor {
     // gets there at a lunge's pace, never in one frame (the keeper's read of
     // the ball can change from a take to a dive, or its reach when the ball
     // arrives), and once the lunge is over what is left is walked off.
-    if (feet !== GOING && pk === false) this.walkOff(fdt, lunging, offX, offZ);
+    if (feet !== GOING && pk === false && !dove) this.walkOff(fdt, lunging, offX, offZ);
     // Reacting to what has happened, or idling between balls; eyes on the ball while it is live.
     const mood = gest ? this.bodyLanguage(t, dt, idleOK && !s.huddle, this.speed > 0.25) : null;
     // The wicket huddle (Fielding.celebrateWicket): high fives in the ring, arms up in the middle, a clap from the deep.
@@ -835,6 +824,7 @@ export class FielderActor extends Actor {
     // (set as the ball is bowled; over the stumps waiting for a throw, part way: gloves up, knees a little bent)
     // (each man gets down in his own time, a little before or after the next: the field never drops as one)
     this._dlv = ctx.delivering ? (this._dlv || 0) + dt : 0;
+    this._live = clamp(this._live + (ctx.ball && ctx.live ? dt / 0.3 : -dt / 1.2), 0, 1);
     const lag = this.keeper ? 0 : 0.35 * hash01(this.seed, 3.3);
     const wantReady = (s.state === 'set' || s.state === 'walkin' || s.state === 'ready') && ctx.delivering && this._dlv >= lag ? 1 : s.await && this.speed < 1.2 ? (this.keeper ? 0.32 : 0.45) : 0;
     const r0 = this.ready;

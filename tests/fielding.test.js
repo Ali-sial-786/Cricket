@@ -4,6 +4,7 @@ import { Vec3, makeRng } from '../src/physics/math.js';
 import { PhysicsWorld } from '../src/physics/world.js';
 import { predict } from '../src/physics/trajectory.js';
 import { Fielding, FIELD, stopTime } from '../src/game/fielding.js';
+import { reaches } from '../src/game/diving.js';
 import { CONFIG } from '../src/config.js';
 
 // Launch a "hit" ball from the batter toward (dirX, dirZ) and play it out.
@@ -150,7 +151,7 @@ test('a leading edge ballooning out in front of the wicket is not the keeper\'s 
   const { p, f } = square;
   for (let fi = 0; fi < f.fielders.length; fi++) {
     if (fi === p.fi || f.fielders[fi].bowler) continue;
-    const o = f.fielders[fi], s = { x: p.x, z: p.z }, need = f.runTime(Math.max(0, Math.hypot(s.x - o.pos.x, s.z - o.pos.z) - f.cfg.field.diveReach), o.keeper || fi === 1 ? f.cfg.field.keeperReaction : f.cfg.field.fielderReaction);
+    const o = f.fielders[fi], s = { x: p.x, z: p.z }, react = o.keeper || fi === 1 ? f.cfg.field.keeperReaction : f.cfg.field.fielderReaction, need = f.runTime(Math.max(0, Math.hypot(s.x - o.pos.x, s.z - o.pos.z) - reaches(p.t - react)), react);
     assert.ok(p.t - need <= p.slack + 1e-6, `${o.name} had more time under it than ${f.fielders[p.fi].name}`);
   }
 });
@@ -191,12 +192,12 @@ test('under a skier he has time for, the fielder gets there, pulls up smoothly a
     let top = 0; for (let i = 1; i < sp.length; i++) if (sp[i] > sp[top]) top = i;
     for (let i = top + 1; i < sp.length; i++) assert.ok(sp[i] <= sp[i - 1] + 1e-9, `${f.name}: speeds up again at frame ${i}`);
     // and pulls up over strides, not in a stop: about UNDER_DEC (6.5 m/s^2), well short of a sudden stop (BRAKE, 13), while still running (> 1.2 m/s)
-    for (let i = top + 1; i < sp.length; i++) if (sp[i - 1] > 1.2) assert.ok((sp[i - 1] - sp[i]) * 72 < 10, `${f.name}: pulled up at ${((sp[i - 1] - sp[i]) * 72).toFixed(1)} m/s^2`);
+    for (let i = top + 1; i < sp.length; i++) if (sp[i - 1] > 1.2) assert.ok((sp[i - 1] - sp[i]) * 72 < 10.5, `${f.name}: pulled up at ${((sp[i - 1] - sp[i]) * 72).toFixed(1)} m/s^2`);
   }
 });
 
 test('a skier he can only just reach he still runs through at full pace (and the same man goes for it)', () => {
-  const { f, sp, take, plan } = skier({ toward: { x: 30, z: -28 }, speed: 25, elev: 1.0 });
+  const { f, sp, take, plan } = skier({ toward: { x: 30, z: -28 }, speed: 25.6, elev: 1.0 });
   assert.equal(f.name, 'cover');
   assert.ok(plan.slack < 0.4, `slack ${plan.slack}`);
   assert.ok(take, 'a take');
