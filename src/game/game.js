@@ -78,7 +78,7 @@ export class Game {
     this.dom = dom;
     this.rng = makeRng((Date.now() & 0xffff) + 1);
     this.rehearsing = false;               // played out of sight while the page loads (dressRehearsal.js)
-    this.version = '1.5.0';
+    this.version = '1.7.0';
     this.xrManager = null;
 
     this.settings = loadSettings();
