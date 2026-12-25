@@ -17,6 +17,7 @@ import { Sfx } from '../audio/sfx.js';
 import { loadSettings, saveSettings, loadCalibration, saveCalibration } from './settings.js';
 import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headForward } from './calibration.js';
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
+import { ballsOf, ballOf, NET_PACE, FROM } from './netBowler.js';
 import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
 import { buildHelmetGrille, PlayerBowlerActor, NearCull, MOUSE, SELF } from '../render/viewModes.js';
@@ -1686,6 +1687,12 @@ function makeActions(game) {
       persist();
     },
     machineRelease: () => { const m = g.settings.machine; m.release = m.release === 'over' ? 'around' : 'over'; g.machine.setRelease(m.release); persist(); },
+    // The nets' own bowler (netBowler.js): who, what he bowls, how quick, from which side; and in, with him or the machine.
+    netsWho: (by) => { g.settings.nets.by = by; persist(); },
+    netsBall: (by, dir) => { const n = g.settings.nets, list = ballsOf(by), i = list.indexOf(ballOf({ ...n, by })); n.by = by; n.ball = list[(i + dir + list.length) % list.length]; persist(); },
+    netsPace: (d) => { const n = g.settings.nets; n.pace = clamp(Math.round((n.pace + d) * 100) / 100, NET_PACE.least, NET_PACE.most); persist(); },
+    netsFrom: (dir) => { const n = g.settings.nets; n.from = FROM[(FROM.indexOf(n.from) + dir + FROM.length) % FROM.length]; persist(); },
+    nets: (by) => { g.settings.nets.by = by; g.saveSettings(); g.actions.play('nets'); },
     soundCycle: () => {
       const s = g.settings;
       if (s.sound && s.commentary) s.commentary = false;

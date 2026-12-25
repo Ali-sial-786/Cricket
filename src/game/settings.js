@@ -2,6 +2,7 @@
 // try/catch: Quest private browsing or storage quota must never break play).
 import { DEFAULT_MACHINE } from '../physics/bowlingMachine.js';
 import { CONFIG } from '../config.js';
+import { DEFAULT_NETS, netsOf } from './netBowler.js';
 
 const KEY_SETTINGS = 'creasevr.settings.v2';
 const KEY_CAL = 'creasevr.calibration.v1';
@@ -27,6 +28,7 @@ export function defaultSettings() {
     batHand: 'right',              // the hand you bat with, and the arm you bowl with (hands.js): right | left
     bowlArm: 'right',
     machine: { ...DEFAULT_MACHINE },
+    nets: { ...DEFAULT_NETS },     // who bowls at you in the nets: the machine, or a bowler and what you ask him for (netBowler.js)
     autoFeed: true,
     batAngleDeg: 0,                // extra tilt of the bat relative to calibration
     batReach: 0.08,                // m: the bat this far out in front of your chest from your real hand (0 - 0.2)
@@ -75,6 +77,7 @@ export function loadSettings() {
   if (saved && typeof saved === 'object') {
     for (const k of Object.keys(s)) {
       if (k === 'machine' && saved.machine) s.machine = { ...s.machine, ...saved.machine };
+      else if (k === 'nets') s.nets = netsOf(saved.nets);
       else if (k === 'vision' && saved.vision && typeof saved.vision === 'object') {
         s.vision = { ...s.vision, ...saved.vision, L: { ...s.vision.L, ...(saved.vision.L || {}) }, R: { ...s.vision.R, ...(saved.vision.R || {}) } };
       }

@@ -7,9 +7,7 @@ import { C, font, rr, surface, caps, drawIcon, drawWordmark, vgrad, hgrad, slant
 import { matchState, drawScoreBug, drawBigBar, drawBigScreen, drawPromptCard, drawResultBody, stingKind, shade, HUD_MIN } from './broadcast.js';
 import { drawHintCard, drawController, drawKey } from './controllerHint.js';
 import { playerBowler, PLAYER_BOWLER_ORDER } from '../game/bowlerTypes.js';
-import { spinName } from '../game/aiBowler.js';
 import { said } from '../game/hands.js';
-import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
 import { chaseTarget, wicketsForOvers } from '../game/scoring.js';
 import { PITCHES, PITCH_PICKS, pitchLine, wearOf } from '../game/pitches.js';
 import { GAME_TIMES, TIME_PICKS } from '../game/timeOfDay.js';
@@ -22,6 +20,7 @@ import { teamsPage, cupPage, recordsPage, stepOvers, cupLine, describeGame } fro
 import { drawMatchCard, drawCard, footLines, drawFoot, FOOT } from './resultCard.js';
 import { challengesPage, drawChallengeBody } from './challengePage.js';
 import { chartsPage, hasCharts } from './chartsPage.js';
+import { machinePage, netBowlerPage, netsPageOf, netsLine } from './netsPage.js';
 import { TEAMS as SIDES } from '../game/teams.js';
 import { FieldMap } from './fieldMap.js';
 import { drawShot } from './shotCard.js';
@@ -593,7 +592,7 @@ export class UI {
       const foe = SIDES[S.rival(s.team, s.rival)];
       const mode = (i, id, text, sub, icon, fn) => btn(id, cardR(i), text, fn, { variant: 'card', icon, sub, size: 26, subSize: i < 4 ? 20 : 22,     // (one title size for every tile: REVIEW14 #8)
         tag: cur === id || (id === 'nets' && cur === 'nets') || (id === 'bnets' && cur === 'bowlnets') ? 'IN PLAY' : '' });
-      mode(0, 'nets', 'Nets: Batting', 'Face the machine', 'bat', () => g.actions.play('nets'));
+      mode(0, 'nets', 'Nets: Batting', netsLine(s), 'bat', () => this.go(netsPageOf(s)));
       mode(1, 'bnets', 'Nets: Bowling', 'Bowl at a batter', 'ball', () => g.actions.play('bowlnets'));
       mode(2, 'catching', 'Catching', 'Skiers, steeplers', 'catch', () => this.go('catching'));
       mode(3, 'challenge', 'Challenges', 'Win the medals', 'medal', () => this.go('challenges'));
@@ -714,28 +713,8 @@ export class UI {
       label(PW / 2, y0 + 134 + 2 * (ch - 30 + 14) + 26, `${CATCH_SET} balls a set · level: ${lv} (Settings) · hand reach ${rad} cm · two hands are safer`, { align: 'center', size: 23, color: C.text2, maxW: CW });
       hint(g.input.xr ? said('You stand where the ball is going: no walking, just reach · Y: menu') : 'Mouse: your hand · Esc: menu');
       P.set(W, '');
-    } else if (this.page === 'machine') {
-      const m = s.machine;
-      header('Bowling machine', 'machine', () => this.go('main'));
-      const cw = (CW - 16) / 2, rh = 62, gap = 12, y0 = 114;
-      const R = (c, r) => ({ x: M + c * (cw + 16), y: y0 + r * (rh + gap), w: cw, h: rh });
-      const lenName = nearestName(LENGTH_PRESETS, 'length', m.length);
-      const lineName = nearestName(LINE_PRESETS, 'line', m.line);
-      step('pace', R(0, 0), 'Pace', `${Math.round(m.paceKmh)} km/h`, () => g.actions.machine('paceKmh', -5), () => g.actions.machine('paceKmh', 5));
-      step('length', R(1, 0), 'Length', `${lenName} ${fmt1(m.length)}m`, () => g.actions.machinePreset('length', -1), () => g.actions.machinePreset('length', 1), { vw: 190 });
-      step('line', R(0, 1), 'Line', lineName, () => g.actions.machinePreset('line', -1), () => g.actions.machinePreset('line', 1), { vw: 200 });
-      step('fine', R(1, 1), 'Line fine', `${signed(m.line)} m`, () => g.actions.machine('line', -0.02), () => g.actions.machine('line', 0.02));
-      step('swing', R(0, 2), 'Swing', m.swing === 0 ? 'none' : `${m.swing > 0 ? 'out' : 'in'} ${Math.abs(m.swing).toFixed(2)}`, () => g.actions.machine('swing', -0.25), () => g.actions.machine('swing', 0.25));
-      step('seam', R(1, 2), 'Seam', m.seam === 0 ? 'none' : `${m.seam > 0 ? 'away' : 'back'} ${Math.abs(m.seam).toFixed(2)}`, () => g.actions.machine('seam', -0.25), () => g.actions.machine('seam', 0.25));
-      step('spin', R(0, 3), 'Spin', m.spinType === 'none' ? 'none' : `${spinName(m.spinType)}-spin`, () => g.actions.machineSpin(-1), () => g.actions.machineSpin(1));
-      step('spinAmt', R(1, 3), 'Spin amount', `${Math.round(m.spinAmount * 100)}%`, () => g.actions.machine('spinAmount', -0.1), () => g.actions.machine('spinAmount', 0.1));
-      step('rel', R(0, 4), 'Release', m.release === 'over' ? 'over wkt' : 'around', () => g.actions.machineRelease(), () => g.actions.machineRelease());
-      step('var', R(1, 4), 'Variation', `${Math.round(m.variation * 100)}%`, () => g.actions.machine('variation', -0.1), () => g.actions.machine('variation', 0.1));
-      const by = y0 + 5 * (rh + gap) + 14;
-      tog('auto', { x: M, y: by, w: cw, h: 72 }, 'Auto-feed', s.autoFeed, () => g.actions.toggle('autoFeed'), { icon: 'refresh' });
-      const inNets = g.session && g.session.kind === 'nets';
-      btn('go', { x: M + cw + 16, y: by, w: cw, h: 72 }, inNets ? 'Resume' : 'Nets now', () => (inNets ? this.closeMenu() : g.actions.play('nets')), { active: true, variant: 'primary', icon: 'play', size: 30 });
-      hint('− / + step each setting · point at a row and pull the trigger to step it up');
+    } else if (this.page === 'machine' || this.page === 'netbowler') {
+      (this.page === 'machine' ? machinePage : netBowlerPage)(this, { P, M, CW, PW, PH, btn, step, tog, label, custom, header, hint });
       P.set(W, '');
     } else if (this.page === 'settings' || this.page === 'vision') {
       const vision = this.page === 'vision';
@@ -1486,9 +1465,4 @@ function drawBowlCard(g, W, H, d, desktop) {
   });
 }
 
-function nearestName(list, key, v) {
-  let best = list[0], bd = Infinity;
-  for (const it of list) { const d = Math.abs(it[key] - v); if (d < bd) { bd = d; best = it; } }
-  return bd < 0.02 ? best.name : best.name + '~';
-}
 

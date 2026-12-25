@@ -1,4 +1,5 @@
-// Batting session: the player bats against the bowling machine (nets) or an
+// Batting session: the player bats against the bowling machine or one bowler of
+// your choice (nets: netBowler.js), or an
 // AI bowling attack (run chase / match) with fielders, umpires and an innings.
 //
 // Controls (XR / desktop):
@@ -9,7 +10,7 @@
 //   X / Space               RUN (and "next ball" in the nets)
 //   Y / G                   turn back mid-run        hold left (off-hand) trigger / V   dive for the line
 //   left (off-hand) trigger, ball dead: skip to the next delivery (quickSkip.js)
-//   A / Z                   review a decision against you (LBW, caught off an edge)
+//   A / Z                   review a decision against you (LBW, caught off an edge); in the nets: the same ball again
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { Vec3, msToKmh, clamp, hypot2, hypot3 } from '../physics/math.js';
@@ -38,7 +39,7 @@ const UNHIT_DEAD = 6;           // s of game time after the release: a ball nobo
 const ATTACK_DEAD = 2.5;         // s after the keeper's attack was due: dead ball, whatever became of it
 const PAD_GO = 0.6;              // m behind your eyes the bat still gets its go at a ball that has met your pads
 const PAD_BAT_NEAR = 1.0;        // m: a bat further than this from that ball is not playing at it (the pad at once)
-const SHORT_HINTS = [HINTS.pull, HINTS.cut];
+const SHORT_HINTS = [HINTS.pull, HINTS.cut], AGAIN_HINTS = [HINTS.again, HINTS.next];
 const RUNNING_HINTS = [HINTS.back, HINTS.dive];    // (asked for every frame while running: one list, not one a frame)
 import { Innings, runsText, shotAngle, wagonShots } from './scoring.js';
 import { Captain, inPowerplay } from './fields.js';
@@ -64,6 +65,7 @@ const AWAY = {
   lean: 0.24,                       // how far he sways
   swing: 3,                         // rad/s: a bat this quick is a shot at it
 };
+const SAME = 'The same ball again';
 const ANNOUNCE = 1.8;            // s a new bowler's card / a free hit is up before the bowler sets off
 const SKIP_ANNOUNCE = 1.0;       // ... after a skip to the next ball (skipToNext)
 // Between balls the bowler waits for everyone to be in place: after
@@ -146,6 +148,7 @@ export class BattingSession {
     this.timer = 1.2;
     this.stats = { balls: 0, fours: 0, sixes: 0, middled: 0, edges: 0, bowled: 0, bestCarry: 0, time: 0, early: 0, late: 0 };
     this.done = false;
+    this.had = null; this.again = false;       // (the nets: the ball you have just had, { settings, delivery }; wanted once more: sameAgain)
     this.crease = { x: 0, z: 0 };
     this.advance = 0;
     this.backFoot = new BackFoot();  // where your real back foot is (headset), src/game/crease.js
@@ -177,6 +180,7 @@ export class BattingSession {
     if (this.bowler === 'ai' && g.figures) this.bowlerFig = g.figures.bowler;
     if (this.bowlerFig) this.bowlerFig.show(true);
     g.setTeams(true);
+    if (this.bowlerFig && this.aiBowler && this.aiBowler.yours) this.bowlerFig.setTeam('home');       // (a net bowler of your own side)
     g.batterView.runnerOnly = true;
     g.batterView.show(false);
     g.nonStrikerView.show(!!this.innings);
@@ -213,8 +217,9 @@ export class BattingSession {
   }
 
   footer() {
-    if (this.game.input.xr) return said(this.field ? 'X run · Y back · hold L-trigger dive · stick click: menu' : 'X: next ball · left stick click: menu · hold left grip: recenter');
-    return this.field ? 'Space run · G back · V dive · S sweep · Shift out · Button: in the air · Esc menu' : 'Mouse: bat · Space: next ball · S sweep · Shift out · Button: in the air · Esc menu';
+    const nets = this.kind === 'nets';
+    if (this.game.input.xr) return said(this.field ? 'X run · Y back · hold L-trigger dive · stick click: menu' : `X: next ball${nets ? ' · A: the same again' : ''} · left stick click: menu · hold left grip: recenter`);
+    return this.field ? 'Space run · G back · V dive · S sweep · Shift out · Button: in the air · Esc menu' : `Mouse: bat · Space: next ball${nets ? ' · Z: the same again' : ''} · S sweep · Shift out · Button: in the air · Esc menu`;
   }
 
   usesY() { return !!(this.field && this.state === 'live' && (this.hit || this.byes)); }
@@ -318,6 +323,7 @@ export class BattingSession {
       if (!r.running && !r.closed) g.hint(r.completed > 0 ? [HINTS.another] : [HINTS.run], 0.5);
       else if (r.running) g.hint(RUNNING_HINTS, 0.5);
     } else if (L.buttons.a.down || (input.xr && !L.connected && R.buttons.a.down)) this.requestNext();
+    else if (R.buttons.a.down) this.sameAgain();
   }
 
   // (a monitor) A short ball on its way: where a pull and a cut would meet it from where you stand (xr/input.js, CROSS), and where it is.
@@ -340,6 +346,18 @@ export class BattingSession {
     this.nextAsked = true;
     const R = this.game.replay, p = R && R.pending;
     this.timer = Math.min(this.timer, p ? Math.max(0, (R.dueAt ? R.dueAt() : p.at) - this.game.simTime) : 0);
+  }
+
+  // The nets: the ball you have just had, once more and the same to the millimetre, and now. Between balls only.
+  sameAgain() {
+    if (this.kind !== 'nets' || !this.had || (this.state !== 'settle' && this.state !== 'idle')) return false;
+    this.again = true;
+    if (this.state === 'idle') this.planned = null;       // (thought of already: that one another time)
+    // (he does not walk back for it: you are with him at the top of his run in a moment, quickSkip.js; the machine has nowhere to go)
+    if (this.bowler === 'ai' && this.game.quickSkip && this.game.quickSkip.begin()) return true;
+    this.requestNext();
+    this.game.ui.prompt(SAME, 1.1, '#ffd34d', { kind: 'info' });
+    return true;
   }
 
   // The replay has put you back: straight on, if the next ball was asked for.
@@ -421,9 +439,11 @@ export class BattingSession {
     if (this.challenge && this.challenge.gate) mapGate(g, this.challenge);
     const freeHit = !!(this.innings && this.innings.freeHit), lines = (this.challenge && this.challenge.tell()) || [];
     if (next.newBowler) {
+      if (this.aiBowler) this.aiBowler.told = true;
       lines.push(`${next.bowler} — ${next.bowlerLabel}`);
       g.say('over', { style: next.spinner ? 'SPIN' : next.bowlerType === 'swing' ? 'SWING' : 'FAST', balls: this.innings ? this.innings.ballsLeft : 6 });
     }
+    if (this.planned.same && this.bowler === 'ai') lines.push(SAME);
     if (next.seen) lines.push(next.seen);                          // (what they have noticed of you: bowlerMind.js)
     if (this.fieldNews) { lines.push(this.fieldNews); this.fieldNews = null; }
     if (freeHit) { lines.push('FREE HIT — you can only be run out'); g.umpires.signal('freehit', g.clock); }
@@ -481,13 +501,14 @@ export class BattingSession {
   planNext() {
     const g = this.game;
     g.eventFrame = true;                        // (work enough for one frame: no canvas is painted in it, ui.js update)
-    const C = this.challenge, settings = this.aiBowler ? this.aiBowler.next(this.innings) : C ? C.settings() : g.settings.machine;
+    const C = this.challenge, same = this.again ? this.had : null, settings = same ? same.settings : this.aiBowler ? this.aiBowler.next(this.innings) : C ? C.settings() : { ...g.settings.machine };
+    this.again = false;
     if (C && C.machine) { g.marks.gate(C.gate); if (C.gate && (C.gate.key === 'pull' || C.gate.key === 'cut') && !g.input.xr && !g.coachSeen.has('short')) this.tellShort = true; }
     const rel = this.bowler === 'ai'
       ? new Vec3(releaseX(settings), settings.spinner ? CONFIG.bowlerAI.releaseHeight : CONFIG.bowlerAI.releaseHeightPace, CONFIG.machine.releaseZ)
       : null;
-    const delivery = machineDelivery(settings, g.rng, CONFIG, rel);
-    this.planned = { settings, delivery };
+    const delivery = same ? same.delivery : machineDelivery(settings, g.rng, CONFIG, rel);
+    this.planned = { settings, delivery, same: !!same };
     // The umpire and the non-striker stay out of the bowler's way.
     if (this.bowler === 'ai') {
       const side = rel.x < 0 ? -1 : 1, from = settings.release;
@@ -496,6 +517,7 @@ export class BattingSession {
       g.umpires.place(false, side);
       if (this.innings) g.nonStrikerView.setSide(side);
       if (this.bowlerFig && this.bowlerFig.setMark) this.bowlerFig.setMark(delivery.releasePos, settings.bowlerType === 'legspin' ? 'leg' : settings.runup, settings.arm === 'left');     // (the wrist-spinner's own action)
+      if (this.kind === 'nets' && !this.had && this.bowlerFig && this.bowlerFig.placeAtMark) this.bowlerFig.placeAtMark();       // (your first ball of the nets: he is there)
       if (this.field) this.field.setSpinner(!!settings.spinner);      // (the keeper up to the stumps, or back)
     }
   }
@@ -509,7 +531,7 @@ export class BattingSession {
     const g = this.game, w = this.waitField || 0;
     const cap = g.crew && g.crew.busy && g.crew.busy() ? WAIT_CAP_WICKET : WAIT_CAP;
     const fig = this.bowlerFig;
-    if (fig && fig.atMark && !fig.atMark()) { if (w > WAIT_HURRY) fig.hurry(); if (w < cap + 8) return false; }
+    if (fig && fig.atMark && !fig.atMark()) { if (w > WAIT_HURRY || this.kind === 'nets') fig.hurry(); if (w < cap + 8) return false; }
     if (!this.field || this.field.settled()) return true;
     if (w > WAIT_HURRY) this.field.hurry(cap - w);
     return w > cap;
@@ -531,6 +553,7 @@ export class BattingSession {
     if (this.challenge) this.challenge.begin();
     const settings = this.planned.settings;
     this.delivery = this.planned.delivery;
+    if (this.kind === 'nets') { this.had = { settings: settings.newBowler ? { ...settings, newBowler: false } : settings, delivery: this.delivery }; if (this.aiBowler) this.aiBowler.bowled(); }
     this.planned = null;
     this.relPath = this.incoming = null;
     this.announced = false;
@@ -1095,6 +1118,7 @@ export class BattingSession {
     else if (outcome.wicket || outcome.boundary) g.ui.prompt(big, 2.4, color);
     else if (outcome.noBall) g.ui.prompt(`NO BALL${this.noBallWhy ? ` — ${this.noBallWhy}` : ''} — free hit next`, 2.6, '#ffb347');
     else if (this.bouncerNote && this.innings) g.ui.prompt(this.bouncerNote, 2.2, '#ffd34d');
+    if (this.kind === 'nets' && this.stats.balls === 2) g.coach('again', AGAIN_HINTS, 5);
     this.updateHud();
   }
 
@@ -1117,14 +1141,16 @@ export class BattingSession {
       const s = this.stats;
       score = `${s.balls} ball${s.balls === 1 ? '' : 's'}`;
       const m = g.settings.machine, timed = s.time + s.early + s.late;
-      sub = `Machine: ${Math.round(m.paceKmh)} km/h · ${lengthName(m.length)} · ${lineName(m.line)}${m.swing ? (m.swing > 0 ? ' · out-swing' : ' · in-swing') : ''}${m.seam ? ' · seam' : ''}${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''}`;
+      sub = this.aiBowler ? this.aiBowler.line : `Machine: ${Math.round(m.paceKmh)} km/h · ${lengthName(m.length)} · ${lineName(m.line)}${m.swing ? (m.swing > 0 ? ' · out-swing' : ' · in-swing') : ''}${m.seam ? ' · seam' : ''}${m.spinType !== 'none' ? ` · ${spinName(m.spinType)}-spin` : ''}`;
       g.ui.setBoard(['NETS', `${score} · ${s.fours}×4 · ${s.sixes}×6`, `Middled ${s.middled} · edges ${s.edges} · bowled ${s.bowled}`, timed ? `On time ${s.time} · early ${s.early} · late ${s.late}` : `Best carry ${Math.round(s.bestCarry)} m`]);
       g.ui.setHud({ title: this.title, score, sub, footer: this.footer(), drs: '' });
     }
   }
 
   onSettingsChanged() {
-    if (!this.aiBowler && this.state === 'idle') this.planned = null;      // (the machine's next ball, worked out already: again, as it is set now)
+    // (the nets' next ball, worked out already: again, as it is asked for now)
+    if (this.kind === 'nets' && this.aiBowler) this.aiBowler.set(this.game.settings.nets, this.game.settings.difficulty);
+    if ((this.kind === 'nets' || !this.aiBowler) && this.state === 'idle') this.planned = null;
     this.updateHud();
   }
 

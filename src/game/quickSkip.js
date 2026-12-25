@@ -71,11 +71,17 @@ export class QuickSkip {
     const xr = !!g.input.xr, b = this.button();
     if (!(xr ? b.down : g.input.desktop.took('KeyN'))) return;
     if (xr && b.swallow) b.swallow();
+    this.begin();
+  }
+  // Going dark. (Also the nets' "same ball again", batting.js: no waiting for the bowler to walk back.) False: not now.
+  begin() {
+    const g = this.g, s = g.session;
+    if (this.phase || !skipAllowed(this.facts())) return false;
     this.phase = 'out'; this.t = 0;
-    const s = g.session;
     this.last = { at: g.clock, dark: null, result: null, from: g.replay.active ? 'replay' : s.state };
     g.ui.clearHints();
-    fade.fadeOut(SKIP.out);
+    g.replay.fade.fadeOut(SKIP.out);
+    return true;
   }
 
   // Dark: the replay is over, everyone is put in place, the next ball is set up.
