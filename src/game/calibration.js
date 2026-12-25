@@ -21,6 +21,25 @@ export function headForward(headQuat) {
   return f.normalize();
 }
 
+// The way a head faces on the ground (unit Vec3), steady even when it looks steeply down or up: its forward, plus its crown (which
+// points the same way when the chin is down).
+export function heading(q) {
+  const f = new Vec3(0, 0, -1).applyQuat(q), u = new Vec3(0, 1, 0).applyQuat(q);
+  const s = f.y < 0 ? 1 : -1;
+  const out = new Vec3(f.x + s * u.x, 0, f.z + s * u.z);
+  if (out.lengthSq() < 1e-8) return headForward(q);
+  return out.normalize();
+}
+
+// The way a head looks (its heading), but turned toward `f` (the pitch's direction in your room; none: as it is) by at most `most` rad:
+// what is shown that way is in front of you, and you come round to where you play as you watch.
+export function gazeToward(q, f, most) {
+  const h = heading(q);
+  if (!f) return h;
+  const a = yawOfForward(h), d = wrapAngle(yawOfForward(f) - a), b = a + Math.max(-most, Math.min(most, d));
+  return h.set(-Math.sin(b), 0, -Math.cos(b));
+}
+
 // Yaw angle a such that Ry(a) maps (0,0,-1) onto horizontal forward f.
 export function yawOfForward(f) { return Math.atan2(-f.x, -f.z); }
 

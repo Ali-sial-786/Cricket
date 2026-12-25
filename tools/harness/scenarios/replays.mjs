@@ -12,6 +12,8 @@
 // game's own (the field, the result, the director's cut, the skip). Per kind it logs the plan (takes, shots
 // and where their cameras are) and a line per picture (the take, the replay's clock, the rig); pictures
 // `<kind>_00_result`, `<kind>_NN` and `<kind>_99_back` (after it). Ends `REPLAYS: <kind>=<story>:<takes>|NONE ...`.
+// WATCH=1: no pictures; every frame of each replay with your head moving a little, as heads do (a few cm, 5 degrees round, slowly), and
+// a line per view: how long it is up, how far and how fast it turned or slid by itself, and where the ball was in it.
 // env: W/H (default 2064x1104: both eyes at half the headset's pixels), FOV (100), KINDS, SEED (1). Every forced ball is the same
 // legal full toss whatever the AI bowler chose (no no-ball, no wide), so each kind gives its own story.
 export const width = +(process.env.W || 2064), height = +(process.env.H || 1104), xr = true;
@@ -62,7 +64,7 @@ export default async function ({ page, shot, log }) {
       const b = W.ball, F = window.__force, M = window.__man, L = M && g.session && g.session.field && g.session.field.logic;
       if (L && L.stop && !L.stop.done) L.stop.got = M.got;
       if (F && F.who && b.active) {
-        const f = L.fielders.find((q) => q.name === F.who), dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, a = Math.atan2(dx, -dz) + F.wide / Math.hypot(dx, dz);
+        const f = L.fielders.find((q) => q.name === F.who) || L.fielders.find((q) => q.name === 'mid-on') || L.fielders.filter((q) => q.pos.z < -18).sort((p, q) => p.pos.z - q.pos.z).pop(), dx = f.pos.x - b.pos.x, dz = f.pos.z - b.pos.z, a = Math.atan2(dx, -dz) + F.wide / Math.hypot(dx, dz);
         F.vel = [Math.sin(a) * F.v, F.up, -Math.cos(a) * F.v]; if (M.got < 0) L.tryCatch = () => true;
       }
       if (F && F.vel && b.active && !b.batted && !b.thrown && b.pos.z > -1.5 && b.vel.z > 0) {
@@ -119,6 +121,34 @@ export default async function ({ page, shot, log }) {
     } catch { /* */ }
     return out;
   });
+  // Every frame of the replay that is on, your head swaying: per view (from cut to cut) what the rig did by itself, and where the ball was.
+  const watch = () => page.evaluate(() => {
+    const g = window.__game, R = g.replay, d = window.__xrDevice, V = [], q0 = d.quaternion, home = { x: d.position.x, y: d.position.y, z: d.position.z };
+    const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+    let last = null, n = 0;
+    window.__R.fast(true);
+    for (; R.active && n < 72 * 14; n++) {
+      const t = n / 72, a = 0.087 * Math.sin(t * 1.9), h = -0.035;
+      d.position.set(home.x + 0.05 * Math.sin(t * 1.3), home.y + 0.01 * Math.sin(t * 2), home.z + 0.04 * Math.sin(t * 0.9));
+      d.quaternion.set(h * Math.cos(a / 2), Math.sin(a / 2), -h * Math.sin(a / 2), Math.cos(a / 2));
+      window.__step(1);
+      if (!R.active) break;
+      const r = g.rig, e = g.input.headPose, k = R.shotNow, b = g.ballView.mesh.position, S = R.path.shots[k];
+      let v = V[V.length - 1];
+      if (!v || v.k !== k) V.push(v = { k, name: S.canon, u0: R.u, u1: R.u, turn: 0, rate: 0, slide: 0, dark: 0, off: [], el: [], far: [], slow: 0 });
+      else if (last) { const w = Math.abs(wrap(r.rotation.y - last.y)); v.turn += w; v.rate = Math.max(v.rate, w * 72); v.slide += Math.hypot(r.position.x - last.x, r.position.z - last.z); }
+      v.u1 = R.u; if (R.fade.level > 0.5) v.dark++; if (R.slowNow) v.slow++;
+      if (g.ballView.visible) {
+        // (from where your head would be at rest: where the ball is off the way you faced as it began)
+        const dx = b.x - e.p.x, dz = b.z - e.p.z, fx = -Math.sin(r.rotation.y), fz = -Math.cos(r.rotation.y);
+        v.off.push(Math.abs(wrap(Math.atan2(dx, dz) - Math.atan2(fx, fz))) * 57.3); v.el.push(Math.atan2(b.y - e.p.y, Math.hypot(dx, dz)) * 57.3); v.far.push(Math.hypot(dx, dz));
+      }
+      last = { x: r.position.x, z: r.position.z, y: r.rotation.y };
+    }
+    window.__R.fast(false);
+    const D = (x) => (x * 57.3).toFixed(1), share = (A, m) => (A.length ? Math.round(100 * A.filter((x) => x < m).length / A.length) : 0);
+    return V.map((v) => `${v.name.padEnd(10)} ${(v.u1 - v.u0 + 1 / 72).toFixed(2)} s (dark ${(v.dark / 72).toFixed(2)}, slowed ${(v.slow / 72).toFixed(2)})  turned by itself ${D(v.turn)} deg, at most ${D(v.rate)} deg/s, slid ${v.slide.toFixed(2)} m   ball within 20 deg ${share(v.off, 20)}%, 35 deg ${share(v.off, 35)}%, 50 deg ${share(v.off, 50)}%, up to ${v.el.length ? Math.max(...v.el).toFixed(0) : '-'} deg up, ${v.far.length ? Math.min(...v.far).toFixed(1) : '-'}-${v.far.length ? Math.max(...v.far).toFixed(0) : '-'} m off`);
+  });
   const summary = [];
   for (const kind of KINDS) {
     log('==', kind);
@@ -133,6 +163,7 @@ export default async function ({ page, shot, log }) {
     const plan = await page.evaluate(() => { const P = window.__game.replay.path; return { len: +P.len.toFixed(2), takes: (P.takes || []).map((t) => t.name), shots: P.shots.map((x) => ({ kind: x.kind, canon: x.canon, pos: x.pos && [+x.pos.x.toFixed(1), +x.pos.y.toFixed(1), +x.pos.z.toFixed(1)], face: x.face && [+x.face.x.toFixed(1), +x.face.z.toFixed(1)], who: x.who })), marks: Object.fromEntries(Object.entries(window.__game.replay.marks).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, +v.toFixed(2)])), leftOut: P.leftOut, tried: P.tried }; });
     log('starts', (wait / 72).toFixed(2), 's after the result; plan', JSON.stringify(plan));
     summary.push(`${kind}=${(await st()).story}:${plan.takes.length}`);
+    if (process.env.WATCH) { for (const l of await watch()) log('  view', l); log('after', JSON.stringify(await st())); continue; }
     for (let i = 1; i <= 40; i++) {
       const a = await st();
       if (!a.rep) break;

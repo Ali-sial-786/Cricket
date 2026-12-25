@@ -3,90 +3,14 @@
 // helpers left in src/game/replayFraming.js (pathStats, replayAt, tailFor).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, missBy, direct, planAt, replayMode, wants, segsLength, takeOK, replayTakes, BUDGET, DIRECTOR, MODES, CANON } from '../src/game/replayDirector.js';
+import { classify, missBy, planAt, replayMode, wants, segsLength, takeOK, replayTakes, BUDGET, DIRECTOR, MODES, CANON } from '../src/game/replayDirector.js';
 import { pathStats, replayAt, tailFor, TAIL, TAIL_OUT, TAIL_FOR, nearestOnBody, CLEAR, viewShares } from '../src/game/replayFraming.js';
 import { hypot2 } from '../src/physics/math.js';
+import { DT, PRE, T0, CZ, wrap, HITS, shot, person, tapeOf, caughtAt, thrown, plan, walk, withMan, chaserOf, BALLS } from './replayTapes.js';
 
-const DT = 1 / 90, PRE = 2, T0 = 100, D2R = Math.PI / 180, CZ = -10.06;
-const clamp1 = (v) => Math.max(-1, Math.min(1, v));
-const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
-
-// A ball on the tape: in the bowler's hand, bowled to the bat in 0.6 s, then
-// hit with velocity v (gravity, damped bounces, rolling friction, stopped by
-// the boards 68 m from the middle); v null: left alone, on to the keeper.
-function shot(v, { after = 5 } = {}) {
-  const pts = [], rel = [0.4, 2.1, -18.9], bat = [-0.2, 0.8, -1.2], fl = 0.6;
-  const p = bat.slice(), vel = v ? v.slice() : [0, 0, 0];
-  for (let t = -PRE; t < fl + after; t += DT) {
-    if (t < 0) pts.push({ x: rel[0], y: rel[1], z: rel[2], vis: true });
-    else if (t < fl) { const k = t / fl; pts.push({ x: rel[0] + (bat[0] - rel[0]) * k, y: rel[1] + (bat[1] - rel[1]) * k, z: rel[2] + (bat[2] - rel[2]) * k, vis: true }); }
-    else {
-      if (v) {
-        if (vel[0] || vel[1] || vel[2]) vel[1] -= 9.81 * DT;
-        for (let a = 0; a < 3; a++) p[a] += vel[a] * DT;
-        if (p[1] < 0.036) { p[1] = 0.036; vel[1] = Math.abs(vel[1]) * 0.45; if (vel[1] < 0.5) vel[1] = 0; }
-        if (p[1] <= 0.04) { vel[0] *= 1 - 0.35 * DT; vel[2] *= 1 - 0.35 * DT; }
-        const r = Math.hypot(p[0], p[2] - CZ);
-        if (r > 68 && r < 70 && p[1] < 1) { p[0] *= 68 / r; p[2] = CZ + (p[2] - CZ) * 68 / r; vel[0] = vel[2] = 0; }   // (the boards)
-        else if (r >= 70 && p[1] < 1 + (r - 70) * 0.6) vel[0] = vel[1] = vel[2] = 0;                                    // (into the raked seats)
-      } else { if (p[2] < 6) p[2] += 22 * DT; p[1] = 0.9; }
-      pts.push({ x: p[0], y: p[1], z: p[2], vis: true });
-    }
-  }
-  return pts;
-}
-const person = (x, z) => ({ a: { x, y: 1.9, z }, b: { x, y: 0.95, z }, c: { x, y: 0.05, z } });
-function tapeOf(pts, people = [person(-0.4, -1.1), person(0.4, -21.6), person(0.9, 5)]) {
-  const first = T0 - PRE, last = first + (pts.length - 1) * DT;
-  const at = (t) => Math.max(0, Math.min(pts.length - 1, (t - first) / DT));
-  return {
-    first, last, pts,
-    ball: (t, o) => { const f = at(t), i = Math.min(pts.length - 2, Math.floor(f)), k = f - i, a = pts[i], b = pts[i + 1]; o.x = a.x + (b.x - a.x) * k; o.y = a.y + (b.y - a.y) * k; o.z = a.z + (b.z - a.z) * k; return a.vis; },
-    bodies: () => people.map((p, k) => ({ k, a: { ...p.a }, b: { ...p.b }, c: { ...p.c } })),
-    figure: (k, t, o) => { const p = people[k]; if (!p) return false; o.x = p.c.x; o.y = 0; o.z = p.c.z; return true; },
-    // the first time the ball is past the rope, and where it was caught (it stops there)
-    crossAt() { for (let i = 0; i < pts.length; i++) if (Math.hypot(pts[i].x, pts[i].z - CZ) > 65) return first + i * DT; return null; },
-  };
-}
-// A catch: the ball's flight from the bat ends in a fielder's hands at `at` s after the hit.
-function caughtAt(v, at) {
-  const pts = shot(v), i = Math.round((PRE + 0.6 + at) / DT), c = { ...pts[i] };
-  for (let j = i; j < pts.length; j++) pts[j] = { x: c.x, y: 1.2, z: c.z, vis: true };
-  return { pts, catcher: c };
-}
-
-// A run-out: pushed to a fielder at `f` (there 2 s after the hit), held, thrown at the stumps at `end`, there at T0 + 0.6 + 3.2.
-function thrown(f, end = 'bowling') {
-  const pts = shot(null), sz = end === 'bowling' ? -20.12 : 0, iHit = Math.round((PRE + 0.6) / DT);
-  for (let i = iHit; i < pts.length; i++) {
-    const t = (i - iHit) * DT;
-    if (t < 2) { const k = t / 2; pts[i] = { x: -0.2 + (f.x + 0.2) * k, y: 0.05, z: -1.2 + (f.z + 1.2) * k, vis: true }; }
-    else if (t < 2.6) pts[i] = { x: f.x, y: 1.4, z: f.z, vis: true };
-    else if (t < 3.2) { const k = (t - 2.6) / 0.6; pts[i] = { x: f.x + (0 - f.x) * k, y: 1.4 - 0.6 * k + 1.2 * Math.sin(Math.PI * k), z: f.z + (sz - f.z) * k, vis: true }; }
-    else pts[i] = { x: 0.1, y: 0.4, z: sz, vis: true };
-  }
-  return pts;
-}
-
-function plan(story, tier, pts, extra = {}, xr = true, people) {
-  const tape = tapeOf(pts, people);
-  const cross = tape.crossAt();
-  const m = { release: T0, arrive: T0 + 0.6, hit: extra.noHit ? null : T0 + 0.6, cross, dead: cross != null ? cross + 0.02 : tape.last - 1.0, ...extra };
-  return { p: direct({ story, tier, m, tape, xr }), tape, m };
-}
-// Walk a plan at 72 Hz (real time): the camera, the ball, the shot.
-function walk(p, tape) {
-  const out = [], o = {}, b = { x: 0, y: 0, z: 0 };
-  for (let u = 0; u <= p.len + 1e-9; u += 1 / 72) {
-    planAt(p, u, o); tape.ball(o.t, b);
-    out.push({ u, t: o.t, x: o.x, y: o.y, z: o.z, yaw: o.yaw, pitch: o.pitch, shot: o.shot, rate: o.rate, bx: b.x, by: b.y, bz: b.z });
-  }
-  return out;
-}
+const D2R = Math.PI / 180;
 const offOf = (f) => Math.abs(wrap(Math.atan2(f.bx - f.x, f.bz - f.z) - f.yaw));
 const inCone = (frames, from = T0 + 0.1) => { let n = 0, k = 0; for (const f of frames) { if (f.t < from || Math.hypot(f.bx - f.x, f.bz - f.z) < 0.5) continue; n++; if (offOf(f) <= DIRECTOR.cone) k++; } return n ? k / n : 1; };
-
-const HITS = { cover: [24, 3, -14], square: [30, 2, 0], pull: [-26, 5, -6], drive: [6, 2, -30], fine: [-6, 1, 20], push: [6, 0.5, -8] };
 
 test('replayMode: highlights by default and for old saves ("bowler" meant on); every ball and off as chosen', () => {
   assert.equal(replayMode({}), 'highlights');
@@ -160,13 +84,16 @@ test('replayTakes: the whole replay for wickets, sixes, drops, run-out decisions
   // (with DIRECTOR's numbers: the first four in full, one close call an over)
   assert.equal(DIRECTOR.freq.foursFull, 1); assert.equal(DIRECTOR.freq.closePerOver, 1);
   // what that over costs: every take as planned for a ball of its kind
-  const len = { four: plan('four', 'boundary', shot(HITS.cover), {}, true, withMan(chaserOf(shot(HITS.cover)))).p, six: plan('six', 'boundary', shot([-17, 17, -14])).p,
-    appeal: plan('appeal', 'close', shot(null), { noHit: true }).p, lbw: plan('lbw', 'close', shot(null), { noHit: true, pad: T0 + 0.58 }).p, bowled: plan('bowled', 'wicket', shot(null), { noHit: true, wicket: T0 + 0.62 }).p };
-  const secs = (p, n) => (n >= p.takes.length ? p.n : p.takes[n].i) * p.du;
-  let total = 0;
-  run('highlights', over).forEach((n, k) => { const p = len[over[k][0]]; if (n && p) total += secs(p, n); });
-  console.log(`(the over's replays: ${total.toFixed(1)} s)`);
-  assert.ok(total <= 26, `the over's replays ${total.toFixed(1)} s (five boundaries, a wicket and a review: a heavy over)`);
+  // (in the headset a little more: nothing of it flashes by)
+  for (const xr of [false, true]) {
+    const len = { four: plan('four', 'boundary', shot(HITS.cover), {}, xr, withMan(chaserOf(shot(HITS.cover)))).p, six: plan('six', 'boundary', shot([-17, 17, -14]), {}, xr).p,
+      appeal: plan('appeal', 'close', shot(null), { noHit: true }, xr).p, lbw: plan('lbw', 'close', shot(null), { noHit: true, pad: T0 + 0.58 }, xr).p, bowled: plan('bowled', 'wicket', shot(null), { noHit: true, wicket: T0 + 0.62 }, xr).p };
+    const secs = (p, n) => (n >= p.takes.length ? p.n : p.takes[n].i) * p.du;
+    let total = 0;
+    run('highlights', over).forEach((n, k) => { const p = len[over[k][0]]; if (n && p) total += secs(p, n); });
+    console.log(`(the over's replays${xr ? ' in the headset' : ''}: ${total.toFixed(1)} s)`);
+    assert.ok(total <= (xr ? 36 : 26), `the over's replays ${total.toFixed(1)} s (five boundaries, a wicket and a review: a heavy over)`);
+  }
 });
 
 test('missBy: a ball that just missed the stumps, and one that hit them or was nowhere near', () => {
@@ -194,8 +121,7 @@ test('every replay is a sequence of whole takes: take 1 at most 5 s (a routine b
     assert.ok(p.len <= BUDGET[tier] + 1e-6, `${story} (${tier}): ${p.len.toFixed(2)} s`);
     assert.ok(p.len > 1.5, `${story}: ${p.len.toFixed(2)} s is too short to show anything`);
     assert.ok(p.takes.length >= 1 && p.takes.length <= (tier === 'wicket' ? 3 : 2), `${story}: ${p.takes.length} takes`);
-    assert.equal(p.cuts.length, p.takes.length - 1 + p.split.length, `${story}: a cut only between takes (and take 1's own, in the headset)`);
-    assert.equal(p.split.length, 1, `${story}: in the headset take 1 is cut to CLOSE IN`);
+    assert.equal(p.cuts.length, p.takes.length - 1, `${story}: a cut only between takes`);
     assert.equal(Math.abs(segsLength(p.segs) - p.len) < 1e-9, true);
     for (let j = 0; j < p.takes.length; j++) {
       const i0 = p.takes[j].i, i1 = j + 1 < p.takes.length ? p.takes[j + 1].i : p.n, secs = (i1 - i0) * p.du;
@@ -208,59 +134,31 @@ test('every replay is a sequence of whole takes: take 1 at most 5 s (a routine b
   }
 });
 
-// The usual three and one more figure at p (a catcher, a fielder chasing a four to the rope).
-const withMan = (p) => [person(-0.4, -1.1), person(0.4, -21.6), person(0.9, 5), person(p.x + 0.3, p.z)];
-const ballOf = (pts, t) => { const o = { x: 0, y: 0, z: 0 }; tapeOf(pts).ball(t, o); return o; };
-// (5 m inside the rope beside the ball's line where it crosses)
-const chaserOf = (pts) => { const t0 = tapeOf(pts), C = ballOf(pts, t0.crossAt()), r = hypot2(C.x, C.z - CZ); return { x: C.x - C.x / r * 5 + 2, z: C.z - (C.z - CZ) / r * 5 }; };
 // A six coming down behind a sightscreen, among its braces (at tape time t).
 const behindScreen = (tape, t) => { const o = { x: 0, y: 0, z: 0 }; tape.ball(t, o); return Math.abs(o.x) < 15.5 && Math.abs(o.z - CZ) > 69; };
-// Recorded balls of every story, for the takes' tests.
-const BALLS = () => [
-  ['routine', 'routine', shot(HITS.push)], ['routine', 'routine', shot(HITS.pull)], ['routine', 'routine', shot(null), { noHit: true }],
-  ['bowled', 'wicket', shot(null), { noHit: true, wicket: T0 + 0.62 }], ['lbw', 'wicket', shot(null), { noHit: true, pad: T0 + 0.58 }], ['lbw', 'close', shot(null), { noHit: true, pad: T0 + 0.58 }],
-  ['beaten', 'close', shot(null), { noHit: true }], ['edge', 'close', shot(HITS.fine)], ['appeal', 'close', shot(null), { noHit: true }], ['bouncer', 'close', shot(null), { noHit: true }],
-  ['four', 'boundary', shot(HITS.cover)], ['four', 'boundary', shot(HITS.square)], ['four', 'boundary', shot([0.5, 1.2, -29])], ['four', 'boundary', shot([-6, 1, 30])],
-  ['six', 'boundary', shot([-17, 17, -14])], ['six', 'boundary', shot([1, 18, -24])],
-  ['caught', 'wicket', caughtAt([-12, 14, -10], 2.4).pts, { caught: T0 + 3.0 }, withMan(caughtAt([-12, 14, -10], 2.4).catcher)], ['caught', 'wicket', caughtAt([1, 2, 20], 0.5).pts, { caught: T0 + 1.1 }, withMan(caughtAt([1, 2, 20], 0.5).catcher)],
-  ['dropped', 'close', shot([-12, 14, -10]), { dropT: T0 + 3.0 }, withMan(caughtAt([-12, 14, -10], 2.4).catcher)], ['dive', 'close', shot(HITS.push), { diveT: T0 + 1.6 }, withMan(ballOf(shot(HITS.push), T0 + 1.6))],
-  ['four', 'boundary', shot(HITS.cover), {}, withMan(chaserOf(shot(HITS.cover)))], ['four', 'boundary', shot([-6, 1, 30]), {}, withMan(chaserOf(shot([-6, 1, 30])))],
-  ['runout', 'wicket', thrown({ x: 14, z: -32 }, 'bowling'), { brk: T0 + 3.8, brkEnd: 'bowling' }], ['runout', 'close', thrown({ x: -12, z: 4 }, 'batting'), { brk: T0 + 3.8, brkEnd: 'batting' }],
-  ['stumped', 'wicket', shot(null), { noHit: true, brk: T0 + 1.2, brkEnd: 'batting' }], ['misfield', 'close', shot(HITS.drive)], ['misfield', 'close', shot(HITS.push)],
-];
-
 test('take 1, always: from the bowler\'s end, one continuous shot from the last strides through the key moment, turning gently, slowed through it', () => {
-  for (const xr of [true, false]) for (const [story, tier, pts, extra, people] of BALLS()) {
-    const { p, tape } = plan(story, tier, pts, extra, xr, people), at = `${xr ? 'xr' : 'desk'} ${story}`;
+  for (const [story, tier, pts, extra, people] of BALLS()) {
+    const { p } = plan(story, tier, pts, extra, false, people), at = story;
     assert.ok(p, `${at}: no replay`);
     const t1 = p.takes[0], sh = p.shots[t1.shot], i1 = p.takes.length > 1 ? p.takes[1].i : p.n;
     assert.equal(sh.kind, 'arm', at);
     assert.equal(t1.i, 0, at);
-    // (in the headset take 1 is the release from behind the arm, then CLOSE IN: one cut inside it, soon after the release)
-    const iN = xr ? p.split[0] : i1, shN = p.shots[p.S[iN]];
-    assert.ok(!xr || (p.split.length === 1 && p.T[iN] <= T0 + DIRECTOR.near.cut + 0.02 && shN.canon === 'armNear'), `${at}: no CLOSE IN after the release`);
-    for (let i = 0; i < i1; i++) assert.equal(p.S[i], i < iN ? t1.shot : p.S[iN], `${at}: a cut inside take 1`);
-    if (xr) {
-      // CLOSE IN: 5.4-6.8 m from the striker, to one side, and the ball never within 2.4 m of it
-      const dn = Math.hypot(shN.pos.x - 0, shN.pos.z - (-1.22));
-      assert.ok(dn >= 5.4 && dn <= 6.8 && Math.abs(shN.pos.x) >= 2.4, `${at}: CLOSE IN at ${shN.pos.x.toFixed(1)}, ${shN.pos.z.toFixed(1)}`);
-      for (const f of walk(p, tape)) if (f.shot === p.S[iN] && f.t > T0 - 0.05) assert.ok(Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z) >= 2.4, `${at}: the ball ${Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z).toFixed(1)} m from CLOSE IN`);
-    }
+    for (let i = 0; i < i1; i++) assert.equal(p.S[i], t1.shot, `${at}: a cut inside take 1`);
     assert.ok(p.T[0] <= T0 - 0.2, `${at}: take 1 starts ${(T0 - p.T[0]).toFixed(2)} s before the release (the last strides)`);
     assert.ok(p.T[i1 - 1] >= T0 + 0.6 + 0.3, `${at}: take 1 ends before what happened at the bat`);
     const b0 = Math.atan2(sh.face.x - sh.pos.x, sh.face.z - sh.pos.z);
-    for (let i = 0; i < iN; i++) assert.ok(Math.abs(wrap(p.W[i] - b0)) <= sh.yawLim + 1e-6 && sh.yawLim <= (tier === 'boundary' ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim), `${at}: take 1 turned ${(wrap(p.W[i] - b0) / D2R).toFixed(0)}° off the batter`);
+    for (let i = 0; i < i1; i++) assert.ok(Math.abs(wrap(p.W[i] - b0)) <= sh.yawLim + 1e-6 && sh.yawLim <= (tier === 'boundary' ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim), `${at}: take 1 turned ${(wrap(p.W[i] - b0) / D2R).toFixed(0)}° off the batter`);
     // nearer the bowler's stumps, to the bowling arm's side (the umpire out of the corner), clear of everybody
     assert.ok(sh.pos.z >= -24 && Math.abs(sh.pos.x) >= 1.5, `${at}: take 1 at ${sh.pos.x.toFixed(1)}, ${sh.pos.z.toFixed(1)}`);
-    if (tier !== 'routine') assert.ok(p.segs.some((g) => (g.shot === t1.shot || g.shot === p.S[iN]) && g.rate < 0.6), `${at}: take 1 not slowed anywhere`);
+    if (tier !== 'routine') assert.ok(p.segs.some((g) => g.shot === t1.shot && g.rate < 0.6), `${at}: take 1 not slowed anywhere`);
     else assert.ok(p.segs.every((g) => g.rate === 1), `${at}: a routine ball at real speed`);
   }
 });
 
 test('every later take comes from the broadcast positions (CANON) and passes the checks; one that would not is left out', () => {
   const seen = new Set();
-  for (const xr of [true, false]) for (const [story, tier, pts, extra, people] of BALLS()) {
-    const { p, tape } = plan(story, tier, pts, extra, xr, people), at = `${xr ? 'xr' : 'desk'} ${story}`;
+  for (const [story, tier, pts, extra, people] of BALLS()) {
+    const { p, tape } = plan(story, tier, pts, extra, false, people), at = story;
     for (let j = 1; j < p.takes.length; j++) {
       const sh = p.shots[p.takes[j].shot];
       assert.ok(CANON[sh.canon] && sh.canon !== 'arm', `${at}: take ${j + 1} from ${sh.canon}`);
@@ -279,7 +177,7 @@ test('every later take comes from the broadcast positions (CANON) and passes the
   assert.ok(seen.size >= 8, [...seen].join(' '));
   // a camera moved into the catcher fails: inside a figure; one turned off its subject fails
   const { pts, catcher } = caughtAt([-12, 14, -10], 2.4), C = person(catcher.x + 0.3, catcher.z);
-  const { p, tape } = plan('caught', 'wicket', pts, { caught: T0 + 3.0 }, true, [person(-0.4, -1.1), person(0.4, -21.6), C]);
+  const { p, tape } = plan('caught', 'wicket', pts, { caught: T0 + 3.0 }, false, [person(-0.4, -1.1), person(0.4, -21.6), C]);
   const sh = p.shots[p.takes[1].shot];
   assert.ok(takeOK(p, 1, tape).ok);
   const keep = { ...sh.pos };
@@ -290,26 +188,25 @@ test('every later take comes from the broadcast positions (CANON) and passes the
 });
 
 test('the angles: fixed spots (no flying), level, turning within the comfort limits; cuts only between angles', () => {
-  for (const [xr, lim] of [[true, DIRECTOR.xr], [false, DIRECTOR.desk]]) {
-    for (const [story, tier, pts, extra] of [['four', 'boundary', shot(HITS.cover)], ['six', 'boundary', shot([-17, 17, -14])], ['caught', 'wicket', caughtAt([-12, 14, -10], 2.4).pts, { caught: T0 + 3.0 }],
-      ['bowled', 'wicket', shot(null), { noHit: true, wicket: T0 + 0.62 }], ['routine', 'routine', shot(HITS.pull)], ['misfield', 'close', shot(HITS.drive)]]) {
-      const { p, tape } = plan(story, tier, pts, extra, xr), at = `${xr ? 'xr' : 'desk'} ${story}`;
-      const F = walk(p, tape);
-      let cuts = 0;
-      for (let i = 1; i < F.length; i++) {
-        const a = F[i - 1], b = F[i], du = b.u - a.u;
-        if (a.shot !== b.shot) { cuts++; continue; }
-        assert.ok(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) < 1e-6, `${at}: the camera moved within a shot at ${b.u.toFixed(2)}`);
-        assert.ok(Math.abs(wrap(b.yaw - a.yaw)) / du <= lim.wMax * 1.02, `${at}: turn ${(Math.abs(wrap(b.yaw - a.yaw)) / du / D2R).toFixed(0)}°/s`);
-      }
-      assert.equal(cuts, p.cuts.length, at);
-      assert.ok(p.cuts.length <= 3 && p.cuts.length === p.takes.length - 1 + p.split.length, `${at}: ${p.cuts.length} cuts (one dip between takes, and take 1's own in the headset)`);
-      for (const sh of p.shots) if (sh.i0 >= 0) {
-        assert.ok(Math.hypot(sh.pos.x, sh.pos.z - CZ) <= (sh.seats ? 82 : DIRECTOR.rim + (sh.rope ? 3.7 : 0)) + 1e-6, `${at}: ${sh.kind} outside the rim (or, a six coming down behind the boards, the apron in front of the seats)`);
-        assert.ok(sh.pos.y >= 1.2 - 1e-6 && sh.pos.y <= 6.5 + 1e-6, `${at}: ${sh.kind} at ${sh.pos.y} m`);
-      }
-      if (!xr) for (const f of F) assert.ok(Math.abs(f.pitch) <= 50 * D2R + 1e-6, `${at}: tilted ${f.pitch / D2R}°`);
+  const lim = DIRECTOR.desk;
+  for (const [story, tier, pts, extra] of [['four', 'boundary', shot(HITS.cover)], ['six', 'boundary', shot([-17, 17, -14])], ['caught', 'wicket', caughtAt([-12, 14, -10], 2.4).pts, { caught: T0 + 3.0 }],
+    ['bowled', 'wicket', shot(null), { noHit: true, wicket: T0 + 0.62 }], ['routine', 'routine', shot(HITS.pull)], ['misfield', 'close', shot(HITS.drive)]]) {
+    const { p, tape } = plan(story, tier, pts, extra), at = story;
+    const F = walk(p, tape);
+    let cuts = 0;
+    for (let i = 1; i < F.length; i++) {
+      const a = F[i - 1], b = F[i], du = b.u - a.u;
+      if (a.shot !== b.shot) { cuts++; continue; }
+      assert.ok(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) < 1e-6, `${at}: the camera moved within a shot at ${b.u.toFixed(2)}`);
+      assert.ok(Math.abs(wrap(b.yaw - a.yaw)) / du <= lim.wMax * 1.02, `${at}: turn ${(Math.abs(wrap(b.yaw - a.yaw)) / du / D2R).toFixed(0)}°/s`);
     }
+    assert.equal(cuts, p.cuts.length, at);
+    assert.ok(p.cuts.length <= 2 && p.cuts.length === p.takes.length - 1, `${at}: ${p.cuts.length} cuts (one dip between takes)`);
+    for (const sh of p.shots) if (sh.i0 >= 0) {
+      assert.ok(Math.hypot(sh.pos.x, sh.pos.z - CZ) <= (sh.seats ? 82 : DIRECTOR.rim + (sh.rope ? 3.7 : 0)) + 1e-6, `${at}: ${sh.kind} outside the rim (or, a six coming down behind the boards, the apron in front of the seats)`);
+      assert.ok(sh.pos.y >= 1.2 - 1e-6 && sh.pos.y <= 6.5 + 1e-6, `${at}: ${sh.kind} at ${sh.pos.y} m`);
+    }
+    for (const f of F) assert.ok(Math.abs(f.pitch) <= 50 * D2R + 1e-6, `${at}: tilted ${f.pitch / D2R}°`);
   }
 });
 
@@ -340,7 +237,7 @@ test('slow motion through the key moment: the stumps, bat on ball, the catch; a 
   assert.equal(b.shots[b.S[b.n - 1]].kind, 'line', 'bowled: seen down the line of the stumps');
   const f = plan('four', 'boundary', shot(HITS.cover)).p;
   assert.ok(slowAt(f, T0 + 0.6), 'four: bat on ball');
-  const c = plan('caught', 'wicket', caughtAt([-12, 14, -10], 2.4).pts, { caught: T0 + 3.0 }, true, withMan(caughtAt([-12, 14, -10], 2.4).catcher)).p;
+  const c = plan('caught', 'wicket', caughtAt([-12, 14, -10], 2.4).pts, { caught: T0 + 3.0 }, false, withMan(caughtAt([-12, 14, -10], 2.4).catcher)).p;
   assert.ok(slowAt(c, T0 + 3.0), 'catch: the take');
   const r = plan('runout', 'wicket', shot(HITS.push), { brk: T0 + 3.4, brkEnd: 'bowling' }).p;
   assert.ok(r.segs.some((s) => s.rate === 0 && Math.abs(s.a - (T0 + 3.4)) < 1e-9 && s.dur >= 0.3), 'run-out: a freeze at the break');
@@ -412,7 +309,7 @@ test('a six: the subject is the crowd where it lands, the ball coming down into 
   }
   // the catch: the last angle is near the catcher, nobody too close to the camera
   const { pts: cp, catcher } = caughtAt([-12, 14, -10], 2.4);
-  const c = plan('caught', 'wicket', cp, { caught: T0 + 3.0 }, true, [person(-0.4, -1.1), person(0.4, -21.6), person(catcher.x + 0.5, catcher.z)]).p;
+  const c = plan('caught', 'wicket', cp, { caught: T0 + 3.0 }, false, [person(-0.4, -1.1), person(0.4, -21.6), person(catcher.x + 0.5, catcher.z)]).p;
   const k = c.shots[c.S[c.n - 1]], d = Math.hypot(k.pos.x - catcher.x, k.pos.z - catcher.z);
   assert.ok(d >= 5 && d <= 13, `ended ${d.toFixed(1)} m from the catch`);
   const q = nearestOnBody(k.pos, person(catcher.x + 0.5, catcher.z));
@@ -441,7 +338,7 @@ test('a ball knocked back off the stumps toward the line camera: the replay ends
 test('a catch: 5-8 m from the catcher, chest high, three-quarter on, there before the ball, slowed through the take, a beat on him after', () => {
   for (const [name, v, at] of [['deep', [-12, 14, -10], 2.4], ['keeper', [0.3, 1.2, 14], 0.45], ['slip', [3, 1.4, 15], 0.5]]) {
     const { pts, catcher } = caughtAt(v, at), C = person(catcher.x + 0.3, catcher.z);
-    const { p, tape } = plan('caught', 'wicket', pts, { caught: T0 + 0.6 + at }, true, [person(-0.4, -1.1), person(0.4, -21.6), C]);
+    const { p, tape } = plan('caught', 'wicket', pts, { caught: T0 + 0.6 + at }, false, [person(-0.4, -1.1), person(0.4, -21.6), C]);
     const ct = T0 + 0.6 + at, sh = p.shots[p.S[p.n - 1]];
     assert.equal(sh.kind, 'catch', name);
     const d = hypot2(sh.pos.x - C.c.x, sh.pos.z - C.c.z);
@@ -473,7 +370,7 @@ test('a four: take 2 with a fielder chasing it (8-12 m from him, him in the midd
     const pts = shot(v);
     // nobody chasing: THE SHOT (or nothing)
     { const { p: q, tape: tq } = plan('four', 'boundary', pts); assert.ok(q.takes.length === 1 || (q.shots[q.takes[1].shot].canon === 'stroke' && takeOK(q, 1, tq).ok), `${name}, nobody chasing: ${q.takes.map((t) => q.shots[t.shot].canon)}`); }
-    const ppl = withMan(chaserOf(pts)), { p, tape } = plan('four', 'boundary', pts, {}, true, ppl);
+    const ppl = withMan(chaserOf(pts)), { p, tape } = plan('four', 'boundary', pts, {}, false, ppl);
     if (p.takes.length < 2) { assert.ok(p.leftOut.length, `${name}: no take 2 and no reason`); continue; }   // (dropped rather than shipped doubtful)
     const sh = p.shots[p.takes[1].shot], F = walk(p, tape), e = F[F.length - 1], Fd = ppl[3].c;
     // (the chase passing nowhere: THE SHOT instead, with the reason the chase was left out)
@@ -535,25 +432,23 @@ test('settings: old saves ("bowler", the old default and the only "on") become h
 
 test('THE SHOT: side-on to the batter, in front of square, 4.5-6.5 m, the view held on him, slowed on bat on ball', () => {
   for (const [name, v] of [['cover', [24, 3, -14]], ['square', [30, 2, 0]], ['leg side', [-24, 3, -10]], ['straight', [3, 1.5, -29]]]) {
-    for (const xr of [true, false]) {
-      const { p, tape } = plan('four', 'boundary', shot(v), {}, xr);
-      assert.equal(p.takes.length, 2, `${name}: ${p.leftOut}`);
-      const sh = p.shots[p.takes[1].shot], bat = { x: -0.4, z: -1.1 };
-      assert.equal(sh.canon, 'stroke', name);
-      const d = hypot2(sh.pos.x - bat.x, sh.pos.z - bat.z);
-      assert.ok(d >= 4.4 && d <= 6.6, `${name}: ${d.toFixed(1)} m from the batter`);
-      assert.ok(sh.pos.z < bat.z - 1, `${name}: in front of square (z ${sh.pos.z.toFixed(1)})`);
-      assert.ok(Math.abs(sh.pos.x) >= 1.8, `${name}: on the pitch`);
-      // the ball goes away from it: on the other side from where it goes
-      if (Math.abs(v[0]) > 5) assert.ok(Math.sign(sh.pos.x - bat.x) !== Math.sign(v[0]), `${name}: on the side the ball goes to`);
-      // the view on him all through, slowed at bat on ball, the ball never near the camera
-      const F = walk(p, tape).filter((f) => f.shot === p.takes[1].shot);
-      for (const f of F) {
-        assert.ok(Math.abs(wrap(Math.atan2(bat.x - f.x, bat.z - f.z) - f.yaw)) < 6 * D2R, `${name}: the batter off the middle`);
-        assert.ok(Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z) >= 2.5, `${name}: the ball ${Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z).toFixed(1)} m from the camera`);
-      }
-      assert.ok(F.some((f) => Math.abs(f.t - (T0 + 0.6)) < 0.02 && f.rate < 0.6), `${name}: not slowed at bat on ball`);
-      assert.ok(F[0].t <= T0 + 0.1, `${name}: starts after the ball is on its way`);
+    const { p, tape } = plan('four', 'boundary', shot(v));
+    assert.equal(p.takes.length, 2, `${name}: ${p.leftOut}`);
+    const sh = p.shots[p.takes[1].shot], bat = { x: -0.4, z: -1.1 };
+    assert.equal(sh.canon, 'stroke', name);
+    const d = hypot2(sh.pos.x - bat.x, sh.pos.z - bat.z);
+    assert.ok(d >= 4.4 && d <= 6.6, `${name}: ${d.toFixed(1)} m from the batter`);
+    assert.ok(sh.pos.z < bat.z - 1, `${name}: in front of square (z ${sh.pos.z.toFixed(1)})`);
+    assert.ok(Math.abs(sh.pos.x) >= 1.8, `${name}: on the pitch`);
+    // the ball goes away from it: on the other side from where it goes
+    if (Math.abs(v[0]) > 5) assert.ok(Math.sign(sh.pos.x - bat.x) !== Math.sign(v[0]), `${name}: on the side the ball goes to`);
+    // the view on him all through, slowed at bat on ball, the ball never near the camera
+    const F = walk(p, tape).filter((f) => f.shot === p.takes[1].shot);
+    for (const f of F) {
+      assert.ok(Math.abs(wrap(Math.atan2(bat.x - f.x, bat.z - f.z) - f.yaw)) < 6 * D2R, `${name}: the batter off the middle`);
+      assert.ok(Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z) >= 2.5, `${name}: the ball ${Math.hypot(f.bx - f.x, f.by - f.y, f.bz - f.z).toFixed(1)} m from the camera`);
     }
+    assert.ok(F.some((f) => Math.abs(f.t - (T0 + 0.6)) < 0.02 && f.rate < 0.6), `${name}: not slowed at bat on ball`);
+    assert.ok(F[0].t <= T0 + 0.1, `${name}: starts after the ball is on its way`);
   }
 });

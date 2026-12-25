@@ -14,9 +14,10 @@
 //                and the ball that ends an innings or the match, whatever it was;
 //      routine   everything else (leaves well wide, dots, pushed singles): only
 //                "every ball".
-// 2. The takes. A replay is a sequence of whole takes, each ONE continuous
-//    shot from a fixed spot (turning, yaw only in the headset: no roll, the
-//    horizon level, your own head pitches), a quick dip to dark between them:
+// 2. The takes. In the headset (stillRecipe, stillViews.js) one or two places to
+//    stand, each view quite still: nothing moves but your own head. On a
+//    monitor a sequence of whole takes, each ONE continuous shot from a fixed
+//    spot, turning and tilting with the ball, a quick dip to dark between them:
 //      take 1, always: from the bowler's end, behind the arm: the last strides,
 //               the release, the ball down the pitch, bat / pad / stumps and the
 //               first of what follows; it turns no more than 25° off the pitch,
@@ -36,11 +37,13 @@
 //    real speed, 0.6 s (real) of slow motion (0.3x) round the key moment, 0.3 s
 //    after; a later take from about 1 s before its moment, a short slow beat on
 //    it. About 4 s for a boundary, 5 s for a wicket, 3.5 s for a close call.
+//    (The headset's, a little longer: STILL.)
 // 4. How often (replayTakes): the whole replay for a wicket, a six, a drop, a
 //    run-out / stumping decision and the last ball; a four's second take for
 //    the first four of an over only; other close calls take 1, one an over.
 // Everything is laid out once, when the replay starts (~1-3 ms), from the tape.
 import { keepClear, blocksSight, nearBody, viewShares, CLEAR, SCREEN } from './replayFraming.js';
+import { STILL, standBy, faceFrom } from './stillViews.js';
 import { hypot2, hypot3 } from '../physics/math.js';
 
 const D2R = Math.PI / 180;
@@ -70,19 +73,14 @@ export const DIRECTOR = {
   findBall: { px: 5, trailPx: 4, maxScale: 10 },  // a far take's ball and trail drawn at least this many headset pixels (replay.js)
   fourChase: 15,                                 // m: a four's second take needs a fielder this near where it crosses
   arm: { back: 3.0, y: 2.5, side: 2.0, yawLim: 25 * D2R, yawWide: 70 * D2R, wideFor: 1.2 },   // m behind the bowler's stumps, m up, m to the bowling arm's side; it turns no more than this off the pitch (a boundary: up to yawWide, following the ball wideFor s past contact)
-  // In the headset (no lens: ~100 deg) take 1 is cut in two (REVIEW16 D1): the release from behind the arm until
-  // `cut` s after it, then CLOSE IN, `d` m in front of the striker's crease, `side` m to one side, `y` up: 5.6 m
-  // from him, the striker in his stance ~230 px of the headset's 2208 (measured: 183 px at 6.6 m, 217 at 5.9; ~70 px from
-  // behind the arm); the ball passes it 2.5 m off or more.
-  near: { cut: 0.12, d: 4.8, side: 2.8, y: 2.1 },
   line: { z: -5.5, y: 1.2, gap: 2.9, back: 3.2 },  // on the stumps' line, z (4.3 m in front of the batter); 1.2 m up (pad and stumps fill it); joins once the ball is this far past it
   crease: { d: 8.5, y: 1.4 },  // m square of the popping crease, m up
   cone: 20 * D2R,              // the middle of the view the ball is kept inside
   lead: 0.18,                  // s (real): the turn leads the ball by this much
   share: 0.4,                  // of a turn too quick to make, the part made before the ball gets there
   rim: 60,                     // m from the middle: no camera further out (inside the rope, clear of the boards)
-  // turn limits: headset gentle, monitor brisker
-  xr: { wMax: 25 * D2R, wAcc: 60 * D2R },          // (REVIEW16 D2: a pan of 40-60 deg/s in the headset is a comfort risk)
+  // how fast a camera turns: the headset's not at all, a monitor's at most this
+  xr: { still: true, cone: 30 * D2R },
   desk: { wMax: 110 * D2R, wAcc: 360 * D2R },
   // the monitor's lens per angle (vertical fov, degrees)
   fov: { arm: 27, line: 42, crease: 36, track: 40, wide: 48 },
@@ -103,7 +101,7 @@ export const DIRECTOR = {
 // The broadcast positions a later take's camera comes from (DIRECTOR / takeOK): fixed ones round the
 // ground, and the ones placed from the moment itself (CANON's descriptions).
 export const CANON = {
-  arm: 'behind the bowler\'s arm (take 1)', armNear: 'take 1 in the headset, after the release: in front of the striker, to the arm\'s side (CLOSE IN)', line: 'on the line of the stumps in front of the batter', square: 'side-on at the popping crease, either side',
+  arm: 'behind the bowler\'s arm (take 1)', behindBat: 'the headset: behind the batter, to one side, looking down the pitch', frontOn: 'the headset: in front of him, to one side', sideOn: 'the headset: square of him', line: 'on the line of the stumps in front of the batter', square: 'side-on at the popping crease, either side',
   stroke: 'side-on to the striker, in front of square, 4.5-6.5 m, chest high (the shot itself)',
   catch: 'three-quarter on from the fielder\'s front, 5-8 m, chest high', rope: 'inside the rope by where a four goes over', crowd: 'in front of the seats where a six comes down',
   highEnd: 'high behind an end, looking down the ground', highSide: 'high on the side of the ground a six goes to, inside the rope', keeperHigh: 'high behind the keeper', cover: 'cover, inside the rope', midwicket: 'mid-wicket, inside the rope', longOff: 'long-off, high', longOn: 'long-on, high',
@@ -186,16 +184,13 @@ export function direct(o) { const g = directing(o); for (;;) { const r = g.next(
 // The same a step at a time (each at most ~0.3 ms here): Replay spreads them over the frames before the replay
 // starts. (In one go it was a frame of 3-25 ms.)
 export function* directing({ story, tier, m, tape, xr = true, check = true, maxTakes = 0 }) {
-  const R = recipe(story, tier, m, tape, false, xr);
+  const R = xr ? yield* stillRecipe(story, tier, m, tape, maxTakes) : recipe(story, tier, m, tape);
   if (!R || !R.segs.length) return null;
   yield;
   R.takes = R.takes.filter((tk, j, A) => tk.seg < (j + 1 < A.length ? A[j + 1].seg : R.segs.length));   // (a take with nothing in it is none)
-  // (replayTakes: take 1 only; take 1's CLOSE IN half (near) is part of it)
-  if (maxTakes > 0) { let n = 0; const j = R.takes.findIndex((t) => !t.near && ++n > maxTakes); if (j > 0) { R.segs.length = R.takes[j].seg; R.takes.length = j; } }
+  if (maxTakes > 0 && R.takes.length > maxTakes) { R.segs.length = R.takes[maxTakes].seg; R.takes.length = maxTakes; }      // (replayTakes: take 1 only)
   const lim = xr ? DIRECTOR.xr : DIRECTOR.desk;
-  // (the plan's take j in the recipe's list, where take 1's CLOSE IN half is an entry of its own)
-  const rIdx = (j) => { let n = -1; for (let k = 0; k < R.takes.length; k++) if (!R.takes[k].near && ++n === j) return k; return -1; };
-  let p = yield* layout(R, tape, lim, xr);
+  let p = yield* layout(R, tape, lim);
   // A later take whose camera does not pass the checks is left out (take 1 always plays): no take rather
   // than a weird one. (Laid out again without it: once more at most.)
   // (a take whose camera fails tries the next of its broadcast positions, then its second choice (alt):
@@ -204,35 +199,33 @@ export function* directing({ story, tier, m, tape, xr = true, check = true, maxT
   for (let round = 0; check && round < 10; round++) {
     let again = false;
     for (let j = 1; j < p.takes.length; j++) {
-      if (p.takes[j].near) continue;                      // (take 1's own close half: no broadcast checks)
       const sh = p.shots[p.takes[j].shot], r = takeOK(p, j, tape);
       yield;
       if (r.ok) continue;
       tried.push(`${sh.canon}: ${r.why}`);
       if (sh.cands && sh.cands.length > 1) { const c = sh.pos; sh.cands = sh.cands.filter((q) => hypot2(q.x - c.x, q.z - c.z) > 1.2); again = true; }
-      else if (sh.alt) { const a = sh.alt; for (const k of Object.keys(sh)) if (k !== 'i0' && k !== 'i1') delete sh[k]; Object.assign(sh, a); if (a.title) R.takes[rIdx(j)].name = a.title; again = true; }
+      else if (sh.alt) { const a = sh.alt; for (const k of Object.keys(sh)) if (k !== 'i0' && k !== 'i1') delete sh[k]; Object.assign(sh, a); if (a.title) R.takes[j].name = a.title; again = true; }
     }
     if (!again) break;
-    p = yield* layout(R, tape, lim, xr);
+    p = yield* layout(R, tape, lim);
   }
   const drop = [], why = [];
-  for (let j = 1; check && j < p.takes.length; j++) { if (p.takes[j].near) continue; const r = takeOK(p, j, tape); yield; if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
+  for (let j = 1; check && j < p.takes.length; j++) { const r = takeOK(p, j, tape); yield; if (!r.ok) { const sh = p.shots[p.takes[j].shot]; drop.push(j); why.push(`${p.takes[j].name} (${sh.canon} ${sh.pos.x.toFixed(0)},${sh.pos.z.toFixed(0)}): ${r.why}`); } }
   if (drop.length) {
     const keep = [], takes = [];
-    for (let j = 0, rj = -1; j < R.takes.length; j++) {
+    for (let j = 0; j < R.takes.length; j++) {
       const a = R.takes[j].seg, b = j + 1 < R.takes.length ? R.takes[j + 1].seg : R.segs.length;
-      if (!R.takes[j].near) rj++;
-      if (drop.includes(rj)) continue;
+      if (drop.includes(j)) continue;
       takes.push({ ...R.takes[j], seg: keep.length });
       for (let q = a; q < b; q++) keep.push(R.segs[q]);
     }
     R.segs = keep; R.takes = takes;
-    p = yield* layout(R, tape, lim, xr);
+    p = yield* layout(R, tape, lim);
     // (a boundary whose own take 2 failed everywhere: THE SHOT, side-on to the batter, if it passes)
-    if ((story === 'four' || story === 'six') && m.hit != null && p.takes.length === 1 && maxTakes !== 1) {
-      const S2 = recipe(story, tier, m, tape, true, xr);
+    if (!xr && (story === 'four' || story === 'six') && m.hit != null && p.takes.length === 1 && maxTakes !== 1) {
+      const S2 = recipe(story, tier, m, tape, true);
       if (S2 && S2.takes.length > 1) {
-        const q = yield* layout(S2, tape, lim, xr), r = takeOK(q, 1, tape);
+        const q = yield* layout(S2, tape, lim), r = takeOK(q, 1, tape);
         if (r.ok) p = q; else why.push(`THE SHOT: ${r.why}`);
       }
     }
@@ -268,7 +261,7 @@ export function takeOK(p, j, tape) {
   const v = viewShares(c, p.W[i1], 0, { hfov: 40, vfov: 30, n: 16, nv: 12 });
   // (from high at an end the pavilion is a building across the ground, not a wall in front: it may be there)
   if (v.screen + v.bigscreen + (sh.high ? 0 : v.pavilion) > C.none) return { ok: false, why: 'ends on a sightscreen, the big screen or the pavilion' };
-  // (nor the big screen, which shows REPLAY, looming over the top of the headset's view)
+  // (nor the big screen, which shows REPLAY, looming over the top of the view)
   const w = viewShares(c, p.W[i1], 0, { hfov: 100, vfov: 90, n: 20, nv: 18 });
   if (w.bigscreen > C.bigWide) return { ok: false, why: `the big screen ${(w.bigscreen * 100).toFixed(0)}% of the view` };
   if (w.screen > C.screenWide) return { ok: false, why: `a sightscreen ${(w.screen * 100).toFixed(0)}% of the view` };   // (a dark panel beside the subject reads as one)
@@ -287,7 +280,7 @@ function subjectAt(p, sh, tape, i, end) {
   if (sh.stand && end) {
     // (a six's people: the middle of the picture is them, the head a little down as it rests)
     const v = viewShares(c, yaw, -0.08, { hfov: 40, vfov: 30, n: 16, nv: 12 });
-    return v.stand >= (sh.crowdMin ?? C.crowd) ? { ok: true } : { ok: false, why: `the people ${(v.stand * 100).toFixed(0)}% of the middle` };
+    return v.stand >= C.crowd ? { ok: true } : { ok: false, why: `the people ${(v.stand * 100).toFixed(0)}% of the middle` };
   }
   let x, y, z, size;
   if (sh.kind === 'catch' || sh.pair != null) {
@@ -296,7 +289,7 @@ function subjectAt(p, sh, tape, i, end) {
     x = o.x; y = 1.0; z = o.z; size = 'figure';
     // (a catch: his hands, the ball in them, count as him)
     if (sh.kind === 'catch' && tape.ball(t, o) && hypot2(o.x - x, o.z - z) < 2 && off(o.x, o.z) < off(x, z)) { x = o.x; z = o.z; }
-  } else if (sh.kind === 'crease' || sh.kind === 'line') { x = sh.face.x; y = sh.face.y; z = sh.face.z; size = 'figure'; }
+  } else if (sh.kind === 'crease' || sh.kind === 'line' || sh.kind === 'by') { x = sh.face.x; y = sh.face.y; z = sh.face.z; size = 'figure'; }
   else { if (!tape.ball(t, o)) return { ok: false, why: 'no ball' }; x = o.x; y = o.y; z = o.z; size = sh.arc || sh.seats || sh.high ? 'arc' : 'ball'; }   // (a six: the ball and its trail dropping in, the people the subject)
   const h = hypot2(x - c.x, z - c.z), d = hypot3(x - c.x, y - c.y, z - c.z);
   if (sh.kind !== 'crease' && h > 1 && off(x, z) > (sh.arc ? C.offArc : C.off)) return { ok: false, why: `the subject ${(off(x, z) / D2R).toFixed(0)}° off the middle` };
@@ -322,7 +315,7 @@ export function prewarm() {
     const first = 98, at = (t) => clamp(Math.round((t - first) / dt), 0, pts.length - 1);
     const tape = { first, last: first + (pts.length - 1) * dt, ball: (t, o) => { const q = pts[at(t)]; o.x = q[0]; o.y = q[1]; o.z = q[2]; return true; }, bodies: () => [], figure: () => false };
     let cross = null; for (let i = 0; i < pts.length; i++) if (hypot2(pts[i][0], pts[i][2] - CZ) > 65) { cross = first + i * dt; break; }
-    direct({ story: v[1] > 10 ? 'six' : 'four', tier: 'boundary', m: { release: 100, arrive: 100.6, hit: 100.6, cross, dead: (cross ?? 104) + 0.02 }, tape });
+    for (const xr of [true, false]) direct({ story: v[1] > 10 ? 'six' : 'four', tier: 'boundary', m: { release: 100, arrive: 100.6, hit: 100.6, cross, dead: (cross ?? 104) + 0.02 }, tape, xr });
   }
 }
 
@@ -349,7 +342,7 @@ export function replayTakes(mode, story, tier, review, over) {
 // Real seconds a list of segments takes.
 export function segsLength(segs) { let s = 0; for (const g of segs) s += g.rate > 0 ? (g.b - g.a) / g.rate : g.dur; return s; }
 
-function recipe(story, tier, m, tape, stroke = false, xr = false) {
+function recipe(story, tier, m, tape, stroke = false) {
   const first = tape.first, last = tape.last, rel = m.release;
   if (rel == null || rel < first) return null;
   const S = DIRECTOR.slow, TK = DIRECTOR.takes;
@@ -365,10 +358,6 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
   const fit = (i0, B, cuts) => { for (const c of cuts) { if (lenFrom(i0) <= B + 1e-6) return; c(); } };
   const armPos = armSpot(tape, rel);
   const arm = (yawLim = DIRECTOR.arm.yawLim) => shot({ kind: 'arm', canon: 'arm', pos: { ...armPos }, face: { x: 0, y: 0.9, z: Z_BAT - POP }, follow: arr, yawLim });
-  // (CLOSE IN on the side the hit ball does not go to: it leaves away from you, never at you; no hit: the arm's side)
-  const NR = DIRECTOR.near, hb = hit != null ? ballAt(tape, hit + 0.3) : null, hs = hb && Math.abs(hb.x) > 0.6 ? -Math.sign(hb.x) : Math.sign(armPos.x) || 1;
-  const nearPos = { x: hs * NR.side, y: NR.y, z: Z_BAT - POP - NR.d };
-  const armNear = (yawLim) => shot({ kind: 'arm', canon: 'armNear', near: true, pos: { ...nearPos }, face: { x: 0, y: 0.9, z: Z_BAT - POP }, follow: arr, yawLim });
   const line = () => shot({ kind: 'line', canon: 'line', pos: { x: 0, y: DIRECTOR.line.y, z: DIRECTOR.line.z }, face: { x: 0, y: 0.6, z: Z_BAT - 0.6 }, follow: arr });
   // the line camera joins once the ball is past it (it is never whipped past your head)
   // (crossing that point on its way down: before the release the tape may hold the ball anywhere)
@@ -387,23 +376,18 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
   const takeOne = (key, post = T1.post, wide = false) => {
     const yl = wide ? DIRECTOR.arm.yawWide : DIRECTOR.arm.yawLim;
     k0 = arm(yl);
-    const kn = xr ? armNear(yl) : k0, from = xr ? nearPos : armPos;
     const i0 = begin("REPLAY · BOWLER'S END", key), B = tier === 'routine' ? BUDGET.routine : wide ? TK.firstWide : TK.first, routine = tier === 'routine';
     const s0 = key - half, s1 = key + half;
-    const gone = hit != null && !wide ? leavesArm(tape, from, hit, s1 + post, xr ? 4 : 8) : null;   // (CLOSE IN: a ball hit back past it ends the take within 4 m)
+    const gone = hit != null && !wide ? leavesArm(tape, armPos, hit, s1 + post) : null;
     let end = Math.min(last, dead + 0.6, s1 + post, gone != null ? Math.max(s1 + 0.1, gone + 0.3) : Infinity);
     end = Math.max(end, Math.min(last, s1 + 0.1));
     let pre = T1.pre;
     // (never more than 1.1 s of build-up before the slow moment, whatever the marks say)
     const a0 = () => Math.max(rel - pre, s0 - 1.1);
-    // (the headset: the release from behind the arm, then a cut to CLOSE IN for the rest; one take in the plan's
-    // count (takes[].near), so a replay keeps its one later take)
     const build = () => {
-      segs.length = i0; takes.length = takes.findIndex((t) => t.seg === i0) + 1;
-      let a = a0();
-      if (xr) { const c = Math.min(s0 - 0.02, rel + DIRECTOR.near.cut); if (c > a + 0.05) { seg(a, c, 1, k0); takes.push({ seg: segs.length, name: 'CLOSE IN', key, near: true }); a = c; } }
-      const k = xr && takes[takes.length - 1].near ? kn : k0;
-      if (routine) seg(a, end, 1, k); else { seg(a, s0, 1, k); seg(Math.max(a, s0), s1, S, k); seg(s1, end, 1, k); }
+      segs.length = i0;
+      const a = a0();
+      if (routine) seg(a, end, 1, k0); else { seg(a, s0, 1, k0); seg(Math.max(a, s0), s1, S, k0); seg(s1, end, 1, k0); }
     };
     build();
     fit(i0, B, [() => { end = Math.max(s1 + 0.1, end - (lenFrom(i0) - B)); build(); }, () => { pre = 0.15; build(); }]);
@@ -468,29 +452,9 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
       return { story, tier, shots, segs, takes, key: hit, focus: hit };
     };
     if (stroke) return stroke1();
-    const subj = ballAt(tape, key), re = hypot2(subj.x, subj.z - CZ) || 1;
-    if (!six) {
-      const fielder = nearestFigure(tape, key, subj, DIRECTOR.fourChase);
-      if (!fielder) return stroke1();
-      const k2 = shot({ kind: 'track', canon: 'rope', rope: true, fov: DIRECTOR.fov.track, subj, fielder, pair: fielder.k, dists: [8, 10, 12], heights: [1.8], endDist: [5, 18], rimMax: 60 });
-      takeTwo(k2, 'THE CHASE', key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + 0.3));
-      return { story, tier, shots, segs, takes, key: hit, focus: key };
-    }
-    const screened = Math.abs(subj.x) < 18 && Math.abs(subj.z - CZ) > 50;
-    // (the people it lands among: straight behind either end there are only a sightscreen and covered seats,
-    // nor in front of the pavilion: the people nearest it, either side of those arcs; the spot picks)
-    const sas = [Math.atan2(subj.x, subj.z - CZ)];
-    for (const [c0, hw] of NO_CROWD) {
-      const d = wrap(sas[0] - c0 * D2R), h = (hw + 8) * D2R;
-      if (Math.abs(d) < h) { sas[0] = c0 * D2R + (d < 0 ? -1 : 1) * h; if (c0 !== 90) sas.push(c0 * D2R - (d < 0 ? -1 : 1) * h); }
-    }
-    const sr = Math.max(re, SEATS) + 4;
-    const stands = sas.map((sa) => ({ t: key + 0.1, x: Math.sin(sa) * sr, y: Math.max(subj.y, 2) + 3, z: CZ + Math.cos(sa) * sr }));
-    const arc = { kind: 'track', canon: 'fixed', arc: true, findBall: true, title: 'THE ARC', cands: FIXED.filter((c) => /^long|keeperHigh/.test(c.name)), stand: { ...stands[0], t: key - 0.7 }, stands: stands.map((a) => ({ ...a, t: key - 0.7 })), lookMax: 50, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
-    const behind = Math.abs(subj.x) < SCREEN.half + 2.5 && Math.abs(subj.z - CZ) > SCREEN.dist - 2;
-    // (in the headset the middle 40 deg is under half the view: people half of it is the seats across the view)
-    const k2 = shot(behind ? arc : { kind: 'track', canon: 'crowd', rope: true, seats: true, stand: stands[0], stands, crowdMin: xr ? 0.45 : undefined, fov: DIRECTOR.fov.track, subj, dists: [10, 12.5, 15], heights: [2.5], endDist: [10, 15], rimMax: Math.max(63.5, Math.min(re + (screened ? 5 : 2), 82)), kMax: screened ? 18 : 8, alt: arc });
-    takeTwo(k2, behind ? 'THE ARC' : 'IN THE CROWD', key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + 0.9));
+    const c2 = six ? crowdShot(tape, key) : chaseShot(tape, key);
+    if (!c2) return stroke1();
+    takeTwo(shot(c2.sh), c2.name, key, Math.max(hit + 0.1, key - DIRECTOR.t2.lead), Math.min(last, key + (six ? 0.9 : 0.3)));
     return { story, tier, shots, segs, takes, key: hit, focus: key };
   }
   if (story === 'caught' || story === 'dropped' || story === 'dive' || story === 'safe' || story === 'saved') {
@@ -498,13 +462,13 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
     // camera, it stays in view). Take 2: the fielder, three-quarter on from his front, 5-8 m away at chest
     // height, in place before the ball gets there, the view on him; a short slow beat as the hands close.
     if (hit == null) { takeOne(arr); return { story, tier, shots, segs, takes, key: arr }; }
-    const ct = story === 'caught' ? (m.caught ?? m.held ?? dead) : story === 'dropped' ? (m.dropT ?? dead) : story === 'dive' ? (m.diveT ?? dead) : story === 'safe' ? (m.safeT ?? dead) : (m.savedT ?? dead);
+    const ct = fielderMoment(story, m, dead);
     const quick = ct - hit < 1.3;
     takeOne(hit, quick ? Math.min(1.2, ct - hit - half + 0.3) : T1.post);
     const cs = catchShot(tape, ct, quick ? hit - 0.12 : Math.max(hit + 0.1, ct - DIRECTOR.t2.lead), story === 'safe' ? 6 : 4);
     if (!cs) return { story, tier, shots, segs, takes, key: hit, focus: ct };
     const kc = shot(cs);
-    takeTwo(kc, story === 'caught' ? 'THE CATCH' : story === 'dropped' ? 'THE DROP' : story === 'dive' || story === 'saved' ? 'THE STOP' : 'ANOTHER ANGLE', ct,
+    takeTwo(kc, FIELDER[story], ct,
       quick ? hit - 0.12 : Math.max(hit + 0.1, ct - DIRECTOR.t2.lead), Math.min(last, ct + 0.5));
     return { story, tier, shots, segs, takes, key: ct, focus: ct };
   }
@@ -528,12 +492,109 @@ function recipe(story, tier, m, tape, stroke = false, xr = false) {
     if (hit == null) { takeOne(arr); return { story, tier, shots, segs, takes, key: arr }; }
     takeOne(hit);
     const b = Math.min(last, dead + 0.3), a = Math.max(hit + 0.3, b - 2.2);
-    const k2 = shot({ kind: 'track', canon: 'fixed', fov: DIRECTOR.fov.wide, subj: ballAt(tape, b), cands: FIXED, heights: [0], endDist: [10, 45], dists: [0] });
+    const k2 = shot(fixedShot(tape, b));
     begin('ANOTHER ANGLE', b);
     seg(a, b, 1, k2);
     return { story, tier, shots, segs, takes, key: hit };
   }
-  return recipe('routine', tier, m, tape, false, xr);
+  return recipe('routine', tier, m, tape);
+}
+
+// The rope camera for a four with a fielder after it (within DIRECTOR.fourChase m of where it crosses at tape time t); null: nobody is.
+function chaseShot(tape, t) {
+  const subj = ballAt(tape, t), fielder = nearestFigure(tape, t, subj, DIRECTOR.fourChase);
+  if (!fielder) return null;
+  return { name: 'THE CHASE', sh: { kind: 'track', canon: 'rope', rope: true, fov: DIRECTOR.fov.track, subj, fielder, pair: fielder.k, dists: [8, 10, 12], heights: [1.8], endDist: [5, 18], rimMax: 60 } };
+}
+
+// A six coming down at tape time t: 10-15 m in front of the seats it lands in, else (behind a sightscreen) its whole arc from high.
+function crowdShot(tape, t) {
+  const subj = ballAt(tape, t), re = hypot2(subj.x, subj.z - CZ) || 1, screened = Math.abs(subj.x) < 18 && Math.abs(subj.z - CZ) > 50;
+  // (the people it lands among: straight behind either end there are only a sightscreen and covered seats,
+  // nor in front of the pavilion: the people nearest it, either side of those arcs; the spot picks)
+  const sas = [Math.atan2(subj.x, subj.z - CZ)];
+  for (const [c0, hw] of NO_CROWD) {
+    const d = wrap(sas[0] - c0 * D2R), h = (hw + 8) * D2R;
+    if (Math.abs(d) < h) { sas[0] = c0 * D2R + (d < 0 ? -1 : 1) * h; if (c0 !== 90) sas.push(c0 * D2R - (d < 0 ? -1 : 1) * h); }
+  }
+  const sr = Math.max(re, SEATS) + 4;
+  const stands = sas.map((sa) => ({ t: t + 0.1, x: Math.sin(sa) * sr, y: Math.max(subj.y, 2) + 3, z: CZ + Math.cos(sa) * sr }));
+  const arc = { kind: 'track', canon: 'fixed', arc: true, findBall: true, title: 'THE ARC', cands: FIXED.filter((c) => /^long|keeperHigh/.test(c.name)), stand: { ...stands[0], t: t - 0.7 }, stands: stands.map((a) => ({ ...a, t: t - 0.7 })), lookMax: 50, far: 75, fov: DIRECTOR.fov.wide, subj, dists: [0], heights: [0], endDist: [15, 50] };
+  if (Math.abs(subj.x) < SCREEN.half + 2.5 && Math.abs(subj.z - CZ) > SCREEN.dist - 2) return { name: 'THE ARC', sh: arc };
+  return { name: 'IN THE CROWD', sh: { kind: 'track', canon: 'crowd', rope: true, seats: true, stand: stands[0], stands, fov: DIRECTOR.fov.track, subj, dists: [10, 12.5, 15], heights: [2.5], endDist: [10, 15], rimMax: Math.max(63.5, Math.min(re + (screened ? 5 : 2), 82)), kMax: screened ? 18 : 8, alt: arc } };
+}
+
+// The best of the fixed spots round the ground for where the ball is at tape time t.
+function fixedShot(tape, t) { return { kind: 'track', canon: 'fixed', fov: DIRECTOR.fov.wide, subj: ballAt(tape, t), cands: FIXED, heights: [0], endDist: [10, 45], dists: [0] }; }
+
+// The moment a fielder's story is about (tape s): the catch, the drop, the stop.
+function fielderMoment(story, m, dead) {
+  return story === 'caught' ? (m.caught ?? m.held ?? dead) : story === 'dropped' ? (m.dropT ?? dead) : story === 'dive' ? (m.diveT ?? dead) : story === 'safe' ? (m.safeT ?? dead) : (m.savedT ?? dead);
+}
+const FIELDER = { caught: 'THE CATCH', dropped: 'THE DROP', dive: 'THE STOP', saved: 'THE STOP', safe: 'ANOTHER ANGLE' };
+const BY = { behindBat: 'BEHIND THE BAT', frontOn: 'FRONT ON', sideOn: 'SIDE-ON' };
+
+// The headset's replay: one place to stand by the batter for the ball he plays, all of it (stillViews.js standBy: a six until it is down
+// in the crowd), and for a wicket, a man's catch or stop, a run-out, a four with a man after it one more, where that happened. Every
+// view quite still, up for STILL.least s or more, in place a second before what it is about; the blow, the catch, the line slowed.
+function* stillRecipe(story, tier, m, tape, maxTakes = 0) {
+  const L = STILL, first = tape.first, last = tape.last, rel = m.release, slow = DIRECTOR.slow, h = L.slow * slow / 2;
+  if (rel == null || rel < first) return null;
+  const arr = m.arrive ?? (m.hit ?? m.pad ?? rel + 0.6), hit = m.hit ?? null, dead = Math.min(m.dead ?? last, last);
+  const shots = [], segs = [], takes = [], routine = tier === 'routine';
+  // a view from tape time `from` to `to`, slowed round `key`, held `freeze` s (real) at it
+  const view = (name, sh, key, from, to, freeze = 0) => {
+    const k = shots.push(sh) - 1, i0 = segs.length, seg = (a, b, rate) => { if (b > a + 1e-3) segs.push({ a, b, rate, shot: k }); };
+    const build = () => {
+      segs.length = i0;
+      if (routine) { seg(from, to, 1); return; }
+      seg(from, Math.max(from, key - h), 1); seg(Math.max(from, key - h), freeze ? key : Math.min(to, key + h), slow);
+      if (freeze) { segs.push({ a: key, b: key, rate: 0, dur: freeze, shot: k }); seg(key, Math.min(to, key + h), slow); }
+      seg(Math.min(to, key + h), to, 1);
+    };
+    from = Math.max(first, Math.min(from, key - 0.3)); to = Math.min(last, Math.max(to, key + h));
+    build();
+    // (up for too short a time: a little more of what came of it, else of what led up to it)
+    const short = L.least - segsLength(segs.slice(i0));
+    if (short > 0 && !routine) { const more = Math.min(short, last - to); to += more; from = Math.max(first, from - (short - more)); build(); }
+    takes.push({ seg: i0, name, key });
+  };
+  const key = story === 'bowled' ? (m.wicket ?? arr) : story === 'lbw' || story === 'struck' ? (m.pad ?? arr) : hit ?? arr;
+  const man = FIELDER[story] && hit != null ? fielderMoment(story, m, dead) : null, kb = story === 'runout' || story === 'stumped' || story === 'direct' ? m.brk ?? m.throwAt : null;
+  // The first: from the last stride to the ball well on its way; where somebody has it soon after (the keeper, a slip, a man close
+  // in, the stumps broken as he stretches back) until he has.
+  const had = man != null ? man : story === 'stumped' ? kb : hit == null || story === 'edge' ? m.held ?? m.caught : null;
+  const land = story === 'six' ? Math.min(last, m.land ?? landingAfter(tape, m.cross ?? dead, last)) : null;
+  const on = land != null ? clamp(land - key - h + 0.3, L.on.most, L.on.six) : L.on[story] ?? Math.min(L.on.most, Math.max(L.on.least, had != null && had - key < 1.2 ? had - key - h + L.on.held : story === 'last' ? L.on.most : 0));
+  const from = Math.max(rel - L.pre, key - h - L.build), to = Math.min(last, (land ?? dead) + 0.6, key + h + on);
+  const bat = nearestFigure(tape, key, { x: 0, z: Z_BAT - POP }, 3.5), P = bat ? { x: bat.x, z: bat.z } : { x: -0.3, z: Z_BAT - POP };
+  const by = (s, at) => ({ kind: 'by', canon: s.name, still: true, onGrass: true, findBall: tier === 'boundary', pos: s.pos, aim: s.yaw, face: { x: at.x, y: 0.9, z: at.z } });
+  const stops = story === 'bowled' || story === 'lbw' || story === 'appeal' || story === 'struck';      // (what matters is over as the ball gets there)
+  const one = yield* standBy(tape, { P, key, from, to, release: rel, until: stops ? key + 0.1 : to });
+  view(`REPLAY · ${BY[one.name]}`, by(one, P), key, from, to);
+  const out = (k, focus = null) => ({ story, tier, shots, segs, takes, key: k, focus });
+  if (maxTakes === 1 || routine) return out(key);
+  const lead = (k) => Math.max(first, k - L.later.lead), then = (k) => Math.min(last, k + h + L.later.on);
+  if (story === 'bowled' || story === 'lbw' || story === 'appeal') {
+    // …and from the other side of him: the stumps, the pad, the line it was on.
+    const Q = story === 'bowled' ? { x: 0, z: Z_BAT - 0.2 } : P, two = yield* standBy(tape, { P: Q, key, from: lead(key), to: then(key), release: null, until: key + 0.1, other: one.pos });
+    view(two.name === 'frontOn' ? 'FROM THE FRONT' : two.name === one.name ? 'THE OTHER SIDE' : BY[two.name], by(two, Q), key, lead(key), then(key));
+  } else if (story === 'four' && hit != null) {
+    const at = m.cross ?? dead, c = chaseShot(tape, at);
+    if (c) { c.sh.still = true; view(c.name, c.sh, at, lead(at), Math.min(last, at + h + 0.3)); return out(key, at); }
+  } else if (man != null) {
+    const cs = catchShot(tape, man, Math.max(hit + 0.05, lead(man)), story === 'safe' ? 6 : 4, true);
+    if (cs) { cs.still = cs.onGrass = true; view(FIELDER[story], cs, man, lead(man), then(man)); return out(key, man); }
+  } else if (kb != null) {
+    const end = m.brkEnd || 'batting', sz = end === 'batting' ? Z_BAT : Z_BOWL, dir = end === 'batting' ? 1 : -1, cs = creaseShot(tape, sz - dir * POP, sz, kb, true);
+    cs.still = cs.onGrass = true; view('SIDE-ON', cs, kb, lead(kb), then(kb) - 0.2, 0.3);
+    return out(kb);
+  } else if (story === 'misfield' && hit != null) {
+    const b = Math.min(last, dead + 0.3), a = Math.max(hit + 0.3, b - 2.2), sh = fixedShot(tape, b);
+    sh.still = true; const k = shots.push(sh) - 1;
+    takes.push({ seg: segs.length, name: 'ANOTHER ANGLE', key: b }); segs.push({ a, b, rate: 1, shot: k });
+  }
+  return out(key);
 }
 
 // Take 1's spot: DIRECTOR.arm.back m behind the bowler's stumps, to the side the ball was let go from (the
@@ -547,20 +608,20 @@ function armSpot(tape, rel) {
 // The first moment after t0 (up to t1) the ball is out of the bowler's-end camera's gentle reach: more than
 // its turn limit off straight down the pitch, within 8 m of it (a straight hit back over it) or more than 35°
 // above it. null: it stays in view.
-function leavesArm(tape, A, t0, t1, backR = 8) {
+function leavesArm(tape, A, t0, t1) {
   const lim = DIRECTOR.arm.yawLim + DIRECTOR.cone, b0 = Math.atan2(-A.x, Z_BAT - POP - A.z);
   let back = false;
   return firstWhen(tape, t0 + 0.05, t1, (p) => {
     const dx = p.x - A.x, dz = p.z - A.z, h = hypot2(dx, dz);
     if (p.z < -1) back = true;                       // (coming back down the pitch)
-    return Math.abs(wrap(Math.atan2(dx, dz) - b0)) > lim || (back && h < backR) || Math.atan2(p.y - A.y, Math.max(0.5, h)) > 35 * D2R;
+    return Math.abs(wrap(Math.atan2(dx, dz) - b0)) > lim || (back && h < 8) || Math.atan2(p.y - A.y, Math.max(0.5, h)) > 35 * D2R;
   });
 }
 
 // Side-on at the popping crease cz (stumps at sz) for the moment kb: the side
 // with nobody in the way of the line and the stumps.
-function creaseShot(tape, cz, sz, kb) {
-  const C = DIRECTOR.crease, at = { x: 0, y: 0.5, z: (cz + sz) / 2 };
+function creaseShot(tape, cz, sz, kb, still = false) {
+  const C = DIRECTOR.crease, far = still ? STILL.crease : [C.d, C.d + 2.5, C.d + 5], up = still ? STILL.up : C.y, near = still ? STILL.ball : 4, at = { x: 0, y: 0.5, z: (cz + sz) / 2 };
   const times = [kb - 0.6, kb - 0.25, kb, kb + 0.3];
   const bodies = [];
   for (const t of times) for (const b of tape.bodies(t)) bodies.push(b);
@@ -568,15 +629,15 @@ function creaseShot(tape, cz, sz, kb) {
   const from = ballAt(tape, kb - 0.5), path = [];
   for (let t = kb - 1.0; t <= kb + 0.4; t += 0.05) { const o = { x: 0, y: 0, z: 0 }; if (tape.ball(t, o)) path.push(o); }
   let best = null;
-  for (const d of [C.d, C.d + 2.5, C.d + 5]) for (const side of [1, -1]) {
-    const pos = { x: side * d, y: C.y, z: cz };
+  for (const d of far) for (const side of [1, -1]) {
+    const pos = { x: side * d, y: up, z: cz };
     let bad = 0;
     for (const b of bodies) {
       if (nearBody(pos, b, CLEAR + 0.2)) bad += 3;
       if (Math.abs(b.b.x) > 1.2 && blocksSight(pos, at, b)) bad += 1;     // (the batters at the crease are what you are watching)
     }
-    bad += (d - C.d) * 0.08 + (side < 0 ? 0.01 : 0) + (Math.abs(from.x) > 1 && Math.sign(from.x) !== side ? 0.6 : 0);
-    for (const o of path) if (hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z) < 4) { bad += 5; break; }   // (never a throw past your head)
+    bad += (d - far[0]) * 0.08 + (side < 0 ? 0.01 : 0) + (Math.abs(from.x) > 1 && Math.sign(from.x) !== side ? 0.6 : 0);
+    for (const o of path) if (hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z) < near) { bad += 5; break; }   // (never a throw past your head)
     if (!best || bad < best.bad) best = { bad, pos };
   }
   return { kind: 'crease', canon: 'square', fov: DIRECTOR.fov.crease, pos: best.pos, face: at, fixed: true };
@@ -618,7 +679,7 @@ function nearestFigure(tape, t, p, r) {
 // is caught), 1.3 m up, three-quarter on (25-55° off the line the ball comes in
 // on, from his front), clear of everybody over the shot, the ball never within
 // 2.5 m of it, nobody between it and him, not on the pitch. null: no catcher.
-function catchShot(tape, ct, from, r = 4) {
+function catchShot(tape, ct, from, r = 4, still = false) {
   const B = ballAt(tape, ct), near = nearestFigure(tape, ct, B, r);
   if (!near && r > 4) return null;                                                       // (a fielder's moment with no fielder)
   const who = near || { k: -1, x: B.x, z: B.z };   // (nobody there: on the ball)
@@ -631,13 +692,14 @@ function catchShot(tape, ct, from, r = 4) {
   for (const t of [Math.max(from, ct - 1.6), ct - 0.8, ct, ct + 0.6]) for (const b of tape.bodies(t)) bodies.push(b);
   const atCt = tape.bodies(ct);
   let best = null, n = 0;
-  for (const d of [5.5, 5.0, 6.5, 7.5]) for (const a of [40, -40, 52, -52, 28, -28]) {   // (nearest first: in the headset a man at 6.5 m is ~16° tall, at 5.5 m ~19°)
+  const up = still ? STILL.up : 1.3, clear = still ? STILL.ball : 2.5;
+  for (const d of still ? STILL.man : [5.5, 5.0, 6.5, 7.5]) for (const a of [40, -40, 52, -52, 28, -28]) {   // (nearest first: in the headset a man at 6.5 m is ~16° tall, at 5.5 m ~19°)
     const c = Math.cos(a * D2R), sn = Math.sin(a * D2R), dx = wx * c - wz * sn, dz = wx * sn + wz * c;
-    const pos = { x: P.x + dx * d, y: 1.3, z: P.z + dz * d };
+    const pos = { x: P.x + dx * d, y: up, z: P.z + dz * d };
     if (hypot2(pos.x, pos.z - CZ) > DIRECTOR.rim + 2.5) continue;
     let bad = (n++) * 0.01;
     if (Math.abs(pos.x) < 1.8 && pos.z > -21 && pos.z < 1.9) bad += 4;               // (not on the pitch)
-    for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < 2.5) { bad += 5 + (2.5 - e); break; } }
+    for (const o of path) { const e = hypot3(o.x - pos.x, o.y - pos.y, o.z - pos.z); if (e < clear) { bad += 5 + (clear - e); break; } }
     for (const b of bodies) if (nearBody(pos, b, DIRECTOR.checks.clear + 0.05)) { bad += 3; break; }
     for (const b of atCt) if (b.k !== who.k && blocksSight(pos, P, b)) bad += 1;
     if (!best || bad < best.bad) best = { bad, pos };
@@ -748,7 +810,8 @@ function* chooseSpot(samples, sh, bodies, lim) {
 // all of its cost but its pictures (spotLook), in the parts it adds up from: { before, after, wedge, wide }.
 function spotCost(c, S, sh, lim) {
   let yaw = null, w = 0, miss = 0, n = 0, minD = Infinity, maxEl = 0, turn = 0, prevB = null, bx = 0, bz = 0;
-  const lead = Math.max(1, Math.round(DIRECTOR.lead / Math.max(1e-3, (S[1] ? S[1].u - S[0].u : 1 / 15))));
+  const lead = Math.max(1, Math.round(DIRECTOR.lead / Math.max(1e-3, (S[1] ? S[1].u - S[0].u : 1 / 15)))), cone = lim.cone ?? DIRECTOR.cone;
+  if (lim.still) yaw = stillWay(sh, c, S);
   for (let i = 0; i < S.length; i++) {
     const s = S[i], f = S[Math.min(S.length - 1, i + lead)];
     if (s.vis) { bx = s.x; bz = s.z; }
@@ -758,14 +821,14 @@ function spotCost(c, S, sh, lim) {
     prevB = b;
     if (yaw == null) yaw = b;
     const du = i ? s.u - S[i - 1].u : 0;
-    if (du > 0) {
+    if (du > 0 && !lim.still) {
       const e = b - yaw, ws = Math.sign(e) * Math.min(lim.wMax, 4 * Math.abs(e));
       w += clamp(ws - w, -lim.wAcc * du, lim.wAcc * du); yaw += w * du;
     }
     if (!s.vis) continue;
     const ex = s.x - c.x, ey = s.y - c.y, ez = s.z - c.z, h = hypot2(ex, ez);
     const off = Math.abs(wrap(Math.atan2(ex, ez) - yaw));
-    n++; if (off > DIRECTOR.cone) miss++;
+    n++; if (off > cone) miss++;
     minD = Math.min(minD, hypot2(h, ey));
     maxEl = Math.max(maxEl, Math.atan2(ey, Math.max(0.5, h)));
   }
@@ -816,6 +879,13 @@ function spotLook(q, S, sh) {
   }
   return cost + q.after + q.wedge + q.wide;
 }
+// The way a still view from spot c faces, all of a take long: what it is about (the man after the ball and the ball; else where the ball
+// ends) near the middle, the ball on its way there in front of you too (S: [{ x, z, vis }]).
+function stillWay(sh, c, S) {
+  let x = sh.subj.x, z = sh.subj.z;
+  if (sh.fielder) { x += (sh.fielder.x - x) * 0.5; z += (sh.fielder.z - z) * 0.5; }
+  return faceFrom(c, S.filter((p) => p.vis), Math.atan2(x - c.x, z - c.z), (sh.pair != null ? 8 : 16) * D2R).yaw;
+}
 function lastVis(S) { for (let i = S.length - 1; i >= 0; i--) if (S[i].vis) return S[i]; return null; }
 // A six's last look from spot c: on to the stand point, but no more than 28° round from where the ball
 // comes down, so the ball is still in the picture as it drops (behind a sightscreen the people are beside it).
@@ -832,7 +902,7 @@ function crowdCost(c, bodies, endBodies, nearest, E) {
 }
 
 // ---------------------------------------------------------------- layout
-function* layout(R, tape, lim, xr) {
+function* layout(R, tape, lim) {
   const du = DIRECTOR.du, segs = R.segs, len = segsLength(segs);
   const n = Math.max(2, Math.ceil(len / du) + 1);
   const T = new Float64Array(n), X = new Float32Array(n), Y = new Float32Array(n), Z = new Float32Array(n), W = new Float32Array(n), P = new Float32Array(n);
@@ -844,14 +914,11 @@ function* layout(R, tape, lim, xr) {
   for (let i = 0; i < n; i++) {
     const u = Math.min(len, i * du);
     while (si < segs.length - 1 && u > u0 + segLen(segs[si]) + 1e-9) { u0 += segLen(segs[si]); si++; }
-    while (takes.length < RK.length && RK[takes.length].seg <= si) { const tk = RK[takes.length]; takes.push({ i, name: tk.name, key: tk.key, shot: segs[tk.seg].shot, near: !!tk.near }); }
+    while (takes.length < RK.length && RK[takes.length].seg <= si) { const tk = RK[takes.length]; takes.push({ i, name: tk.name, key: tk.key, shot: segs[tk.seg].shot }); }
     const g = segs[si];
     T[i] = g.rate > 0 ? Math.min(g.b, g.a + (u - u0) * g.rate) : g.a;
     S[i] = g.shot; RT[i] = g.rate;
   }
-  // (take 1's CLOSE IN half is part of take 1: one take, its cut kept in `split`)
-  const split = takes.filter((t) => t.near).map((t) => t.i);
-  for (let j = takes.length - 1; j > 0; j--) if (takes[j].near) takes.splice(j, 1);
   // where each shot stands (a track spot is picked from the ball over its samples)
   const o = { x: 0, y: 0, z: 0 }, o2 = { x: 0, y: 0, z: 0 };
   for (let k = 0; k < R.shots.length; k++) {
@@ -869,10 +936,12 @@ function* layout(R, tape, lim, xr) {
       bodies.end = tEnd;
       sh.pos = yield* chooseSpot(samples, sh, bodies, lim);
       if (sh.stand) sh.look = standLook(sh.pos, sh);
-    } else {
+      if (sh.still) sh.aim = stillWay(sh, sh.pos, samples);
+    } else if (sh.kind !== 'by') {
       const bodies = [];
       for (let j = 0; j <= 3; j++) for (const b of tape.bodies(T[i0] + (T[i1] - T[i0]) * j / 3)) bodies.push(b);
       sh.pos = keepClear({ ...sh.pos }, bodies);
+      if (sh.still) { const S = []; for (let i = i0; i <= i1; i += 9) if (tape.ball(T[i], o)) S.push({ x: o.x, z: o.z }); sh.aim = faceFrom(sh.pos, S, Math.atan2(sh.face.x - sh.pos.x, sh.face.z - sh.pos.z), (sh.kind === 'catch' ? 10 : 0) * D2R).yaw; }
     }
   }
   yield;
@@ -882,6 +951,7 @@ function* layout(R, tape, lim, xr) {
   for (let k = 0; k < R.shots.length; k++) {
     const sh = R.shots[k];
     if (sh.i0 < 0) continue;
+    if (sh.still) { for (let i = sh.i0; i <= sh.i1; i++) { X[i] = sh.pos.x; Y[i] = sh.pos.y; Z[i] = sh.pos.z; W[i] = sh.aim; } continue; }
     // the target: before the ball is played (arm / line) the batter's end; then the ball (held where last seen)
     let hx = sh.face ? sh.face.x : sh.subj.x, hy = sh.face ? sh.face.y : sh.subj.y, hz = sh.face ? sh.face.z : sh.subj.z, seen = false;
     for (let i = sh.i0; i <= sh.i1; i++) {
@@ -892,13 +962,6 @@ function* layout(R, tape, lim, xr) {
         hx = o.x; hy = o.y; hz = o.z; seen = true;
         if (tape.figure && tape.figure(sh.pair, T[i], o2)) { hx += (o2.x - hx) * 0.65; hz += (o2.z - hz) * 0.65; }   // (nearer him: he is the subject)
       }
-      else if (xr && sh.stand && sh.seats) {
-        // (half way between the ball coming in and where it comes down, then between the landing and the seats,
-        // then on to the seats over 0.6 s once it is in: a slow drift, the turn capped as all of them are)
-        const u = clamp((T[i] - sh.stand.t) / 0.6, 0, 1) * 0.5 + 0.5;
-        hx = sh.subj.x + (sh.look.x - sh.subj.x) * u; hy = sh.look.y; hz = sh.subj.z + (sh.look.z - sh.subj.z) * u;
-        if (T[i] < sh.stand.t && tape.ball(T[i], o)) { hx = (hx + o.x) / 2; hz = (hz + o.z) / 2; }
-      }   // (the headset: on the seats it comes down in all through, the ball flying in across a 100 deg view; no pan, REVIEW16 D1/D2)
       else if (sh.stand && T[i] >= sh.stand.t) { const u = clamp((T[i] - sh.stand.t) / 0.5, 0, 1); hx += (sh.look.x - hx) * u; hy += (sh.look.y - hy) * u; hz += (sh.look.z - hz) * u; }   // (a six: on to the stand going up)
       else if (follow && tape.ball(T[i], o)) {
         // (the bowler's-end take holds its last direction once the ball is beyond its turn limit, within 12 m of it
@@ -910,23 +973,22 @@ function* layout(R, tape, lim, xr) {
       bx[i] = hx; by[i] = hy; bz[i] = hz;
       X[i] = sh.pos.x; Y[i] = sh.pos.y; Z[i] = sh.pos.z;
     }
-    track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du, xr);
+    track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du);
     yield;
   }
   const cuts = [];
   for (let i = 1; i < n; i++) if (S[i] !== S[i - 1]) cuts.push(i);
   let start = Infinity, end = -Infinity;
   for (const g of segs) { start = Math.min(start, g.a); end = Math.max(end, g.b); }
-  return { story: R.story, tier: R.tier, n, du, len, T, X, Y, Z, W, P, S, R: RT, shots: R.shots, segs, cuts, takes, split, start, end, key: R.key ?? null, focus: R.focus ?? null };
+  return { story: R.story, tier: R.tier, n, du, len, T, X, Y, Z, W, P, S, R: RT, shots: R.shots, segs, cuts, takes, start, end, key: R.key ?? null, focus: R.focus ?? null };
 }
 function segLen(g) { return g.rate > 0 ? (g.b - g.a) / g.rate : g.dur; }
 function firstVisible(tape, T, i, i1, o) { for (let j = i; j <= i1; j += 3) if (tape.ball(T[j], o)) return true; return false; }
 
 // One shot's turn: toward where the target will be `lead` samples later, a turn
 // too quick to make spread round the moment (part before, from where the
-// shot starts), eased with its rate and acceleration bounded. The monitor also
-// tilts to the target (eased).
-function track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du, xr) {
+// shot starts), eased with its rate and acceleration bounded; and its tilt to the target (eased).
+function track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du) {
   const i0 = sh.i0, i1 = sh.i1, m = i1 - i0 + 1;
   const b = new Float64Array(m);
   let prev = null;
@@ -950,11 +1012,9 @@ function track(sh, bx, by, bz, X, Y, Z, W, P, lead, lim, du, xr) {
     const ws = Math.sign(e) * Math.min(lim.wMax, 4 * Math.abs(e), Math.sqrt(1.6 * lim.wAcc * Math.abs(e)));
     if (j) { w += clamp(ws - w, -lim.wAcc * du, lim.wAcc * du); yaw += w * du; }
     W[i] = yaw;
-    if (!xr) {
-      const el = Math.atan2(by[i] - Y[i], Math.max(3, hypot2(bx[i] - X[i], bz[i] - Z[i])));
-      pitch = pitch == null ? el : pitch + (el - pitch) * Math.min(1, du * 5);
-      P[i] = clamp(pitch, -50 * D2R, 50 * D2R);
-    }
+    const el = Math.atan2(by[i] - Y[i], Math.max(3, hypot2(bx[i] - X[i], bz[i] - Z[i])));
+    pitch = pitch == null ? el : pitch + (el - pitch) * Math.min(1, du * 5);
+    P[i] = clamp(pitch, -50 * D2R, 50 * D2R);
   }
 }
 

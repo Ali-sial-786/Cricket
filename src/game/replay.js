@@ -5,12 +5,12 @@
 //   * which balls: Settings -> Replays: highlights (the default: wickets,
 //     boundaries, close calls), every ball, or off; any ball can be watched
 //     again on demand between balls (right B; X on a monitor);
-//   * the cut: a few fixed angles chosen from what happened (behind the arm,
-//     on the line of the stumps, side-on at the crease, a tracking spot picked
-//     from the ball's flight), each turning to keep the ball near the middle
-//     of the view; real speed for the build-up, slow motion through the key
-//     moment, a freeze as a run-out's stumps break; cuts go through the view
-//     fading down and back in;
+//   * the cut, on a monitor: a few fixed angles chosen from what happened
+//     (behind the arm, side-on at the crease, a tracking spot picked from the
+//     ball's flight), each turning to keep the ball near the middle of the
+//     view; real speed for the build-up, slow motion through the key moment, a
+//     freeze as a run-out's stumps break; cuts go through the view fading down
+//     and back in;
 //   * the off-hand trigger (the hand without the bat / the ball, see
 //     skipHand; Space on a monitor) skips it, and that press does nothing
 //     else; nothing but the skip or its own end stops it (an open menu only
@@ -19,22 +19,24 @@
 //     verdict -> the ball's replay -> the result banner again -> next ball.
 //     The recording stops TAIL s into a review, so the ball is still there
 //     when the review is over;
-//   * in the headset the replay moves you (the rig): position and yaw only,
-//     each angle a fixed spot, with a comfort vignette while the view turns;
-//     you can look around. The view comes in from dark (ViewFade) when it puts
-//     you there, at each cut and when it puts you back, as it does whenever
-//     the game moves you.
+//   * in the headset (stillViews.js) you are stood beside the batter, and for
+//     a wicket, a six, a catch, a run-out once more where that happened: one or
+//     two places, and while you are at one nothing moves but your own head. The
+//     view goes down to dark before it puts you there and comes in on the way
+//     you are looking (sit()), at the cut and as it puts you back too; the label
+//     hangs in the scene, not on your face.
 import * as THREE from 'three';
 import { font, rr } from '../ui/theme.js';
 import { oneFont } from '../ui/oneFont.js';
 import { Humanoid } from '../render/humanoid.js';
 import { flipPlane } from '../render/mirror.js';
-import { headForward, yawOfForward, wrapAngle } from './calibration.js';
-import { Vec3, hypot2, hypot3 } from '../physics/math.js';
+import { computeRigFacing, gazeToward } from './calibration.js';
+import { hypot2, hypot3 } from '../physics/math.js';
 import { PITCH } from '../physics/pitch.js';
 import { CONFIG } from '../config.js';
 import { pathStats, replayAt, tailFor, TAIL } from './replayFraming.js';
 import { classify, directing, planAt, replayMode, replayTakes, missBy, prewarm, DIRECTOR } from './replayDirector.js';
+import { STILL } from './stillViews.js';
 import { decisionPending } from './quickSkip.js';
 export { TAIL, tailFor };
 
@@ -49,6 +51,8 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const FADE_IN = 0.22;            // real seconds the view takes to come in from dark after it was moved
 const PLAN_STEPS = 2;            // steps of the plan (replayDirector.js directing, ~0.1-0.3 ms each) a frame before the replay starts
 const LABEL_SECS = 1.5, LABEL_FADE = 0.5;   // the REPLAY label: up this long (real s), then fades out over this
+// The label in the headset: m away, hung in the scene off the middle of the view (rad: to the left, down).
+const HUNG = { d: 1.6, left: 0.46, down: 0.4 };
 // The on-demand replay's card (the first time between balls in a game).
 const AGAIN_HINT = { hand: 'R', button: 'b', label: 'REPLAY', sub: 'press B: see it again', key: 'X' };
 
@@ -485,19 +489,26 @@ export class Replay {
     this.slowTag.visible = false; this.slowTag.material.opacity = 0;
     if (g.ballView.trail) g.ballView.clearTrail?.();
     this.trailT = -Infinity;
-    // The camera's heading goes to the way you face when you play (the pitch's
-    // direction in your room, game.roomForward), not to wherever your head
-    // happens to point as the replay starts (still looking at the crease after
-    // a dive, or round at the keeper): look where you always look and you see
-    // the play. (Before the pitch has a direction in your room: your head.)
-    this.ref = xr ? { p: g.input.headRef.p.clone(), f: g.roomForward ? g.roomForward.clone() : heading(g.input.headRef.q) } : null;
-    this.look = null; this.camLog = []; this.camPrev = null;
-    this.fade.cut(DIRECTOR.inOut);
+    this.look = null; this.camLog = []; this.going = false;
+    this.fade.cut(xr ? STILL.fade.in : DIRECTOR.inOut);
     g.sample?.('cam_whoosh', { gain: 0.45 });          // (a soft whoosh in: the game's own sounds are not played again)
     planAt(plan, 0, _cam);
     this.findBall(plan.S[0]);
     this.apply(this.rt);
+    if (xr) this.sit();
     this.moveCamera(0);
+  }
+
+  // The headset: where you are for as long as this view is up. The spot in your room your head is at goes to the view's place, and
+  // the way you are looking to its way round (turned toward the pitch's direction in your room by STILL.gaze at most), so that what it
+  // shows is in front of you: then nothing of it moves, whatever your head does. Taken in the dark only: as a replay starts and at
+  // its cut -- and when your room has been set again in the middle of it (game.js reseat).
+  sit() {
+    const g = this.g, c = _cam, H = g.input.headRef, sh = this.path.shots[c.shot], at = this.at || (this.at = { x: 0, y: 0, z: 0, yaw: 0, ex: 0, ey: 0, ez: 0, way: 0 });
+    const r = computeRigFacing(H.p, gazeToward(H.q, g.roomForward, STILL.gaze * Math.PI / 180), c.x, c.z, Math.sin(c.yaw), Math.cos(c.yaw));
+    // (by the batter, a crease, a fielder you stand on the grass, as tall as you are -- sitting, no lower than STILL.low; else up where it is)
+    at.x = r.x; at.z = r.z; at.yaw = r.yaw; at.y = sh && sh.onGrass ? Math.max(0, STILL.low - H.p.y) : c.y - H.p.y;
+    at.ex = c.x; at.ey = at.y + H.p.y; at.ez = c.z; at.way = c.yaw;
   }
 
   stop() {
@@ -517,7 +528,7 @@ export class Replay {
     if (!g.input.xr && s.fov != null && g.camera.fov !== s.fov) { g.camera.fov = s.fov; g.camera.updateProjectionMatrix(); }
     if (g.input.xr) g.setRig(g.rigState); else g.placeDesktopCamera();
     g.snapBat = true;
-    this.fade.cut(DIRECTOR.inOut);                      // back where you play from: in from dark (quickly)
+    this.fade.cut(g.input.xr ? STILL.fade.back : DIRECTOR.inOut);   // back where you play from: in from dark (quickly)
     // The result banner after the replay (it played over the start of it); not after a skip.
     if (this.banner && this.stopReason === 'end') { g.ui.prompt('', 0); g.ui.prompt(this.banner.text, 2.0, this.banner.color); }
     this.banner = null;
@@ -535,47 +546,63 @@ export class Replay {
   update(dt) {
     const g = this.g;
     if (!this.active) {
-      if (this.againReady()) {
-        const b = g.input.right.buttons.b;
-        if (b.down && !this.job0) { if (b.swallow) b.swallow(); this.job0 = this.planJob(true); }
-        // (a card for it, once a game, on a later ball than the skip card's)
-        const cs = g.coachSeen;
-        if (g.coach && cs && !cs.has('again') && g.session.state === 'settle') {
-          if (this.coachSes !== g.session) { this.coachSes = g.session; this.skipCardBall = undefined; }
-          if (!cs.has('skip')) this.skipCardBall = undefined;
-          else if (this.skipCardBall === undefined) this.skipCardBall = this.marks.release;
-          else if (this.skipCardBall !== this.marks.release) g.coach('again', [AGAIN_HINT], 3.5);
-        }
-        if (this.job0 && this.job0.again && this.ready()) return;
-      } else if (this.job0 && this.job0.again) this.job0 = null;
-      const p = this.pending;
-      if (this.job0 && !this.job0.again && this.job0.of !== p) this.job0 = null;
-      if (!p) return;
-      const ses = g.session;
-      if (replayMode(g.settings) === 'off' || !ses || g.state !== 'play') { this.pending = null; return; }
-      if (g.ui.menuOpen) return;                        // (paused: it starts when the menu closes)
-      // Due — or play is about to move on: it plays first. (A batting session
-      // waits between balls, 'idle', for its replay; the due time moves on if
-      // the stumps are broken a moment after the result: tailFor.)
-      const now = ses.state !== 'settle' && ses.state !== 'idle';
-      if (now || g.simTime >= this.dueAt()) {
-        if (!this.job0 && (this.job0 = this.planJob())) this.job0.of = p;
-        if (this.job0) this.ready(now); else this.pending = null;
-      } else this.job0 = null;                           // (the due time moved on: planned again then, with what happened since)
+      this.next();
+      // (the view going down for a replay that is not to be, or not yet: a menu opened, the game left -- up again)
+      if (this.going && !this.active && (!this.job0 || g.ui.menuOpen)) { this.going = false; if (!(g.quickSkip && g.quickSkip.busy)) this.fade.cut(FADE_IN); }
       return;
     }
+    this.play(dt);
+  }
+
+  // Between replays: the ball just played again when it is due, or when you ask for it.
+  next() {
+    const g = this.g;
+    if (g.quickSkip && g.quickSkip.busy) return;         // (on to the next ball: no replay)
+    if (this.againReady()) {
+      const b = g.input.right.buttons.b;
+      if (b.down && !this.job0) { if (b.swallow) b.swallow(); this.job0 = this.planJob(true); }
+      // (a card for it, once a game, on a later ball than the skip card's)
+      const cs = g.coachSeen;
+      if (g.coach && cs && !cs.has('again') && g.session.state === 'settle') {
+        if (this.coachSes !== g.session) { this.coachSes = g.session; this.skipCardBall = undefined; }
+        if (!cs.has('skip')) this.skipCardBall = undefined;
+        else if (this.skipCardBall === undefined) this.skipCardBall = this.marks.release;
+        else if (this.skipCardBall !== this.marks.release) g.coach('again', [AGAIN_HINT], 3.5);
+      }
+      if (this.job0 && this.job0.again && this.ready()) return;
+    } else if (this.job0 && this.job0.again) this.job0 = null;
+    const p = this.pending;
+    if (this.job0 && !this.job0.again && this.job0.of !== p) this.job0 = null;
+    if (!p) return;
+    const ses = g.session;
+    if (replayMode(g.settings) === 'off' || !ses || g.state !== 'play') { this.pending = null; return; }
+    if (g.ui.menuOpen) return;                        // (paused: it starts when the menu closes)
+    // Due — or play is about to move on: it plays first. (A batting session
+    // waits between balls, 'idle', for its replay; the due time moves on if
+    // the stumps are broken a moment after the result: tailFor.)
+    const now = ses.state !== 'settle' && ses.state !== 'idle';
+    if (now || g.simTime >= this.dueAt()) {
+      if (!this.job0 && (this.job0 = this.planJob())) this.job0.of = p;
+      if (this.job0) this.ready(now); else this.pending = null;
+    } else this.job0 = null;                           // (the due time moved on: planned again then, with what happened since)
+  }
+
+  // One frame of the replay that is on.
+  play(dt) {
+    const g = this.g, F = g.input.xr ? STILL.fade : DIRECTOR;
     const fade = this.fade, P = this.path, busy = !!(g.quickSkip && g.quickSkip.busy);
     if (g.ui.menuOpen) { this.trailDt = 0; if (fade.fadingOut && !busy) fade.cut(FADE_IN); this.moveCamera(0); return; }   // paused with the game
     if (this.skipButton().down || g.input.desktop.took('Space') || g.input.desktop.took('Enter')) { this.skip(); return; }
     this.u += dt;
     if (this.u >= P.len) { this.stopReason = 'end'; this.stop(); return; }
     // A cut: down to dark over its last moments, back in on the new angle; the end goes down to dark too.
+    let cut = false;
     if (!busy) {
       const c = P.cuts[this.nextCut];
-      if (c != null && this.u >= c * P.du) { fade.cut(DIRECTOR.cutIn); this.nextCut++; this.camPrev = null; this.strap(c); }
+      if (c != null && this.u >= c * P.du) { fade.cut(F.cutIn); this.nextCut++; cut = true; this.strap(c); }
       // (dark a frame before the cut: the last frame on the old angle is black, not 95%)
-      else if (c != null && c * P.du - this.u <= DIRECTOR.cutOut) { if (!fade.fadingOut) fade.fadeOut(Math.max(0.014, c * P.du - this.u - 0.014)); }
-      else if (c == null && P.len - this.u <= DIRECTOR.endOut && !fade.fadingOut) fade.fadeOut(Math.max(0.02, P.len - this.u));
+      else if (c != null && c * P.du - this.u <= F.cutOut) { if (!fade.fadingOut) fade.fadeOut(Math.max(0.014, c * P.du - this.u - 0.014)); }
+      else if (c == null && P.len - this.u <= F.endOut && !fade.fadingOut) fade.fadeOut(Math.max(0.02, P.len - this.u));
     }
     planAt(P, this.u, _cam);
     const was = this.rt;
@@ -586,10 +613,11 @@ export class Replay {
     if (this.rt - was > 0.05) this.regrowTrail(was, this.rt);
     this.stepJob();
     this.apply(this.rt);
+    if (cut && g.input.xr) this.sit();
     this.moveCamera(dt);
     // A six: the ground goes up again as it lands in the stands (the look and the swell; no sound is played twice).
     const m = this.marks;
-    if (P.story === 'six' && !this.cheered && m.cross != null && this.rt >= m.cross && P.shots[_cam.shot] && P.shots[_cam.shot].stand) {   // (in the crowd's take, or the arc)
+    if (P.story === 'six' && !this.cheered && m.cross != null && this.rt >= m.cross && P.shots[_cam.shot] && (P.shots[_cam.shot].stand || g.input.xr)) {   // (in the crowd's take, or the arc; the headset's one view)
       this.cheered = true;
       try { g.env && g.env.crowdReact && g.env.crowdReact('six', 1, g.ballView.mesh.position); } catch { /* (the stands are optional) */ }
       try { if (g.cheer) g.cheer(0.9); } catch { /* (the crowd's swell is optional) */ }
@@ -597,7 +625,8 @@ export class Replay {
   }
 
   // The plan under way (job0) taken on, a few steps a frame (now: all of it at once): then its label drawn and
-  // uploaded, and the frame after that the replay starts. True when it has just started.
+  // uploaded, and the frame after that the replay starts -- in the headset once the view has gone down to dark for it.
+  // True when it has just started.
   ready(now = false) {
     const J = this.job0;
     if (J.plan === undefined) {
@@ -609,6 +638,7 @@ export class Replay {
       if (r && r.initTexture) r.initTexture(this.label.userData.tex);
       if (!now) return false;
     }
+    if (this.g.input.xr && !now && !this.fade.dark) { this.going = true; if (!this.fade.fadingOut) this.fade.fadeOut(STILL.fade.out); return false; }
     this.job0 = null;
     this.start(J.plan, J.again);
     return true;
@@ -626,8 +656,6 @@ export class Replay {
     const T = this.path.takes;
     if (!T) return;
     for (let j = 1; j < T.length; j++) if (T[j].i === i) { setLabel(this.label, T[j].name, this.labelSub); this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0; this.findBall(T[j].shot); return; }
-    // (take 1's cut to CLOSE IN in the headset: named as what you now see, not the bowler's end; REVIEW17 D1)
-    if (this.path.split && this.path.split.includes(i)) { setLabel(this.label, 'REPLAY · CLOSE IN', this.labelSub); this.label.visible = true; this.label.material.opacity = 1; this.labelT = 0; }
   }
 
   // A take whose subject is a ball far off (the shot's `findBall`: from high, the arc): the ball drawn at
@@ -735,30 +763,16 @@ export class Replay {
   ballAt(t, out) { this.tapeBall(t, _o); return out.set(_o.x, _o.y, _o.z); }
 
   // ---------------------------------------------------------------- the camera
-  // Put the camera (in the headset: you) where the plan is now (_cam, from planAt).
+  // Put the camera where the plan is now (_cam, from planAt); in the headset, you where the view has you (sit()).
   moveCamera(dt) {
-    const g = this.g, c = _cam;
-    const prev = this.camPrev;
-    const speed = prev && dt > 0 ? hypot2(c.x - prev.x, c.z - prev.z) / dt : 0;
-    const turn = prev && dt > 0 ? Math.abs(c.yaw - prev.yaw) / dt : 0;
-    const cp = this.camPrev || (this.camPrev = { x: 0, z: 0, yaw: 0 });          // (no allocation per frame)
-    cp.x = c.x; cp.z = c.z; cp.yaw = c.yaw;
-    const bm = g.ballView.mesh.position;
+    const g = this.g, c = _cam, bm = g.ballView.mesh.position;
     if (g.input.xr) {
-      // The rig carries the point of the room your head was at when the replay
-      // began to the camera, and turns the way you were facing to its heading;
-      // from there your own head moves and looks about as it likes. Level
-      // always: position and yaw only.
-      // (calibration.js computeRigFacing, inline: nothing made a frame)
-      const ref = this.ref, yaw = Math.atan2(-Math.sin(c.yaw), -Math.cos(c.yaw)) - yawOfForward(ref.f), cy = Math.cos(yaw), sy = Math.sin(yaw);
-      g.rig.position.set(c.x - (ref.p.x * cy + ref.p.z * sy), c.y - ref.p.y, c.z - (-ref.p.x * sy + ref.p.z * cy));
-      g.rig.rotation.set(0, wrapAngle(yaw), 0);
-      g.rig.updateMatrixWorld(true);
-      g.input.refreshHeadWorld();
-      // Comfort vignette while the view is moving or turning.
-      const vg = this.vignette;
-      vg.material.opacity = clamp(Math.max((speed - 0.8) / 6, (turn - 0.35) / 1.4), 0, 0.8);
-      vg.visible = vg.material.opacity > 0.02;
+      const at = this.at, R = g.rig;
+      if (R.position.x !== at.x || R.position.y !== at.y || R.position.z !== at.z || R.rotation.y !== at.yaw) {
+        R.position.set(at.x, at.y, at.z); R.rotation.set(0, at.yaw, 0);
+        R.updateMatrixWorld(true);
+        g.input.refreshHeadWorld();
+      }
     } else {
       // A monitor's camera also tilts to the ball (eased, in the plan), through each angle's lens.
       const sh = this.path.shots[c.shot], fov = (sh && sh.fov) || DIRECTOR.fov[sh ? sh.kind : 'arm'] || 36;
@@ -784,9 +798,8 @@ export class Replay {
   // How the camera moved in the replay that is playing (or the last one; set logCamera first).
   camStats() { return pathStats(this.camLog || []); }
 
-  // Keep the vignette, the label and the slow-motion tag in front of your eyes
-  // (after the eye pose is known); the fade needs no pose (it covers the
-  // whole view, in clip space). Called every frame, replay or not.
+  // The vignette in front of your eyes (after the eye pose is known), the label and the slow-motion tag in their places; the
+  // fade needs no pose (it covers the whole view, in clip space). Called every frame, replay or not.
   placeOverlays(eye, dt) {
     this.fade.update(eye, dt);
     const v = this.vignette;
@@ -805,30 +818,26 @@ export class Replay {
       T.visible = T.material.opacity > 0.01;
     }
     if (L.visible) this.placeTag(L, eye, 0);
-    if (T.visible) this.placeTag(T, eye, L.visible ? L.userData.h * 1.25 : 0);
+    if (T.visible) this.placeTag(T, eye, L.visible || this.g.input.xr ? L.userData.h * 1.25 : 0);
   }
-  // Low and to the left, at the edge of the view; in the headset 0.6 m away, its outer corner about 28° left
-  // and 27° down (was 20° / 17°: it sat on the striker's legs and the fielder, REVIEW17 D1; every take's
-  // subject is within ~10° of the middle); on a monitor the same place on the screen. up: m higher.
+  // Low and to the left at the edge of the view, clear of the batter and the fielder: in the headset hung in the scene beside
+  // the middle of the view, HUNG.d m from where you stand, facing you (it stays there as you look about); on a monitor in the
+  // corner of the screen. up: m higher.
   placeTag(L, eye, up) {
-    const cam = this.g.camera, xr = !!this.g.input.xr;
-    const ty = xr ? 0.6 : Math.tan((cam.fov * Math.PI) / 360), tx = xr ? 0.62 : ty * cam.aspect;
-    const d = 0.6, k = xr ? 1 : ty / 0.7;
+    if (this.g.input.xr) {
+      const at = this.at, H = HUNG, k = H.d / 0.6, a = at.way + H.left, c = Math.cos(H.down), n = Math.sin(H.down);     // (a bearing atan2(x, z): the greater, the further to the left)
+      const out = c * H.d + n * up * k;
+      L.position.set(at.ex + Math.sin(a) * out, at.ey - n * H.d + c * up * k, at.ez + Math.cos(a) * out);
+      L.rotation.set(-H.down, a + Math.PI, 0, 'YXZ');
+      L.scale.setScalar(k);
+      return;
+    }
+    const cam = this.g.camera, ty = Math.tan((cam.fov * Math.PI) / 360), tx = ty * cam.aspect;
+    const d = 0.6, k = ty / 0.7;
     L.position.set(-tx * d * 0.86 + L.userData.w * k / 2, -ty * d * 0.84 + (L.userData.h / 2 + up) * k, -d).applyQuaternion(eye.q).add(eye.p);
     L.quaternion.copy(eye.q);
     L.scale.setScalar(k);
   }
-}
-
-// The way a head faces on the ground (unit Vec3), steady even when it looks
-// steeply down or up: its forward, plus its crown (which points the same way
-// when the chin is down).
-function heading(q) {
-  const f = new Vec3(0, 0, -1).applyQuat(q), u = new Vec3(0, 1, 0).applyQuat(q);
-  const s = f.y < 0 ? 1 : -1;
-  const out = new Vec3(f.x + s * u.x, 0, f.z + s * u.z);
-  if (out.lengthSq() < 1e-8) return headForward(q);
-  return out.normalize();
 }
 
 // The view comes in from dark whenever the game moves you somewhere else at
