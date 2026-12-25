@@ -24,7 +24,7 @@ import { BatGeometry } from '../physics/bat.js';
 import { PITCH } from '../physics/pitch.js';
 import { steerAmong } from '../game/fielding.js';
 import { posePick } from './pickPose.js';
-import { poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
+import { HEEL, poseGait, moveGait, gaitState, copyGait, mirrorGait, strideOf, strideDown, offPhase, ahead, FREE, STAND, HOLD, GOING, LEAVING, PUT } from './gait.js';
 import { poseRun } from './runPose.js';
 import { moodAt, reactionFor, idleGesture, envelope, poseArms, lookSteady, gestureStore, live, hash01, MOOD_DUR, IDLE_SLOT, SORE } from './gestures.js';
 
@@ -39,7 +39,7 @@ const _lkA = new THREE.Vector3(), _lkB = new THREE.Vector3(), _lkP = new THREE.V
 const solePoints = (e) => Math.atan2(-e[2], e[0]), solePitch = (e, yaw) => Math.atan2(-e[9], e[8] * Math.sin(yaw) + e[10] * Math.cos(yaw));
 // How far (m of the 1.8 m figure) a sole pitched p (toe down +) reaches down from its ankle.
 const underAnkle = (h, p) => { const s = Math.sin(p); return Math.cos(p) * h.ankleHeight + (s > 0 ? s * h.toeLength : -s * HEEL); };
-const STEP_AT = 0.09, TURN_AT = 0.5, FEET_MOST = 0.35, FEET_TURN = 1.15, HEEL = 0.075, BALL = 0.15;
+const STEP_AT = 0.09, TURN_AT = 0.5, FEET_MOST = 0.35, FEET_TURN = 1.15, BALL = 0.15;
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _cm = new THREE.Matrix4(), _cp = new THREE.Vector3(), _cq = new THREE.Quaternion();
 const TRUNK_SHARE2 = [['spine', 0.55], ['chest', 0.45]];   // (a turn of the trunk shared out)
@@ -1153,9 +1153,17 @@ BOWL.leg = {
   wrist: [[-0.62, 0], [-0.3, -0.75], [-0.08, -0.85], [0.04, 0.55], [0.2, 0.8], [0.75, 0.15]],
   wristY: [[-0.62, 0], [-0.25, 0.5], [0, -0.6], [0.3, -0.4], [0.75, 0]],
 };
+// Its two arms alone, the left u s from the ball's going and the right v, mixed in by l and r (viewModes.js: yours, on a monitor).
+const ACTION = { fast: BOWL.pace, medium: BOWL.medium, offspin: BOWL.spin, legspin: BOWL.leg };
+export function actionArms(h, kind, u, v, l, r) {
+  const B = ACTION[kind] || BOWL.pace, b = h.bones;
+  if (l > 0) { turnTo(b.shoulderL, flow(B.shL, u), 0, flow(B.shLz, u), l); turnTo(b.elbowL, flow(B.elL, u), 0, 0, l); }
+  if (r > 0) { turnTo(b.shoulderR, flow(B.shR, v), 0, flow(B.shRz, v), r); turnTo(b.elbowR, flow(B.elR, v), 0, 0, r); turnTo(b.handR, B.wrist ? flow(B.wrist, v) : 0, B.wristY ? flow(B.wristY, v) : 0, 0, r); }
+}
+function turnTo(b, x, y, z, w) { b.quaternion.slerp(_q2.setFromEuler(_eu.set(x, y, z)), w); }
 const BALL_OFF = 0.06;                  // ball centre beyond the wrist joint (model units; see Actor.handPos)
 const _gaze = new THREE.Vector3(0, 0.7, 0);
-const _T = new THREE.Vector3(), _W = new THREE.Vector3(), _pl = new THREE.Vector3(), _q2 = new THREE.Quaternion();
+const _T = new THREE.Vector3(), _W = new THREE.Vector3(), _pl = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _eu = new THREE.Euler();
 
 export class BowlerActor extends Actor {
   constructor(scene, opts) {

@@ -8,7 +8,7 @@
 //     as he goes. The strides before it are timed so that the left foot comes down there.
 // BatterActor.updateRunning (actors.js) calls it.
 import * as THREE from 'three';
-import { strideOf, GOING, FREE } from './gait.js';
+import { HEEL, strideOf, GOING, FREE } from './gait.js';
 import { keys, sstep, clamp, nm, SIDES, hyp } from './anim.js';
 import { lookSteady, poseArms } from './gestures.js';
 import { BatGeometry } from '../physics/bat.js';
@@ -29,7 +29,6 @@ const PUSH_OVER = 0.4;                                    // rad: his trunk ahea
 const OUT = 0.24;                                         // m the bat is out to his right
 const B = CONFIG.bat, PALM = 0.075, TOE = PALM + B.handleLength + B.bladeLength - B.gripFromHandleTop;      // m from his wrist to the bat's toe
 const G = new BatGeometry(B);
-const HEEL = 0.07;                                         // m the heel is behind the ankle
 
 const _s = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _t = new THREE.Vector3(), _fw = new THREE.Vector3();
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _ax = new THREE.Vector3(1, 0, 0);

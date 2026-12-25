@@ -132,6 +132,7 @@ export const CONFIG = {
     effortHandSpeed: [4.5, 14.0], // m/s of downswing -> the bottom / top of your bowler's pace range
     releaseBlend: 0.75,      // release height: this much the bowler's typical height, the rest your real hand
     seamFromAngleDeg: 1.6,   // an angled seam also nips off the pitch this much (x bowler's seam factor)
+    armSwing: 0.45,             // s: bowled for you from the crease (no run-up), the arm comes over for so long before the ball goes
     neutralElevationDeg: -8, // release elevation (at peak hand speed) that maps to a good length
     neutralLength: 6.5,      // m from batter's stumps at the neutral elevation
     lengthPerDeg: 0.15,      // m of length change per degree of elevation error

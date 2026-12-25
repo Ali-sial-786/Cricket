@@ -19,7 +19,7 @@ import { computeBatOffset, defaultBatOffset, computeRig, computeRigFacing, headF
 import { LENGTH_PRESETS, LINE_PRESETS } from '../physics/bowlingMachine.js';
 import { createSession, startMatch, startWithIntro, resumeGame, gameNow, slotOf, lightOf, nextLight, nextPitch, timePicked } from './modes.js';
 import { Ceremony, ceremonyMode } from './ceremony.js';
-import { buildHelmetGrille, PlayerBowlerActor, NearCull } from '../render/viewModes.js';
+import { buildHelmetGrille, PlayerBowlerActor, NearCull, MOUSE, SELF } from '../render/viewModes.js';
 import { PLAYER_BOWLER_ORDER } from './bowlerTypes.js';
 import { Replay, tailFor } from './replay.js';
 import { BallFinder, catchRingTexture, ropeCueTexture } from '../render/ballFinder.js';
@@ -1452,7 +1452,10 @@ export class Game {
       const bowling = !!(this.session && this.session.isBowling);
       if (bowling) {
         const R = this.input.right, L = this.input.left;
-        this.playerBowler.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected && R.seen ? R.gripPose : null, L.connected && L.seen && this.input.xr ? L.gripPose : null, lookBall, this.input.xr, this.session.handShift || 0);
+        const B = this.playerBowler, S = this.session, K = S.bowler;       // (K: none in catching practice)
+        B.run = K ? S.run : null; B.kind = K ? K.key : 'fast'; B.has = S.holding ? MOUSE : S.autoRun ? SELF : null;
+        B.update(pdt || 1e-4, this.simTime, this.bowlerHead(), R.connected && R.seen ? R.gripPose : null, L.connected && L.seen && this.input.xr ? L.gripPose : null, lookBall, this.input.xr, S.handShift || 0);
+        if (!this.input.xr) B.carry(this.ballView.mesh);
       }
       // Bowling through your own eyes: the same body, so you can see your feet against the crease
       // as you land, and your hand round the ball (that arm alone, with your own body switched off).

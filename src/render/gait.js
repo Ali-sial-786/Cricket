@@ -160,7 +160,7 @@ export function mirrorGait(g) {
 
 // The figure (the same bones for everyone): his thigh and shin, his hip joints from the hips' bone, his foot (m).
 const B = { set: false, l1: 0.5, l2: 0.5, hx: 0.5, hy: 0.5, hz: 0.5, ankle: 0.5, toe: 0.5, base: 0.5 };
-const HEEL = 0.075;           // m from the ankle back to the heel's end
+export const HEEL = 0.11;     // m from the ankle back to the heel's end (the boot's, what touches as it rolls: tests/gait.test.js holds it to the model)
 function build(h) {
   const b = h.bones, hip = b.hipL.position;
   B.l1 = -b.kneeL.position.y; B.l2 = -b.ankleL.position.y; B.hx = abs(hip.x); B.hy = hip.y; B.hz = hip.z;
@@ -187,13 +187,16 @@ function standing(u, hy, hx, hz, yaw) {
   let pitch = u < f0 ? P[I_DOWN] * (1 - u / f0) * (1 - u / f0) : u > f1 ? P[I_OFF] * ((min(1, u) - f1) / (1 - f1)) ** (1.6 + 0.4 * w) : 0;
   const L = (0.99 - 0.008 * _run) * (B.l1 + B.l2), most = 1.1 + (min(1.1, P[I_OFF] + 0.3) - 1.1) * _run;
   let x = 0, y = 0, z = 0, over = 0;
-  // (over the heel, or over the toe: whichever stays put; further up on the toe if he could not reach it otherwise)
-  for (let i = 0; i < 4; i++) {
+  // (over the heel, or over the toe: whichever stays put; further up on the toe, as far as he needs to reach it and no more)
+  const least = pitch;
+  for (let i = 0; i < 6; i++) {
     const c = cos(pitch), s = sin(pitch), f = pitch >= 0 ? HEEL + B.toe - c * B.toe + s * B.ankle : c * HEEL + s * B.ankle;
     x = hx + fx * f; z = hz + fz * f; y = hy - (c * B.ankle + (pitch >= 0 ? s * B.toe : -s * HEEL));
-    over = sqrt(x * x + y * y + z * z) - L;
-    if (over <= 0 || pitch < 0 || pitch >= most) break;
-    pitch = min(most, pitch + over / 0.12);
+    const r = sqrt(x * x + y * y + z * z); over = r - L;
+    if (pitch < 0 || abs(over) < 1e-4 || (over < 0 && pitch <= least) || (over > 0 && pitch >= most)) break;
+    const per = ((x * fx + z * fz) * (s * B.toe + c * B.ankle) + y * (s * B.ankle - c * B.toe)) / r;      // (m a rad: how much nearer that brings his ankle; one ahead of him, going backwards, hardly)
+    if (per > -0.06) break;
+    pitch = max(least, min(most, pitch + over / max(0.12, -per)));
   }
   const t = _ht + 0.45 * yaw, ct = cos(t), st = sin(t), x1 = x * ct - z * st, z1 = x * st + z * ct;      // (the leg turned part of the way with its foot)
   solve(z1, sqrt(x1 * x1 + y * y)); _s[2] = pitch; _s[3] = atan2(x1, y); _s[4] = yaw;
@@ -293,7 +296,8 @@ export function poseGait(h, g, phase, x, z, head, sc) {
       else {
         let yr = F.yaw - head; yr -= TAU * Math.round(yr / TAU);
         // (he turns, or goes another way, over it: past what his hip gives, or his leg reaches, he picks it up there and then)
-        if (standing(u, hy + up, lx - jx, lz - jz, yr) > SHORT || abs(yr - g.hip) > TWIST) { on = false; F.jump = true; }
+        // (running straight on that is only his toe leaving a moment early, the leg behind him: it swings on from there)
+        if (standing(u, hy + up, lx - jx, lz - jz, yr) > SHORT || abs(yr - g.hip) > TWIST) { on = false; F.jump = g.dir < 0 || under > 0.1 || u < 0.6 || abs(yr - g.hip) > TWIST; }
       }
       if (on) { F.c = c; F.a = _s[0]; F.k = _s[1]; F.so = _s[2]; F.inn = _s[3]; F.turn = _s[4]; }
     }
@@ -323,7 +327,7 @@ export function poseGait(h, g, phase, x, z, head, sc) {
     F.px = x + sc * (X * ch + Z * sh); F.pz = z + sc * (Z * ch - X * sh); F.py = sc * (hy + up - y1 * cos(_s[3])); F.to = head + _s[4]; F.pt = so;
     // thigh = Ry(turn) Rz(in) Rx(-a) seen from the pelvis; the knee is a hinge
     qaxis(_q, 1, t); qaxis(_r, 2, _s[3]); qmul(_q, _q, _r); qaxis(_r, 0, -a); qmul(_q, _q, _r);
-    conjmul(leg.quaternion, H, _q);
+    _h[0] = H.x; _h[1] = H.y; _h[2] = H.z; _h[3] = H.w; conjmul(leg.quaternion, _h, _q);
     knee.quaternion.set(sin(k / 2), 0, 0, cos(k / 2));
     // foot = Ry(turn) Rx(sole), seen from the shin
     qaxis(_r, 0, k); qmul(_q, _q, _r); qaxis(_r, 1, _s[4]); qaxis(_f, 0, so); qmul(_r, _r, _f);
@@ -352,7 +356,7 @@ function upper(h, cy, w, tilt, yaw, list, lean, bank) {
 }
 
 // ---- small quaternions (x, y, z, w), nothing made anew
-const _q = new Float64Array(4), _r = new Float64Array(4), _f = new Float64Array(4), _o = new Float64Array(3);
+const _q = new Float64Array(4), _r = new Float64Array(4), _f = new Float64Array(4), _h = new Float64Array(4), _o = new Float64Array(3);
 function qaxis(o, k, a) { o[0] = o[1] = o[2] = 0; o[k] = sin(a / 2); o[3] = cos(a / 2); }
 function qmul(o, a, b) {
   const ax = a[0], ay = a[1], az = a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];
@@ -364,9 +368,9 @@ function qset(q, x, y, z) {
   const ax = s1 * s2, ay = s1 * c2, az = c1 * s2, aw = c1 * c2;
   q.set(ax * c3 + aw * s3, ay * c3 + az * s3, az * c3 - ay * s3, aw * c3 - ax * s3);
 }
-// out = conj(a) * b (a: a bone's or ours; b: ours)
+// out = conj(a) * b (out: a bone's; a, b: ours)
 function conjmul(out, a, b) {
-  const ax = a.x === undefined ? -a[0] : -a.x, ay = a.x === undefined ? -a[1] : -a.y, az = a.x === undefined ? -a[2] : -a.z, aw = a.x === undefined ? a[3] : a.w, bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  const ax = -a[0], ay = -a[1], az = -a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];
   out.set(ax * bw + aw * bx + ay * bz - az * by, ay * bw + aw * by + az * bx - ax * bz, az * bw + aw * bz + ax * by - ay * bx, aw * bw - ax * bx - ay * by - az * bz);
 }
 // (x, y, z) turned by q -> _o

@@ -43,6 +43,7 @@ export class RunUp {
     this.ran = 0;                                      // m covered since the start of this run
     this.graceT = 0;
     this.bowled = false;
+    this.held = false;                                 // the run button, last frame
   }
 
   // Don't treat a let-go button as a pull-out for the next `secs` seconds.
@@ -64,8 +65,29 @@ export class RunUp {
   // The ball has gone: no dead ball at the crease any more.
   released() { this.bowled = true; }
 
+  // s from now until you are d m from the crease, the way you are going (the button held, short of the commit point): gathering
+  // speed, at your pace, braking into the crease. 0: you are there; Infinity: you are not on your way.
+  // (your figure's last strides are worked out from this: render/ownDelivery.js)
+  timeTo(d) {
+    const { spec: S, opts: O } = this, B = O.strideBrake, x0 = this.dist;
+    if (x0 <= d) return 0;
+    if (this.state !== 'running' && this.state !== 'committed') return Infinity;
+    const a = this.state === 'running' || this.held ? S.accel : 0, end = Math.max(d, 0.36 / (2 * B));      // (the last of it at 0.6 m/s)
+    let v = Math.max(this.speed, this.state === 'committed' ? O.carrySpeed : 0.05), x = x0, t = 0;
+    v = Math.min(v, Math.sqrt(2 * B * x));
+    if (a > 0 && v < S.top) {
+      const to = Math.max(end, x - (S.top * S.top - v * v) / (2 * a), (v * v + 2 * a * x) / (2 * (a + B)));
+      if (to < x) { const w = Math.sqrt(v * v + 2 * a * (x - to)); t += (w - v) / a; v = w; x = to; }
+    }
+    const brake = Math.max(end, v * v / (2 * B));
+    if (brake < x) { t += (x - brake) / v; x = brake; }
+    if (x > end) { t += (Math.sqrt(2 * B * x) - Math.sqrt(2 * B * end)) / B; x = end; }
+    return x > d ? t + (x - d) / 0.6 : t;
+  }
+
   update(dt, held) {
     if (!this.enabled || dt <= 0) return null;
+    this.held = !!held;
     const S = this.spec, O = this.opts;
     let ev = null;
     switch (this.state) {

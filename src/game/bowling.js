@@ -72,7 +72,7 @@ export class BowlingSession {
     this.seamYaw = 0;                // how far the wrist has been turned since gripping the ball (rad)
     this.pick = null;                // the delivery picked with A / B (null = the stock ball)
     this.run = null;                 // the run-up (see runup.js), made at your mark
-    this.autoRun = false;            // desktop B: run in and bowl by itself
+    this.autoRun = false; this.autoIn = 0.5;      // desktop B: run in and bowl by itself (with no run-up: autoIn s from now, once the arm has come over)
     this.latched = {};               // run buttons still down from a menu click: let go first (at your mark only)
     this.rigShift = 0;               // m the run-up moved you this frame after the controllers were read
     this.cardKey = '';
@@ -201,7 +201,7 @@ export class BowlingSession {
   // Drive the run-up (real time) and move you with it.
   stepRun(dt) {
     const g = this.game, run = this.run;
-    if (!run || !run.enabled) return;
+    if (!run || !run.enabled) { if (this.autoRun && this.state === 'ready' && (this.autoIn -= dt) <= 0) { this.autoRun = false; this.autoBowl(); } return; }
     const z0 = g.rigOffset ? g.rigOffset.z : -run.dist;
     const ev = run.update(dt, this.runHeld(g.input));
     if (ev === 'start' || ev === 'resume') { if (ev === 'start') this.startedRunning(); g.input.right.pulse(0.12, 12); }
@@ -398,8 +398,8 @@ export class BowlingSession {
       if (!input.xr && D.took('KeyB')) {
         // Auto-bowl: run in by itself, then let it go at the crease. (At a mat it is your aim that counts.)
         if (this.atMat) g.ui.prompt('This one is yours to bowl: hold the button, sweep down, let go', 2.2, '#ffb347');
-        else if (this.run.canRelease) this.autoBowl();
-        else this.autoRun = true;
+        else if (this.run.enabled && this.run.canRelease) this.autoBowl();
+        else if (!this.autoRun) { this.autoRun = true; this.autoIn = CONFIG.bowling.armSwing; if (!this.run.enabled) this.startedRunning(); }
       }
     }
     if (L.buttons.a.down && this.state === 'settle') this.timer = 0;
@@ -448,7 +448,7 @@ export class BowlingSession {
   // Desktop helper: a clean release at the marker with the machine pace.
   autoBowl() {
     const g = this.game, D = g.input.desktop;
-    const rel = new Vec3(0.5, 2.05, -18.95);
+    const rel = new Vec3(0.55, 2.05, -19.4);                 // (where his hand is then: viewModes.js)
     const bw = this.bowler;
     const kmh = autoPaceKmh(bw, g.settings.machine.paceKmh);
     const E = CONFIG.bowling.effortHandSpeed;

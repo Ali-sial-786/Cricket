@@ -12,8 +12,9 @@ import { applyClip, clipInfo, clipsReady } from './clips.js';
 import { strideOf, RUN_FROM, GOING, STAND, PUT } from './gait.js';
 import { THROW } from '../game/throwing.js';
 import { PICK } from '../game/pickup.js';
+import { foot, print, leave, past, far, stood, air, spot as _p, HEEL } from './footfall.js';
 
-const TAU = Math.PI * 2, HEEL = 0.075, LEAD = THROW.windup, NEAR = PICK.near;
+const TAU = Math.PI * 2, LEAD = THROW.windup, NEAR = PICK.near;
 export const BEFORE = 1.2;            // s before his hand is on it that his strides begin to be timed for it
 const ON = -0.06, FRONT = 0.15;       // s: a foot down beside the ball before his hand is on it; the front foot down before the ball leaves his hand
 const DOWN = -0.52;                   // s: he starts to get down
@@ -34,11 +35,9 @@ const BACK = 0.29, AHEAD = 0.42, SIDE_ON = 1.15;                          // m, 
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _k = new THREE.Vector3(), _j = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), UPV = new THREE.Vector3(0, 1, 0), XA = new THREE.Vector3(1, 0, 0), ZA = new THREE.Vector3(0, 0, 1);
-const K = new Float64Array(NK), _p = { x: 0.5, y: 0.5, z: 0.5, yaw: 0.5, pitch: 0.5 }, _r = { x: 0.5, z: 0.5, v: 0.5 };
+const K = new Float64Array(NK), _r = { x: 0.5, z: 0.5, v: 0.5 };
 const { sin, cos, abs, min, max, sqrt } = Math;
 
-// A foot: down on its print (the end of its heel, the way it points), or on its way (from t0 to t1) from where it left, as it was going then, to (tx, tz, tw).
-const foot = () => ({ down: false, hx: 0.5, hz: 0.5, w: 0.5, since: 0.5, t0: 0.5, t1: 0.5, lift: 0.5, sx: 0.5, sy: 0.5, sz: 0.5, sw: 0.5, sp: 0.5, vx: 0.5, vy: 0.5, vz: 0.5, tx: 0.5, tz: 0.5, tw: 0.5, on: false, ex: 1e-9, ez: 1e-9, ew: 1e-9 });
 export const pickState = () => ({ on: false, t: 0.5, pick: 0.5, lead: 1, lr: 0.5, sq: 0.5, from: 0.36, still: false, put: false, planned: false, x: 0.5, y: 0.5, z: 0.5, way: 0.5, ox: 0.5, oz: 0.5, tr: 0.5, slow: 5.5, to: 0.5, turn: 0.5, side: 0.5, far: 20.5,
   T: new Float64Array(8), m: 0, k: 0, w: 1e-9, wa: 1e-9, grip: 1e-9, got: false, rx: 0.5, rz: 0.5, has: false, feet: [foot(), foot()], snap: null, was: null, look: new THREE.Vector3(), eyes: false });
 
@@ -323,8 +322,6 @@ function plan(a, P, t, u) {
     if (P.still) print(F, g.qx, g.qz, g.qw, sc, u); else if (n === P.lead) print(F, F.tx, F.tz, F.tw, sc, u); else leave(F, g, u, u);
   }
 }
-const print = (F, x, z, w, sc, u) => { F.down = true; F.w = w; F.hx = x - sin(w) * HEEL * sc; F.hz = z - cos(w) * HEEL * sc; F.since = u; };
-function leave(F, g, u, t1) { F.down = false; F.t0 = u; F.t1 = t1; F.sx = g.qx; F.sy = g.qy; F.sz = g.qz; F.sw = g.qw; F.sp = g.qp; F.vx = g.vx; F.vy = g.vy; F.vz = g.vz; }
 // Which foot landing i is.
 const which = (P, i) => (P.lead + i) & 1;
 
@@ -376,33 +373,4 @@ function steps(a, P, t, u, ta) {
     h.nudgeLeg(n ? 'R' : 'L', _b.set(g.px, g.py, g.pz), _f.set(sin(w), 0.1, cos(w)), 1);
   }
   h.update();
-}
-// How far (m) he is past that foot, going that way: his hip joint past its ankle.
-function past(h, F, n, way) { const hip = h.worldPos(n ? 'hipR' : 'hipL', _a), sc = h.root.scale.y; return (hip.x - F.hx - sin(F.w) * HEEL * sc) * sin(way) + (hip.z - F.hz - cos(F.w) * HEEL * sc) * cos(way); }
-// How far (m) that foot, flat on its print, is out of its leg's reach.
-function far(h, F, n, sc) {
-  const hip = h.worldPos(n ? 'hipR' : 'hipL', _a), x = F.hx + sin(F.w) * HEEL * sc - hip.x, z = F.hz + cos(F.w) * HEEL * sc - hip.z, y = h.ankleHeight * sc - hip.y;
-  return sqrt(x * x + y * y + z * z) - 1.02 * sc * (h.bones.kneeL.position.length() + h.bones.ankleL.position.length());
-}
-// A foot on its print: flat, or up over its toe as he goes on over it, and as far as its leg needs. -> _p
-function stood(h, F, n, sc, piv, to, way) {
-  const A = h.ankleHeight, toe = h.toeLength, yaw = F.w + angDiff(F.w, to - 0.15) * piv, hip = h.worldPos(n ? 'hipR' : 'hipL', _a), L = 0.985 * sc * (h.bones.kneeL.position.length() + h.bones.ankleL.position.length());
-  const tx = F.hx + sin(F.w) * (HEEL + toe) * sc, tz = F.hz + cos(F.w) * (HEEL + toe) * sc;
-  let p = max(0.8 * piv, 0.95 * sstep(0.1, 0.62, past(h, F, n, way) / sc));
-  for (let i = 0; i < 5; i++) {
-    const c = cos(p), s = sin(p), b = (c * toe - s * A) * sc; _p.x = tx - sin(yaw) * b; _p.z = tz - cos(yaw) * b; _p.y = (c * A + s * toe) * sc;
-    const over = sqrt((_p.x - hip.x) ** 2 + (_p.y - hip.y) ** 2 + (_p.z - hip.z) ** 2) - L;
-    if (over <= 0 || p >= 1.15) break;
-    p = min(1.15, p + over / (0.13 * sc));
-  }
-  _p.yaw = yaw; _p.pitch = p;
-}
-// A foot on its way, from where it left and as it was going then. -> _p
-function air(h, F, u, sc) {
-  const D = max(0.05, F.t1 - F.t0), q = clamp((u - F.t0) / D, 0, 1), q2 = q * q, q3 = q2 * q, h0 = 2 * q3 - 3 * q2 + 1, h1 = (q3 - 2 * q2 + q) * D, h2 = 1 - h0;
-  const dx = F.tx - F.sx, dz = F.tz - F.sz, d = sqrt(dx * dx + dz * dz), v = sqrt(F.vx * F.vx + F.vz * F.vz), c = min(1, 2.4 * d / max(1e-3, v * D)), b = sin(Math.PI * q);
-  _p.x = h0 * F.sx + h1 * F.vx * c + h2 * F.tx; _p.z = h0 * F.sz + h1 * F.vz * c + h2 * F.tz; _p.yaw = F.sw + angDiff(F.sw, F.tw) * h2;
-  _p.pitch = h0 * F.sp + min(1.1, 1.2 * d) * 4 * q * (1 - q) * (1 - q) * 1.2 - 0.12 * sstep(0.6, 0.95, q) * (1 - sstep(0.95, 1, q));
-  const s = sin(_p.pitch), under = (cos(_p.pitch) * h.ankleHeight + (s > 0 ? s * h.toeLength : -s * HEEL)) * sc;
-  _p.y = max(under + 0.015 * sc * min(1, 4 * b), h0 * F.sy + h1 * F.vy * 0.5 + h2 * h.ankleHeight * sc + min(0.2, 0.12 * d) * sc * b);
 }

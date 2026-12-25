@@ -9,7 +9,7 @@ import fs from 'node:fs';
 let THREE = null;
 try { THREE = await import('three'); } catch { THREE = null; }
 const skip = THREE ? false : 'three.js is not installed (npm install)';
-const V = () => new THREE.Vector3(), TAU = Math.PI * 2, HEEL = 0.075;
+const V = () => new THREE.Vector3(), TAU = Math.PI * 2;
 
 let M = null;
 async function load() {
@@ -26,7 +26,7 @@ const _q = THREE && new THREE.Quaternion(), _a = THREE && V();
 function sole(h, side) {
   const s = h.root.scale.y, at = (z) => V().set(0, -h.ankleHeight, z).applyQuaternion(_q).multiplyScalar(s).add(_a);
   h.worldPos('ankle' + side, _a); h.bones['ankle' + side].getWorldQuaternion(_q);
-  return [at(h.toeLength), at(-HEEL)];
+  return [at(h.toeLength), at(-M.gait.HEEL)];
 }
 // Watches a figure from frame to frame: how far a foot on the ground goes in one (whichever end of it stays the better), how deep a sole is in
 // the turf, how fast a joint turns, for how long each foot is down, how often one comes down.
@@ -65,11 +65,20 @@ const s = (W, what) => `${what}: a planted foot goes ${(W.slide * 100).toFixed(1
 test('at a steady pace, from a stroll to a sprint: the foot that is down stays put, steps as people take them, both feet down at a walk, neither at a run', { skip }, async () => {
   for (const v of [0.6, 1, 1.4, 1.9, 2.5, 3.2, 4.6, 6.5, 8]) {
     const W = await go(() => [v, 0, 0], 4, { from: 1 }), rate = W.falls / 3, text = s(W, `${v} m/s`);
-    assert.ok(W.slide < 0.002 && W.low > -0.004 && W.joint < 34, text);
+    assert.ok(W.slide < 0.001 && W.low > -0.002 && W.joint < 30, text);
     assert.ok(v < 2.1 ? W.both > 0 && W.none === 0 : W.none > 0 && W.both === 0, `${v} m/s: both feet down ${W.both} frames of ${W.n}, neither ${W.none}`);
     // (people: about 1.4 to 2.2 steps a second strolling to striding out, 2.3 to 3.8 jogging to sprinting)
     const [lo, hi] = v < 0.8 ? [1, 1.7] : v < 2.1 ? [1.4, 2.4] : v < 4 ? [2.2, 3.1] : [2.7, 3.9];
     assert.ok(rate >= lo && rate <= hi, `${v} m/s: ${rate.toFixed(2)} steps a second`);
+  }
+});
+
+test('the sole that the strides are worked out with is the boot he has on: as deep under his ankle as the model\'s, toe up or toe down', { skip }, async () => {
+  const { gait } = await load(), H = await import('../src/render/humanoid.js'), h = new H.Humanoid({ team: 'away', seed: 5 }), I = H.athleteRig().index, only = [I.ankleL, I.toeL].filter((x) => x != null), at = V();
+  for (const deg of [-30, -22, -14, -8, -4, 0, 5]) {
+    const p = deg * Math.PI / 180, sin = Math.sin(p); h.reset(); h.root.position.y = 1; h.bones.ankleL.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), p); h.update();
+    const real = (h.worldPos('ankleL', at).y - h.lowest(only)) / h.root.scale.y, said = Math.cos(p) * h.ankleHeight + (sin > 0 ? sin * h.toeLength : -sin * gait.HEEL);
+    assert.ok(Math.abs(real - said) < 0.002, `toe ${deg < 0 ? 'up' : 'down'} ${Math.abs(deg)} deg: the boot is ${(real * 100).toFixed(1)} cm under his ankle, the strides have it ${(said * 100).toFixed(1)}`);
   }
 });
 
@@ -86,7 +95,8 @@ test('setting off, pulling up, turning, going sideways and backwards: no foot sl
   };
   for (const [what, f] of Object.entries(ways)) for (const phase of [0.7, 3.9]) {
     const W = await go(f, 3, { phase }), text = s(W, what);
-    assert.ok(W.slide < 0.016 && W.low > -0.01 && W.joint < 38, text);
+    // (going one way, then another without turning, he is a stride behind himself for a moment)
+    const odd = what.startsWith('turning round'); assert.ok(W.slide < (odd ? 0.018 : 0.012) && W.low > (odd ? -0.01 : -0.002) && W.joint < (odd ? 40 : 35), text);
   }
 });
 
